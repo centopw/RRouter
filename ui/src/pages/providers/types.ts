@@ -152,12 +152,20 @@ export type AccountStatus =
  * keeps its own header so two connections are never merged into one row.
  */
 export type ProviderGroup = {
-  /** `provider` for a built-in provider, `custom:<name|id>` for one endpoint of its own. */
+  /** The provider id, or `custom:<name|id>` for a legacy custom-URL account. */
   key: string;
-  /** Provider id used for the icon; `null` for a custom endpoint with no protocol row. */
+  /**
+   * Provider id used for the icon and model links: a custom provider's own id, or the
+   * protocol id a legacy custom-URL account borrows.
+   */
   provider: string | null;
   label: string;
+  /** The provider's shorthand; `null` for a legacy custom-URL account without its own row. */
   code: string | null;
+  /** A first-class operator-defined provider (`ModelProvider.custom`). */
+  custom: boolean;
+  /** A pre-identity account still on openai/anthropic with a `base_url_override`. */
+  legacyCustom: boolean;
   connections: Connection[];
   /** Distinct priorities, ascending, with how many accounts sit at each. */
   tiers: Array<{ priority: number; count: number }>;
@@ -300,9 +308,9 @@ export const PING_MODES: ReadonlyArray<{ id: QuotaPingMode; label: string; hint:
 ];
 
 /**
- * A keyed OpenAI/Anthropic account pointed at an operator-supplied origin. Until an
- * endpoint carries its own identity, this pairing is the only thing that separates it
- * from the real provider, so every surface that names the provider checks it.
+ * A legacy keyed OpenAI/Anthropic account pointed at an operator-supplied origin. These
+ * rows predate first-class custom providers: they borrow a protocol id and have no row of
+ * their own, so this pairing is the only thing that separates them from the real provider.
  */
 export function isCustomConnection(connection: Connection): boolean {
   return (
@@ -312,7 +320,10 @@ export function isCustomConnection(connection: Connection): boolean {
   );
 }
 
-/** A custom endpoint is its own source even though it borrows a protocol provider id. */
+/**
+ * A legacy custom endpoint is its own source even though it borrows a protocol provider
+ * id. A first-class custom provider already has its own id, so it groups by that id.
+ */
 export function groupKeyOf(connection: Connection): string {
   return isCustomConnection(connection)
     ? `custom:${connection.name ?? connection.id}`
@@ -919,9 +930,9 @@ export function summarizeProviders(
 }
 
 /**
- * Build one summary entry per provider or custom endpoint in server order
- * (`provider, priority, created_at`). Everything here is a read over queries the page
- * already makes; nothing is routed differently.
+ * Build one summary entry per provider, first-class custom provider, or legacy custom-URL
+ * account in server order (`provider, priority, created_at`). Everything here is a read
+ * over queries the page already makes; nothing is routed differently.
  */
 export function buildProviderGroups(
   accounts: Connection[],
@@ -948,9 +959,12 @@ export function buildProviderGroups(
     const connections = byKey.get(key) ?? [];
     const first = connections[0]!;
     const provider = first.provider;
-    const custom = key.startsWith("custom:");
-    const providerRow = custom ? undefined : providers?.find((row) => row.id === provider);
-    const label = custom
+    const legacyCustom = key.startsWith("custom:");
+    // A legacy row still has the protocol spec (openai/anthropic); a first-class custom
+    // provider has its own row, display name and code.
+    const providerRow = providers?.find((row) => row.id === provider);
+    const custom = providerRow?.custom === true;
+    const label = legacyCustom
       ? (first.name ?? `${providerRow?.display ?? provider} (custom URL)`)
       : (providerRow?.display ?? provider);
     const tiers = Array.from(
@@ -1005,7 +1019,10 @@ export function buildProviderGroups(
       key,
       provider,
       label,
-      code: providerRow?.code ?? null,
+      // The protocol row's shorthand belongs to the real provider, not a legacy custom URL.
+      code: legacyCustom ? null : (providerRow?.code ?? null),
+      custom,
+      legacyCustom,
       connections,
       tiers,
       ready,

@@ -746,6 +746,46 @@ function OpenCodeGuide({ onCloseDialog }: { onCloseDialog: () => void }) {
   );
 }
 
+/** A custom provider this form created and is still attaching an account to. */
+type KeptProvider = { id: string; display: string; code: string };
+
+/**
+ * `POST /api/models/providers`: an operator-defined provider owns its name, code and endpoint,
+ * so the account that follows never has to carry a base URL of its own.
+ */
+export function customProviderBody(input: {
+  name: string;
+  code: string;
+  baseUrl: string;
+  dialect: "openai" | "anthropic";
+}) {
+  return {
+    name: input.name.trim(),
+    code: input.code.trim(),
+    base_url: input.baseUrl.trim(),
+    dialect: input.dialect,
+  };
+}
+
+/**
+ * The account for a just-created provider: it names the provider id — never a protocol's —
+ * and carries only the key, because the endpoint belongs to the provider row.
+ */
+export function customProviderConnectionBody(input: {
+  providerId: string;
+  name: string;
+  apiKey: string;
+  teamId: string;
+}) {
+  return {
+    provider: input.providerId,
+    auth_type: "api_key",
+    name: input.name.trim() || null,
+    team_id: input.teamId === "" ? null : input.teamId,
+    credentials: { api_key: input.apiKey },
+  };
+}
+
 function ApiKeyForm({
   providers,
   fixedProvider,
@@ -770,73 +810,117 @@ function ApiKeyForm({
   const [key, setKey] = useState("");
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [code, setCode] = useState("");
-  const [codeError, setCodeError] = useState<unknown>(null);
-  const [codeNotice, setCodeNotice] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  /**
+   * A provider this form already created for a custom endpoint whose account failed to save.
+   * Kept only when cleanup could not delete it, so a retry reuses it instead of forking.
+   */
+  const [keptProvider, setKeptProvider] = useState<KeptProvider | null>(null);
 
   useEffect(() => {
     if (fixedProvider) setProvider(fixedProvider);
   }, [fixedProvider]);
 
+  const isCustom = customProtocol !== null;
   const selected = providers.find((p) => p.id === (fixedProvider ?? provider));
   const selectedId = selected?.id ?? "";
   useEffect(() => {
-    setCode(providers.find((p) => p.id === selectedId)?.code ?? "");
-    setCodeError(null);
-    setCodeNotice(null);
-    // `providers` is deliberately not a dependency so saving a code keeps the confirmation.
+    // A custom endpoint names a provider that does not exist yet: its code starts blank.
+    setCode(isCustom ? "" : (providers.find((p) => p.id === selectedId)?.code ?? ""));
+    setKeptProvider(null);
+    // `providers` is deliberately not a dependency so a refreshed row cannot wipe the draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId]);
+  }, [selectedId, isCustom]);
 
   const fixedDisplay = selected?.display;
   const requiresBaseUrl = selected?.requires_base_url_override === true;
   const example = selected?.base_url_example ?? "https://<resource>.openai.azure.com";
   const baseProblem = baseUrlProblem(draft.baseUrl, requiresBaseUrl);
-  const isCustom = customProtocol !== null;
   const protocol = customProtocol === null ? null : protocolLabel(customProtocol);
   const publishedDefault = publishedDefaultUrl(selected);
   const effectiveUrl = draft.baseUrl.trim() !== "" ? draft.baseUrl.trim() : publishedDefault;
-  const codeIssue = codeProblemFor(code, providers, selected?.id ?? null);
   const providerName = draft.name.trim();
+  // The kept provider is not "taken": its code is this form's own, still being saved.
+  const selfId = isCustom ? (keptProvider?.id ?? null) : (selected?.id ?? null);
+  const codeIssue = codeProblemFor(code, providers, selfId);
+  // A code edited on a built-in provider rides along with the save, not a separate button.
+  const codeChanged = !isCustom && selected !== undefined && code.trim() !== (selected.code ?? "");
   const needsName = isCustom && providerName === "";
   const needsBaseUrl = isCustom && draft.baseUrl.trim() === "";
 
   const save = useMutation({
-    mutationFn: () =>
-      api.post<Connection>("/api/connections", {
+    mutationFn: async (): Promise<Connection> => {
+      if (customProtocol !== null) {
+        // A custom endpoint is its own provider: create it first, then attach the key to
+        // that provider. The account names the created id, never a protocol's.
+        let row = keptProvider;
+        if (row === null) {
+          const created = await api.post<ModelProvider>(
+            "/api/models/providers",
+            customProviderBody({
+              name: providerName,
+              code,
+              baseUrl: draft.baseUrl,
+              dialect: customProtocol,
+            }),
+          );
+          row = { id: created.id, display: created.display ?? providerName, code: code.trim() };
+          setKeptProvider(row);
+        } else if (code.trim() !== row.code) {
+          // The kept row predates this edit; moving its code keeps refs consistent.
+          await api.patch<ModelProvider>(
+            `/api/models/providers/${encodeURIComponent(row.id)}`,
+            { code: code.trim() },
+          );
+          row = { ...row, code: code.trim() };
+          setKeptProvider(row);
+        }
+        try {
+          return await api.post<Connection>(
+            "/api/connections",
+            customProviderConnectionBody({
+              providerId: row.id,
+              name: providerName,
+              apiKey: key,
+              teamId: draft.team,
+            }),
+          );
+        } catch (failure) {
+          // A key that cannot save must not leave a provider with no account behind it.
+          try {
+            await api.del(`/api/models/providers/${encodeURIComponent(row.id)}`);
+            setKeptProvider(null);
+          } catch {
+            // The delete refused: keep the row so the retry reuses it instead of forking.
+          }
+          throw failure;
+        }
+      }
+      // A code edited here rides along with the save, before the account that will use it.
+      if (selected && codeChanged) {
+        await api.patch<ModelProvider>(
+          `/api/models/providers/${encodeURIComponent(selected.id)}`,
+          { code: code.trim() },
+        );
+      }
+      return api.post<Connection>("/api/connections", {
         provider,
         auth_type: "api_key",
-        name: isCustom ? providerName : providerName || null,
+        name: providerName || null,
         team_id: draft.team === "" ? null : draft.team,
         credentials: {
           api_key: key,
           ...(draft.baseUrl.trim() ? { base_url_override: draft.baseUrl.trim() } : {}),
         },
-      }),
+      });
+    },
     onSuccess: (conn) => {
       setKey("");
+      setKeptProvider(null);
+      invalidate();
       onSaved(conn, isCustom ? providerName : (fixedDisplay ?? conn.provider));
     },
     onError: setError,
-  });
-
-  const saveCode = useMutation({
-    mutationFn: () => {
-      if (!selected) return Promise.reject(new Error("no provider selected"));
-      return api.patch<ModelProvider>(
-        `/api/models/providers/${encodeURIComponent(selected.id)}`,
-        { code: code.trim() },
-      );
-    },
-    onSuccess: () => {
-      setCodeError(null);
-      setCodeNotice(`Code saved — refs now read ${code.trim()}/…`);
-      invalidate();
-    },
-    onError: (err) => {
-      setCodeNotice(null);
-      setCodeError(err);
-    },
   });
 
   const ready =
@@ -845,6 +929,7 @@ function ApiKeyForm({
     !needsName &&
     !needsBaseUrl &&
     baseProblem === null &&
+    codeIssue === null &&
     !save.isPending;
 
   return (
@@ -968,7 +1053,9 @@ function ApiKeyForm({
       <details className="group rounded-lg border border-line bg-surface-2/60">
         <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-small font-medium text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
           <span>Advanced</span>
-          <span className="text-caption font-normal text-faint">endpoint · provider code</span>
+          <span className="text-caption font-normal text-faint">
+            {isCustom ? "provider code" : "endpoint · provider code"}
+          </span>
         </summary>
         <div className="flex flex-col gap-3 border-t border-line px-3 py-3">
           {!isCustom && !requiresBaseUrl ? (
@@ -1027,74 +1114,44 @@ function ApiKeyForm({
           >
             <Field
               label="Provider code"
-              hint={`The ${selected?.display ?? "provider"} segment in group/code/model`}
+              hint={
+                isCustom
+                  ? `Required — the segment ${providerName || "this endpoint"} uses in group/code/model`
+                  : `The ${selected?.display ?? "provider"} segment in group/code/model`
+              }
             >
-              <div className="flex items-center gap-2">
-                <Input
-                  value={code}
-                  invalid={Boolean(codeIssue)}
-                  onChange={(next) => {
-                    setCode(next);
-                    setCodeError(null);
-                    setCodeNotice(null);
-                  }}
-                  placeholder={selected?.code ?? "code"}
-                  ariaLabel="provider code"
-                  disabled={!selected || saveCode.isPending}
-                  mono
-                  className="max-w-[180px]"
-                  onKeyDown={(event) => {
-                    if (event.key !== "Enter") return;
-                    event.preventDefault();
-                    if (
-                      !selected ||
-                      saveCode.isPending ||
-                      codeIssue !== null ||
-                      code.trim() === (selected.code ?? "")
-                    ) {
-                      return;
-                    }
-                    saveCode.mutate();
-                  }}
-                />
-                <Button
-                  variant="quiet"
-                  disabled={
-                    !selected ||
-                    saveCode.isPending ||
-                    codeIssue !== null ||
-                    code.trim() === (selected.code ?? "")
-                  }
-                  onClick={() => saveCode.mutate()}
-                >
-                  {saveCode.isPending ? "Saving…" : "Save code"}
-                </Button>
-              </div>
+              <Input
+                value={code}
+                invalid={Boolean(codeIssue) && (code.trim() !== "" || !isCustom)}
+                onChange={(next) => {
+                  setCode(next);
+                  setError(null);
+                }}
+                placeholder={isCustom ? "acme" : (selected?.code ?? "code")}
+                ariaLabel="provider code"
+                disabled={!selected}
+                mono
+                className="max-w-[180px]"
+              />
             </Field>
             <p className="text-caption text-faint">
               lowercase a–z, 0–9, “-”, “_” or “.” · 1–16 characters · unique across providers.
               Changing it changes every ref built from this provider.
             </p>
-            {codeIssue ? (
+            {codeIssue && (code.trim() !== "" || !isCustom) ? (
               <span role="alert" className="text-caption text-neg">
                 {codeIssue}
               </span>
             ) : null}
-            {codeNotice ? (
-              <span role="status" className="text-caption text-[var(--color-pos-ink)]">
-                {codeNotice}
-              </span>
-            ) : null}
-            {codeError ? <ErrorNote error={codeError} /> : null}
           </div>
         </div>
       </details>
 
       {error ? <ErrorNote error={error} /> : null}
-      {isCustom ? (
+      {isCustom && keptProvider ? (
         <p className="text-caption leading-relaxed text-faint">
-          This account is added to the {customProtocol} provider. To give an endpoint its own name
-          and model ref code, create it in Provider codes first.
+          “{keptProvider.display}” was created but its account could not be saved. Saving again
+          reuses that provider, so no duplicate appears.
         </p>
       ) : null}
 

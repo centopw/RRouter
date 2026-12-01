@@ -16,11 +16,13 @@ import { Heading } from "../../components/atoms";
 import { HealthBadge, type HealthStatus } from "../../components/molecules/HealthBadge";
 import { CAPABILITY_KEYS, CAPABILITY_LABELS, CapabilityChips } from "../../components/capability-chips";
 import { compact, ms } from "../../lib/format";
-import { alsoMatches, canonicalRef } from "../../lib/model-ref";
+import { canonicalRef } from "../../lib/model-ref";
 import type { Model } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
 import { cacheText, isFree, priceText } from "./price";
+import { useProviderLabels } from "./provider-context";
+import { providerCodeOf, providerDisplayOf, refWithCode, spellingsWithCode } from "./provider-labels";
 import { groupDisplayName, type RowStatus, type RowStatusMeta } from "./unified-rows";
 
 /** Shared styling for a provider ownership badge (plain mono pill, no tracked-caps). */
@@ -873,8 +875,11 @@ export function ModelCardBody({
   currentGroup?: string;
   onMoveGroup?: (group: string | null) => void;
 }) {
-  const reference = canonicalRef(m, groups, currentGroup);
-  const otherSpellings = alsoMatches(m, groups, currentGroup);
+  const providerLabels = useProviderLabels();
+  const reference = refWithCode(m, groups, currentGroup, providerLabels);
+  const otherSpellings = spellingsWithCode(m, groups, currentGroup, providerLabels);
+  const providerCode = (m.code ?? "").trim() || providerCodeOf(providerLabels, m.provider);
+  const providerDisplay = providerDisplayOf(providerLabels, m.provider);
   const showInlineUnavailable =
     m.enabled && !m.available && statusMeta?.kind !== "unavailable";
 
@@ -885,10 +890,11 @@ export function ModelCardBody({
           {showProvider ? (
             <Link
               to="/providers"
-              aria-label={`View ${m.provider} on Providers`}
+              aria-label={`View ${providerDisplay} on Providers`}
+              title={`${providerDisplay} · ${providerCode}`}
               className={PROVIDER_LINK}
             >
-              {m.provider}
+              {providerCode}
             </Link>
           ) : null}
           <RowPreview

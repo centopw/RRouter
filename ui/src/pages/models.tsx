@@ -44,6 +44,11 @@ import { CustomModelModal } from "./models/custom-model";
 import { KINDS, ModelFilters, type KindKey } from "./models/filters";
 import { GroupManager, type GroupCandidate } from "./models/groups";
 import {
+  providerCodeOf,
+  providerDisplayOf,
+  providerLabelMap,
+} from "./models/provider-labels";
+import {
   ALL,
   DEFAULT_SIZE,
   STATUSES,
@@ -422,13 +427,14 @@ export default function Models() {
       ),
     [models.data],
   );
-  const providerDisplay = useMemo(
-    () => new Map((providers.data ?? []).map((p) => [p.id, p.display] as const)),
-    [providers.data],
-  );
+  const providerLabels = useMemo(() => providerLabelMap(providers.data), [providers.data]);
   const displayOf = useCallback(
-    (id: string) => providerDisplay.get(id) ?? id,
-    [providerDisplay],
+    (id: string) => providerDisplayOf(providerLabels, id),
+    [providerLabels],
+  );
+  const codeOf = useCallback(
+    (id: string) => providerCodeOf(providerLabels, id),
+    [providerLabels],
   );
   const connected = useMemo(
     () => (providers.data ?? []).filter((p) => p.has_connection),
@@ -465,10 +471,14 @@ export default function Models() {
       : ALL;
   const providerOptions = useMemo(
     () => [
-      ...connected.map((provider) => ({ id: provider.id, display: provider.display })),
-      ...(hasNames ? [{ id: "rrouter", display: "RRouter" }] : []),
+      ...connected.map((provider) => ({
+        id: provider.id,
+        display: provider.display,
+        code: codeOf(provider.id),
+      })),
+      ...(hasNames ? [{ id: "rrouter", display: "RRouter", code: "rrouter" }] : []),
     ],
-    [connected, hasNames],
+    [connected, codeOf, hasNames],
   );
   const modelByRef = useMemo(
     () => new Map(all.map((model) => [model.ref, model] as const)),
@@ -1283,7 +1293,11 @@ export default function Models() {
           onAddCustom={isAdmin ? () => setCustomOpen(true) : undefined}
         />
       ) : (
-        <UnifiedRowProvider modelByRef={modelByRef} isAdmin={isAdmin}>
+        <UnifiedRowProvider
+          modelByRef={modelByRef}
+          isAdmin={isAdmin}
+          providerLabels={providerLabels}
+        >
           {!loading && !models.isError && allRows.length > 0 ? (
             <ModelsKpiRow
               kpis={kpis}

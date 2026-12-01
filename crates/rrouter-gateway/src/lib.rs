@@ -13,6 +13,8 @@ pub mod auth;
 pub mod claude_code;
 pub mod combo_meta;
 pub mod config;
+pub mod egress;
+pub mod egress_deploy;
 pub mod error;
 pub mod events;
 pub mod free_mode;
@@ -84,6 +86,9 @@ pub fn app(state: Arc<AppState>) -> Router {
     spawn_free_catalog_sync(&state);
     spawn_provider_usage(&state);
     spawn_quota_ping(&state);
+    // Re-arm the egress pool's health after every restart; dispatch is gated on the
+    // capability a probe reports, so a persisted pool must not stay inert.
+    state.spawn_egress_health(std::time::Duration::from_secs(5));
     updates::spawn_daily(&state);
     // Eval runs are in-process work; anything still active at boot is orphaned.
     routes::evals::sweep_orphan_runs(&state);
@@ -213,6 +218,24 @@ pub fn app(state: Arc<AppState>) -> Router {
             get(routes::free_mode::get)
                 .patch(routes::free_mode::patch)
                 .delete(routes::free_mode::remove),
+        )
+        // Egress pool: free-mode capacity through relay deployments. Reads and mutations
+        // are admin-only at the gate above; `/egress/pool` is the issue's reporting name.
+        .route(
+            "/egress",
+            get(routes::egress::list).post(routes::egress::create),
+        )
+        .route("/egress/pool", get(routes::egress::list))
+        .route("/egress/health", post(routes::egress::health))
+        .route("/egress/onboard", post(routes::egress::onboard))
+        // Deploying the bundled relay lives in its own module; it registers the result
+        // through POST /api/egress, so the pool stays the single member store.
+        .route("/egress/deploy", post(egress_deploy::deploy))
+        .route(
+            "/egress/{id}",
+            get(routes::egress::get)
+                .patch(routes::egress::patch)
+                .delete(routes::egress::remove),
         )
         .route("/free-mode/models", patch(routes::free_mode::patch_model))
         .route("/free-mode/probe", post(routes::free_mode::probe))

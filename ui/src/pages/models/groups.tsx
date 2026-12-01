@@ -24,16 +24,27 @@ export function GroupHeading({
   group,
   count,
   action,
+  providerCode,
 }: {
   group: DraftGroup & { implicit?: boolean };
   count: number;
   action?: ReactNode;
+  /** The provider's ref shorthand, shown for provider buckets beside the display name. */
+  providerCode?: string;
 }) {
   const title = groupDisplayName(group);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-3.5 py-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <h3 className="truncate text-small font-semibold text-fg">{title}</h3>
+        {providerCode ? (
+          <span
+            className="shrink-0 rounded-full border border-line bg-surface px-2 py-px font-mono text-caption text-muted"
+            title={`Provider code ${providerCode}`}
+          >
+            {providerCode}
+          </span>
+        ) : null}
         {!group.provider ? (
           <CopyIconButton value={group.name} label={`Copy group name ${group.name}`} />
         ) : null}

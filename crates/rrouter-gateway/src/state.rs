@@ -30,6 +30,11 @@ pub const PLAYGROUND_HEADER: &str = "x-rrouter-playground";
 /// catalog refresh to finish, so a large first delete never delays `serve`.
 const FIRST_SWEEP_DELAY: Duration = Duration::from_secs(10);
 
+/// How often the egress pool is re-probed after the first round. A member's `/health` is
+/// the only source of its dispatch capability, and that capability can go stale (a relay
+/// redeployed with `ALLOW_TARGETS=0`, a platform moving it).
+const EGRESS_PROBE_INTERVAL: Duration = Duration::from_secs(300);
+
 /// Retention period: history is measured in days, so one pass a day is the useful rate.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
 
@@ -272,6 +277,28 @@ impl AppState {
         });
     }
 
+    /// Probe every egress member once `first_delay` after start, then every
+    /// [`EGRESS_PROBE_INTERVAL`].
+    ///
+    /// `/health` is the only source of a member's dispatch capability, so a persisted pool
+    /// is otherwise inert after each restart until an admin re-probes it by hand. The
+    /// round runs in the background: boot never waits for a relay.
+    pub fn spawn_egress_health(self: &Arc<Self>, first_delay: Duration) {
+        let state = Arc::clone(self);
+        tokio::spawn(async move {
+            tokio::time::sleep(first_delay).await;
+            loop {
+                if !state.egress().is_empty() {
+                    state
+                        .egress()
+                        .probe(&state.http, None, crate::now_unix())
+                        .await;
+                }
+                tokio::time::sleep(EGRESS_PROBE_INTERVAL).await;
+            }
+        });
+    }
+
     /// One sweep: drop history past each store's own cutoff, always drop expired cache
     /// rows, then refresh planner statistics. A failed phase is logged and the next pass
     /// retries; nothing here is visible to a client.
@@ -388,6 +415,14 @@ impl AppState {
             "retention sweep"
         );
         report
+    }
+
+    /// The live egress pool: free-mode dispatches may leave through a healthy member.
+    ///
+    /// The pool is per-instance state (it holds counters, the breaker and its rotation
+    /// cursor), so it lives with the configuration snapshot rather than in a global.
+    pub fn egress(&self) -> &crate::egress::EgressPool {
+        self.config.egress()
     }
 
     pub fn request_timeout(&self) -> std::time::Duration {

@@ -439,12 +439,23 @@ impl Loaded {
 ///
 /// A reader takes one [`Arc`] snapshot per request ([`ConfigSnapshot::load`]), so a reload
 /// can never leave a request reading half of the old and half of the new configuration.
+///
+/// The egress pool lives here for the same reason: it is the live, runtime-editable half
+/// of routing configuration (seeded from the file, mutated by the admin API), and every
+/// `AppState` already owns exactly one of these. Keeping it beside the snapshot means a
+/// test or a second instance gets its own pool, never a process global.
 #[derive(Debug)]
-pub struct ConfigSnapshot(RwLock<Arc<Config>>);
+pub struct ConfigSnapshot(RwLock<Arc<Config>>, crate::egress::EgressPool);
 
 impl ConfigSnapshot {
     pub fn new(config: Config) -> Self {
-        Self(RwLock::new(Arc::new(config)))
+        let egress = crate::egress::EgressPool::seeded(&config);
+        Self(RwLock::new(Arc::new(config)), egress)
+    }
+
+    /// The egress pool this instance dispatches free-mode traffic through.
+    pub fn egress(&self) -> &crate::egress::EgressPool {
+        &self.1
     }
 
     /// The configuration in effect right now. Cheap: one read lock plus an `Arc` clone.

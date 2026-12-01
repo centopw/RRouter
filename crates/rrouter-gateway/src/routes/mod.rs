@@ -7,6 +7,7 @@ pub mod capabilities;
 pub mod combos;
 pub mod compression;
 pub mod connections;
+pub mod egress;
 pub mod evals;
 pub mod explain;
 pub mod files;

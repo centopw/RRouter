@@ -23,6 +23,20 @@ use crate::state::AppState;
 /// Longest display name accepted for a custom provider.
 const MAX_NAME_LEN: usize = 64;
 
+/// Marker for the one-time legacy custom-endpoint data migration (schema v50's
+/// `data_migrations` ledger).
+const LEGACY_ENDPOINTS_MIGRATION: &str = "custom-endpoint-providers";
+
+/// What [`migrate_legacy_custom_endpoints`] did, for the startup log and tests.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LegacyEndpointReport {
+    /// Accounts moved onto a newly created custom provider.
+    pub migrated: usize,
+    /// Legacy-looking accounts deliberately left alone: the override names the provider's
+    /// own host, or the name/URL cannot make a valid provider.
+    pub skipped: usize,
+}
+
 /// `PATCH /api/models/providers/{id}` with `{code}`.
 pub async fn patch(
     State(state): State<Arc<AppState>>,
@@ -118,22 +132,15 @@ pub async fn create(
         Some(code) if !code.is_empty() => code.to_string(),
         _ => default_code(),
     };
-    if let Err(e) = check_code(&state, &code, &provider).await {
-        return admin_error(&e);
-    }
-    let now = crate::now_unix();
     let profile = ProviderProfile {
         provider: provider.clone(),
-        code: code.clone(),
+        code,
         display: Some(name.to_string()),
         dialect: Some(dialect.to_string()),
         base_url: Some(base_url),
-        created_at: now,
+        created_at: crate::now_unix(),
     };
-    if let Err(e) = state.store.create_custom_provider(&profile).await {
-        return admin_error(&e);
-    }
-    if let Err(e) = state.reload_providers().await {
+    if let Err(e) = insert_custom_provider(&state, &profile).await {
         return admin_error(&e);
     }
     audit(
@@ -141,10 +148,22 @@ pub async fn create(
         &headers,
         peer,
         "provider_created",
-        &format!("{provider} ({name}) code {code}"),
+        &format!("{provider} ({name}) code {}", profile.code),
     )
     .await;
     ok_json(provider_json(&state, &provider))
+}
+
+/// Persist one operator-defined provider and publish it: the one write path shared by
+/// `POST /api/models/providers` and the legacy custom-endpoint migration, so the two can
+/// never drift on code uniqueness or on when the catalog sees the row.
+async fn insert_custom_provider(
+    state: &Arc<AppState>,
+    profile: &ProviderProfile,
+) -> Result<(), Error> {
+    check_code(state, &profile.code, &profile.provider).await?;
+    state.store.create_custom_provider(profile).await?;
+    state.reload_providers().await
 }
 
 /// `DELETE /api/models/providers/{id}` — only an operator-defined provider, and only
@@ -276,6 +295,198 @@ fn base_url(raw: Option<&Value>) -> Result<String, Error> {
         ));
     }
     Ok(raw.trim_end_matches('/').to_string())
+}
+
+/// Move the named api-key accounts the pre-custom-provider dashboard created as "custom
+/// endpoints" onto operator-defined providers of their own.
+///
+/// One-time and idempotent: the schema-v50 `data_migrations` row means a restart never
+/// re-reads the table, and a clean pass leaves nothing that still matches anyway. The
+/// dashboard's own rule decides what a custom endpoint is (`isCustomConnection` in
+/// `ui/src/pages/providers/types.ts`): an api-key account on `openai`/`anthropic` with a
+/// `base_url_override`, looked at together with the account name (see
+/// [`rrouter_store::Store::legacy_custom_endpoints`]). Two accounts are deliberately left
+/// alone: one whose override names the compiled provider's own host (a redundant override
+/// on a real key), and one whose name or URL cannot make a valid provider.
+///
+/// Each migrated account becomes a provider exactly as `POST /api/models/providers` makes
+/// one — [`unique_id`] for the id, the shortest unused [`provider_catalog::slug`] for the
+/// code, the account name as display name, and its protocol provider as dialect — through
+/// the same [`insert_custom_provider`] write. The account keeps its `base_url_override`
+/// (that is the address dispatch uses), and `custom`/`upstream` model rows follow it only
+/// when no other account still serves that protocol provider; otherwise the rows cannot be
+/// attributed to one endpoint and stay where they are.
+///
+/// Must run with the provider catalog loaded: the id and code derivations ask it which
+/// compiled providers exist. Startup loads it before the state is built.
+pub async fn migrate_legacy_custom_endpoints(
+    state: &Arc<AppState>,
+) -> Result<LegacyEndpointReport, Error> {
+    let mut report = LegacyEndpointReport::default();
+    if state
+        .store
+        .data_migration_applied(LEGACY_ENDPOINTS_MIGRATION)
+        .await?
+    {
+        return Ok(report);
+    }
+    let endpoints = state.store.legacy_custom_endpoints().await?;
+    if endpoints.is_empty() {
+        state
+            .store
+            .mark_data_migration(LEGACY_ENDPOINTS_MIGRATION)
+            .await?;
+        return Ok(report);
+    }
+    // How many accounts still serve each protocol provider. A provider whose only account
+    // is the endpoint being migrated can hand its non-catalog model rows over safely.
+    let accounts = std::collections::HashMap::from([
+        (
+            "openai".to_string(),
+            state.store.list_connections(Some("openai")).await?.len(),
+        ),
+        (
+            "anthropic".to_string(),
+            state.store.list_connections(Some("anthropic")).await?.len(),
+        ),
+    ]);
+    let mut failed = false;
+    for endpoint in endpoints {
+        let Some(spec) = rrouter_auth::get(&endpoint.provider) else {
+            report.skipped += 1;
+            continue;
+        };
+        if same_host(&endpoint.base_url, spec.base_url) {
+            // A named key pointed at its provider's own published host: no custom intent.
+            report.skipped += 1;
+            continue;
+        }
+        if endpoint.name.len() > MAX_NAME_LEN {
+            tracing::warn!(
+                connection = %endpoint.connection_id,
+                name = %endpoint.name,
+                "legacy custom endpoint left alone: name is longer than {MAX_NAME_LEN} characters"
+            );
+            report.skipped += 1;
+            continue;
+        }
+        let normalized = match base_url(Some(&Value::String(endpoint.base_url.clone()))) {
+            Ok(url) => url,
+            Err(error) => {
+                tracing::warn!(
+                    connection = %endpoint.connection_id,
+                    name = %endpoint.name,
+                    %error,
+                    "legacy custom endpoint left alone: base URL is not a usable http(s) URL"
+                );
+                report.skipped += 1;
+                continue;
+            }
+        };
+        let dialect = endpoint.provider.as_str();
+        let provider = unique_id(state, &endpoint.name);
+        let result: Result<(), Error> = async {
+            let code = unique_code(state, &provider, &endpoint.name).await?;
+            let profile = ProviderProfile {
+                provider: provider.clone(),
+                code,
+                display: Some(endpoint.name.clone()),
+                dialect: Some(dialect.to_string()),
+                base_url: Some(normalized.clone()),
+                created_at: crate::now_unix(),
+            };
+            insert_custom_provider(state, &profile).await?;
+            // The provider exists before the account points at it. If the move fails, the
+            // provider must not survive as an orphan, so undo it and retry next start.
+            let models_follow = accounts.get(dialect).copied() == Some(1);
+            if let Err(error) = state
+                .store
+                .repoint_custom_endpoint(endpoint.connection_id, &provider, models_follow)
+                .await
+            {
+                let _ = state.store.delete_custom_provider(&provider).await;
+                let _ = state.reload_providers().await;
+                return Err(error);
+            }
+            Ok(())
+        }
+        .await;
+        match result {
+            Ok(()) => {
+                report.migrated += 1;
+                super::auth::audit(
+                    state,
+                    "provider_created",
+                    None,
+                    "startup",
+                    &format!(
+                        "{provider} ({}) code {} · migrated legacy custom endpoint {}",
+                        endpoint.name,
+                        state.provider_code(&provider),
+                        endpoint.connection_id
+                    ),
+                )
+                .await;
+            }
+            Err(error) => {
+                failed = true;
+                tracing::warn!(
+                    connection = %endpoint.connection_id,
+                    name = %endpoint.name,
+                    %error,
+                    "legacy custom endpoint could not be migrated; retrying next start"
+                );
+            }
+        }
+    }
+    if !failed {
+        state
+            .store
+            .mark_data_migration(LEGACY_ENDPOINTS_MIGRATION)
+            .await?;
+    }
+    Ok(report)
+}
+
+/// The shortest code derived from `name` that the instance has not claimed.
+///
+/// The API's default omits the suffix loop because a client can fix a clash itself; a
+/// migration cannot ask, so it walks `name`, `name-2`, … and only stops when
+/// [`check_code`] accepts one.
+async fn unique_code(state: &AppState, provider: &str, name: &str) -> Result<String, Error> {
+    let base = provider_catalog::slug(name);
+    for n in 1..100 {
+        let suffix = if n == 1 {
+            String::new()
+        } else {
+            format!("-{n}")
+        };
+        let keep = MAX_CODE_LEN.saturating_sub(suffix.len());
+        if keep == 0 {
+            break;
+        }
+        let mut candidate = base.clone();
+        candidate.truncate(keep.min(candidate.len()));
+        candidate.push_str(&suffix);
+        if check_code(state, &candidate, provider).await.is_ok() {
+            return Ok(candidate);
+        }
+    }
+    Err(Error::BadRequest(format!(
+        "no unused provider code can be derived from {name:?}"
+    )))
+}
+
+/// Whether `url` names the observable host as `other`. An override that points at the
+/// compiled provider's own published endpoint is a redundant override, not a custom
+/// endpoint, so the migration leaves that account where it is.
+fn same_host(url: &str, other: &str) -> bool {
+    let host = |raw: &str| {
+        reqwest::Url::parse(raw)
+            .ok()
+            .and_then(|parsed| parsed.host_str().map(str::to_ascii_lowercase))
+    };
+    matches!((host(url), host(other)), (Some(a), Some(b)) if a == b)
 }
 
 /// One audit row for a provider mutation; best effort, like every other admin trail.

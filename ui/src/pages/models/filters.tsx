@@ -12,6 +12,7 @@ import {
   isDefaultStatusSet,
   type StatusKey,
 } from "./params";
+import { providerOptionLabel } from "./provider-labels";
 
 /** The row kinds the one table can hold; `all` is the absence of the `?kind=` filter. */
 export const KINDS = ["all", "models", "aliases", "combos"] as const;
@@ -66,7 +67,7 @@ export function ModelFilters({
   query: string;
   onQuery: (next: string) => void;
   /** One option per real provider, plus RRouter for aliases/combos when any exist. */
-  providers: Array<{ id: string; display: string }>;
+  providers: Array<{ id: string; display: string; code: string }>;
   provider: string;
   onProvider: (next: string) => void;
   kind: KindKey;
@@ -102,10 +103,13 @@ export function ModelFilters({
     custom,
   });
 
+  const selectedEntry = providers.find((candidate) => candidate.id === provider);
   const selectedProviderLabel =
     provider === ALL
       ? null
-      : (providers.find((entry) => entry.id === provider)?.display ?? provider);
+      : selectedEntry
+        ? providerOptionLabel(selectedEntry)
+        : provider;
 
   const toggleStatus = (status: StatusKey) => {
     const next = new Set(statuses);
@@ -175,7 +179,10 @@ export function ModelFilters({
             ariaLabel="Provider filter"
             options={[
               { value: ALL, label: "All providers" },
-              ...providers.map((entry) => ({ value: entry.id, label: entry.display })),
+              ...providers.map((entry) => ({
+                value: entry.id,
+                label: providerOptionLabel(entry),
+              })),
             ]}
             value={provider}
             onChange={onProvider}
@@ -275,7 +282,7 @@ export function ModelFilters({
                 <option value={ALL}>All providers</option>
                 {providers.map((entry) => (
                   <option key={entry.id} value={entry.id}>
-                    {entry.display}
+                    {providerOptionLabel(entry)}
                   </option>
                 ))}
               </Select>

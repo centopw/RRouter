@@ -56,6 +56,10 @@ export const PROVIDER_BRANDS: Record<string, Brand> = {
   cerebras: { color: "#F26B3A", cssColor: "var(--provider-cerebras)", domain: "cerebras.ai" },
 };
 
+/** Neutral server-stack mark used when a provider has no brand and no public favicon. */
+export const ENDPOINT_GLYPH_PATH =
+  "M4 4h16v4H4V4Zm0 5.5h16v5H4v-5ZM4 15h16v5H4v-5Z";
+
 export function providerBrand(provider: string): Brand {
   return PROVIDER_BRANDS[provider] ?? { color: "#5A667C", cssColor: "var(--color-muted)" };
 }
@@ -155,29 +159,49 @@ export type ProviderIconProps = {
   size?: number;
   className?: string;
   baseUrl?: string | null;
+  /**
+   * Operator-defined provider. It gets the neutral endpoint mark, never a compiled
+   * provider's brand or a borrowed protocol logo.
+   */
+  custom?: boolean;
 };
 
 /**
  * Provider mark. The simple-icons `path` is inlined as a 24×24 `<svg>` filled with the
  * theme-aware `--provider-*` CSS token; providers without a packaged mark use their known
  * `brand.domain` or (for custom providers) a public host derived from `baseUrl` via Google's
- * favicon service, falling back to the provider's initial tile when unavailable or on load error.
+ * favicon service. A provider with neither — every first-class custom provider, and any id
+ * this build does not know — gets a neutral endpoint glyph instead of another brand's logo.
  */
 export function ProviderIcon({
   provider,
   size = 18,
   className,
   baseUrl,
+  custom = false,
 }: ProviderIconProps) {
-  const brand = providerBrand(provider);
-  const fill = brand.cssColor ?? brand.color;
-  const domain = brand.path ? null : (brand.domain ?? faviconHostFromBaseUrl(baseUrl));
-  const faviconSrc = domain
-    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
-    : null;
+  const brand = PROVIDER_BRANDS[provider];
   const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-  if (brand.path) {
+  // A custom provider is its own identity: the protocol brand (OpenAI/Anthropic) would
+  // claim a logo it does not own. The neutral endpoint mark says "an endpoint" and nothing
+  // it cannot back up.
+  const endpointMark = (
+    <svg
+      aria-hidden
+      className={className}
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill={custom ? "var(--color-muted)" : (brand?.cssColor ?? "var(--color-muted)")}
+      style={{ flexShrink: 0, display: "block" }}
+    >
+      <path d={ENDPOINT_GLYPH_PATH} />
+    </svg>
+  );
+  if (custom) return endpointMark;
+
+  if (brand?.path) {
     // An inline path beats a CSS mask: `mask-image: url("…")` needs a real URL, so the
     // old SVG-string masks resolved to `none` and the icon painted as a coloured square.
     return (
@@ -187,13 +211,17 @@ export function ProviderIcon({
         width={size}
         height={size}
         viewBox="0 0 24 24"
-        fill={fill}
+        fill={brand.cssColor ?? brand.color}
         style={{ flexShrink: 0, display: "block" }}
       >
         <path d={brand.path} />
       </svg>
     );
   }
+  const domain = brand?.domain ?? faviconHostFromBaseUrl(baseUrl);
+  const faviconSrc = domain
+    ? `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=64`
+    : null;
   if (faviconSrc && failedSrc !== faviconSrc) {
     return (
       <img
@@ -209,25 +237,5 @@ export function ProviderIcon({
       />
     );
   }
-  return (
-    <span
-      aria-hidden
-      className={className}
-      style={{
-        display: "inline-flex",
-        width: size,
-        height: size,
-        alignItems: "center",
-        justifyContent: "center",
-        borderRadius: "var(--radius-control, 4px)",
-        backgroundColor: "var(--color-accent)",
-        color: "var(--color-accent-ink)",
-        fontSize: Math.max(9, Math.round(size * 0.55)),
-        fontWeight: 700,
-        flexShrink: 0,
-      }}
-    >
-      {provider.slice(0, 1).toUpperCase()}
-    </span>
-  );
+  return endpointMark;
 }

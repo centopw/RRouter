@@ -5,7 +5,13 @@
  * Kept free of React and network imports so `node --test` can load it directly and pin
  * every contract field, status classification, fallback preview, and sort/filter rule.
  */
+import type { ModelProvider } from "../../lib/api.ts";
 import type { FreeRouting } from "../../lib/free-mode-document.ts";
+import {
+  providerCodeOf,
+  providerDisplayOf,
+  providerLabelMap,
+} from "../models/provider-labels.ts";
 
 export type FreeModelAuthMode = "key_or_anonymous" | "key_required" | "anonymous";
 
@@ -24,6 +30,8 @@ export type FreeModelProbe = {
 export type FreeModel = {
   provider: string;
   provider_display: string;
+  /** Provider shorthand used in model refs; resolved from `/api/models/providers`. */
+  provider_code?: string;
   model: string;
   display: string;
   ref: string;
@@ -191,6 +199,7 @@ function parseModel(value: unknown): FreeModel | null {
   return {
     provider,
     provider_display: textOf(value.provider_display) ?? provider,
+    provider_code: textOf(value.provider_code) ?? provider,
     model,
     display: textOf(value.display) ?? model,
     ref: textOf(value.ref) ?? `free/${model}`,
@@ -742,8 +751,26 @@ export type ModelBuckets = {
   usable: FreeModel[];
   unusable: FreeModel[];
   counts: Record<ModelFilter, number>;
-  providers: Array<{ id: string; display: string; count: number }>;
+  providers: Array<{ id: string; display: string; code: string; count: number }>;
 };
+
+/**
+ * Resolve each row's provider identity from `/api/models/providers`. The free-mode wire
+ * names a provider only for compiled transports, so a custom provider would otherwise
+ * show its slug as both name and code; this fills the display name and the ref shorthand
+ * from the one catalog every page uses.
+ */
+export function withProviderLabels(
+  models: readonly FreeModel[],
+  providers: readonly ModelProvider[] | undefined,
+): FreeModel[] {
+  const labels = providerLabelMap(providers);
+  return models.map((row) => ({
+    ...row,
+    provider_display: providerDisplayOf(labels, row.provider),
+    provider_code: providerCodeOf(labels, row.provider),
+  }));
+}
 
 function sortRank(row: FreeModel): number {
   const status = modelStatus(row);
@@ -791,7 +818,10 @@ export function partitionModels(models: readonly FreeModel[]): ModelBuckets {
     needs_key: 0,
     off: 0,
   };
-  const providerMap = new Map<string, { id: string; display: string; count: number }>();
+  const providerMap = new Map<
+    string,
+    { id: string; display: string; code: string; count: number }
+  >();
 
   for (const row of usable) {
     const status = modelStatus(row);
@@ -801,7 +831,13 @@ export function partitionModels(models: readonly FreeModel[]): ModelBuckets {
 
     const existing = providerMap.get(row.provider);
     if (existing) existing.count += 1;
-    else providerMap.set(row.provider, { id: row.provider, display: row.provider_display, count: 1 });
+    else
+      providerMap.set(row.provider, {
+        id: row.provider,
+        display: row.provider_display,
+        code: row.provider_code ?? row.provider,
+        count: 1,
+      });
   }
 
   return {

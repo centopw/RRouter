@@ -531,3 +531,164 @@ separately.
 - **Teardown is reversible for credentials, not for accounts.** The document and the
   discovery cache are dropped; accounts and their secrets are kept, and `?disable=true` only
   flips `is_active`.
+
+## Egress pool
+
+Free-tier quotas are enforced **per source IP**, not per account or key. One self-hosted
+gateway therefore competes with itself: every free account leaves from the same address and
+shares one upstream bucket. An *egress* is a second, legitimate exit — a small
+OpenAI-compatible relay running on Cloudflare Workers, Vercel, Netlify, Deno, a VPS, or any
+compatible endpoint — so the same free accounts can reach the upstream from several
+addresses.
+
+The pool only ever carries **free-mode** traffic. A paid route is never relayed, and a
+member is only eligible for the `platforms` it declares.
+
+### Declaring members
+
+In the config file (`RROUTER_CONFIG`):
+
+```json
+{
+  "egress": {
+    "pool": [
+      {
+        "id": "cf-edge-a",
+        "kind": "worker",
+        "base_url": "https://freellmapi-edge.example.workers.dev/v1",
+        "secret_ref": "env:EDGE_KEY",
+        "platforms": ["kilo", "ovh"],
+        "mode": "passthrough",
+        "max_rps": 0.0333,
+        "max_rpd": 200,
+        "region_hint": "hkg",
+        "trusted": true,
+        "deploy": {
+          "provider": "cloudflare",
+          "account_ref": "hce",
+          "project": "freellmapi-edge",
+          "token_ref": "env:CLOUDFLARE_TOKEN",
+          "source": "builtin:edge-worker"
+        }
+      }
+    ]
+  }
+}
+```
+
+`RROUTER_EGRESS_POOL` takes the same array as one JSON string and wins over the file. The
+first start seeds the pool from the file; once a member is created or changed through
+`/api/egress`, the live pool is persisted to `<data_dir>/egress.json` and that file is the
+seed from then on. A config-file entry is a seed, not a second source of truth.
+
+- `kind` — `worker`, `vercel`, `netlify`, `deno`, `vps`, `custom` (informational; two
+  Workers in one account share an address, which is why `kind` alone proves nothing).
+- `base_url` — the relay's OpenAI-compatible root, usually ending in `/v1`.
+- `secret_ref` — `env:NAME`, `file:PATH`, or a bare environment variable name. Never the
+  secret itself; an inline `secret` exists only in the onboarding request body and is
+  written to a `0600` file under `<data_dir>/egress-secrets/`.
+- `platforms` — providers this member can reach (empty means all).
+- `max_rps` / `max_rpd` — the learned ceiling, enforced **client-side**, so the pool stops
+  at its estimate instead of learning the upstream `429`. A 2-request-per-minute upstream is
+  `max_rps: 0.0333` (requests per second).
+- `region_hint` — display only; regions are buckets in practice, but the reported IP is the
+  authority.
+- `deploy` — optional; used by `POST /api/egress/deploy` to create or refresh the member.
+- `trusted` — `false` by default. A trusted member may carry a **keyed** free account's
+  credential; an untrusted (third-party or merely connected) member serves keyless/public
+  traffic only. `POST /api/egress/deploy` sets it for relays RRouter created; an admin
+  grants or revokes it with `PATCH /api/egress/{id}` and every change writes an
+  `egress.trusted` audit row. `trusted` is an administrative field only: every `/api/egress`
+  mutation is behind the admin gate, so a non-admin credential is refused before the
+  handler and can never set it. Trust alone is not enough: the member must also be `https`
+  (rule (a)) and report the relay capability below.
+
+### Selection
+
+For each free-mode attempt the dispatcher asks the pool for a lease, constrained to the
+candidate's provider:
+
+1. skip disabled, out-of-scope, quarantined, over-ceiling, or **unverified** members — a
+   member is usable only after a `/health` probe reported `keys: true` and `targets: true`
+   (see below); a **keyed** account additionally requires `trusted: true` and an `https`
+   `base_url`. Any other member serves keyless/public traffic only.
+2. order distinct buckets before `duplicate_bucket` members, then by least-recent use;
+3. rotate the cursor so consecutive requests spread across distinct addresses;
+4. count the send against the member's minute/day windows.
+
+A member whose `/health` reports the same egress IP as another member is **one bucket**:
+`duplicate_bucket: true`. It stays as warm standby — it may still reach a different
+provider range — but never counts as new capacity.
+
+Three consecutive `429`/`5xx`/transport failures quarantine a member for 60 seconds
+(`quarantined_until`); after the window the next send is the probe. A `4xx` other than 429
+is a configuration error and does not trip the breaker.
+
+### Relay contract
+
+A pool member is not a plain reverse proxy: the dispatcher already chose the upstream and
+the account, so the relay must forward to *that* upstream and carry *that* credential
+instead of using a fixed chain and its own bearer.
+
+- `Authorization: Bearer <PROXY_KEY>` authenticates RRouter to the relay. It is the
+  member's `secret_ref`.
+- `x-edge-target: <upstream base>` names the provider URL this request selected
+  (`https://api.groq.com/openai/v1`); the relay joins the inbound `/v1/chat/completions`
+  onto it. This is what makes an empty-chain deployment useful, and it is per request, so
+  one member with several `platforms` still sends each provider to the right host.
+- `x-edge-key: Bearer <credential>` carries the attempt's own upstream credential — a
+  free-mode account key, or `Bearer public` for an anonymous catalog model. The relay must
+  use it as the upstream `authorization` and must never substitute its own `PROXY_KEY`
+  when it is absent.
+- `GET /health` must report `{"ok": true, "keys": true, "targets": true,
+  "configured": true, "egress": [{"ip": "…"}]}` once it honours
+  `x-edge-target`/`x-edge-key`. All three flags are required: a relay with
+  `ALLOW_TARGETS=0` reports `targets: false`, ignores `x-edge-target`, and would forward its
+  own `PROXY_KEY` upstream — the exact credential substitution the gate exists to prevent —
+  and `configured: false` means it has no relay secret at all. A member that does not
+  advertise all three, or has no resolved `secret_ref`, is never dispatched to.
+- The pool re-probes every member (startup, then every five minutes), so a persisted pool
+  is dispatchable again after a restart and a relay that loses the capability is dropped
+  from rotation without a manual step.
+- `/health` is deliberately unauthenticated, so a successful probe does **not** prove the
+  relay accepts our bearer. A relay that answers a send with its own refusal
+  (`401`/`403`/`503` carrying an `edge_relay_*` error type — a rotated `PROXY_KEY`, a
+  missing secret, `PROXY_KEY` unset) is treated as the member's failure: it is quarantined
+  for 15 minutes, its capability is cleared, and the attempt is replayed from the account's
+  own address. The refusal is never returned to the dispatcher, so a broken member cannot
+  bench a healthy free account for 300 s. An *upstream* 401 (the provider's own error
+  shape) still belongs to the account.
+
+### Admin API
+
+```
+GET    /api/egress                 {"members":[…],"summary":{…}}
+GET    /api/egress/pool            same body (issue acceptance name)
+GET    /api/egress/{id}
+POST   /api/egress                 create or upsert by id
+PATCH  /api/egress/{id}            partial update
+DELETE /api/egress/{id}
+POST   /api/egress/health          probe all, or {"id":"…"} one
+POST   /api/egress/onboard         connect an existing relay and probe it
+POST   /api/egress/deploy          deploy the bundled relay (Cloudflare/Vercel/Netlify)
+```
+
+`GET /api/egress` reports per member: `base_url`, `kind`, `platforms`, health
+(`ok`, `egress_ip`, `colo`, `latency_ms`, `last_error`), dispatch counters (`ok_count`,
+`fail_count`, `consecutive_failures`), current window usage, `duplicate_bucket` and
+`quarantined_until`. `summary` is the dashboard header: total, healthy, unhealthy, unknown,
+quarantined, duplicate buckets, distinct IPs. No body ever contains a secret or a platform
+token; `secret_ref` names where the credential lives and `deploy` omits `token_ref`.
+
+`POST /api/egress/onboard` is the growth path: a user connects their own relay (or an
+account on a platform that can host one) with its URL and secret. The member is probed
+immediately and the reported IP is compared with every existing member, so a user who
+onboards a second worker in the same Cloudflare account sees `duplicate_bucket: true`
+instead of phantom capacity.
+
+### Failure semantics
+
+- A member is only tried **before the first byte** is committed; a mid-stream failure is the
+  relay's problem, and the client sees the stream end rather than a retried request.
+- A failed send feeds the breaker, but never the paid path: if every egress is ineligible
+  the request falls back to the account's direct base URL as before.

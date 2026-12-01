@@ -6,6 +6,7 @@ import { CAPABILITY_KEYS, CAPABILITY_LABELS } from "../../components/capability-
 import { api, type Capabilities, type Model, type ModelProvider } from "../../lib/api";
 import { numeric } from "./rows";
 import { normalisedPreview } from "../../lib/model-name";
+import { providerOptionLabel } from "./provider-labels";
 
 /** The one free-text model field in the app. Mounted only while open, so typing in it
  *  never re-renders the registry table behind the dialog. */
@@ -60,11 +61,17 @@ export function CustomModelModal({
   });
 
   const ready = form.provider !== "" && form.id.trim() !== "" && !create.isPending;
+  const initialCode =
+    providers?.find((provider) => provider.id === initial?.provider)?.code ?? initial?.provider;
 
   return (
     <Modal
       title={initial ? "edit model" : "add custom model"}
-      description={initial ? `${initial.provider}/${initial.id} — saves an operator override for this model.` : undefined}
+      description={
+        initial
+          ? `${initialCode}/${initial.id} — saves an operator override for this model.`
+          : undefined
+      }
       open
       onClose={onClose}
       footer={
@@ -87,7 +94,7 @@ export function CustomModelModal({
             >
               {(providers ?? []).map((p) => (
                 <option key={p.id} value={p.id}>
-                  {p.display}
+                  {providerOptionLabel(p)}
                 </option>
               ))}
               {/* Editing a row whose provider lost its connection still needs a selected

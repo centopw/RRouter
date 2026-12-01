@@ -639,6 +639,23 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         tracing::warn!(error = %e, "settings could not be primed; Token Saver defaults on");
     }
 
+    // One-time data migration: older dashboards created a "custom endpoint" as a named
+    // account on the built-in openai/anthropic provider. Move each onto a custom provider
+    // of its own before the server serves, so the dashboard never shows the legacy shape
+    // again. Idempotent (schema-v50 marker); a failure is logged and retried next start.
+    match rrouter_gateway::routes::providers::migrate_legacy_custom_endpoints(&state).await {
+        Ok(report) if report.migrated > 0 || report.skipped > 0 => tracing::info!(
+            migrated = report.migrated,
+            skipped = report.skipped,
+            "legacy custom endpoints migrated to custom providers"
+        ),
+        Ok(_) => {}
+        Err(error) => tracing::warn!(
+            %error,
+            "legacy custom-endpoint migration failed; it will retry on next start"
+        ),
+    }
+
     // Retention lives on its own task: the first pass waits a few seconds, so startup
     // and the initial bind are never delayed by a large delete.
     state.spawn_retention();

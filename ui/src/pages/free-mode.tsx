@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Card, ErrorNote, PageHeader } from "../components/ui";
 import { useFreeMode } from "../lib/queries";
 import { AdvancedSection } from "./free-mode/advanced-section";
+import { EgressSection } from "./free-mode/egress-section";
 import { FallbackCard } from "./free-mode/fallback-card";
 import {
   usePatchFreeMode,
@@ -17,7 +18,8 @@ import { StatusHero } from "./free-mode/status-hero";
  * Free mode: find free models automatically, turn them on in one click with live probe
  * results, and opt in to automatic fallback when paid quota runs out.
  *
- * The JSON document importer and per-account proxies stay intact under Advanced.
+ * The egress pool (relays that let per-IP free-tier quotas stack) sits under the models;
+ * the JSON document importer and per-account proxies stay intact under Advanced.
  */
 export default function FreeMode() {
   const free = useFreeMode();
@@ -107,6 +109,8 @@ export default function FreeMode() {
             errorForRow={probeModel.errorForRow}
             onRefresh={handleRefresh}
           />
+
+          <EgressSection />
 
           <AdvancedSection
             stored={state}

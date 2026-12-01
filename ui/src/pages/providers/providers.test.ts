@@ -15,6 +15,7 @@ import {
   apiKeyReplacement,
   buildProviderGroups,
   buildTrafficByConnection,
+  codeProblemFor,
   filterProviderGroups,
   providerLabel,
   providerOptions,
@@ -22,6 +23,10 @@ import {
   summarizeProviders,
   until,
 } from "./types.ts";
+import {
+  customProviderBody,
+  customProviderConnectionBody,
+} from "./add-provider-flow.tsx";
 
 function makeConnection(overrides: Partial<Connection> = {}): Connection {
   return {
@@ -55,6 +60,34 @@ const azureSpec: ModelProvider = {
   listed: true,
   requires_base_url_override: true,
   base_url_example: "https://<resource>.openai.azure.com",
+};
+
+const openaiSpec: ModelProvider = {
+  id: "openai",
+  display: "OpenAI",
+  code: "oai",
+  kind: "api_key",
+  has_connection: true,
+  scope: "global",
+  listed: true,
+  dialect: "openai",
+  requires_base_url_override: false,
+  base_url_example: null,
+};
+
+const freellmSpec: ModelProvider = {
+  id: "freellm",
+  display: "Freellm",
+  code: "fl",
+  custom: true,
+  base_url: "https://api.freellm.dev/v1",
+  kind: "api_key",
+  has_connection: true,
+  scope: "global",
+  listed: true,
+  dialect: "openai",
+  requires_base_url_override: false,
+  base_url_example: null,
 };
 
 test("accountStatus and buildProviderGroups agree on missing base URL (no endpoint)", () => {
@@ -372,6 +405,83 @@ test("accountSentence says usage in words and keeps a non-ready reason", () => {
   );
 });
 
+test("a first-class custom provider groups as itself with its own name, code and protocol", () => {
+  const account = makeConnection({
+    id: "c-fl",
+    provider: "freellm",
+    name: "prod",
+    base_url_override: "https://api.freellm.dev/v1",
+  });
+  const [group] = buildProviderGroups([account], [freellmSpec]);
+  assert.ok(group);
+  assert.equal(group.key, "freellm");
+  assert.equal(group.provider, "freellm");
+  assert.equal(group.label, "Freellm");
+  assert.equal(group.code, "fl");
+  assert.equal(group.custom, true);
+  assert.equal(group.legacyCustom, false);
+
+  // Two custom providers on the same host stay two groups: identity is the provider id.
+  const codelySpec: ModelProvider = {
+    ...freellmSpec,
+    id: "codely",
+    display: "Codely",
+    code: "cd",
+  };
+  const groups = buildProviderGroups(
+    [
+      account,
+      makeConnection({
+        id: "c-cd",
+        provider: "codely",
+        name: "prod",
+        base_url_override: "https://api.freellm.dev/v1",
+      }),
+    ],
+    [freellmSpec, codelySpec],
+  );
+  assert.deepEqual(groups.map((group) => group.key), ["freellm", "codely"]);
+  assert.deepEqual(groups.map((group) => group.label), ["Freellm", "Codely"]);
+});
+
+test("a legacy custom-URL account keeps its own group without borrowing the protocol code", () => {
+  const legacy = makeConnection({
+    id: "c-leg",
+    provider: "openai",
+    name: "acme",
+    base_url_override: "https://api.acme.dev/v1",
+  });
+  const [group] = buildProviderGroups([legacy], [openaiSpec]);
+  assert.ok(group);
+  assert.equal(group.key, "custom:acme");
+  assert.equal(group.provider, "openai");
+  assert.equal(group.label, "acme");
+  assert.equal(group.code, null);
+  assert.equal(group.custom, false);
+  assert.equal(group.legacyCustom, true);
+
+  // Without an operator name the header still names the protocol provider.
+  const [unnamed] = buildProviderGroups(
+    [makeConnection({ id: "c-leg-2", provider: "openai", name: null, base_url_override: "https://api.acme.dev/v1" })],
+    [openaiSpec],
+  );
+  assert.ok(unnamed);
+  assert.equal(unnamed.label, "OpenAI (custom URL)");
+});
+
+test("provider codes reject syntax, reserved words and another provider's code", () => {
+  const providers = [openaiSpec, freellmSpec];
+  assert.equal(codeProblemFor("", providers, "openai"), "required");
+  assert.match(codeProblemFor("a".repeat(17), providers, "openai") ?? "", /16 characters/);
+  assert.match(codeProblemFor("Upper", providers, "openai") ?? "", /lowercase/);
+  assert.match(codeProblemFor(".acme", providers, "openai") ?? "", /cannot start/);
+  assert.equal(codeProblemFor("rrouter", providers, "openai"), "“rrouter” is reserved");
+  assert.equal(codeProblemFor("fl", providers, "openai"), "already the code of Freellm");
+  // A provider may keep its own code; only another provider's is a clash.
+  assert.equal(codeProblemFor("fl", providers, "freellm"), null);
+  assert.equal(codeProblemFor("oai2", providers, "openai"), null);
+});
+
 test("a card offers only the add flows this build supports, and key replacement trims", () => {
   const spec: ModelProvider = {
     id: "openai",
@@ -398,4 +508,49 @@ test("a card offers only the add flows this build supports, and key replacement 
   assert.deepEqual(providerOptions(undefined, undefined), []);
   assert.equal(apiKeyReplacement("   "), null);
   assert.deepEqual(apiKeyReplacement(" sk-new "), { credentials: { api_key: "sk-new" } });
+});
+
+test("a custom endpoint saves its own provider first, then an account that names it", () => {
+  // The two payloads are what the add flow sends: the provider owns the endpoint, and the
+  // account attaches to the created id.
+  assert.deepEqual(
+    customProviderBody({
+      name: " Acme Gateway ",
+      code: " acme ",
+      baseUrl: " https://api.acme.example/v1 ",
+      dialect: "anthropic",
+    }),
+    {
+      name: "Acme Gateway",
+      code: "acme",
+      base_url: "https://api.acme.example/v1",
+      dialect: "anthropic",
+    },
+  );
+
+  const account = customProviderConnectionBody({
+    providerId: "acme-gateway",
+    name: " Acme Gateway ",
+    apiKey: "sk-acme",
+    teamId: "",
+  });
+  // Naming a protocol here is the reported bug: the endpoint used to land on OpenAI.
+  assert.deepEqual(account, {
+    provider: "acme-gateway",
+    auth_type: "api_key",
+    name: "Acme Gateway",
+    team_id: null,
+    credentials: { api_key: "sk-acme" },
+  });
+  // The endpoint lives on the provider row, so an account override would pin a stale URL.
+  assert.equal("base_url_override" in account.credentials, false);
+  assert.equal(
+    customProviderConnectionBody({
+      providerId: "acme-gateway",
+      name: "",
+      apiKey: "k",
+      teamId: "team-1",
+    }).team_id,
+    "team-1",
+  );
 });

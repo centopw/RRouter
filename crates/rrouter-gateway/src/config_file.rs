@@ -127,6 +127,10 @@ struct FileConfig {
     semantic_embedding_model: Option<String>,
     semantic_cache_ttl_secs: Option<u64>,
     semantic_cache_max_entries: Option<usize>,
+    /// `{"pool": [ … ]}`: the egress pool's declarative seed. Validated here so a bad
+    /// member stops startup; the live pool re-reads it at construction.
+    #[serde(default)]
+    egress: Option<serde_json::Value>,
 }
 
 /// A parsed, secrets-resolved file, addressable by the same field names the resolver
@@ -186,6 +190,12 @@ impl FileLayer {
         }
         if !problems.is_empty() {
             return Err(label(problems.join("; ")));
+        }
+
+        // The egress pool is a nested document rather than a scalar setting, so it is
+        // validated as a whole here instead of through the flat env/file value map.
+        if let Some(egress) = &file.egress {
+            crate::egress::parse_pool(egress).map_err(|error| label(format!("egress: {error}")))?;
         }
 
         let mut values = BTreeMap::new();

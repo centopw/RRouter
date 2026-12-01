@@ -54,6 +54,7 @@ Every key is optional and matches the environment variable in lowercase:
 | `usage_retention_days` | `RROUTER_USAGE_RETENTION_DAYS` | clamped to 0–3650 |
 | `log_format` | `RROUTER_LOG_FORMAT` | `text`, `json` |
 | `access_log` | `RROUTER_ACCESS_LOG` | |
+| `egress` | `RROUTER_EGRESS_POOL` | nested `{"pool":[…]}`; the free-mode egress pool, see below |
 
 `host` and `port` are **not** file keys: they are recognised only to produce a precise
 error. The listen address is fixed when the process starts, and accepting it in a file
@@ -64,6 +65,46 @@ OpenTelemetry export settings (`RROUTER_OTEL_ENDPOINT`, `RROUTER_OTEL_SERVICE_NA
 `RROUTER_OTEL_SAMPLE_RATIO`) are **environment-only**: they are read only by builds with
 the `otel` cargo feature, and the config file loader rejects them as unknown keys rather
 than silently ignoring them. See [TELEMETRY.md](TELEMETRY.md) §6.
+
+## Egress pool
+
+`egress` is the one nested document in the file: it declares the relay members free-mode
+traffic may leave through, so per-IP upstream quotas stack across deployments.
+
+```json
+{
+  "egress": {
+    "pool": [{
+      "id": "cf-edge-a",
+      "kind": "worker",
+      "base_url": "https://edge.example.workers.dev/v1",
+      "secret_ref": "env:EDGE_KEY",
+      "platforms": ["kilo", "ovh"],
+      "mode": "passthrough",
+      "max_rps": 0.0333,
+      "max_rpd": 200,
+      "region_hint": "hkg",
+      "trusted": true
+    }]
+  }
+}
+```
+
+- `secret_ref` is the only credential field and follows the same rule as `admin_token`:
+  `env:NAME`, `file:PATH`, or a bare environment variable name. An inline secret is
+  rejected by the schema.
+- Every member is validated when the file loads: a bad id, a non-http(s) `base_url`, a
+  non-positive `max_rps`, an empty platform or a duplicate id stops startup with the
+  offending entry named.
+- `trusted` (default `false`) marks a relay the operator vouches for. Only a trusted,
+  `https`, key-capable member may carry a keyed free account; everything else serves
+  keyless traffic. Admin changes to it are audited (`egress.trusted`).
+- `RROUTER_EGRESS_POOL` (one JSON array) overrides the file block, matching the
+  environment-wins rule above.
+- The file is the **seed**. Once the pool is edited through `/api/egress`, the live pool is
+  persisted to `<data_dir>/egress.json` (specs only, never secrets) and that file seeds the
+  next start. See [FREE_MODE.md](FREE_MODE.md#egress-pool) for selection, ceilings,
+  quarantine and onboarding.
 
 ## Secrets are references
 
@@ -116,7 +157,9 @@ prints the effective configuration as JSON plus a `sources` map
 ## What v1 does not do
 
 - **No provider/model/key declarations.** Only process settings are covered; connections,
-  keys and aliases remain database state managed through the dashboard or API.
+  keys and aliases remain database state managed through the dashboard or API. The one
+  nested declaration is the `egress` pool, which is routing configuration rather than
+  account state.
 - **No reload of startup-bound subsystems.** The listen address, data directory, master
   key, static root, dispatcher retry policy and HTTP client are fixed at startup (table
   below).
