@@ -160,7 +160,7 @@ export function useReady(enabled = true) {
 /** A query a page polls on its own cadence; `refetchInterval: false` opts out. */
 export type PollOptions = { refetchInterval?: number | false };
 
-export function useSystem(enabled = true, options: PollOptions = {}) {
+export function useSystem(enabled = true, options?: PollOptions) {
   return useQuery({
     queryKey: qk.system,
     queryFn: () => api.get<SystemInfo>("/api/system"),
@@ -170,13 +170,13 @@ export function useSystem(enabled = true, options: PollOptions = {}) {
 }
 
 /** Accounts the caller may see, optionally narrowed to one team (`?team_id=`). */
-export function useConnections(enabled = true, teamId?: string, options: PollOptions = {}) {
+export function useConnections(enabled = true, teamId?: string, options?: PollOptions) {
   return useQuery({
     queryKey: [...qk.connections, teamId ?? ""] as const,
     queryFn: () =>
       list<Connection>(teamId ? `/api/connections?team_id=${encodeURIComponent(teamId)}` : "/api/connections"),
     enabled,
-    ...options,
+    ...(options ?? {}),
   });
 }
 
