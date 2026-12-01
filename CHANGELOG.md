@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.40.0 — 2026-12-01
+
+### Features
+
+- feat: custom providers own their name and code; edge egress pool (#19) ([`db3462e`](https://github.com/centopw/RRouter/commit/db3462e6149c8dd80201c7089c5aff7021a095bc))
+
 ## 0.39.0 — 2026-12-01
 
 ### Features
