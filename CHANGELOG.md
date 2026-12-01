@@ -2,6 +2,17 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.39.0 — 2026-12-01
+
+### Features
+
+- feat(ui): redesign the operator console and resolve the UX review ([`25dab7c`](https://github.com/centopw/RRouter/commit/25dab7c2561b7dfd623edda1eab431c08c607a69))
+- feat(gateway): serve the dashboard under /app with SPA-safe routing ([`5901056`](https://github.com/centopw/RRouter/commit/5901056fc0f9fbbab0c3e48c6d02a3f3ae605cf8))
+
+### Other Changes
+
+- chore(ui): ignore Playwright test results ([`fcb7825`](https://github.com/centopw/RRouter/commit/fcb78255a48663c3dc2925df8466980a514c83a0))
+
 ## 0.38.0 — 2026-11-25
 
 ### Features
