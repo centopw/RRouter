@@ -36,6 +36,8 @@ COPY --from=planner /src/recipe.json recipe.json
 RUN cargo chef cook --release --locked --recipe-path recipe.json
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
 COPY crates ./crates
+# crates/rrouter-gateway/src/egress_deploy.rs embeds the edge relay source with include_str!.
+COPY edge ./edge
 # crates/rrouter-ui/build.rs embeds ../../ui/dist at compile time.
 COPY --from=ui /ui/dist ./ui/dist
 RUN cargo build --release --locked \
