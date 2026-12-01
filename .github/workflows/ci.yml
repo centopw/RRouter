@@ -6,7 +6,6 @@ name: CI
 #   clippy ┤
 #   test ──┤
 #   e2e ───┼──► publish   (push to main only: moves sha-/main/latest to the new image)
-#   dashboard ┤
 #   image ─┘    (native amd64 + arm64, pushed by digest; no tag moves until the rest is green)
 #
 # A `v*` tag does not rebuild anything: release.yml waits for this workflow on the tagged
@@ -97,9 +96,29 @@ jobs:
         with:
           shared-key: release
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - run: npm run typecheck
+        working-directory: ui
+      - run: npm test
+        working-directory: ui
+      - run: npm run build
+        working-directory: ui
+      - name: Install Chromium for dashboard workflows
+        run: npx playwright install --with-deps chromium
+        working-directory: ui
       - run: cargo build --release --locked
       - name: Live end-to-end smoke (mock upstream + real binary)
         run: python3 scripts/e2e_smoke.py
+      - name: Dashboard browser workflows against the embedded build
+        run: npm --prefix ui run test:browser
+      - name: Free mode smoke
+        run: python3 scripts/free_mode_smoke.py
       - name: OAuth smoke (mock identity provider)
         run: python3 scripts/oauth_smoke.py
       - name: Backup/restore drill
@@ -119,24 +138,6 @@ jobs:
         with:
           tool: cargo-audit
       - run: cargo audit
-
-  dashboard:
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-          cache-dependency-path: ui/package-lock.json
-      - run: npm ci
-        working-directory: ui
-      - run: npm run typecheck
-        working-directory: ui
-      - run: npm test
-        working-directory: ui
-      - run: npm run build
-        working-directory: ui
 
   # One native builder per architecture (no QEMU). Pull requests build amd64 only and
   # never push; main builds both and pushes each by digest. Pushing a digest moves no tag,
@@ -238,7 +239,7 @@ jobs:
   # partially built or untested commit can never become `latest`. release.yml re-tags
   # `sha-<short>` to the version when a tag lands on this commit.
   publish:
-    needs: [lint, clippy, test, e2e, dashboard, image]
+    needs: [lint, clippy, test, e2e, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     permissions:

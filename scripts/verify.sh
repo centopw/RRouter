@@ -83,29 +83,29 @@ step "3/9 test suite"
 run "cargo test" cargo test --workspace --locked
 pass "workspace tests"
 
-if [ "$QUICK" -eq 1 ]; then
-  step "4/9 release build (skipped: --quick)"
-  if [ ! -x "$BIN" ]; then
-    fail "--quick needs an existing $BIN"
-  fi
-else
-  step "4/9 release build"
-  run "release build" cargo build --release --locked
-  pass "binary $(du -h "$BIN" | cut -f1)"
-fi
-
 if [ "$NO_UI" -eq 1 ]; then
-  step "5/9 dashboard (skipped: --no-ui)"
+  step "4/9 dashboard (skipped: --no-ui)"
   printf '  \033[33mSKIP\033[0m using the committed ui/dist\n'
 else
-  step "5/9 dashboard (typecheck + embedded build)"
+  step "4/9 dashboard (unit tests + production assets)"
   need npm
   if [ ! -d ui/node_modules ]; then
     run "npm ci" npm --prefix ui ci --no-audit --no-fund
   fi
-  run "tsc typecheck" npm --prefix ui run typecheck
+  run "dashboard tests" npm --prefix ui test
   run "vite build" npm --prefix ui run build
-  pass "tsc + vite build"
+  pass "dashboard tests, TypeScript and production assets"
+fi
+
+if [ "$QUICK" -eq 1 ]; then
+  step "5/9 release build (skipped: --quick)"
+  if [ ! -x "$BIN" ]; then
+    fail "--quick needs an existing $BIN"
+  fi
+else
+  step "5/9 release build"
+  run "release build" cargo build --release --locked
+  pass "binary $(du -h "$BIN" | cut -f1)"
 fi
 
 step "6/9 config hardening (the binary must refuse)"
@@ -116,18 +116,14 @@ grep -q "not allowed" <<<"$out" || fail "wildcard CORS was not rejected: ${out:0
 out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_HOST=0.0.0.0 "$BIN" 2>&1 || true)
 grep -q "RROUTER_ALLOW_REMOTE_ADMIN" <<<"$out" ||
   fail "non-loopback bind without opt-in was not refused: ${out:0:200}"
-pass "wildcard CORS and unguarded remote bind refused"
+out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_HOST=0.0.0.0 RROUTER_ALLOW_REMOTE_ADMIN=true "$BIN" 2>&1 || true)
+grep -q "requires RROUTER_ADMIN_TOKEN" <<<"$out" ||
+  fail "remote admin without a token was not refused: ${out:0:200}"
+pass "wildcard CORS, unguarded remote bind and tokenless remote admin refused"
 
-# Static: the committed map still names every route, page, endpoint and test. Cheap enough
-# to run before the live smokes, and the step that catches a page added without its map.
-# The script is not tracked yet in a change that adds it, so the step is skipped there.
 step "7/9 surface map"
-if [ -f scripts/surface-map.py ]; then
-  run "surface map" python3 scripts/surface-map.py --check
-  pass "docs/SURFACES.md and docs/surfaces.json match the tree"
-else
-  printf '  \033[33mSKIP\033[0m scripts/surface-map.py is not in this checkout\n'
-fi
+run "surface map" ./scripts/test-surface-map.sh
+pass "dashboard routes, handlers and coverage map"
 
 if [ "$QUICK" -eq 1 ]; then
   step "8/9 live smokes (skipped: --quick)"
@@ -140,7 +136,10 @@ else
   # against what the mock upstream actually received (pinned model, account rotation, a
   # 429 absorbed instead of surfaced).
   run "free-mode smoke" python3 scripts/free_mode_smoke.py
-  pass "e2e + oauth + free-mode flows"
+  if [ "$NO_UI" -eq 0 ]; then
+    run "dashboard browser workflows" npm --prefix ui run test:browser
+  fi
+  pass "live gateway workflows"
 
   step "9/9 backup/restore drill"
   run "restore drill" python3 scripts/backup_restore_smoke.py

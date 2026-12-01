@@ -150,7 +150,8 @@ pub struct Config {
     pub static_dir: Option<PathBuf>,
     /// Allowed CORS origins. Empty means loopback origins only; `*` allows any.
     pub cors_origins: Vec<String>,
-    /// When false (default) the admin API rejects non-loopback peers.
+    /// Permits binding beyond loopback. Requires `admin_token` to be set — the socket
+    /// address never authenticates an admin request, so startup refuses the flag alone.
     pub allow_remote_admin: bool,
     /// Bearer token the admin API (and `/metrics`) requires. `None` keeps the
     /// loopback rule; `Some` replaces it, so every admin request must present it.
@@ -638,7 +639,31 @@ impl ReloadPlan {
                 reason: "the store's cipher is bound at open; rotation needs re-encryption",
             });
         }
-        if old.admin_token != new.admin_token {
+        // `allow_remote_admin` and `admin_token` are one switch: the flag only permits a
+        // non-loopback bind, the token is what authenticates the remote caller. Adopting
+        // either half alone can build the combination startup refuses — or drop the only
+        // credential a live remote-admin deployment has.
+        let flag_changed = old.allow_remote_admin != new.allow_remote_admin;
+        let token_dropped = old.admin_token.is_some() && new.admin_token.is_none();
+        let remote_admin_without_token =
+            new.allow_remote_admin && new.admin_token.is_none() && (flag_changed || token_dropped);
+        if remote_admin_without_token {
+            const REASON: &str = "RROUTER_ALLOW_REMOTE_ADMIN=true requires RROUTER_ADMIN_TOKEN; \
+                                  a restart with this combination is refused too";
+            if flag_changed {
+                plan.rejected.push(Rejected {
+                    field: "allow_remote_admin",
+                    reason: REASON,
+                });
+            }
+            if token_dropped {
+                plan.rejected.push(Rejected {
+                    field: "admin_token",
+                    reason: REASON,
+                });
+            }
+        }
+        if !remote_admin_without_token && old.admin_token != new.admin_token {
             let (from, to) =
                 secret_transition(old.admin_token.is_some(), new.admin_token.is_some());
             push_changed(&mut plan, "admin_token", from, to);
@@ -647,7 +672,7 @@ impl ReloadPlan {
         // A reload must uphold the startup invariant that the admin API is never
         // silently unreachable. `serve()` refuses a non-loopback bind without
         // `allow_remote_admin`; adopting that value live would do the same damage quietly.
-        if old.allow_remote_admin != new.allow_remote_admin {
+        if !remote_admin_without_token && old.allow_remote_admin != new.allow_remote_admin {
             if !new.allow_remote_admin && !new.host.is_loopback() {
                 plan.rejected.push(Rejected {
                     field: "allow_remote_admin",
@@ -2688,6 +2713,63 @@ mod tests {
                 .changed_fields()
                 .any(|field| field == "allow_remote_admin"),
             "a rejected field must not also be applied: {plan:?}"
+        );
+    }
+
+    /// The flag and the token are one switch: with the flag on, a reload that drops the
+    /// token (or turns the flag on without one) would disable remote admin exactly the way
+    /// startup refuses, so both fields are rejected and the live pair is kept.
+    #[test]
+    fn a_reload_cannot_enable_remote_admin_without_a_token() {
+        let old = Config::resolve(&env_map(&[("RROUTER_HOST", "0.0.0.0")]), None).expect("old");
+        let new = Config::resolve(
+            &env_map(&[
+                ("RROUTER_HOST", "0.0.0.0"),
+                ("RROUTER_ALLOW_REMOTE_ADMIN", "true"),
+            ]),
+            None,
+        )
+        .expect("new");
+
+        let plan = ReloadPlan::between(&old.config, &new.config);
+
+        assert_eq!(plan.rejected.len(), 1, "{plan:?}");
+        assert_eq!(plan.rejected[0].field, "allow_remote_admin");
+        assert!(
+            !plan
+                .changed_fields()
+                .any(|field| field == "allow_remote_admin"),
+            "a rejected field must not also be applied: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn a_reload_cannot_drop_the_token_of_a_remote_admin_deployment() {
+        let old = Config::resolve(
+            &env_map(&[
+                ("RROUTER_HOST", "0.0.0.0"),
+                ("RROUTER_ALLOW_REMOTE_ADMIN", "true"),
+                ("RROUTER_ADMIN_TOKEN", "live-token-0123456789"),
+            ]),
+            None,
+        )
+        .expect("old");
+        let new = Config::resolve(
+            &env_map(&[
+                ("RROUTER_HOST", "0.0.0.0"),
+                ("RROUTER_ALLOW_REMOTE_ADMIN", "true"),
+            ]),
+            None,
+        )
+        .expect("new");
+
+        let plan = ReloadPlan::between(&old.config, &new.config);
+
+        assert_eq!(plan.rejected.len(), 1, "{plan:?}");
+        assert_eq!(plan.rejected[0].field, "admin_token");
+        assert!(
+            !plan.changed_fields().any(|field| field == "admin_token"),
+            "the live credential must stay: {plan:?}"
         );
     }
 

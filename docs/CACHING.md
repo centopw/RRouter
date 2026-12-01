@@ -3,8 +3,9 @@
 ## Exact response cache
 
 `RROUTER_CACHE=sqlite` enables a byte-exact cache for **non-streaming** chat, messages and
-responses. The key is a SHA-256 of the canonical request, so equivalent spellings share an
-entry. A hit returns the stored body with `x-rrouter-cache: hit` and a fresh `x-request-id`,
+responses. The key is a SHA-256 of the calling key id and the canonical request, so
+equivalent spellings from the same key share an entry and two keys never do. A hit returns
+the stored body with `x-rrouter-cache: hit` and a fresh `x-request-id`,
 and records a usage row with zero tokens/cost. `x-rrouter-cache: bypass` forces a miss.
 Streams and errors are never cached. `RROUTER_CACHE_TTL_SECS` and
 `RROUTER_CACHE_MAX_ENTRIES` bound it.

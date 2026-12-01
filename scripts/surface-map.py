@@ -32,8 +32,8 @@ from pathlib import Path
 # The repo this script ships in, or $SURFACE_MAP_ROOT for a checkout elsewhere (tests).
 ROOT = Path(os.environ.get("SURFACE_MAP_ROOT") or Path(__file__).resolve().parent.parent)
 UI = "ui/src"
-MAIN = f"{UI}/main.tsx"
-APP = f"{UI}/app.tsx"
+MAIN = f"{UI}/app/routes.tsx"
+APP = f"{UI}/app/navigation.ts"
 API = f"{UI}/lib/api.ts"
 SETTINGS_RS = "crates/rrouter-gateway/src/settings.rs"
 GATEWAY_RS = "crates/rrouter-gateway/src/lib.rs"
@@ -43,7 +43,7 @@ JSON = "docs/surfaces.json"
 
 # A test is anything the repo runs on its own: Node's runner, Rust integration and unit
 # tests, and the smoke scripts.
-TEST_GLOBS = ("ui/tests/**/*.ts", f"{UI}/**/*.test.ts", "crates/*/tests/*.rs",
+TEST_GLOBS = ("ui/tests/**/*.test.ts", "ui/tests/browser/**/*.spec.ts", f"{UI}/**/*.test.ts", "crates/*/tests/*.rs",
               "scripts/*_smoke.py", "scripts/test-*.sh")
 
 # Endpoint parameters, in either spelling the two sides use: axum `{id}` / `{*path}` and a
@@ -53,24 +53,23 @@ PARAM = re.compile(r"\{[^}]*\}|\$\{[^}]*\}")
 
 # ------------------------------------------------------------------ reading the repo
 
-def _tracked() -> list[str] | None:
-    """Files git tracks. A page deleted in the change under review is then already out of
-    the map instead of being reported as one the map is missing."""
+def _source_files() -> set[str] | None:
+    """Include pending source additions so a local map matches the eventual commit."""
     try:
         found = subprocess.run(
-            ["git", "-C", str(ROOT), "ls-files", "-z"],
+            ["git", "-C", str(ROOT), "ls-files", "--cached", "--others", "--exclude-standard", "-z"],
             capture_output=True, text=True, check=True,
         )
     except (OSError, subprocess.CalledProcessError):
         return None
-    return [p for p in found.stdout.split("\0") if p]
+    return set(found.stdout.split("\0"))
 
 
-TRACKED = _tracked()
+SOURCE_FILES = _source_files()
 
 
 def is_file(path: str) -> bool:
-    return path in TRACKED if TRACKED is not None else (ROOT / path).is_file()
+    return (SOURCE_FILES is None or path in SOURCE_FILES) and (ROOT / path).is_file()
 
 
 def read(path: str) -> str:
@@ -129,7 +128,7 @@ def regex_of(endpoint: str) -> re.Pattern[str]:
 
 
 def ui_pages() -> dict[str, str]:
-    """`/system/health` -> `ui/src/pages/health.tsx`, from the router in main.tsx.
+    """`/system/health` -> `ui/src/pages/health.tsx`, from the dashboard route declarations.
 
     A `page(() => import(...))` const names a chunk; an entry's `element` shows the
     component it renders (`<Providers />`, or `<AdminPage><Providers /></AdminPage>`),
@@ -174,9 +173,11 @@ def ui_pages() -> dict[str, str]:
             end = main.find("}", index)
             entry = main[index:end + 1]
             found = re.match(r"\{\s*path:\s*\"([^\"]+)\"", entry)
-            if found:
+            is_index = re.match(r"\{\s*index:\s*true\b", entry)
+            if found or is_index:
                 parent = levels[-1] if levels else ""
-                route = f"{parent}/{found.group(1)}" if parent else found.group(1)
+                segment = found.group(1) if found else ""
+                route = "/".join(part for part in (parent, segment) if part)
                 if "children:" in entry:
                     children_of = route
                 else:
@@ -193,7 +194,7 @@ NAV_ENTRY = re.compile(r"\{\s*to:\s*\"(/[^\"]*)\",\s*(?:memberTo:\s*\"[^\"]*\",\
 
 
 def nav_entries() -> dict[str, str]:
-    return {route: label for route, label in NAV_ENTRY.findall(read(APP))}
+    return {route.lstrip("/"): label for route, label in NAV_ENTRY.findall(read(APP))}
 
 
 def import_closure(page: str, limit: int = 4) -> dict[str, int]:
@@ -261,6 +262,7 @@ def hooks_and_calls(page: str, closure: dict[str, int], bodies: dict[str, tuple[
     """
     used: dict[str, str] = {}
     queue = [page]
+    visited = {page}
     while queue:
         file = queue.pop(0)
         for name in HOOK_CALL.findall(read(file)):
@@ -270,7 +272,8 @@ def hooks_and_calls(page: str, closure: dict[str, int], bodies: dict[str, tuple[
         # charged to the page through some unrelated shared file.
         for spec in IMPORT.findall(read(file)):
             target = resolve(file, spec)
-            if target and target in closure and target not in queue and target != page:
+            if target and target in closure and target not in visited:
+                visited.add(target)
                 queue.append(target)
     return {name: [used[name]] for name in sorted(used)}
 
@@ -740,6 +743,8 @@ def check() -> int:
         for test in data["tests"]:
             if test not in on_disk["tests"]:
                 failures.append(f"test {test} is missing from {JSON}")
+        if not failures and on_disk != data:
+            failures.append(f"{JSON} is stale (run scripts/surface-map.py)")
     for failure in failures:
         print(f"surface-map: {failure}", file=sys.stderr)
     if failures:

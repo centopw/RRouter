@@ -17,6 +17,12 @@ Spend is read from the usage table, not a drifting counter. The API Keys page ed
 renames keys, maps models and shows spend. Keys are stored as SHA-256 hashes; plaintext is
 shown once.
 
+During setup, save the client key before continuing to the first request. The test sends
+a short chat completion using that key. If you run the example from a separate client,
+the wizard checks the usage log for a successful inference on the same key. In Quick
+start, a pasted key fills the copied configuration while its on-screen preview masks
+the key.
+
 Model groups can be granted to a team, a key or a user, or left open to everyone. A key's
 team and `owner_user_id` are both identities for those grants, so a team grant covers its
 keys and a user grant covers keys created by that user.

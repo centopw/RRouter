@@ -4,6 +4,11 @@ One row per provider this build can route to. "Native" is the endpoint the provi
 without translation; anything else is translated through the canonical request (Anthropic
 clients can call a Codex account, OpenAI clients get OpenAI-shaped streams back).
 
+First-run setup lists sign-in methods reported by the gateway and accepts provider API
+keys. Choose an existing active account to reuse it, or open **View all provider options**
+for the full catalog. When a provider runs on a different deployment, enter its full
+inference endpoint under **Advanced** in the API-key form.
+
 | Id | Display | Auth | Native | Model list | Notes |
 | --- | --- | --- | --- | --- | --- |
 | `claude` | Claude (Anthropic OAuth) | subscription (PKCE) | Messages | yes | Request must claim a current Claude Code version; a stale one is refused with "version 2.1.280 or newer is required", which is a gateway misconfiguration and never a throttle. Callback host is `localhost`. Native web search through the Messages `web_search` tool. Server compaction beta fields and `anthropic-beta` flags pass through. Account refusals are classified: the gate's `429 {"type":"error","error":{"type":"rate_limit_error","message":"Error"}}`, "This credential is only authorized for use with Claude Code", "Third-party apps now draw from your extra usage" and `403 "Request not allowed"` are **entitlement** refusals — the credential is not authorized for this request shape, so the connection is retired (`is_active = 0`, `connections.refusal = account_not_entitled`) and the client gets `403 account_not_entitled`; a disabled account or organization is `account_suspended`; a rejected client version is `client_version_rejected` (`502`, and the account stays in rotation because the fault is ours). A `429` carrying `anthropic-ratelimit-*` headers, `overloaded_error`, any `5xx` and a revoked token (`401`, recoverable by a refresh) are never classified. |

@@ -23,8 +23,9 @@ sidecar. The hard constraint is the same for every method:
 - A port for `/v1` and `/app`. Default `20128`; bind `127.0.0.1` behind a proxy when the
   gateway is not container-local.
 - TLS and authentication for `/api/*` and `/metrics`. The admin API trusts loopback only;
-  containers and pods need `RROUTER_ALLOW_REMOTE_ADMIN=true` **plus** proxy/Ingress auth or
-  `RROUTER_ADMIN_TOKEN`.
+  containers and pods cannot be loopback, so they need `RROUTER_ALLOW_REMOTE_ADMIN=true`
+  **plus** `RROUTER_ADMIN_TOKEN` (the flag alone is refused at startup), with any proxy or
+  Ingress authenticating *and* forwarding that token.
 - A client key on `/v1` for shared deployments: `RROUTER_REQUIRE_API_KEY=true`.
 - Long-lived streaming: do not buffer or cap SSE at the proxy.
 

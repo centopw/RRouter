@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
 use axum::http::header;
-use axum::http::StatusCode;
+use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
@@ -131,8 +131,12 @@ fn builtin_missing() -> Response {
 }
 
 /// `/{*path}` for the three embedded assets, `/ext/*` for deployment-supplied files,
-/// and an SPA-style fallback to `index.html` for anything else.
-pub async fn asset(State(state): State<Arc<AppState>>, UrlPath(path): UrlPath<String>) -> Response {
+/// and redirects for dashboard bookmarks that predate the `/app` prefix.
+pub async fn asset(
+    State(state): State<Arc<AppState>>,
+    UrlPath(path): UrlPath<String>,
+    uri: Uri,
+) -> Response {
     match path.as_str() {
         "app.js" | "assets/app.js" => {
             return asset_response("text/javascript; charset=utf-8", APP_JS, "no-cache")
@@ -144,6 +148,32 @@ pub async fn asset(State(state): State<Arc<AppState>>, UrlPath(path): UrlPath<St
     }
     if let Some(rest) = path.strip_prefix("ext/") {
         return ext_file(&state, rest).await;
+    }
+    if matches!(path.split('/').next(), Some("api" | "v1")) {
+        return (
+            StatusCode::NOT_FOUND,
+            axum::Json(json!({ "error": crate::error::error_object_with(
+                404, "This API endpoint does not exist.", Some("endpoint_not_found")
+            ) })),
+        )
+            .into_response();
+    }
+    if path.starts_with("assets/")
+        || path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.contains('.'))
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    if rrouter_ui::is_built() {
+        // Keep the original escaping and query. React Router owns the destination
+        // and handles retired dashboard paths using its own redirects.
+        let target = format!(
+            "/app{}",
+            uri.path_and_query().map_or("/", |value| value.as_str())
+        );
+        return axum::response::Redirect::temporary(&target).into_response();
     }
     index().await
 }

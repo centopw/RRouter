@@ -37,7 +37,7 @@ configuration with secrets redacted. The ones that matter in production:
 
 | Variable | Why |
 | --- | --- |
-| `RROUTER_HOST` | Keep `127.0.0.1` and proxy through Caddy/nginx/Traefik. Binding a public address requires `RROUTER_ALLOW_REMOTE_ADMIN=true` and an authenticating proxy in front. |
+| `RROUTER_HOST` | Keep `127.0.0.1` and proxy through Caddy/nginx/Traefik. Binding a public address requires `RROUTER_ALLOW_REMOTE_ADMIN=true` **and** `RROUTER_ADMIN_TOKEN`; the flag alone is refused at startup. |
 | `RROUTER_PORT` | Default `20128`. |
 | `RROUTER_DATA_DIR` | SQLite database, `master.key`, `/ext` assets. Back this up. |
 | `RROUTER_MASTER_KEY` | 64 hex chars. If unset, a key file is generated in the data dir. Prefer the key file for local installs and the variable when the platform stores secrets. |
@@ -46,17 +46,19 @@ configuration with secrets redacted. The ones that matter in production:
 | `RROUTER_REQUEST_TIMEOUT_SECS` | Per-attempt upstream timeout. Streaming responses are not cut by this once headers arrive. |
 
 The admin API (`/api/*`, `/metrics`, the dashboard) is gated by the socket address: it
-answers only loopback callers unless `RROUTER_ALLOW_REMOTE_ADMIN=true`. A reverse proxy on
-the same host connects from loopback, so **the proxy makes the admin API reachable**.
+answers only loopback callers, and `RROUTER_ALLOW_REMOTE_ADMIN=true` does **not** widen
+that — the flag only permits a non-loopback bind, and startup refuses it unless
+`RROUTER_ADMIN_TOKEN` is set. A reverse proxy on the same host connects from loopback, so
+**the proxy makes the admin API reachable** without any of this.
 
-Two ways to close that:
+For a non-loopback bind (containers, pods, a public listener) the token is the credential:
 
-- set `RROUTER_ADMIN_TOKEN` — every admin request then needs `Authorization: Bearer <token>`
-  (or `x-admin-token`), and the loopback shortcut no longer applies. The dashboard prompts for
-  the token and keeps it in the tab's sessionStorage; this works even when the proxy cannot add
-  auth.
-- keep the token unset and authenticate `/api/*` and `/metrics` at the proxy (basic auth,
-  OIDC, IP allowlist); `deploy/Caddyfile.example` does this.
+- set `RROUTER_ADMIN_TOKEN` — every admin request then needs `Authorization: Bearer …`
+  (or `x-admin-token`). The dashboard prompts for the token and keeps it in the tab's
+  sessionStorage. With a token configured the loopback shortcut no longer applies either.
+- if the proxy or Ingress authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP
+  allowlist), still set the token and have the proxy inject it (`deploy/Caddyfile.example`),
+  because the gateway cannot see the proxy's own authentication.
 
 `RROUTER_MAX_CONCURRENCY` is the backpressure knob: at the cap a request is answered
 `503 overloaded` with `Retry-After` instead of queueing for minutes.
@@ -232,7 +234,7 @@ ready-to-import dashboard with those panels.
 
 | Symptom | Likely cause |
 | --- | --- |
-| Dashboard loads, `/api/*` answers 403 | Admin gate: the request did not arrive over loopback. Bind `127.0.0.1` and proxy from the same host, or set `RROUTER_ALLOW_REMOTE_ADMIN=true` deliberately. |
+| Dashboard loads, `/api/*` answers 403 | Admin gate: the request did not arrive over loopback. Bind `127.0.0.1` and proxy from the same host, or set `RROUTER_ALLOW_REMOTE_ADMIN=true` **with** `RROUTER_ADMIN_TOKEN` (the flag alone refuses to start). |
 | `/v1/*` answers 401 | `RROUTER_REQUIRE_API_KEY=true` and the client sent no key or a key that does not exist. |
 | One provider returns 429 while another works | Account-level rate limit. The breaker backs that account off; a Combo or a second account keeps traffic moving. |
 | Requests hang, then time out | Upstream connect timeout (`RROUTER_CONNECT_TIMEOUT_SECS`) or a proxy in front buffering/capping the response. |

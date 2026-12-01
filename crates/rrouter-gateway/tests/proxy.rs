@@ -2763,6 +2763,84 @@ async fn unknown_key_is_anonymous_when_optional_and_rejected_when_required() {
     assert_eq!(strict_mock.hits(), 0);
 }
 
+/// A request refused before it authenticated has no caller to attribute a row to, and it is
+/// the one failure an anonymous client can produce per request, so it must not write a
+/// usage row: otherwise anyone who can reach a `/v1` route grows the usage table without
+/// bound (retention defaults to keeping every row).
+///
+/// Every `/v1` route family funnels its failures through the same recorder, so all four are
+/// exercised, and a failure that *did* authenticate is checked in the same test to show the
+/// accounting path is untouched.
+#[tokio::test]
+async fn an_unauthenticated_request_writes_no_usage_row() {
+    // No connection: nothing is routable, so a request that does authenticate is refused by
+    // the planner and recorded there (`unknown_model`), exactly as before.
+    let mock = Mock::start(vec![]).await;
+    let h = harness(true);
+
+    let body = json!({"model": "gpt-4.1", "messages": [{"role": "user", "content": "hi"}]});
+    // Missing credential and a wrong one, across all four entry families: chat/messages
+    // (`proxy`), embeddings, the special passthroughs (`compact`) and the native ones
+    // (`images`).
+    let attempts: [(&str, Option<&str>); 6] = [
+        ("/v1/chat/completions", None),
+        ("/v1/chat/completions", Some("sk-not-a-real-key")),
+        ("/v1/messages", None),
+        ("/v1/embeddings", Some("sk-not-a-real-key")),
+        ("/v1/responses/compact", None),
+        ("/v1/images/generations", Some("sk-not-a-real-key")),
+    ];
+    for (uri, credential) in attempts {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        if let Some(credential) = credential {
+            builder = builder.header("authorization", format!("Bearer {credential}"));
+        }
+        let (status, headers, body) = h
+            .call_full(builder.body(Body::from(body.to_string())).expect("request"))
+            .await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{uri}: {body}");
+        // The id is still on the response (it joins the log line and the metric), but there
+        // is no usage row behind it: `GET /api/usage/{id}` has nothing to return.
+        let request_id = request_id_of(&headers);
+        // The writer is spawned; give it the same grace a real one would need.
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(
+            h.state
+                .store
+                .usage_by_request(request_id)
+                .await
+                .expect("usage lookup")
+                .is_none(),
+            "{uri} wrote a usage row for a request that never authenticated"
+        );
+    }
+    assert_eq!(mock.hits(), 0, "a refused request reaches no provider");
+    assert!(
+        h.state
+            .store
+            .recent_usage(&UsageQuery {
+                limit: 50,
+                ..Default::default()
+            })
+            .await
+            .expect("usage")
+            .is_empty(),
+        "no refused request left a row behind"
+    );
+
+    // The same recorder still runs once the caller is identified: this refusal (an
+    // unknown model) happens after authentication and must be recorded with its reason.
+    let (key, id) = h.create_key().await;
+    let uuid = uuid::Uuid::parse_str(&id).expect("uuid");
+    let (status, _, body) = h.chat(Some(&key), "definitely-not-a-real-model-xyz").await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "body: {body}");
+    let row = wait_for_usage(&h, uuid, "definitely-not-a-real-model-xyz").await;
+    assert_eq!(row.unrouted_reason.as_deref(), Some("unknown_model"));
+}
+
 /// The row shape is the contract the dashboard is built against: exact keys, exact
 /// types, `spent_tokens` measured from usage.
 #[tokio::test]
@@ -3083,22 +3161,17 @@ async fn guardrails_refuse_a_non_streaming_response_that_leaks_a_term() {
     );
 }
 
-/// The exact-match cache is shared across keys, so a guarded key must not be served a
-/// body another key cached: the hit is scanned before it is returned.
+/// A cached body is re-scanned on the way out: turning on `scan_output` after an entry
+/// was written must still refuse the stored text instead of serving it back.
 #[tokio::test]
 async fn guardrails_refuse_a_response_served_from_the_cache() {
-    let mock = Mock::start(vec![openai_reply("the key is sk-live-9-abc")]).await;
+    let mock = Mock::start(vec![openai_reply("the answer is abc-12345-xyz")]).await;
     let h = harness_with(cached_config(300, 100));
     h.connect("openai", &mock).await;
-    let (clean, _) = h.create_key().await;
-    let (guarded, id) = h.create_key().await;
-    h.patch_key(
-        &id,
-        json!({"guardrails": {"blocked": ["sk-live"], "scan_output": true}}),
-    )
-    .await;
+    let (key, id) = h.create_key().await;
 
-    let (status, headers, body) = h.chat(Some(&clean), "gpt-4.1").await;
+    // The entry is written while the key has no output policy.
+    let (status, headers, body) = h.chat(Some(&key), "gpt-4.1").await;
     assert_eq!(status, StatusCode::OK, "body: {body}");
     assert_eq!(
         headers.get("x-rrouter-cache").and_then(|v| v.to_str().ok()),
@@ -3106,11 +3179,19 @@ async fn guardrails_refuse_a_response_served_from_the_cache() {
         "the unguarded key fills the cache"
     );
 
-    let (status, _, body) = h.chat(Some(&guarded), "gpt-4.1").await;
+    h.patch_key(
+        &id,
+        json!({"guardrails": {"blocked": ["12345"], "scan_output": true}}),
+    )
+    .await;
+
+    // A refused hit never becomes a response: the 403 replaces the stored body, so the
+    // cache marker is not set — `mock.hits()` below is what proves the entry was reused.
+    let (status, _, body) = h.chat(Some(&key), "gpt-4.1").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "body: {body}");
     assert_eq!(body["error"]["code"], "output_blocked");
     assert!(
-        !body.to_string().contains("sk-live-9-abc"),
+        !body.to_string().contains("abc-12345-xyz"),
         "the cached body was not served: {body}"
     );
     assert_eq!(
@@ -3451,6 +3532,64 @@ async fn without_a_token_the_admin_api_stays_loopback_only() {
         .expect("oneshot");
     assert_eq!(res.status(), StatusCode::FORBIDDEN);
     // In-process requests carry no peer address and count as loopback.
+    let (status, body) = h.get("/api/system").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// `RROUTER_ALLOW_REMOTE_ADMIN` permits a non-loopback bind; it is not a credential.
+///
+/// With the flag on and no token — the values the shipped compose file used to carry —
+/// a remote peer still gets `403`, while the same peer gets in with an admin credential
+/// and loopback traffic is unaffected. The flag alone must never admit a socket.
+#[tokio::test]
+async fn remote_admin_without_a_token_admits_no_peer() {
+    let mut cfg = config(false);
+    cfg.allow_remote_admin = true;
+    let h = harness_with(cfg);
+
+    let res = h
+        .router
+        .clone()
+        .oneshot(as_peer(get_with("/api/system", &[]), remote_peer()))
+        .await
+        .expect("oneshot");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "a peer address is not a credential, whatever the flag says"
+    );
+    let res = h
+        .router
+        .clone()
+        .oneshot(as_peer(get_with("/metrics", &[]), remote_peer()))
+        .await
+        .expect("oneshot");
+    assert_eq!(
+        res.status(),
+        StatusCode::FORBIDDEN,
+        "the scraper shares the admin rule"
+    );
+
+    // Legitimate remote administration still works: the peer presents a credential.
+    let (key, id) = h.create_key().await;
+    assert_eq!(
+        h.patch_key(&id, json!({"scope": "admin"})).await["scope"],
+        "admin"
+    );
+    let bearer = format!("Bearer {key}");
+    let (status, _, body) = h
+        .call_full(as_peer(
+            get_with("/api/system", &[("authorization", &bearer)]),
+            remote_peer(),
+        ))
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::OK,
+        "an admin key admits the peer: {body}"
+    );
+
+    // Loopback is unaffected with the flag on and no token.
     let (status, body) = h.get("/api/system").await;
     assert_eq!(status, StatusCode::OK, "{body}");
 }
@@ -4962,8 +5101,10 @@ async fn pre_dispatch_failures_record_a_stable_unrouted_reason() {
         "the row names the pre-dispatch cause"
     );
 
-    // Authentication failure is also pre-dispatch, but a different reason: an instance
-    // that requires a key refuses an anonymous request as `auth`, not `unknown_model`.
+    // An authentication failure is also pre-dispatch, but it never becomes a row: there is
+    // no caller to attribute it to, and an anonymous client could otherwise add one row per
+    // request. Nothing is lost — the refusal is logged and counted by status, and
+    // `an_unauthenticated_request_writes_no_usage_row` pins the behavior.
     let h_auth = harness(true);
     let (status, _, _body) = h_auth.chat(None, "gpt-4.1").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -6509,6 +6650,87 @@ async fn cache_eviction_keeps_at_most_max_entries() {
     assert_eq!(mock.hits(), 3);
 }
 
+/// A stored response belongs to the key that asked for it: an identical body from a key
+/// on another team is a miss, so no client is ever served another tenant's bytes. The
+/// original key still hits its own entry.
+#[tokio::test]
+async fn cache_entries_are_scoped_to_the_billing_key() {
+    let mock = Mock::start(vec![
+        openai_reply("team a"),
+        openai_reply("team b"),
+        openai_reply("unused"),
+    ])
+    .await;
+    let h = harness_with(cached_config(300, 100));
+
+    let team_a = h
+        .state
+        .store
+        .create_team("a", 0, 0, BudgetWindow::Total)
+        .await
+        .expect("team a");
+    let team_b = h
+        .state
+        .store
+        .create_team("b", 0, 0, BudgetWindow::Total)
+        .await
+        .expect("team b");
+    h.connect_for_team("openai", &mock, team_a.id).await;
+    h.connect_for_team("openai", &mock, team_b.id).await;
+
+    // One key per team, each billed to its own team.
+    let (key_a, id_a) = h.create_key().await;
+    h.state
+        .store
+        .set_api_key_team(
+            uuid::Uuid::parse_str(&id_a).expect("key a"),
+            Some(team_a.id),
+        )
+        .await
+        .expect("assign a");
+    let (key_b, id_b) = h.create_key().await;
+    h.state
+        .store
+        .set_api_key_team(
+            uuid::Uuid::parse_str(&id_b).expect("key b"),
+            Some(team_b.id),
+        )
+        .await
+        .expect("assign b");
+    let auth_a = [("authorization", format!("Bearer {key_a}"))];
+    let auth_b = [("authorization", format!("Bearer {key_b}"))];
+    let headers_a = [("authorization", auth_a[0].1.as_str())];
+    let headers_b = [("authorization", auth_b[0].1.as_str())];
+    let body = openai_chat_body("gpt-4.1");
+
+    let (status, headers, first) = h
+        .post_headers("/v1/chat/completions", body.clone(), &headers_a)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(headers["x-rrouter-cache"], "miss");
+    assert_eq!(first["choices"][0]["message"]["content"], "team a");
+
+    // Byte-identical body, different key: the entry is not shared.
+    let (status, headers, other) = h
+        .post_headers("/v1/chat/completions", body.clone(), &headers_b)
+        .await;
+    assert_eq!(status, StatusCode::OK, "{other}");
+    assert_eq!(
+        headers["x-rrouter-cache"], "miss",
+        "another key's entry must not be served"
+    );
+    assert_eq!(other["choices"][0]["message"]["content"], "team b");
+    assert_eq!(mock.hits(), 2, "the second key reached the upstream");
+
+    // The original key still reuses its own entry.
+    let (_, headers, again) = h
+        .post_headers("/v1/chat/completions", body, &headers_a)
+        .await;
+    assert_eq!(headers["x-rrouter-cache"], "hit");
+    assert_eq!(again, first);
+    assert_eq!(mock.hits(), 2);
+}
+
 // ------------------------------------------------------------- security headers
 
 /// The four headers every response carries, HTML or not.
@@ -6558,6 +6780,28 @@ async fn html_responses_carry_base_headers_and_the_dashboard_csp() {
         "the HTML policy is the documented one: {headers:?}"
     );
     assert!(header(&headers, "content-security-policy").contains("frame-ancestors 'none'"));
+}
+
+#[tokio::test]
+async fn dashboard_bookmarks_keep_filters_and_api_misses_return_json() {
+    let h = harness(false);
+    for path in ["/api/unknown-route", "/v1/unknown-route"] {
+        let (status, headers, body) = h.get_raw(path).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{path}: {body}");
+        assert_eq!(header(&headers, "content-type"), "application/json");
+        let value: Value = serde_json::from_str(&body).expect("error envelope");
+        assert_eq!(value["error"]["code"], "endpoint_not_found");
+    }
+    let (status, _, _) = h.get_raw("/assets/missing.js").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    if rrouter_ui::is_built() {
+        let (status, headers, _) = h.get_raw("/providers?team=ops%2Fdev").await;
+        assert_eq!(status, StatusCode::TEMPORARY_REDIRECT);
+        assert_eq!(
+            header(&headers, "location"),
+            "/app/providers?team=ops%2Fdev"
+        );
+    }
 }
 
 /// JSON is not a document: no CSP, but the base set still applies. Covers both an

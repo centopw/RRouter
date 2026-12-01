@@ -47,8 +47,10 @@ resources:
     memory: 1Gi
 
 # The admin API is gated by loopback. In a pod, an Ingress arrives from the pod network,
-# so remote admin stays off unless explicitly enabled. If you enable it, also configure
-# `admin.existingSecret` or `admin.value`; never expose the Service unauthenticated.
+# so remote admin stays off unless explicitly enabled — and enabling it without a token is
+# refused at startup, because the token (not the peer address) authenticates the caller.
+# Set `admin.existingSecret` or `admin.value` together with allowRemoteAdmin; never expose
+# the Service unauthenticated.
 admin:
   # Set existingSecret to a Secret containing the admin token; or set value to have the
   # chart create one. Empty means no token.
@@ -63,7 +65,7 @@ masterKey:
   value: ""
 
 requireApiKey: true
-# Keep false unless an admin token or authenticating Ingress is configured.
+# Requires admin.existingSecret or admin.value: the gateway refuses the flag without a token.
 allowRemoteAdmin: false
 rustLog: "rrouter=info"
 

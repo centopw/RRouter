@@ -63,3 +63,15 @@ Request flow:
 | `rrouter-ui` | embedded Vite dashboard |
 
 The full diagram source is [`architecture.mmd`](architecture.mmd).
+
+## Dashboard
+
+The gateway embeds the Vite build under `/app/`. The React entry point mounts the query
+client, notifications and router. Route declarations live in `ui/src/app/routes.tsx`.
+The sidebar, phone navigation and command palette use the same role-filtered destinations
+from `ui/src/app/navigation.ts`. Each feature under `ui/src/pages` owns its workflow,
+including loading, empty, retry and completion states.
+
+The dashboard HTTP client in `ui/src/lib/http.ts` coordinates cookie refresh across
+concurrent queries and downloads. Feature pages call the typed endpoints and query hooks
+in `ui/src/lib`. The gateway checks permissions on each request.

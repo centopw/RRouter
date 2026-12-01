@@ -4,6 +4,10 @@
 # loopback, so the *admin* API (/api, /metrics) is reachable through the proxy even
 # though RRouter otherwise restricts it to local callers. Protect those paths here:
 # the admin API has no built-in user login.
+#
+# If RRouter itself is bound beyond loopback instead (RROUTER_ALLOW_REMOTE_ADMIN=true),
+# it requires RROUTER_ADMIN_TOKEN, and this proxy has to forward that token — either
+# pass the client's Authorization/x-admin-token through (default) or inject it here.
 
 your-gateway.example.com {
     encode zstd gzip

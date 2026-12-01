@@ -15,7 +15,7 @@ the smaller dependency-free shell.
 
 ```sh
 cd ui
-npm install
+npm ci
 npm run dev     # http://127.0.0.1:5173, proxies /api and /v1 to :20128
 npm run build   # writes ui/dist; next cargo build embeds it
 ```
@@ -35,6 +35,36 @@ python3 scripts/oauth_smoke.py
 python3 scripts/load_test.py --requests 20 --concurrency 5
 ./scripts/backup.sh /var/backups/rrouter
 ```
+
+## Browser acceptance
+
+Install the test tools once with Node 22 or later.
+
+```sh
+cd ui
+npm ci
+npx playwright install chromium
+```
+
+From the repository root, `./scripts/verify.sh` runs the dashboard unit tests, builds
+the frontend **before** the Rust release binary embeds it, and drives Chromium through
+that binary. Set `RROUTER_TEST_CHROME` to an installed Chrome executable to use it instead
+of Playwright’s Chromium.
+
+To rerun the browser suite after changing the dashboard, run:
+
+```sh
+npm --prefix ui run build
+cargo build --release --locked
+npm --prefix ui run test:browser
+```
+
+Each browser test starts a local gateway on an ephemeral port with a temporary SQLite
+directory. The suite covers owner setup through inference, every signed-in page on desktop
+and phone, reader navigation, session handling, keyboard selection, saving defaults and
+recovery after a failed request. To refresh the operations screenshots from fixture data,
+set `RROUTER_SCREENSHOT_DIR` to the absolute path of `docs/screenshots` and run
+`npm --prefix ui run test:browser -- operations.spec.ts`.
 
 ## Reclaim disk
 
