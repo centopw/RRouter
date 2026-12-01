@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.40.1 — 2026-12-01
+
+### Bug Fixes
+
+- fix(docs): regenerate surface map with the egress deploy guide ([`58d28db`](https://github.com/centopw/RRouter/commit/58d28db6554fd974c508eda3d4da536940ef833f))
+
 ## 0.40.0 — 2026-12-01
 
 ### Features
