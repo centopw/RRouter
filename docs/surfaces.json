@@ -25,6 +25,7 @@
     "docs/TELEMETRY.md",
     "docs/UPDATES.md",
     "docs/decisions/0001-no-prepaid-credits.md",
+    "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
     "docs/deploy/helm.md",
@@ -2798,7 +2799,8 @@
         "docs/API.md",
         "docs/CONFIG.md",
         "docs/FREE_MODE.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/deploy/EGRESS.md"
       ],
       "endpoints": [
         "/api/models/providers"
@@ -3145,6 +3147,7 @@
         "docs/REASONING.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
+        "docs/deploy/EGRESS.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
