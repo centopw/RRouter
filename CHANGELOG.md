@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.40.2 — 2026-12-01
+
+### Bug Fixes
+
+- fix(docker): copy the edge relay source into the build stage ([`fe4abd6`](https://github.com/centopw/RRouter/commit/fe4abd6936ab86f72d099cdbd8604148fc7693e7))
+
 ## 0.40.1 — 2026-12-01
 
 ### Bug Fixes
