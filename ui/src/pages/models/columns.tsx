@@ -5,8 +5,14 @@ import { CapabilityChips } from "../../components/capability-chips";
 import type { Column } from "../../components/table";
 import type { Model } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
-import { alsoMatches, canonicalRef } from "../../lib/model-ref";
 import type { ModelTestOutcome } from "./actions";
+import { useProviderLabels } from "./provider-context";
+import {
+  providerCodeOf,
+  providerDisplayOf,
+  refWithCode,
+  spellingsWithCode,
+} from "./provider-labels";
 import {
   AvailabilityBadge,
   FreeBadge,
@@ -71,8 +77,11 @@ export function ModelIdentityCell({
   customGroupLabel?: string;
 }) {
   const { inProviderSection, inBoardSection } = useBoardSection();
-  const reference = canonicalRef(m, groups, groupId);
-  const otherSpellings = alsoMatches(m, groups, groupId);
+  const providerLabels = useProviderLabels();
+  const reference = refWithCode(m, groups, groupId, providerLabels);
+  const otherSpellings = spellingsWithCode(m, groups, groupId, providerLabels);
+  const providerCode = (m.code ?? "").trim() || providerCodeOf(providerLabels, m.provider);
+  const providerDisplay = providerDisplayOf(providerLabels, m.provider);
   // Routed/catalog unavailable rows carry `● Unavailable` in the Status column; keep an
   // inline warning only when the Status column holds another state (e.g. Hidden).
   const showInlineUnavailable =
@@ -85,10 +94,11 @@ export function ModelIdentityCell({
         {!inProviderSection ? (
           <Link
             to="/providers"
-            aria-label={`View ${m.provider} on Providers`}
+            aria-label={`View ${providerDisplay} on Providers`}
+            title={`${providerDisplay} · ${providerCode}`}
             className={PROVIDER_LINK}
           >
-            {m.provider}
+            {providerCode}
           </Link>
         ) : null}
         <RowPreview

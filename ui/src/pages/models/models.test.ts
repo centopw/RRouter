@@ -7,7 +7,7 @@
  */
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import type { Capabilities, Combo, Model } from "../../lib/api.ts";
+import type { Capabilities, Combo, Model, ModelProvider } from "../../lib/api.ts";
 import {
   ALL,
   countActiveFilters,
@@ -17,6 +17,15 @@ import {
   type StatusKey,
 } from "./params.ts";
 import { cacheText, dollars, isFree, priceText, rangeText } from "./price.ts";
+import {
+  codeRef,
+  providerCodeOf,
+  providerDisplayOf,
+  providerLabelMap,
+  providerOptionLabel,
+  refWithCode,
+  spellingsWithCode,
+} from "./provider-labels.ts";
 import {
   comboBlocked,
   comboCapabilitySplit,
@@ -59,6 +68,85 @@ function makeModel(overrides: Partial<Model> & { ref: string; provider: string; 
     ...overrides,
   };
 }
+
+function makeProvider(
+  overrides: Partial<ModelProvider> & { id: string; display: string; code: string },
+): ModelProvider {
+  return {
+    kind: "api_key",
+    has_connection: true,
+    scope: "global",
+    listed: true,
+    requires_base_url_override: false,
+    base_url_example: null,
+    ...overrides,
+  };
+}
+
+test("provider labels keep an operator-defined provider's name and code, defaulting to its id", () => {
+  const labels = providerLabelMap([
+    makeProvider({ id: "acme-gateway", display: "Acme Gateway", code: "acme", custom: true }),
+    makeProvider({ id: "openai", display: "OpenAI", code: "oai" }),
+    makeProvider({ id: "bare", display: "", code: "" }),
+  ]);
+
+  assert.equal(providerDisplayOf(labels, "acme-gateway"), "Acme Gateway");
+  assert.equal(providerCodeOf(labels, "acme-gateway"), "acme");
+  assert.equal(providerDisplayOf(labels, "bare"), "bare");
+  assert.equal(providerCodeOf(labels, "bare"), "bare");
+  assert.equal(providerDisplayOf(labels, "missing"), "missing");
+  assert.equal(providerCodeOf(labels, "missing"), "missing");
+  assert.equal(providerOptionLabel(labels.get("acme-gateway")!), "Acme Gateway · acme");
+  assert.equal(providerOptionLabel({ display: "Same", code: "Same" }), "Same");
+});
+
+test("model refs use the provider code a custom provider publishes, exactly like a built-in", () => {
+  const labels = providerLabelMap([
+    makeProvider({ id: "acme-gateway", display: "Acme Gateway", code: "acme", custom: true }),
+    makeProvider({ id: "openai", display: "OpenAI", code: "oai" }),
+  ]);
+  const custom = makeModel({
+    ref: "acme-gateway/acme-1",
+    provider: "acme-gateway",
+    code: "acme",
+    id: "acme-1",
+  });
+  const builtIn = makeModel({ ref: "openai/gpt-5", provider: "openai", code: "oai", id: "gpt-5" });
+
+  assert.equal(refWithCode(custom, undefined, undefined, labels), "acme/acme-1");
+  assert.equal(refWithCode(builtIn, undefined, undefined, labels), "oai/gpt-5");
+
+  const providerBucket = [
+    { id: "provider:acme-gateway", name: "Acme Gateway", provider: "acme-gateway" },
+  ];
+  assert.equal(
+    refWithCode(custom, providerBucket, "provider:acme-gateway", labels),
+    "acme/acme-1",
+  );
+  assert.equal(
+    refWithCode(custom, [{ id: "main", name: "Main", slug: "main" }], "main", labels),
+    "main/acme/acme-1",
+  );
+});
+
+test("accepted spellings keep both the code and the provider id; stale refs show the code", () => {
+  const labels = providerLabelMap([
+    makeProvider({ id: "acme-gateway", display: "Acme Gateway", code: "acme", custom: true }),
+  ]);
+  const custom = makeModel({
+    ref: "acme-gateway/acme-1",
+    provider: "acme-gateway",
+    code: "acme",
+    id: "acme-1",
+  });
+
+  assert.deepEqual(spellingsWithCode(custom, undefined, undefined, labels), [
+    "acme-gateway/acme-1",
+  ]);
+  assert.equal(codeRef("acme-gateway/acme-1", labels), "acme/acme-1");
+  assert.equal(codeRef("rrouter/my-alias", labels), "rrouter/my-alias");
+  assert.equal(codeRef("unknown/model", labels), "unknown/model");
+});
 
 test("isFree: strictly zero on every published price dimension; missing is unknown, never free", () => {
   assert.equal(isFree(null), false);

@@ -593,7 +593,8 @@ function AccountRow({
   onRetryLimits: () => void;
   onRetryTraffic: () => void;
 }) {
-  const custom = isCustomConnection(connection);
+  const legacyCustom = isCustomConnection(connection);
+  const providerRow = providers?.find((row) => row.id === connection.provider);
   const display = displayOf(connection.provider);
   const status = accountStatus(connection, quota, subscription, providers);
   const ownerLabel = teamName(connection.team_id) ?? "Shared";
@@ -617,11 +618,15 @@ function AccountRow({
     >
       <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
-          <ProviderIcon provider={connection.provider} size={16} />
+          <ProviderIcon
+            provider={connection.provider}
+            size={16}
+            custom={providerRow?.custom === true}
+          />
           <AccountNameLink
             connection={connection}
             display={display}
-            custom={custom}
+            custom={legacyCustom}
             inspectHref={inspectHref}
             status={status}
             quota={quota}
@@ -631,7 +636,7 @@ function AccountRow({
             ownerLabel={ownerLabel}
           />
           {connection.free_mode ? <Badge tone="neutral">free</Badge> : null}
-          {custom ? <Badge tone="neutral">custom</Badge> : null}
+          {legacyCustom ? <Badge tone="neutral">custom</Badge> : null}
           <span className="shrink-0 text-caption text-faint">
             {connection.team_id ? `${ownerLabel} team` : "Shared"}
             {trafficFailed
@@ -721,7 +726,7 @@ function AccountRow({
           <div className="min-w-0">
             <dt className="text-faint">Endpoint</dt>
             <dd className="truncate text-fg" title={connection.base_url_override ?? undefined}>
-              {custom && connection.base_url_override
+              {connection.base_url_override
                 ? hostOf(connection.base_url_override)
                 : "Provider default"}
             </dd>
@@ -803,7 +808,8 @@ function ProviderCard({
     [subscriptions],
   );
   const providerId = group.provider ?? group.connections[0]?.provider ?? "";
-  const custom = group.key.startsWith("custom:");
+  const providerRow = providers?.find((row) => row.id === providerId);
+  const legacyCustom = group.legacyCustom;
   const sentence = providerSentence(group, isAdmin);
   const accounts = group.connections.length;
   /** Configure edits the first account when there is only one; otherwise the reader picks. */
@@ -837,7 +843,8 @@ function ProviderCard({
             <ProviderIcon
               provider={group.provider ?? "custom"}
               size={20}
-              baseUrl={custom ? iconBase : undefined}
+              custom={group.custom}
+              baseUrl={legacyCustom ? iconBase : undefined}
             />
           </span>
           <span className="min-w-0 flex-1">
@@ -849,13 +856,30 @@ function ProviderCard({
               >
                 {group.label}
               </Link>
-              {custom ? <Badge tone="neutral">custom endpoint</Badge> : null}
-              {group.code && !custom ? (
+              {legacyCustom ? (
+                <Badge
+                  tone="neutral"
+                  title="An older account pointed at its own URL; convert it to a named provider."
+                >
+                  custom endpoint
+                </Badge>
+              ) : null}
+              {group.custom ? (
+                <Badge tone="neutral" title="Operator-defined provider">
+                  custom
+                </Badge>
+              ) : null}
+              {group.code ? (
                 <Badge tone="neutral" title="Shorthand used in model references">
                   {group.code}
                 </Badge>
               ) : null}
             </span>
+            {group.custom && providerRow?.dialect ? (
+              <span className="mt-0.5 block text-caption text-faint">
+                {protocolLabel(providerRow.dialect)}
+              </span>
+            ) : null}
             <span
               className={cx("mt-0.5 block text-small [overflow-wrap:anywhere]", SENTENCE_TEXT[sentence.tone])}
             >

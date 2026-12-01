@@ -20,6 +20,8 @@ import type { Model } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
 import { GroupHeading } from "./groups";
+import { ProviderLabelProvider, useProviderLabels } from "./provider-context";
+import { codeRef, providerCodeOf, type ProviderLabelMap } from "./provider-labels";
 import { cacheText, isFree, priceText } from "./price";
 import {
   BoardSectionContext,
@@ -73,10 +75,13 @@ const UnifiedRowExpandedContext = createContext<ReadonlySet<string>>(new Set());
 export function UnifiedRowProvider({
   modelByRef,
   isAdmin = false,
+  providerLabels,
   children,
 }: {
   modelByRef: ReadonlyMap<string, Model>;
   isAdmin?: boolean;
+  /** Display name and ref shorthand for each provider id, shared by every row. */
+  providerLabels?: ProviderLabelMap;
   children: ReactNode;
 }) {
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
@@ -93,11 +98,13 @@ export function UnifiedRowProvider({
     [modelByRef, isAdmin, toggle],
   );
   return (
-    <UnifiedRowDataContext.Provider value={dataValue}>
-      <UnifiedRowExpandedContext.Provider value={expanded}>
-        {children}
-      </UnifiedRowExpandedContext.Provider>
-    </UnifiedRowDataContext.Provider>
+    <ProviderLabelProvider labels={providerLabels}>
+      <UnifiedRowDataContext.Provider value={dataValue}>
+        <UnifiedRowExpandedContext.Provider value={expanded}>
+          {children}
+        </UnifiedRowExpandedContext.Provider>
+      </UnifiedRowDataContext.Provider>
+    </ProviderLabelProvider>
   );
 }
 
@@ -202,6 +209,10 @@ export const BoardSection = memo(function BoardSection({
   headingAction?: ReactNode;
 }) {
   const displayName = groupDisplayName(group);
+  const providerLabels = useProviderLabels();
+  const providerCode = group.provider
+    ? providerCodeOf(providerLabels, group.provider)
+    : undefined;
   const sectionCtx = useMemo(
     () => ({ inBoardSection: true, inProviderSection: Boolean(group.provider) }),
     [group.provider],
@@ -212,7 +223,12 @@ export const BoardSection = memo(function BoardSection({
         aria-label={displayName}
         style={deferLayout && !drag ? DEFER_SECTION_STYLE : undefined}
       >
-        <GroupHeading group={group} count={count} action={headingAction} />
+        <GroupHeading
+          group={group}
+          count={count}
+          action={headingAction}
+          providerCode={providerCode}
+        />
         {phone ? (
           <ul aria-label={`${displayName} rows`} className="flex flex-col">
             {rows.map((row, index) => (
@@ -808,9 +824,12 @@ export function StaleIdentity({
   customGroupLabel?: string;
 }) {
   const { inBoardSection } = useBoardSection();
+  const providerLabels = useProviderLabels();
   return (
     <div className="flex min-w-0 flex-col">
-      <span className="truncate font-mono text-small text-faint">{row.ref}</span>
+      <span className="truncate font-mono text-small text-faint">
+        {codeRef(row.ref, providerLabels)}
+      </span>
       <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-caption text-faint">
         <span>not in registry</span>
         {!inBoardSection && customGroupLabel ? (

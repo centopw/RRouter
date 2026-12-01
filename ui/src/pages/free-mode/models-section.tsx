@@ -13,6 +13,7 @@ import {
   cx,
 } from "../../components/ui";
 import { ago, ms, when } from "../../lib/format";
+import { useModelProviders } from "../../lib/queries";
 import {
   authModeLabel,
   compactEndpoint,
@@ -20,6 +21,7 @@ import {
   modelKey,
   modelStatus,
   partitionModels,
+  withProviderLabels,
   type FreeModel,
   type ModelFilter,
 } from "./model";
@@ -113,7 +115,11 @@ export function ModelsSection({
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   const [showUnusable, setShowUnusable] = useState(false);
 
-  const buckets = useMemo(() => partitionModels(models), [models]);
+  // The free-mode wire names only compiled providers; the catalog supplies a custom
+  // provider's display name and ref code so this list matches the Models page.
+  const providers = useModelProviders();
+  const labeled = useMemo(() => withProviderLabels(models, providers.data), [models, providers.data]);
+  const buckets = useMemo(() => partitionModels(labeled), [labeled]);
 
   // If the chosen provider disappears after a refresh, reset cleanly to all providers.
   const activeProvider =
@@ -200,6 +206,9 @@ export function ModelsSection({
             >
               <ProviderIcon provider={entry.id} size={13} />
               {entry.display}
+              <span className="font-mono text-caption opacity-70" title={`Provider code ${entry.code}`}>
+                {entry.code}
+              </span>
               <span className="tnum opacity-80">{entry.count}</span>
             </FilterChip>
           ))}
@@ -310,6 +319,12 @@ export function ModelsSection({
                         >
                           <ProviderIcon provider={row.provider} size={15} />
                           <span className="truncate">{row.provider_display}</span>
+                          <span
+                            className="shrink-0 font-mono text-caption text-faint"
+                            title={`Provider code ${row.provider_code ?? row.provider}`}
+                          >
+                            {row.provider_code ?? row.provider}
+                          </span>
                         </Link>
                         <p className="mt-0.5 text-caption text-faint">{authModeLabel(row)}</p>
                       </td>
@@ -375,6 +390,12 @@ export function ModelsSection({
                           >
                             <ProviderIcon provider={row.provider} size={13} />
                             {row.provider_display}
+                            <span
+                              className="font-mono opacity-80"
+                              title={`Provider code ${row.provider_code ?? row.provider}`}
+                            >
+                              {row.provider_code ?? row.provider}
+                            </span>
                           </Link>
                           <span aria-hidden>·</span>
                           <span>{authModeLabel(row)}</span>

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { HealthBadge } from "../../components/molecules/HealthBadge";
 import {
@@ -30,11 +30,13 @@ import {
   accountStatus,
   apiKeyReplacement,
   baseUrlProblem,
+  codeProblemFor,
   connectionLabel,
   credentialShapeOf,
   derivedIdentifiers,
   freeRpmProblem,
   intProblem,
+  isCustomConnection,
   needsBaseUrlOverride,
   proxyProblem,
   useInvalidateProviders,
@@ -52,6 +54,7 @@ import {
 export function ConnectionDrawer({
   connection,
   spec,
+  providers,
   display,
   quota,
   subscription,
@@ -69,6 +72,8 @@ export function ConnectionDrawer({
 }: {
   connection: Connection;
   spec?: ModelProvider;
+  /** Every provider, for the code-uniqueness check. */
+  providers: ModelProvider[];
   display: string;
   quota?: AccountQuotaRow;
   subscription?: AccountSubscription;
@@ -88,6 +93,10 @@ export function ConnectionDrawer({
   const { invalidate } = useInvalidateProviders();
 
   const [name, setName] = useState(connection.name ?? "");
+  /** The provider's shorthand, shown on this card; edits apply to every account. */
+  const [code, setCode] = useState(spec?.code ?? "");
+  /** A code this drawer just saved, kept until the provider list catches up. */
+  const savedCode = useRef<string | null>(null);
   const [team, setTeam] = useState(connection.team_id ?? "");
   const [priority, setPriority] = useState(String(connection.priority));
   const [weight, setWeight] = useState(String(connection.weight));
@@ -110,6 +119,17 @@ export function ConnectionDrawer({
   useEffect(() => {
     if (touched) return;
     setName(connection.name ?? "");
+    const storedCode = spec?.code ?? "";
+    if (savedCode.current !== null) {
+      // Keep the just-saved value until the refreshed provider list confirms it, so the
+      // field never flickers back to the old code after a successful save.
+      if (storedCode === savedCode.current) {
+        savedCode.current = null;
+        setCode(storedCode);
+      }
+    } else {
+      setCode(storedCode);
+    }
     setTeam(connection.team_id ?? "");
     setPriority(String(connection.priority));
     setWeight(String(connection.weight));
@@ -120,7 +140,7 @@ export function ConnectionDrawer({
         ? ""
         : String(connection.free_rpm),
     );
-  }, [connection, touched]);
+  }, [connection, spec, touched]);
 
   const label = connectionLabel(connection, display);
   const fallbackName = derivedIdentifiers(connection, display)[0]?.text ?? `${display} account`;
@@ -152,7 +172,14 @@ export function ConnectionDrawer({
   const freeRpmProblemText = freeRpmProblem(freeRpm);
   const freeRpmDirty = freeRpmNext !== (connection.free_rpm ?? null);
 
-  const dirty =
+  // The code belongs to the provider row shared by every account of this card. A legacy
+  // custom-URL account only borrows a protocol id, so renaming that protocol from here
+  // would edit an unrelated provider: leave it to the global Provider codes editor.
+  const codeEditable = spec !== undefined && !isCustomConnection(connection);
+  const codeProblemText = codeEditable ? codeProblemFor(code, providers, spec.id) : null;
+  const codeDirty = codeEditable && code.trim() !== spec.code;
+
+  const connectionDirty =
     nextName !== connection.name ||
     nextTeam !== connection.team_id ||
     nextBaseUrl !== (connection.base_url_override ?? "") ||
@@ -162,13 +189,16 @@ export function ConnectionDrawer({
     apiKey.trim() !== "" ||
     freeRpmDirty;
 
+  const dirty = connectionDirty || codeDirty;
+
   const invalid =
     nameProblem !== null ||
     priorityProblem !== null ||
     weightProblem !== null ||
     baseProblem !== null ||
     proxyProblemText !== null ||
-    freeRpmProblemText !== null;
+    freeRpmProblemText !== null ||
+    codeProblemText !== null;
 
   const currentTest = lastTest && lastTest.id === connection.id ? lastTest : null;
   const status = accountStatus(connection, quota, subscription, spec ? [spec] : undefined);
@@ -204,24 +234,42 @@ export function ConnectionDrawer({
     if (proxyEdit) credentials.proxy = proxyNext;
     if (freeRpmDirty) credentials.free_rpm = freeRpmNext;
     try {
-      const keyReplacement = apiKeyReplacement(apiKey);
-      await api.patch<Connection>(`/api/connections/${connection.id}`, {
-        name: nextName,
-        team_id: nextTeam,
-        priority: Number(priority.trim()),
-        weight: Number(weight.trim()),
-        ...(proxyEdit ? { proxy: proxyNext } : {}),
-        ...(freeRpmDirty ? { free_rpm: freeRpmNext } : {}),
-        ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
-        ...(keyReplacement ?? {}),
-      });
+      if (codeDirty && spec) {
+        await api.patch<ModelProvider>(
+          `/api/models/providers/${encodeURIComponent(spec.id)}`,
+          { code: code.trim() },
+        );
+        savedCode.current = code.trim();
+      }
+      if (connectionDirty) {
+        const keyReplacement = apiKeyReplacement(apiKey);
+        await api.patch<Connection>(`/api/connections/${connection.id}`, {
+          name: nextName,
+          team_id: nextTeam,
+          priority: Number(priority.trim()),
+          weight: Number(weight.trim()),
+          ...(proxyEdit ? { proxy: proxyNext } : {}),
+          ...(freeRpmDirty ? { free_rpm: freeRpmNext } : {}),
+          ...(Object.keys(credentials).length > 0 ? { credentials } : {}),
+          ...(keyReplacement ?? {}),
+        });
+      }
       setTouched(false);
       setApiKey("");
       setProxy("");
       setClearProxy(false);
       invalidate();
-      setSavedNotice("Connection updated");
+      setSavedNotice(
+        connectionDirty && codeDirty
+          ? "Connection and provider code updated"
+          : codeDirty
+            ? "Provider code updated"
+            : "Connection updated",
+      );
     } catch (error) {
+      // The code save may have landed before the connection save failed; refresh the
+      // provider list so the field and the card agree with the stored shorthand.
+      if (savedCode.current !== null) invalidate();
       setFailure(error);
     } finally {
       setBusy(false);
@@ -443,6 +491,23 @@ export function ConnectionDrawer({
                   disabled={busy}
                 />
               </Field>
+
+              {codeEditable ? (
+                <Field
+                  label="Provider code"
+                  hint={`The shorthand model references use instead of the provider id. Shared by every ${display} account.`}
+                  error={codeProblemText ?? undefined}
+                >
+                  <Input
+                    value={code}
+                    onChange={(value) => patchField(() => setCode(value))}
+                    placeholder={spec.id}
+                    ariaLabel="provider code"
+                    mono
+                    disabled={busy}
+                  />
+                </Field>
+              ) : null}
 
               <Field
                 label={requiredBaseUrl ? "Resource base URL (required)" : "Base URL override"}

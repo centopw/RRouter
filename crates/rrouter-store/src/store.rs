@@ -801,6 +801,23 @@ pub struct ProviderProfile {
     pub created_at: i64,
 }
 
+/// A named api-key account on a protocol provider that owns its endpoint.
+///
+/// The dashboard before custom providers created these as ordinary accounts on
+/// `openai`/`anthropic` with `credentials.base_url_override`; the endpoint identity the
+/// operator meant lives only in the name and the override (see
+/// [`Store::legacy_custom_endpoints`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LegacyCustomEndpoint {
+    pub connection_id: Uuid,
+    /// The protocol provider the account was created on (`openai` or `anthropic`).
+    pub provider: String,
+    /// The operator's endpoint name, trimmed.
+    pub name: String,
+    /// `credentials.base_url_override`, trimmed of a trailing slash.
+    pub base_url: String,
+}
+
 /// One completed request. Never contains prompt or response bodies.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UsageRecord {
@@ -3563,6 +3580,153 @@ impl Store {
         conn.execute("DELETE FROM models WHERE provider = ?1", params![provider])
             .map_err(migrations::db_err)?;
         Ok(true)
+    }
+
+    // ----- legacy custom endpoints -------------------------------------------------
+
+    /// Legacy custom-endpoint accounts the pre-provider dashboard created.
+    ///
+    /// The detection rule is the dashboard's own (`isCustomConnection` in
+    /// `ui/src/pages/providers/types.ts`): an api-key account on `openai`/`anthropic`
+    /// carrying a `base_url_override`. Two guards keep it conservative:
+    ///
+    /// - the account is **named**: only the custom flow required a name, and that name
+    ///   becomes the provider's display name; an unnamed account has no endpoint identity
+    ///   to carry, so a bare proxy override on a real key is left alone;
+    /// - the override is non-empty after trimming.
+    ///
+    /// Whether the override leaves the provider's own published host is the caller's
+    /// call — only the gateway knows the compiled endpoint, and it skips an account that
+    /// points at that same host (a redundant override, not a custom endpoint).
+    pub async fn legacy_custom_endpoints(&self) -> Result<Vec<LegacyCustomEndpoint>> {
+        let raws: Vec<(Uuid, String, String, Vec<u8>)> = {
+            let conn = self.conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT id, provider, name, data FROM connections \
+                     WHERE provider IN ('openai', 'anthropic') AND auth_type = 'api_key' \
+                       AND name IS NOT NULL AND TRIM(name) <> '' \
+                     ORDER BY created_at ASC, id ASC",
+                )
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map([], |r| {
+                    let raw: String = r.get(0)?;
+                    Ok((raw, r.get(1)?, r.get(2)?, r.get(3)?))
+                })
+                .map_err(migrations::db_err)?;
+            let mut out = Vec::new();
+            for row in rows {
+                let (raw, provider, name, blob) = row.map_err(migrations::db_err)?;
+                let id = Uuid::parse_str(&raw)
+                    .map_err(|e| Error::Store(format!("connection id {raw:?}: {e}")))?;
+                out.push((id, provider, name, blob));
+            }
+            out
+        };
+        let mut out = Vec::new();
+        for (id, provider, name, blob) in raws {
+            let plain = self.cipher.open(id.as_bytes(), &blob)?;
+            let credentials: Credentials = serde_json::from_slice(&plain).map_err(|e| {
+                Error::Store(format!("credential blob for {id} is not valid JSON: {e}"))
+            })?;
+            let Some(base_url) = credentials
+                .base_url_override
+                .as_deref()
+                .map(str::trim)
+                .filter(|url| !url.is_empty())
+            else {
+                continue;
+            };
+            out.push(LegacyCustomEndpoint {
+                connection_id: id,
+                provider,
+                name: name.trim().to_string(),
+                base_url: base_url.trim_end_matches('/').to_string(),
+            });
+        }
+        out.retain(|endpoint| !endpoint.name.is_empty());
+        Ok(out)
+    }
+
+    /// Re-point one account, and the model rows attributed to it, onto `provider`.
+    ///
+    /// `models_follow` is the caller's judgement that the old provider namespace had no
+    /// other account: only then can its `custom` and `upstream` rows be attributed to
+    /// this endpoint. `synced`/`catalog` rows describe the compiled provider itself and
+    /// stay. `free_models` rows carry a `connection_id`, so they always follow the
+    /// account. Historical `usage` and `attempts` rows never move: they record what was
+    /// called, not what should be called next.
+    ///
+    /// Returns whether the account existed.
+    pub async fn repoint_custom_endpoint(
+        &self,
+        connection_id: Uuid,
+        provider: &str,
+        models_follow: bool,
+    ) -> Result<bool> {
+        let mut conn = self.conn();
+        let tx = conn
+            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+            .map_err(migrations::db_err)?;
+        let old: Option<String> = tx
+            .query_row(
+                "SELECT provider FROM connections WHERE id = ?1",
+                params![connection_id.to_string()],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(migrations::db_err)?;
+        let Some(old) = old else {
+            return Ok(false);
+        };
+        tx.execute(
+            "UPDATE connections SET provider = ?2, updated_at = ?3 WHERE id = ?1",
+            params![connection_id.to_string(), provider, now()],
+        )
+        .map_err(migrations::db_err)?;
+        tx.execute(
+            "UPDATE free_models SET provider = ?2 WHERE connection_id = ?1",
+            params![connection_id.to_string(), provider],
+        )
+        .map_err(migrations::db_err)?;
+        if models_follow && old != provider {
+            tx.execute(
+                "UPDATE models SET provider = ?2 \
+                 WHERE provider = ?1 AND source IN ('custom', 'upstream')",
+                params![old, provider],
+            )
+            .map_err(migrations::db_err)?;
+        }
+        tx.commit().map_err(migrations::db_err)?;
+        Ok(true)
+    }
+
+    // ----- one-time data migrations ------------------------------------------------
+
+    /// Whether the one-time data migration `name` has completed on this database.
+    pub async fn data_migration_applied(&self, name: &str) -> Result<bool> {
+        let conn = self.conn();
+        let n: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM data_migrations WHERE name = ?1",
+                params![name],
+                |r| r.get(0),
+            )
+            .map_err(migrations::db_err)?;
+        Ok(n > 0)
+    }
+
+    /// Record `name` as applied. Idempotent: a second call keeps the first timestamp.
+    pub async fn mark_data_migration(&self, name: &str) -> Result<()> {
+        self.conn()
+            .execute(
+                "INSERT INTO data_migrations (name, applied_at) VALUES (?1, ?2) \
+                 ON CONFLICT(name) DO NOTHING",
+                params![name, now()],
+            )
+            .map_err(migrations::db_err)?;
+        Ok(())
     }
 
     // ----- combos ------------------------------------------------------------------

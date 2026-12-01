@@ -526,6 +526,7 @@ export default function Providers() {
           key={inspected.id}
           connection={inspected}
           spec={providers.data?.find((p) => p.id === inspected.provider)}
+          providers={providers.data ?? []}
           display={displayOf(inspected.provider)}
           quota={quotaById.get(inspected.id)}
           subscription={subscriptionById.get(inspected.id)}

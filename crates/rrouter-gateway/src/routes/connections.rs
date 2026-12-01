@@ -291,7 +291,9 @@ pub async fn create(
         Err(e) => return admin_error(&e),
     };
     // A custom provider owns its endpoint; an account for it dispatches there unless the
-    // operator explicitly points this one elsewhere.
+    // operator explicitly points this one elsewhere. An empty or absent `base_url_override`
+    // is therefore exactly right for it, not an error.
+    let owns_endpoint = state.provider_is_custom(&provider);
     if creds.base_url_override.is_none() {
         creds.base_url_override = state.custom_base_url(&provider);
     }
@@ -301,6 +303,7 @@ pub async fn create(
         Some(spec),
         creds.base_url_override.as_deref(),
         value.get("credentials"),
+        owns_endpoint,
     ) {
         return admin_error(&e);
     }
@@ -403,14 +406,15 @@ pub async fn update(
         // A provider dropped from the registry has no rule to apply; the empty-value check
         // still runs, so a removed provider's account can be re-keyed but not broken.
         let spec = state.provider_spec(&existing.provider);
+        let owns_endpoint = state.provider_is_custom(&existing.provider);
         // A custom provider's transport lives in the connection; clearing it would send
         // the account to the compiled protocol's own host.
-        if state.provider_is_custom(&existing.provider) && effective.is_none() {
+        if owns_endpoint && effective.is_none() {
             return admin_error(&Error::BadRequest(
                 "a custom provider connection cannot clear its base URL".into(),
             ));
         }
-        if let Err(e) = check_override(spec, effective, Some(creds)) {
+        if let Err(e) = check_override(spec, effective, Some(creds), owns_endpoint) {
             return admin_error(&e);
         }
         if let Err(e) = state.store.merge_credentials(uuid, patch).await {
@@ -1069,18 +1073,26 @@ pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
 /// gateway's refusal of an explicitly empty value — an empty base URL would send every
 /// request to the origin root, and the credential-merge model has no way to express "remove
 /// this field", so the honest answer is a message rather than a silently unusable row.
+///
+/// `provider_owns_endpoint` is the caller's statement that the provider (not the account)
+/// names the address. Then an empty value is not a mistake: the route already replaced it
+/// with the provider's own base URL, and refusing the body would make a custom provider's
+/// account demand a field it does not need.
 fn check_override(
     spec: Option<&rrouter_auth::ProviderSpec>,
     effective: Option<&str>,
     credentials: Option<&Value>,
+    provider_owns_endpoint: bool,
 ) -> Result<(), Error> {
-    if let Some(raw) = credentials.and_then(|creds| creds.get("base_url_override")) {
-        if raw.as_str().is_some_and(|value| value.trim().is_empty()) {
-            return Err(Error::BadRequest(
-                "base_url_override cannot be empty: an empty base URL would send traffic to \
-                 the origin root. Send a full URL, or omit the field to keep the saved one."
-                    .into(),
-            ));
+    if !provider_owns_endpoint {
+        if let Some(raw) = credentials.and_then(|creds| creds.get("base_url_override")) {
+            if raw.as_str().is_some_and(|value| value.trim().is_empty()) {
+                return Err(Error::BadRequest(
+                    "base_url_override cannot be empty: an empty base URL would send traffic to \
+                     the origin root. Send a full URL, or omit the field to keep the saved one."
+                        .into(),
+                ));
+            }
         }
     }
     match spec {

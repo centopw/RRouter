@@ -193,6 +193,69 @@
         "PUT"
       ]
     },
+    "/api/egress": {
+      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/egress.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET",
+        "POST"
+      ]
+    },
+    "/api/egress/*": {
+      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/egress.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "DELETE",
+        "GET",
+        "PATCH"
+      ]
+    },
+    "/api/egress/deploy": {
+      "handler": "crates/rrouter-gateway/src/egress_deploy.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/egress_deploy.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "POST"
+      ]
+    },
+    "/api/egress/health": {
+      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/egress.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "POST"
+      ]
+    },
+    "/api/egress/onboard": {
+      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/egress.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "POST"
+      ]
+    },
+    "/api/egress/pool": {
+      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/egress.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET"
+      ]
+    },
     "/api/evals/runs": {
       "handler": "crates/rrouter-gateway/src/routes/evals.rs",
       "handlers": [
@@ -437,6 +500,7 @@
       ],
       "pages": [
         "access/keys",
+        "free-mode",
         "models",
         "playground/chat",
         "providers",
@@ -1060,7 +1124,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -1122,11 +1187,13 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/teams.rs",
@@ -1199,7 +1266,8 @@
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/keys/key-settings-drawer.tsx": 1,
         "ui/src/pages/keys/spend-cell.tsx": 1,
-        "ui/src/pages/models/price.ts": 3
+        "ui/src/pages/models/price.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -1311,12 +1379,15 @@
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/keys/key-settings-drawer.tsx",
         "ui/src/pages/keys/spend-cell.tsx",
-        "ui/src/pages/models/price.ts"
+        "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-auth/tests/manifests.rs",
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
         "crates/rrouter-gateway/tests/google_cca.rs",
         "crates/rrouter-gateway/tests/keys.rs",
@@ -1332,6 +1403,7 @@
         "scripts/backup_restore_smoke.py",
         "scripts/free_mode_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/onboarding.spec.ts",
@@ -1395,7 +1467,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -1499,7 +1572,8 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -1515,6 +1589,7 @@
         "scripts/backup_restore_smoke.py",
         "scripts/e2e_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
@@ -1575,7 +1650,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -1659,7 +1735,8 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -1671,6 +1748,7 @@
         "crates/rrouter-gateway/tests/teams.rs",
         "crates/rrouter-store/tests/store.rs",
         "scripts/backup_restore_smoke.py",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts"
       ]
     },
@@ -1744,6 +1822,7 @@
         "ui/src/pages/activity/request-log.tsx": 1,
         "ui/src/pages/activity/summary.tsx": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/usage/quota.tsx": 2
       },
@@ -1868,6 +1947,7 @@
         "ui/src/pages/activity/request-log.tsx",
         "ui/src/pages/activity/summary.tsx",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
         "ui/src/pages/usage/quota.tsx"
       ],
@@ -1876,6 +1956,8 @@
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
@@ -1895,6 +1977,7 @@
         "scripts/free_mode_smoke.py",
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
@@ -2442,6 +2525,7 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -2513,6 +2597,7 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -2523,6 +2608,7 @@
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts"
       ]
     },
@@ -2690,26 +2776,33 @@
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
-        "ui/src/lib/api.ts": 3,
+        "ui/src/lib/api.ts": 2,
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 4,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 2,
         "ui/src/lib/free-mode.ts": 2,
-        "ui/src/lib/http.ts": 4,
+        "ui/src/lib/http.ts": 3,
+        "ui/src/lib/model-ref.ts": 3,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/advanced-section.tsx": 1,
+        "ui/src/pages/free-mode/egress-section.tsx": 1,
         "ui/src/pages/free-mode/fallback-card.tsx": 1,
         "ui/src/pages/free-mode/hooks.ts": 1,
         "ui/src/pages/free-mode/model.ts": 1,
         "ui/src/pages/free-mode/models-section.tsx": 1,
-        "ui/src/pages/free-mode/status-hero.tsx": 1
+        "ui/src/pages/free-mode/status-hero.tsx": 1,
+        "ui/src/pages/models/provider-labels.ts": 2
       },
       "docs": [
+        "docs/API.md",
+        "docs/CONFIG.md",
         "docs/FREE_MODE.md",
         "docs/ROUTING.md"
       ],
-      "endpoints": [],
+      "endpoints": [
+        "/api/models/providers"
+      ],
       "hooks": {
         "useDiscoverFreeMode": [
           "ui/src/pages/free-mode/advanced-section.tsx"
@@ -2719,6 +2812,12 @@
         ],
         "useImportFreeMode": [
           "ui/src/pages/free-mode/advanced-section.tsx"
+        ],
+        "useIsAdmin": [
+          "ui/src/pages/free-mode/egress-section.tsx"
+        ],
+        "useModelProviders": [
+          "ui/src/pages/free-mode/models-section.tsx"
         ],
         "useTeardownFreeMode": [
           "ui/src/pages/free-mode/advanced-section.tsx"
@@ -2780,20 +2879,29 @@
         "ui/src/lib/free-mode-document.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/model-ref.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/advanced-section.tsx",
+        "ui/src/pages/free-mode/egress-section.tsx",
         "ui/src/pages/free-mode/fallback-card.tsx",
         "ui/src/pages/free-mode/hooks.ts",
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/free-mode/models-section.tsx",
-        "ui/src/pages/free-mode/status-hero.tsx"
+        "ui/src/pages/free-mode/status-hero.tsx",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/auth.rs",
+        "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
+        "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-router/tests/free_mode.rs",
         "scripts/free_mode_smoke.py",
+        "ui/src/pages/free-mode/egress.test.ts",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/free-mode-document.test.ts"
       ]
@@ -2854,7 +2962,8 @@
         "ui/src/lib/media.ts": 3,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/auth/sign-in.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -2922,7 +3031,8 @@
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/auth/sign-in.tsx",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -3014,6 +3124,8 @@
         "ui/src/pages/models/params.ts": 1,
         "ui/src/pages/models/preset-header.tsx": 1,
         "ui/src/pages/models/price.ts": 2,
+        "ui/src/pages/models/provider-context.tsx": 2,
+        "ui/src/pages/models/provider-labels.ts": 1,
         "ui/src/pages/models/rows.tsx": 1,
         "ui/src/pages/models/table-unified.tsx": 1,
         "ui/src/pages/models/unified-rows.ts": 1
@@ -3191,6 +3303,8 @@
         "ui/src/pages/models/params.ts",
         "ui/src/pages/models/preset-header.tsx",
         "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-context.tsx",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/models/rows.tsx",
         "ui/src/pages/models/table-unified.tsx",
         "ui/src/pages/models/unified-rows.ts"
@@ -3199,6 +3313,7 @@
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
         "crates/rrouter-gateway/tests/google_cca.rs",
@@ -3227,6 +3342,7 @@
         "scripts/model_presets_smoke.py",
         "scripts/oauth_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
@@ -3299,6 +3415,7 @@
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/price.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/playground/composer.tsx": 1,
         "ui/src/pages/playground/turn-card.tsx": 1
       },
@@ -3402,6 +3519,7 @@
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/playground/composer.tsx",
         "ui/src/pages/playground/turn-card.tsx"
       ],
@@ -3480,7 +3598,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [
@@ -3581,12 +3700,14 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-store/tests/evals.rs",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/navigation.test.ts"
@@ -3646,7 +3767,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [
@@ -3729,12 +3851,14 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-store/tests/store.rs",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/navigation.test.ts"
       ]
@@ -3801,6 +3925,7 @@
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/account-preview.tsx": 2,
         "ui/src/pages/providers/account-row.tsx": 1,
         "ui/src/pages/providers/add-provider-flow.tsx": 1,
@@ -3930,6 +4055,7 @@
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/account-preview.tsx",
         "ui/src/pages/providers/account-row.tsx",
         "ui/src/pages/providers/add-provider-flow.tsx",
@@ -3946,6 +4072,8 @@
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/files_batches.rs",
@@ -3975,6 +4103,7 @@
         "scripts/free_mode_smoke.py",
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
@@ -4045,6 +4174,7 @@
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/price.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/quickstart/recipes.ts": 1
       },
       "docs": [
@@ -4131,6 +4261,7 @@
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/quickstart/recipes.ts"
       ],
       "tests": [
@@ -4345,7 +4476,8 @@
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/price.ts": 2
+        "ui/src/pages/models/price.ts": 2,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -4430,7 +4562,8 @@
         "ui/src/lib/model-name.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/price.ts"
+        "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -4506,7 +4639,8 @@
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/price.ts": 2
+        "ui/src/pages/models/price.ts": 2,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -4592,7 +4726,8 @@
         "ui/src/lib/model-name.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/price.ts"
+        "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -4676,6 +4811,7 @@
         "ui/src/pages/models/params.ts": 2,
         "ui/src/pages/models/preset-header.tsx": 1,
         "ui/src/pages/models/price.ts": 4,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/models/unified-rows.ts": 3
       },
       "docs": [
@@ -4785,6 +4921,7 @@
         "ui/src/pages/models/params.ts",
         "ui/src/pages/models/preset-header.tsx",
         "ui/src/pages/models/price.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/models/unified-rows.ts"
       ],
       "tests": [
@@ -4862,7 +4999,8 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 1,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -4943,13 +5081,15 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/files_batches.rs",
@@ -5259,7 +5399,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -5326,11 +5467,13 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-auth/tests/wire_profile.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
+        "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/navigation.test.ts"
@@ -5391,6 +5534,7 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -5473,6 +5617,7 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -5481,6 +5626,8 @@
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/keys.rs",
         "crates/rrouter-gateway/tests/models.rs",
@@ -5554,7 +5701,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -5617,7 +5765,8 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -5679,7 +5828,8 @@
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/media.ts": 1,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -5754,7 +5904,8 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -5823,6 +5974,7 @@
         "ui/src/lib/oauth.ts": 2,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/setup/first-request.ts": 2,
         "ui/src/pages/setup/key.tsx": 1,
         "ui/src/pages/setup/request.tsx": 1,
@@ -5934,6 +6086,7 @@
         "ui/src/lib/oauth.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/setup/first-request.ts",
         "ui/src/pages/setup/key.tsx",
         "ui/src/pages/setup/request.tsx",
@@ -5948,6 +6101,8 @@
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/files_batches.rs",
@@ -6043,7 +6198,8 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 3,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [],
       "endpoints": [],
@@ -6113,7 +6269,8 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": []
     },
@@ -6172,7 +6329,8 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 3,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/DEPLOY.md",
@@ -6245,7 +6403,8 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
@@ -6441,7 +6600,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/API.md",
@@ -6520,12 +6680,15 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/keys.rs",
         "crates/rrouter-gateway/tests/models.rs",
@@ -6539,6 +6702,8 @@
         "scripts/free_mode_smoke.py",
         "scripts/oauth_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/free-mode/egress.test.ts",
+        "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
@@ -6713,7 +6878,8 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
         "docs/EVENTS.md",
@@ -6804,11 +6970,13 @@
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/webhooks.rs",
         "crates/rrouter-store/tests/webhooks.rs",
+        "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts"
       ]
@@ -6874,6 +7042,7 @@
         "ui/src/lib/refusal.ts": 3,
         "ui/src/lib/url-state.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/usage/aggregate.ts": 1,
         "ui/src/pages/usage/board-model.ts": 1,
@@ -7010,6 +7179,7 @@
         "ui/src/lib/refusal.ts",
         "ui/src/lib/url-state.ts",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
         "ui/src/pages/usage/aggregate.ts",
         "ui/src/pages/usage/board-model.ts",
@@ -7034,6 +7204,8 @@
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/egress.rs",
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/evals.rs",
         "crates/rrouter-gateway/tests/free_mode.rs",
@@ -7058,6 +7230,7 @@
         "scripts/e2e_smoke.py",
         "scripts/free_mode_smoke.py",
         "scripts/test-surface-map.sh",
+        "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
@@ -7213,6 +7386,8 @@
     "crates/rrouter-gateway/tests/compression.rs",
     "crates/rrouter-gateway/tests/config_file.rs",
     "crates/rrouter-gateway/tests/connection_scope.rs",
+    "crates/rrouter-gateway/tests/egress.rs",
+    "crates/rrouter-gateway/tests/egress_deploy.rs",
     "crates/rrouter-gateway/tests/egress_proxy.rs",
     "crates/rrouter-gateway/tests/evals.rs",
     "crates/rrouter-gateway/tests/files_batches.rs",
@@ -7251,6 +7426,7 @@
     "scripts/test-release-tools.sh",
     "scripts/test-surface-map.sh",
     "ui/src/components/provider-icon.test.ts",
+    "ui/src/pages/free-mode/egress.test.ts",
     "ui/src/pages/models/models.test.ts",
     "ui/src/pages/providers/providers.test.ts",
     "ui/tests/browser/dashboard.spec.ts",
@@ -7278,6 +7454,12 @@
     "/api/connections/*/test",
     "/api/disabled/*",
     "/api/disabled/*/enable",
+    "/api/egress",
+    "/api/egress/*",
+    "/api/egress/deploy",
+    "/api/egress/health",
+    "/api/egress/onboard",
+    "/api/egress/pool",
     "/api/evals/suites/*",
     "/api/evals/suites/*/cases",
     "/api/evals/suites/*/cases/*",
@@ -7320,7 +7502,6 @@
     "access/audit reaches no /api hook (read fine, or the page is static)",
     "access/users reaches no /api hook (read fine, or the page is static)",
     "forgot reaches no /api hook (read fine, or the page is static)",
-    "free-mode reaches no /api hook (read fine, or the page is static)",
     "invite/:token reaches no /api hook (read fine, or the page is static)",
     "register reaches no /api hook (read fine, or the page is static)",
     "settings/appearance reaches no /api hook (read fine, or the page is static)",

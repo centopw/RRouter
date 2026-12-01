@@ -95,7 +95,14 @@ const CAPTURE_CAP: usize = 64 * 1024;
 
 /// Headers whose values never reach the capture table. They are still listed by name so
 /// a reader can see that the client sent one; only the value is replaced.
-const CAPTURE_REDACTED: &[&str] = &["authorization", "x-api-key", "api-key", "cookie"];
+const CAPTURE_REDACTED: &[&str] = &[
+    // `x-edge-key` carries a free-mode account credential on an egress hop.
+    "authorization",
+    "x-api-key",
+    "api-key",
+    "cookie",
+    "x-edge-key",
+];
 
 /// The stored prefix of one body, and whether it was cut.
 ///
@@ -307,6 +314,23 @@ struct Prepared {
     /// The account's own egress client: pinned to its proxy when it has one, so every
     /// send for this attempt — including the catalog and signer calls a Qoder attempt
     /// makes before the chat — leaves from the same address.
+    http: reqwest::Client,
+    /// The pool member this send is routed through, when the attempt was rewritten to an
+    /// egress. The id is fed back to the pool's breaker after the send.
+    egress: Option<String>,
+    /// The direct send this attempt was rewritten away from. Kept so a relay that rejects
+    /// RRouter's own credential (a relay-side 401/403) can be retried from the account's
+    /// own address instead of charging that refusal to the account's breaker.
+    direct: Option<DirectLeg>,
+}
+
+/// The account's own target for an attempt, saved before an egress rewrite.
+///
+/// `http` is the account's per-account proxy client: the replay must leave from the same
+/// address the operator configured, never from the gateway's home address.
+struct DirectLeg {
+    urls: Vec<String>,
+    headers: HeaderMap,
     http: reqwest::Client,
 }
 
@@ -2967,6 +2991,20 @@ fn same_dialect_body(
 
 /// Outbound URL + dialect for a candidate's provider. Public so the admin probe uses
 /// exactly the same routing rules as the hot path.
+/// The upstream base a relay needs to rebuild this attempt's URL:
+/// `https://api.groq.com/openai/v1/chat/completions` -> `https://api.groq.com/openai/v1`.
+/// `None` when the URL does not end in a chat endpoint, in which case the send stays direct
+/// rather than asking a relay to guess.
+fn egress_target(url: &str) -> Option<String> {
+    let url = url.trim_end_matches('/');
+    for suffix in ["/chat/completions", "/completions"] {
+        if let Some(base) = url.strip_suffix(suffix) {
+            return (!base.is_empty()).then(|| base.to_string());
+        }
+    }
+    None
+}
+
 pub fn endpoint_for(
     spec: &ProviderSpec,
     override_url: Option<&str>,
@@ -3882,14 +3920,18 @@ impl Attempt<'_> {
                     Dialect::OpenAiChat,
                 );
             rotation.note_model_send(candidate.connection, norm_model);
-            return Ok(Prepared {
+            let mut prepared = Prepared {
                 urls: vec![url],
                 dialect: Dialect::OpenAiChat,
                 headers,
                 project: None,
                 qoder: None,
                 http: self.state.http.clone(),
-            });
+                egress: None,
+                direct: None,
+            };
+            self.route_via_egress(candidate, &mut prepared, trace, false);
+            return Ok(prepared);
         }
 
         let spec = self.provider(candidate)?;
@@ -3942,7 +3984,7 @@ impl Attempt<'_> {
             }
         }
 
-        let prepared = self.prepare_with(candidate, spec, &creds, trace).await?;
+        let mut prepared = self.prepare_with(candidate, spec, &creds, trace).await?;
         if is_free_send {
             if is_public_free
                 && crate::free_mode::vendored_provider_daily_cap(&candidate.provider, false)
@@ -3951,8 +3993,67 @@ impl Attempt<'_> {
                 rotation.note_provider_day(candidate.connection, &candidate.provider);
             }
             rotation.note_model_send(candidate.connection, norm_model);
+            // Egress is chosen before the send. The member's own secret authenticates the
+            // relay hop (`Authorization`), while the account's credential travels in
+            // `x-edge-key` for the relay to forward upstream. Paid sends never reach this
+            // branch.
+            self.route_via_egress(candidate, &mut prepared, trace, true);
         }
         Ok(prepared)
+    }
+
+    /// Rewrite a free-mode attempt to leave through a pool member, when one is eligible.
+    ///
+    /// Only OpenAI-chat attempts qualify: a CCA/Qoder envelope is provider-specific and
+    /// cannot be relayed by a generic OpenAI-compatible worker. The account's proxy client
+    /// is replaced by the direct one — egress identity is the member's, not the account's.
+    fn route_via_egress(
+        &self,
+        candidate: &Candidate,
+        prepared: &mut Prepared,
+        trace: &AttemptTrace,
+        keyed: bool,
+    ) -> Option<String> {
+        if prepared.dialect != Dialect::OpenAiChat || prepared.egress.is_some() {
+            return None;
+        }
+        // The built-in relay's default chain is empty: it needs the selected upstream as
+        // `x-edge-target`, derived from the URL the account would have been sent to.
+        let target = prepared.urls.first().and_then(|url| egress_target(url))?;
+        // The attempt's own upstream credential (account key, or the `Bearer public`
+        // placeholder of an anonymous free send). It travels in `x-edge-key`, never as the
+        // relay's own bearer, so the relay cannot substitute its PROXY_KEY upstream.
+        let account = prepared
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let lease = self
+            .state
+            .egress()
+            .acquire(&candidate.provider, keyed, crate::now_unix())?;
+        tracing::info!(
+            egress = %lease.id,
+            provider = %candidate.provider,
+            model = %candidate.model,
+            target = %target,
+            credential = account.is_some(),
+            "routing free-mode send through an egress"
+        );
+        // Keep the account's own target: a relay that rejects our credential must not
+        // turn into an account failure, so the attempt can be replayed directly.
+        prepared.direct = Some(DirectLeg {
+            urls: prepared.urls.clone(),
+            headers: prepared.headers.clone(),
+            http: prepared.http.clone(),
+        });
+        prepared.urls = vec![lease.chat_url()];
+        prepared.http = self.state.http.clone();
+        let mut headers = lease.request_headers(&target, account.as_deref());
+        inject_trace_headers(&mut headers, trace);
+        prepared.headers = headers;
+        prepared.egress = Some(lease.id.clone());
+        Some(lease.id)
     }
 
     /// The rest of [`Self::prepare`], for a caller that already holds this attempt's
@@ -4006,6 +4107,8 @@ impl Attempt<'_> {
                 project: Some(project),
                 qoder: None,
                 http,
+                egress: None,
+                direct: None,
             });
         }
         if is_qoder(&candidate.provider) {
@@ -4053,6 +4156,8 @@ impl Attempt<'_> {
             project: None,
             qoder: None,
             http,
+            egress: None,
+            direct: None,
         })
     }
 
@@ -4111,6 +4216,8 @@ impl Attempt<'_> {
             dialect: Dialect::QoderAgent,
             headers,
             project: None,
+            egress: None,
+            direct: None,
             qoder: Some(QoderPrepared {
                 session_id: rrouter_translate::qoder::session_id(&signer.user_id, &model),
                 signer,
@@ -4159,6 +4266,9 @@ impl Attempt<'_> {
                     self.trace.set_upstream_ms(sent.elapsed());
                     let status = resp.status();
                     if status.is_success() {
+                        if let Some(id) = prepared.egress.as_deref() {
+                            self.state.egress().record_success(id, crate::now_unix());
+                        }
                         return Ok(resp);
                     }
                     // Read before the body is consumed: these headers are the only thing
@@ -4170,6 +4280,48 @@ impl Attempt<'_> {
                         .bytes()
                         .await
                         .map_err(|e| Box::new(Failure::transport(transport_error(e))))?;
+                    // Feed the pool's breaker. A relay refusal (`edge_relay_*`) is the
+                    // member's failure, never the account's: quarantine it and replay the
+                    // account's own target directly, so the dispatcher never sees a 401 it
+                    // would charge to a healthy account for 300 s.
+                    if let Some(id) = prepared.egress.as_deref() {
+                        if crate::egress::is_relay_refusal(status.as_u16(), &bytes) {
+                            self.state.egress().record_refusal(id, crate::now_unix());
+                            if let Some(direct) = prepared
+                                .direct
+                                .as_ref()
+                                .filter(|_| prepared.qoder.is_none())
+                            {
+                                tracing::warn!(
+                                    egress = %id,
+                                    status = status.as_u16(),
+                                    "egress rejected the relay credential; retrying the account directly"
+                                );
+                                let fallback = Prepared {
+                                    urls: direct.urls.clone(),
+                                    dialect: prepared.dialect,
+                                    headers: direct.headers.clone(),
+                                    project: prepared.project.clone(),
+                                    qoder: None,
+                                    http: direct.http.clone(),
+                                    egress: None,
+                                    direct: None,
+                                };
+                                return Box::pin(
+                                    self.post_with_fallback(candidate, &fallback, wire),
+                                )
+                                .await;
+                            }
+                        } else {
+                            // 429/5xx/transport trips the breaker after three in a row.
+                            self.state.egress().record_failure(
+                                id,
+                                Some(status.as_u16()),
+                                &format!("upstream HTTP {}", status.as_u16()),
+                                crate::now_unix(),
+                            );
+                        }
+                    }
                     if matches!(status.as_u16(), 429 | 413) {
                         let text = String::from_utf8_lossy(&bytes);
                         let rotation = self.state.planner.free_rotation();
@@ -4228,7 +4380,17 @@ impl Attempt<'_> {
                     last_server_error = Some((status.as_u16(), bytes, retry_after));
                     transport = None;
                 }
-                Err(e) => transport = Some(transport_error(e)),
+                Err(e) => {
+                    if let Some(id) = prepared.egress.as_deref() {
+                        self.state.egress().record_failure(
+                            id,
+                            None,
+                            "egress transport failure",
+                            crate::now_unix(),
+                        );
+                    }
+                    transport = Some(transport_error(e));
+                }
             }
         }
         if let Some((status, bytes, retry_after)) = last_server_error {
@@ -6901,6 +7063,10 @@ mod tests {
         );
         headers.insert("x-api-key", HeaderValue::from_static("sk-abc"));
         headers.insert("api-key", HeaderValue::from_static("sk-def"));
+        headers.insert(
+            "x-edge-key",
+            HeaderValue::from_static("Bearer sk-edge-account"),
+        );
         headers.insert(header::COOKIE, HeaderValue::from_static("session=secret"));
         headers.insert("x-client-name", HeaderValue::from_static("dashboard"));
         let parsed: Value = serde_json::from_str(&capture_headers(&headers)).expect("json");
@@ -6909,7 +7075,13 @@ mod tests {
         }
         assert_eq!(parsed["x-client-name"], "dashboard");
         let raw = parsed.to_string();
-        for secret in ["sk-live", "sk-abc", "sk-def", "session=secret"] {
+        for secret in [
+            "sk-live",
+            "sk-abc",
+            "sk-def",
+            "sk-edge-account",
+            "session=secret",
+        ] {
             assert!(!raw.contains(secret), "{secret} leaked into {raw}");
         }
     }
@@ -6978,6 +7150,293 @@ mod tests {
         assert_eq!(
             free_fallback_reason(&Error::Unauthorized("nope".into())),
             None
+        );
+    }
+}
+
+#[cfg(test)]
+mod egress_refusal_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use axum::extract::State;
+    use axum::response::{IntoResponse, Response};
+    use axum::routing::{get, post};
+    use axum::Router;
+    use serde_json::json;
+
+    #[derive(Clone)]
+    struct Mocks {
+        relay_hits: Arc<AtomicUsize>,
+        direct_hits: Arc<AtomicUsize>,
+        direct_auth: Arc<Mutex<String>>,
+        direct_client: Arc<Mutex<String>>,
+    }
+
+    async fn relay_health() -> impl IntoResponse {
+        axum::Json(json!({
+            "ok": true,
+            "runtime": "test",
+            "configured": true,
+            "keys": true,
+            "targets": true,
+            "egress": [{ "ip": "203.0.113.99", "colo": "TST" }],
+        }))
+    }
+
+    /// The relay rejects RRouter's own bearer, exactly like a stale PROXY_KEY does.
+    async fn relay_chat(State(state): State<Mocks>) -> Response {
+        state.relay_hits.fetch_add(1, Ordering::SeqCst);
+        (
+            StatusCode::UNAUTHORIZED,
+            axum::Json(json!({
+                "error": {
+                    "type": "edge_relay_unauthorized",
+                    "message": "missing or invalid bearer token",
+                }
+            })),
+        )
+            .into_response()
+    }
+
+    async fn direct_chat(State(state): State<Mocks>, headers: HeaderMap) -> Response {
+        state.direct_hits.fetch_add(1, Ordering::SeqCst);
+        *state.direct_auth.lock().unwrap_or_else(|e| e.into_inner()) = headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        *state
+            .direct_client
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = headers
+            .get("x-account-client")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string();
+        axum::Json(json!({
+            "id": "chatcmpl-direct",
+            "object": "chat.completion",
+            "model": "m",
+            "choices": [{
+                "index": 0,
+                "message": { "role": "assistant", "content": "from direct" },
+                "finish_reason": "stop",
+            }],
+            "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 },
+        }))
+        .into_response()
+    }
+
+    async fn serve(router: Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock");
+        let addr = listener.local_addr().expect("addr");
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        format!("http://{addr}")
+    }
+
+    /// A relay whose `/health` is open succeeds the probe but rejects the send. The
+    /// refusal must quarantine the member and be replayed from the account's own address,
+    /// never returned as an upstream 401 the dispatcher would charge to the account.
+    #[tokio::test]
+    async fn relay_refusal_quarantines_the_member_and_retries_direct() {
+        let dir = std::env::temp_dir().join(format!("rrouter-egress-unit-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).expect("dir");
+        let mut config = crate::config::Config::resolve(&(|_name: &str| None), None)
+            .expect("config")
+            .config;
+        config.data_dir = dir.clone();
+        let state = Arc::new(crate::AppState {
+            store: Arc::new(rrouter_store::Store::open_in_memory().expect("store")),
+            catalog: Arc::new(rrouter_router::Catalog::builtin()),
+            refresher: Arc::new(rrouter_auth::Refresher::new(
+                reqwest::Client::builder()
+                    .timeout(std::time::Duration::from_secs(10))
+                    .build()
+                    .expect("client"),
+            )),
+            planner: rrouter_router::Planner::new(),
+            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
+                rrouter_router::Breaker::new(),
+            )),
+            http: reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(10))
+                .build()
+                .expect("client"),
+            config: crate::config::ConfigSnapshot::from(config),
+            started: Instant::now(),
+            oauth: rrouter_auth::OAuthFlows::new(),
+            counters: Default::default(),
+            envelope_drops: Default::default(),
+            providers: std::sync::RwLock::new(Default::default()),
+            concurrency: std::sync::RwLock::new(None),
+            proxy_clients: Default::default(),
+            auth: crate::auth::Auth::load(&dir, false),
+        });
+
+        let mocks = Mocks {
+            relay_hits: Arc::new(AtomicUsize::new(0)),
+            direct_hits: Arc::new(AtomicUsize::new(0)),
+            direct_auth: Arc::new(Mutex::new(String::new())),
+            direct_client: Arc::new(Mutex::new(String::new())),
+        };
+        let relay = serve(
+            Router::new()
+                .route("/health", get(relay_health))
+                .route("/v1/chat/completions", post(relay_chat))
+                .with_state(mocks.clone()),
+        )
+        .await;
+        let direct = serve(
+            Router::new()
+                .route("/v1/chat/completions", post(direct_chat))
+                .with_state(mocks.clone()),
+        )
+        .await;
+
+        let now = crate::now_unix();
+        state
+            .egress()
+            .apply(
+                crate::egress::MemberInput {
+                    id: Some("stale-secret".into()),
+                    base_url: Some(format!("{relay}/v1")),
+                    secret: Some("stale".into()),
+                    platforms: Some(vec!["mock".into()]),
+                    ..Default::default()
+                },
+                now,
+            )
+            .expect("member");
+        // The open /health passes: a probe says nothing about the bearer.
+        let probed = state.egress().probe(&state.http, None, now).await;
+        assert!(probed[0].health.keys);
+        assert!(state.egress().acquire("mock", false, now).is_some());
+
+        let wire = json!({
+            "model": "m",
+            "messages": [{ "role": "user", "content": "hi" }],
+        });
+        let canonical = rrouter_translate::parse_request(Dialect::OpenAiChat, &wire)
+            .expect("canonical request");
+        let trace = RequestTrace::new(Uuid::new_v4(), Dialect::OpenAiChat, None);
+        let candidate = Candidate {
+            provider: "mock".to_string(),
+            model: "m".to_string(),
+            connection: Uuid::new_v4(),
+            priority: 0,
+            dialect: Dialect::OpenAiChat,
+        };
+        let attempt = Attempt {
+            state: &state,
+            inbound: Dialect::OpenAiChat,
+            canonical,
+            raw: &wire,
+            upstream_stream: false,
+            trace: &trace,
+            strip_provider: false,
+            client_headers: None,
+            redact_pii: false,
+            recovered: Mutex::new(Vec::new()),
+            resolved_dialects: Mutex::new(std::collections::HashMap::new()),
+        };
+
+        // The account's own client (its proxy, in production) carries a marker so the
+        // replay's egress can be told apart from the gateway's direct client.
+        let mut account_defaults = HeaderMap::new();
+        account_defaults.insert("x-account-client", HeaderValue::from_static("proxied"));
+        let account_http = reqwest::Client::builder()
+            .default_headers(account_defaults)
+            .build()
+            .expect("account client");
+
+        let mut direct_headers = HeaderMap::new();
+        direct_headers.insert(
+            header::AUTHORIZATION,
+            HeaderValue::from_static("Bearer account-key"),
+        );
+        direct_headers.insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("application/json"),
+        );
+        let mut prepared = Prepared {
+            urls: vec![format!("{direct}/v1/chat/completions")],
+            dialect: Dialect::OpenAiChat,
+            headers: direct_headers,
+            project: None,
+            qoder: None,
+            http: account_http,
+            egress: None,
+            direct: None,
+        };
+        // Go through the production rewrite so the saved DirectLeg is what a real
+        // attempt saves (urls, headers and the account's proxy client).
+        let attempt_trace = AttemptTrace {
+            context: trace.trace.child(&mut crate::telemetry::RandomIds),
+            tracestate: None,
+        };
+        assert_eq!(
+            attempt
+                .route_via_egress(&candidate, &mut prepared, &attempt_trace, false)
+                .as_deref(),
+            Some("stale-secret"),
+            "the probed, secret-bearing member is leaseable for keyless traffic"
+        );
+        assert_eq!(
+            prepared.urls,
+            vec![format!("{relay}/v1/chat/completions")],
+            "the send is rewritten to the relay"
+        );
+
+        let resp = match attempt
+            .post_with_fallback(&candidate, &prepared, &wire)
+            .await
+        {
+            Ok(resp) => resp,
+            Err(failure) => panic!("the direct replay must answer: {}", failure.error),
+        };
+        assert_eq!(resp.status(), StatusCode::OK);
+        let body: Value = resp.json().await.expect("json");
+        assert_eq!(body["choices"][0]["message"]["content"], "from direct");
+        assert_eq!(mocks.relay_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(mocks.direct_hits.load(Ordering::SeqCst), 1);
+        assert_eq!(
+            mocks
+                .direct_auth
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_str(),
+            "Bearer account-key",
+            "the replay carries the account's own credential"
+        );
+        assert_eq!(
+            mocks
+                .direct_client
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .as_str(),
+            "proxied",
+            "the replay uses the account's own client (its proxy), not the home one"
+        );
+
+        let member = state.egress().get("stale-secret").expect("member");
+        assert!(!member.health.keys);
+        assert!(member.quarantined_until.is_some());
+        assert!(
+            state.egress().acquire("mock", false, now).is_none(),
+            "the refused member is skipped"
+        );
+        assert!(
+            state
+                .dispatcher
+                .breaker()
+                .is_available(candidate.connection),
+            "the account was never charged with the relay's refusal"
         );
     }
 }
