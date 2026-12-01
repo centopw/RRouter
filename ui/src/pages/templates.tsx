@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
@@ -36,6 +37,9 @@ type Draft = {
   id: string | null;
   name: string;
   body: string;
+  /** The values the editor opened with; the discard guard compares against these. */
+  openedName: string;
+  openedBody: string;
 };
 
 const bodyClass =
@@ -52,13 +56,17 @@ export default function Templates() {
   const update = useUpdateTemplate();
   const remove = useDeleteTemplate();
 
-  const open = (next: Draft) => {
+  const open = (next: { id: string | null; name: string; body: string }) => {
     setAttempted(false);
-    setDraft(next);
+    setDraft({ ...next, openedName: next.name, openedBody: next.body });
   };
+
+  const closeDraft = () => setDraft(null);
 
   const nameProblem = draft && draft.name.trim() === "" ? "A name is required." : null;
   const bodyProblem = draft && draft.body.trim() === "" ? "A body is required." : null;
+  // Escape and a backdrop click must not throw away a pasted prompt body.
+  const dirty = draft ? draft.name !== draft.openedName || draft.body !== draft.openedBody : false;
 
   const save = () => {
     if (!draft) return;
@@ -201,61 +209,57 @@ export default function Templates() {
         }
       />
 
-      {templates.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={templates.error} onRetry={() => void templates.refetch()} />
-        </div>
-      ) : null}
-
       {remove.isError ? (
         <div className="mb-4">
           <ErrorNote error={remove.error} />
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title="Saved templates"
-          action={
-            <span className="text-caption text-faint tnum">
-              {rows ? `${rows.length} ${rows.length === 1 ? "template" : "templates"}` : null}
-            </span>
-          }
-        />
-        {rows && rows.length === 0 ? (
-          <EmptyState>
-            <p className="mx-auto max-w-[440px] text-body text-muted">
-              A template is a reusable system prompt: the instructions a model reads before the
-              conversation. Save one here and load it into the Playground instead of retyping
-              it for every test.
-            </p>
-            {isAdmin ? (
-              <div className="mt-3">
-                <Button variant="ghost" onClick={() => open({ id: null, name: "", body: "" })}>
-                  write the first template
-                </Button>
-              </div>
-            ) : null}
-          </EmptyState>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-            loading={templates.isLoading}
-            empty="No templates yet."
+      <QueryContent query={templates} label="templates">
+        <Card>
+          <CardHeader
+            title="Saved templates"
+            action={
+              <span className="text-caption text-faint tnum">
+                {rows ? `${rows.length} ${rows.length === 1 ? "template" : "templates"}` : null}
+              </span>
+            }
           />
-        )}
-      </Card>
+          {rows && rows.length === 0 ? (
+            <EmptyState>
+              <p className="mx-auto max-w-[440px] text-body text-muted">
+                A template is a reusable system prompt: the instructions a model reads before the
+                conversation. Save one here and load it into the Playground instead of retyping
+                it for every test.
+              </p>
+              {isAdmin ? (
+                <div className="mt-3">
+                  <Button variant="ghost" onClick={() => open({ id: null, name: "", body: "" })}>
+                    write the first template
+                  </Button>
+                </div>
+              ) : null}
+            </EmptyState>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.id}
+              empty="No templates yet."
+            />
+          )}
+        </Card>
+      </QueryContent>
 
       {draft ? (
         <Modal
           title={draft.id === null ? "New template" : "Edit template"}
           open
-          onClose={() => setDraft(null)}
-          footer={
+          onClose={closeDraft}
+          dirty={dirty}
+          footer={({ requestClose }) => (
             <>
-              <Button onClick={() => setDraft(null)}>Cancel</Button>
+              <Button onClick={requestClose}>Cancel</Button>
               <Button
                 variant="primary"
                 disabled={create.isPending || update.isPending}
@@ -264,10 +268,14 @@ export default function Templates() {
                 {create.isPending || update.isPending ? "Saving…" : "Save"}
               </Button>
             </>
-          }
+          )}
         >
           <div className="space-y-3">
-            <Field label="name" hint="unique; the Playground picker shows this">
+            <Field
+              label="name"
+              hint="unique; the Playground picker shows this"
+              error={attempted && nameProblem ? nameProblem : undefined}
+            >
               <Input
                 value={draft.name}
                 onChange={(name) => setDraft({ ...draft, name })}
@@ -275,13 +283,11 @@ export default function Templates() {
                 ariaLabel="template name"
               />
             </Field>
-            {attempted && nameProblem ? (
-              <p className="text-small text-neg">{nameProblem}</p>
-            ) : null}
 
             <Field
               label="body"
               hint="the system prompt itself; saving a changed body creates a new version"
+              error={attempted && bodyProblem ? bodyProblem : undefined}
             >
               <textarea
                 value={draft.body}
@@ -292,9 +298,6 @@ export default function Templates() {
                 className={bodyClass}
               />
             </Field>
-            {attempted && bodyProblem ? (
-              <p className="text-small text-neg">{bodyProblem}</p>
-            ) : null}
 
             {draft.id !== null ? (
               <p className="font-mono text-caption text-faint tnum">
@@ -338,7 +341,7 @@ function TemplateHistory({
       title={`History — ${template.name}`}
       open
       onClose={onClose}
-      footer={<Button onClick={onClose}>Close</Button>}
+      footer={({ requestClose }) => <Button onClick={requestClose}>Close</Button>}
     >
       <p className="mb-3 text-small text-faint">
         Newest first. Restore copies that body into the editor; saving it publishes a new

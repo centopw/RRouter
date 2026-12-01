@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Copy, PencilSimple, Plus, Star, Trash } from "@phosphor-icons/react";
@@ -271,41 +272,37 @@ export default function Presets() {
         }
       />
 
-      {presets.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={presets.error} onRetry={() => void presets.refetch()} />
-        </div>
-      ) : null}
       {crud.defaultError ? (
         <div className="mb-4">
           <ErrorNote error={crud.defaultError} />
         </div>
       ) : null}
 
-      <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface">
-        <DataTable
-          columns={columns}
-          rows={presets.data ? rows : undefined}
-          loading={presets.isLoading}
-          rowKey={(preset) => preset.id}
-          rowHeaderKey="name"
-          scrollLabel="presets"
-          caption="Presets: name, model count, default state and last update"
-          empty={
-            <div className="flex flex-col items-center gap-2">
-              <span>No presets yet. Create one to start a routing plan.</span>
-              <Button
-                variant="primary"
-                arrow={false}
-                onClick={() => crud.openForm({ kind: "create" })}
-              >
-                <Plus size={15} aria-hidden />
-                New preset
-              </Button>
-            </div>
-          }
-        />
-      </div>
+      <QueryContent query={presets} label="presets">
+        <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface">
+          <DataTable
+            columns={columns}
+            rows={presets.data ? rows : undefined}
+            rowKey={(preset) => preset.id}
+            rowHeaderKey="name"
+            scrollLabel="presets"
+            caption="Presets: name, model count, default state and last update"
+            empty={
+              <div className="flex flex-col items-center gap-2">
+                <span>No presets yet. Create one to start a routing plan.</span>
+                <Button
+                  variant="primary"
+                  arrow={false}
+                  onClick={() => crud.openForm({ kind: "create" })}
+                >
+                  <Plus size={15} aria-hidden />
+                  New preset
+                </Button>
+              </div>
+            }
+          />
+        </div>
+      </QueryContent>
 
       <PresetFormModal
         form={crud.form}

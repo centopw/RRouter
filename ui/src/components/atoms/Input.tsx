@@ -68,7 +68,7 @@ export function Input({
       readOnly={readOnly}
       required={required}
       autoComplete={autoComplete}
-      aria-label={ariaLabel ?? placeholder}
+      aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
       aria-describedby={ariaDescribedBy}
       placeholder={placeholder}

@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useState, type FormEvent } from "react";
 import {
   Badge,
@@ -41,9 +42,21 @@ export default function Users() {
   const remove = useRemoveUser();
   const revoke = useRevokeInvite();
   const [inviting, setInviting] = useState(false);
-  const [notice, setNotice] = useState<string | null>(null);
   const [removing, setRemoving] = useState<AuthUser | null>(null);
+  const [disabling, setDisabling] = useState<AuthUser | null>(null);
   const [revoking, setRevoking] = useState<Invitation | null>(null);
+
+  // One update mutation serves the role select, Enable and this confirm: only a failure of
+  // *this* account's disable belongs in the dialog, everything else reads above the table.
+  const patched = update.variables;
+  const disableError =
+    update.isError &&
+    disabling !== null &&
+    patched !== undefined &&
+    patched.id === disabling.id &&
+    patched.patch?.disabled === true
+      ? update.error
+      : null;
 
   const columns: Array<Column<AuthUser>> = [
     {
@@ -97,14 +110,31 @@ export default function Users() {
       title: "",
       align: "right",
       render: (u) => (
-        <span className="flex justify-end gap-1.5">
-          <Button
-            disabled={u.is_owner || update.isPending}
-            onClick={() => update.mutate({ id: u.id, patch: { disabled: !u.disabled } })}
-            title={u.is_owner ? "the owner cannot be disabled" : undefined}
-          >
-            {u.disabled ? "Enable" : "Disable"}
-          </Button>
+        <span className="flex items-center justify-end gap-1.5">
+          {u.disabled ? (
+            <Button
+              disabled={u.is_owner || update.isPending}
+              onClick={() => update.mutate({ id: u.id, patch: { disabled: false } })}
+              title={u.is_owner ? "the owner cannot be disabled" : undefined}
+            >
+              Enable
+            </Button>
+          ) : u.id === me.data?.user?.id ? (
+            <span className="text-caption text-faint" title="you cannot disable your own account">
+              you
+            </span>
+          ) : (
+            <Button
+              disabled={update.isPending}
+              title="ends their sessions"
+              onClick={() => {
+                update.reset();
+                setDisabling(u);
+              }}
+            >
+              Disable
+            </Button>
+          )}
           <Button
             variant="danger"
             disabled={u.is_owner}
@@ -181,6 +211,34 @@ export default function Users() {
       />
 
       <ConfirmDialog
+        open={disabling !== null}
+        title="Disable account"
+        message={
+          <>
+            Disable <span className="font-medium">{disabling?.email}</span>? Their sessions end
+            immediately, and they cannot sign in again until you enable the account.
+          </>
+        }
+        confirmLabel="Disable account"
+        busy={update.isPending}
+        error={disableError}
+        onConfirm={() => {
+          if (disabling) {
+            update.mutate(
+              { id: disabling.id, patch: { disabled: true } },
+              { onSuccess: () => setDisabling(null) },
+            );
+          }
+        }}
+        onClose={() => {
+          if (!update.isPending) {
+            update.reset();
+            setDisabling(null);
+          }
+        }}
+      />
+
+      <ConfirmDialog
         open={revoking !== null}
         title="Revoke invitation"
         message={<>The link sent to <span className="font-medium">{revoking?.email}</span> stops working. They can be invited again.</>}
@@ -200,76 +258,60 @@ export default function Users() {
         }}
       />
 
-      {notice ? (
-        <p className="mb-4 rounded-md border border-line bg-surface-2 px-3 py-2 text-small text-muted">
-          {notice}
-        </p>
-      ) : null}
-
-      {users.isError ? (
+      {update.isError && disableError === null ? (
         <div className="mb-4">
-          <ErrorNote error={users.error} onRetry={() => void users.refetch()} />
+          <ErrorNote title="Could not update the account" error={update.error} />
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title="Accounts"
-          action={<span className="text-caption text-faint tnum">{users.data?.length ?? 0} total</span>}
-        />
-        <DataTable
-          columns={columns}
-          rows={users.data}
-          rowKey={(u) => u.id}
-          loading={users.isLoading}
-          empty="No accounts yet."
-        />
-      </Card>
-
-      <div className="mt-4">
+      <QueryContent query={users} label="accounts">
         <Card>
           <CardHeader
-            title="Invitations"
-            action={<span className="text-caption text-faint tnum">single use · expire in 7 days</span>}
+            title="Accounts"
+            action={<span className="text-caption text-faint tnum">{users.data?.length ?? 0} total</span>}
           />
           <DataTable
-            columns={inviteColumns}
-            rows={invites.data}
-            rowKey={(i) => i.id}
-            loading={invites.isLoading}
-            empty="No pending invitations."
+            columns={columns}
+            rows={users.data}
+            rowKey={(u) => u.id}
+            empty="No accounts yet."
           />
         </Card>
+      </QueryContent>
+
+      <div className="mt-4">
+        <QueryContent query={invites} label="invitations">
+          <Card>
+            <CardHeader
+              title="Invitations"
+              action={<span className="text-caption text-faint tnum">single use · expire in 7 days</span>}
+            />
+            <DataTable
+              columns={inviteColumns}
+              rows={invites.data}
+              rowKey={(i) => i.id}
+              empty="No pending invitations."
+            />
+          </Card>
+        </QueryContent>
       </div>
 
-      {inviting ? (
-        <InviteModal
-          onClose={() => setInviting(false)}
-          onCreated={(link, email) => {
-            setInviting(false);
-            setNotice(`Invitation for ${email} created. Send them this link: ${link}`);
-          }}
-        />
-      ) : null}
+      {inviting ? <InviteModal onClose={() => setInviting(false)} /> : null}
     </>
   );
 }
 
-function InviteModal({
-  onClose,
-  onCreated,
-}: {
-  onClose: () => void;
-  onCreated: (link: string, email: string) => void;
-}) {
+function InviteModal({ onClose }: { onClose: () => void }) {
   const create = useCreateInvite();
   const [email, setEmail] = useState("");
   const [role, setRole] = useState<UserRole>("member");
   const [link, setLink] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const created = link !== null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
+    if (created) return;
     setFailure(null);
     create.mutate(
       { email: email.trim(), role },
@@ -278,9 +320,9 @@ function InviteModal({
           // The dashboard is mounted under the Vite base ("/app/"); the API returns a
           // route-relative path, so the app base is added here.
           const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-          const url = `${window.location.origin}${base}${result.path}`;
-          setLink(url);
-          onCreated(url, email.trim());
+          // Stay open: this URL is the only copy of a single-use credential, and it is
+          // shown in a CopyChip the operator can copy whole. Done dismisses the panel.
+          setLink(`${window.location.origin}${base}${result.path}`);
         },
         onError: setFailure,
       },
@@ -289,31 +331,51 @@ function InviteModal({
 
   return (
     <Modal
-      title="Invite someone"
+      title={created ? "Invitation created" : "Invite someone"}
       open
       onClose={onClose}
+      // The link is the only copy of a single-use credential, so Escape, the X and the scrim
+      // ask before discarding it; Done below clears it and closes without the prompt.
+      dirty={created}
       footer={
-        <>
-          <Button onClick={onClose}>Close</Button>
+        created ? (
           <Button
             variant="primary"
-            disabled={create.isPending || email.trim() === ""}
             onClick={() => {
-              const form = document.getElementById("invite-form") as HTMLFormElement | null;
-              form?.requestSubmit();
+              setLink(null);
+              onClose();
             }}
           >
-            {create.isPending ? "Creating…" : "Create invitation"}
+            Done
           </Button>
-        </>
+        ) : (
+          <>
+            <Button onClick={onClose}>Close</Button>
+            <Button
+              variant="primary"
+              disabled={create.isPending || email.trim() === ""}
+              onClick={() => {
+                const form = document.getElementById("invite-form") as HTMLFormElement | null;
+                form?.requestSubmit();
+              }}
+            >
+              {create.isPending ? "Creating…" : "Create invitation"}
+            </Button>
+          </>
+        )
       }
     >
       <form id="invite-form" onSubmit={submit} className="flex flex-col gap-4">
         <Field label="email" hint="Sign-up is invite-only; this address is fixed on the invitation.">
-          <Input value={email} onChange={setEmail} ariaLabel="invite email" />
+          <Input value={email} onChange={setEmail} ariaLabel="invite email" disabled={created} />
         </Field>
         <Field label="role" hint="Roles can be changed later from this page.">
-          <Select value={role} onChange={(v) => setRole(v as UserRole)} ariaLabel="invite role">
+          <Select
+            value={role}
+            onChange={(v) => setRole(v as UserRole)}
+            ariaLabel="invite role"
+            disabled={created}
+          >
             {ROLES.map((item) => (
               <option key={item.id} value={item.id}>
                 {item.label}
@@ -323,7 +385,9 @@ function InviteModal({
         </Field>
         {link ? (
           <div className="flex flex-col gap-1.5">
-            <span className="text-caption text-muted">Share this link once:</span>
+            <span className="text-caption text-muted">
+              Send this to {email.trim()} — it signs them in once and is not shown again.
+            </span>
             <CopyChip value={link} label="invite link" className="w-full" />
           </div>
         ) : null}

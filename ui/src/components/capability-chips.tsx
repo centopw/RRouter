@@ -52,7 +52,7 @@ export function CapabilityChips({
   const rest = on.slice(max);
   const who = subject ? ` for ${subject}` : "";
   return (
-    <span className="flex flex-nowrap items-center gap-1">
+    <span className="flex flex-nowrap items-center gap-1.5">
       {shown.map((key) => (
         <Badge key={key} tone="neutral" title={CAPABILITY_LABELS[key].title}>
           {CAPABILITY_LABELS[key].chip}
@@ -65,7 +65,7 @@ export function CapabilityChips({
               type="button"
               aria-label={`Show ${rest.length} more ${rest.length === 1 ? "capability" : "capabilities"}${who}`}
               aria-haspopup="dialog"
-              className="inline-flex h-5 shrink-0 items-center rounded-full border border-line bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
             >
               +{rest.length}
             </button>

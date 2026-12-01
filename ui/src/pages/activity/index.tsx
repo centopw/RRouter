@@ -40,6 +40,7 @@ import type { UsageEvent } from "../../lib/api";
 import { RequestDetailDialog, RequestLog } from "./request-log";
 import { QuotaTotalLine, hasLimit } from "./quota-total";
 import { LiveRoutingCard } from "../../components/live-routing";
+import { ActivitySummary } from "./summary";
 import { Onboarding } from "./onboarding";
 
 /**
@@ -271,12 +272,13 @@ export default function Activity() {
   const showFailures = () => {
     setErrorsOnly(true);
     setProviderFilter("");
-    setModelFilter("");
+    setModelFilter(incidentRef ?? "");
     setKeyFilter("");
     setSelectedId(null);
     requestAnimationFrame(() => logRef.current?.scrollIntoView({ block: "start" }));
   };
   const clearFilters = () => {
+    setTeamFilter(null);
     setErrorsOnly(false);
     setProviderFilter("");
     setModelFilter("");
@@ -285,13 +287,13 @@ export default function Activity() {
   };
 
   return (
-    <div className="mx-auto max-w-[1160px] max-[820px]:-mx-4">
+    <div>
       <PageHeader
         title="Activity"
-        subtitle="Every request this gateway served, newest first. Spend and totals live in Usage."
+        subtitle="Inspect recent requests and trace how each one reached its provider."
         actions={
           <>
-            <LiveStamp at={usage.dataUpdatedAt} waiting={onboard} />
+            {usage.isError ? <span className="text-small text-warn">Request log unavailable</span> : <LiveStamp at={usage.dataUpdatedAt} waiting={onboard} />}
             <Segmented
               options={RANGES.map((r) => ({ id: r.id, label: r.id }))}
               value={rangeId}
@@ -314,10 +316,14 @@ export default function Activity() {
           {compression.data.rtk_before > 0
             ? ` (${pct((compression.data.rtk_saved * 100) / compression.data.rtk_before)} of tool-result bytes removed)`
             : ""}
-          {" · "}
-          <Link to="/compression" className="underline-offset-2 hover:text-fg hover:underline">
-            Compression
-          </Link>
+          {isAdmin ? (
+            <>
+              {" · "}
+              <Link to="/compression" className="underline-offset-2 hover:text-fg hover:underline">
+                Compression
+              </Link>
+            </>
+          ) : null}
         </p>
       ) : null}
 
@@ -407,11 +413,11 @@ export default function Activity() {
 
       {showPanels ? (
         <div className="space-y-5">
-          <LiveRoutingCard
-            events={live.data ?? []}
-            providers={providerIds}
-            loading={live.isLoading}
-          />
+          {summary.isError ? (
+            <ErrorNote title="Could not load activity totals" error={summary.error} onRetry={() => void summary.refetch()} />
+          ) : (
+            <ActivitySummary rows={summary.data} range={rangeId} />
+          )}
 
           {isAdmin && (quotas.data ?? []).some(hasLimit) ? (
             <Card className="px-5 py-3">
@@ -428,7 +434,7 @@ export default function Activity() {
               <div className="flex flex-wrap items-baseline gap-2">
                 <Heading level={2}>Requests</Heading>
                 <span className="text-small text-faint tnum">
-                  latest {Math.min(200, events.length)} in this range
+                  {usage.isSuccess ? `Latest ${events.length.toLocaleString()} in range` : ""}
                 </span>
               </div>
               <span className="text-small text-faint">
@@ -606,6 +612,16 @@ export default function Activity() {
               )}
             </div>
           </Card>
+
+          {live.isError ? (
+            <ErrorNote title="Could not load live routing" error={live.error} onRetry={() => void live.refetch()} />
+          ) : (
+            <LiveRoutingCard
+              events={live.data ?? []}
+              providers={providerIds}
+              loading={live.isLoading}
+            />
+          )}
 
           {selectedRow ? (
             <RequestDetailDialog

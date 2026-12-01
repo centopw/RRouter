@@ -41,11 +41,15 @@ import { capitalized } from "./quota";
 /** 4 KPI tiles across the top of Usage Overview. Every number comes directly from real API data. */
 export function OverviewKpiRow({
   kpis,
+  connectionsLoaded,
+  quotaError,
   rangeLabel,
   spendSeries,
   isAdmin,
 }: {
   kpis: OverviewKpis;
+  connectionsLoaded: boolean;
+  quotaError: boolean;
   rangeLabel: string;
   spendSeries: ReadonlyArray<number>;
   isAdmin: boolean;
@@ -98,10 +102,10 @@ export function OverviewKpiRow({
         icon={<Stack size={18} weight="fill" />}
         tone="accent"
         label="Active Providers"
-        value={providers.active}
-        suffix={`/ ${providers.total}`}
+        value={connectionsLoaded ? providers.active : "—"}
+        suffix={connectionsLoaded ? `/ ${providers.total}` : undefined}
         detail={
-          isAdmin
+          !connectionsLoaded ? "Account inventory unavailable" : isAdmin
             ? `${providers.tracked} tracked quota${providers.inactive > 0 ? ` · ${providers.inactive} inactive` : ""}`
             : providers.inactive > 0
               ? `${providers.inactive} inactive`
@@ -113,8 +117,8 @@ export function OverviewKpiRow({
         icon={<ShieldCheck size={18} weight="fill" />}
         tone={daysTone}
         label={estimatedDaysLeft.title}
-        value={estimatedDaysLeft.label}
-        detail={estimatedDaysLeft.detail}
+        value={quotaError ? "—" : estimatedDaysLeft.label}
+        detail={quotaError ? "Quota data unavailable" : estimatedDaysLeft.detail}
       />
 
       <KpiTile
@@ -189,6 +193,7 @@ export function TrackedProvidersTable({
   isAdmin,
   quotaLoaded,
   quotaError,
+  retryQuotas,
   expandedCharts,
   onToggleChart,
   now,
@@ -198,6 +203,7 @@ export function TrackedProvidersTable({
   isAdmin: boolean;
   quotaLoaded: boolean;
   quotaError: boolean;
+  retryQuotas: () => void;
   expandedCharts: Set<string>;
   onToggleChart: (key: string) => void;
   now: number;
@@ -234,7 +240,7 @@ export function TrackedProvidersTable({
         <div className="px-4 py-10 text-center text-small text-faint">
           Provider quota windows are visible to admins only.
         </div>
-      ) : !quotaLoaded && accounts.length === 0 ? (
+      ) : quotaError && accounts.length === 0 ? null : !quotaLoaded && accounts.length === 0 ? (
         <div className="px-4 py-10 text-center text-small text-faint">
           Checking tracked provider quotas…
         </div>
@@ -361,7 +367,8 @@ export function TrackedProvidersTable({
 
       {quotaError ? (
         <div className="border-t border-line px-4 py-2 text-caption text-[var(--color-warn)]">
-          Quota data partially unavailable; range totals are unaffected.
+          Could not load all provider quotas.{" "}
+          <button type="button" className="underline" onClick={retryQuotas}>Retry</button>
         </div>
       ) : null}
     </Card>
@@ -373,11 +380,13 @@ export function QuotaAlertsCard({
   alerts,
   isAdmin,
   quotaLoaded,
+  quotaError,
   hasTracked,
 }: {
   alerts: QuotaAlert[];
   isAdmin: boolean;
   quotaLoaded: boolean;
+  quotaError: boolean;
   hasTracked: boolean;
 }) {
   return (
@@ -398,6 +407,8 @@ export function QuotaAlertsCard({
 
       {!isAdmin ? (
         <p className="py-3 text-caption text-faint">Quota alerts are visible to admins only.</p>
+      ) : quotaError ? (
+        <p className="py-3 text-caption text-faint">Quota alerts are unavailable.</p>
       ) : !quotaLoaded ? (
         <p className="py-3 text-caption text-faint">Checking quota headroom…</p>
       ) : !hasTracked ? (

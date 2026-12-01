@@ -1,3 +1,4 @@
+import { useDialogFocus } from "../use-dialog-focus";
 import { type ReactNode } from "react";
 import { WarningOctagon } from "@phosphor-icons/react";
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
@@ -28,11 +29,14 @@ export function ConfirmDialog({
   onConfirm: () => void;
   onClose: () => void;
 }) {
+  const focus = useDialogFocus();
   return (
-    <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+    <AlertDialog.Root open={open} onOpenChange={(next) => { if (!next && !busy) onClose(); }}>
       <AlertDialog.Portal>
         <AlertDialog.Overlay className="fixed inset-0 z-[var(--z-modal)] bg-[var(--color-scrim-modal)]" />
-        <AlertDialog.Content className="dialog-panel fixed left-1/2 top-1/2 z-[var(--z-modal)] w-[min(92vw,520px)] -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-overlay)] border border-line bg-surface p-5 shadow-[var(--shadow-modal)] focus:outline-none">
+        <AlertDialog.Content
+          {...focus}
+            className="dialog-panel fixed left-1/2 top-1/2 z-[var(--z-modal)] max-h-[calc(100dvh-2rem)] w-[min(92vw,520px)] overflow-y-auto -translate-x-1/2 -translate-y-1/2 rounded-[var(--radius-overlay)] border border-line bg-surface p-5 shadow-[var(--shadow-modal)] focus:outline-none">
           <AlertDialog.Title className="text-heading font-semibold leading-tight text-fg">
             {title}
           </AlertDialog.Title>

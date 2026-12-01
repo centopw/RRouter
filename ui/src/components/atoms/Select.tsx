@@ -1,5 +1,7 @@
 import {
   Children,
+  Fragment,
+  useEffect,
   isValidElement,
   useId,
   useMemo,
@@ -14,7 +16,7 @@ import { control, controlInvalid } from "./Input";
 
 type Option = { value: string; label: string; group?: string; disabled?: boolean };
 
-function readOptions(children: ReactNode, group?: string): Option[] {
+function readOptions(children: ReactNode, group?: string, disabledGroup = false): Option[] {
   const out: Option[] = [];
   Children.forEach(children, (child) => {
     if (!isValidElement(child)) return;
@@ -25,9 +27,11 @@ function readOptions(children: ReactNode, group?: string): Option[] {
         .map((part) => (typeof part === "string" || typeof part === "number" ? String(part) : ""))
         .join("")
         .trim();
-      out.push({ value: String(props.value ?? label), label, group, disabled: Boolean(props.disabled) });
+      out.push({ value: String(props.value ?? label), label, group, disabled: Boolean(disabledGroup || props.disabled) });
     } else if (child.type === "optgroup") {
-      out.push(...readOptions(props.children, props.label));
+      out.push(...readOptions(props.children, props.label, Boolean(props.disabled)));
+    } else if (child.type === Fragment) {
+      out.push(...readOptions(props.children, group, disabledGroup));
     }
   });
   return out;
@@ -67,9 +71,15 @@ export function Select({
 }) {
   const options = useMemo(() => readOptions(children), [children]);
   const selected = options.find((option) => option.value === value);
+  // A saved value that is no longer offered must not look like an empty field.
+  const stale = value !== "" && !selected;
+  const shown = selected?.label ?? (stale ? `Unknown (${value})` : "select…");
+  const triggerLabel = selected ? `${ariaLabel}: ${selected.label}` : stale ? `${ariaLabel}: Unknown (${value})` : ariaLabel;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
-  const [active, setActive] = useState(0);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const search = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   const listId = useId();
 
@@ -102,66 +112,86 @@ export function Select({
     return out;
   }, [filtered]);
 
-  const close = () => setOpen(false);
+  const enabled = useMemo(() => filtered.filter((option) => !option.disabled), [filtered]);
+  const active = enabled.find((option) => option.value === cursor) ?? enabled[0];
+  const activeId = active ? `${listId}-${filtered.indexOf(active)}` : undefined;
+
+  /**
+   * What the list currently holds, for the live region beside the trigger. Empty while
+   * closed, so opening and filtering are the only things that ever read out.
+   */
+  const status = !open
+    ? ""
+    : filtered.length === 0
+      ? "No matching options"
+      : `${filtered.length} matching ${filtered.length === 1 ? "option" : "options"}`;
+
+  useEffect(() => {
+    if (!open || !activeId) return;
+    // Scoped to the list: a `useId` value is a valid id but not a valid CSS identifier, so
+    // this matches on the attribute rather than on `getElementById` across the document.
+    list.current?.querySelector<HTMLElement>(`[id="${activeId}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [open, activeId]);
+
+  const changeOpen = (next: boolean) => {
+    if (next) {
+      setQuery("");
+      setCursor(value);
+    }
+    setOpen(next);
+  };
 
   const choose = (option: Option) => {
     if (option.disabled) return;
     onChange(option.value);
-    close();
-    trigger.current?.focus();
+    setOpen(false);
   };
 
-  const onKeyDown = (event: React.KeyboardEvent) => {
-    if (!open) {
-      if (["ArrowDown", "ArrowUp", "Enter", " "].includes(event.key)) {
+  const navigate = (event: React.KeyboardEvent) => {
+    if (!active || event.nativeEvent.isComposing) return;
+    const index = enabled.indexOf(active);
+    let next = index;
+    switch (event.key) {
+      case "ArrowDown": next = Math.min(index + 1, enabled.length - 1); break;
+      case "ArrowUp": next = Math.max(0, index - 1); break;
+      case "Home":
+      case "End":
+        if (event.target === search.current) return;
+        next = event.key === "Home" ? 0 : enabled.length - 1;
+        break;
+      case " ":
+        if (event.target === search.current) return;
+        // Space and Enter both commit the active option in an unfiltered listbox.
+      case "Enter":
         event.preventDefault();
-        setOpen(true);
-      }
-      return;
+        choose(active);
+        return;
+      default: return;
     }
-    if (event.key === "ArrowDown") {
-      event.preventDefault();
-      setActive((index) => Math.min(filtered.length - 1, index + 1));
-    } else if (event.key === "ArrowUp") {
-      event.preventDefault();
-      setActive((index) => Math.max(0, index - 1));
-    } else if (event.key === "Home") {
-      event.preventDefault();
-      setActive(0);
-    } else if (event.key === "End") {
-      event.preventDefault();
-      setActive(Math.max(0, filtered.length - 1));
-    } else if (event.key === "Enter") {
-      event.preventDefault();
-      const option = filtered[active];
-      if (option) choose(option);
-    }
+    event.preventDefault();
+    setCursor(enabled[next]?.value ?? null);
   };
 
   return (
-    <Popover.Root
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (next) {
-          setQuery("");
-          setActive(Math.max(0, options.findIndex((option) => option.value === value)));
-        }
-      }}
-    >
+    <Popover.Root open={open} onOpenChange={changeOpen}>
       <Popover.Trigger asChild>
         <button
           id={id}
           ref={trigger}
           type="button"
           disabled={disabled}
-          aria-label={ariaLabel}
+          aria-label={triggerLabel}
           aria-invalid={invalid || undefined}
           aria-describedby={ariaDescribedBy}
           aria-haspopup="listbox"
           aria-expanded={open}
           aria-controls={open ? listId : undefined}
-          onKeyDown={onKeyDown}
+          onKeyDown={(event) => {
+            if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+              event.preventDefault();
+              changeOpen(true);
+            }
+          }}
           className={cx(
             plain
               ? "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-transparent bg-transparent px-2 text-left text-small text-ink-soft hover:bg-surface-3 focus-visible:border-[var(--color-focus-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/20"
@@ -171,50 +201,68 @@ export function Select({
             className,
           )}
         >
-          <span className={cx("truncate", selected ? "text-fg" : "text-faint")}>
-            {selected?.label ?? "select…"}
+          <span className={cx("truncate", selected ? "text-fg" : stale ? "text-[var(--color-warn-ink)]" : "text-faint")}>
+            {shown}
           </span>
           <CaretDown size={12} aria-hidden className="shrink-0 text-faint" />
         </button>
       </Popover.Trigger>
+      {/*
+        Live region for the result count. It sits outside the popover and stays mounted for
+        the life of the field: a region that is inserted together with its text is not
+        reliably announced, and the list going empty or shrinking is otherwise silent.
+      */}
+      <span role="status" aria-live="polite" className="sr-only">
+        {status}
+      </span>
       <Popover.Portal>
         <Popover.Content
+          onOpenAutoFocus={(event) => {
+            event.preventDefault();
+            (search.current ?? list.current)?.focus({ preventScroll: true });
+          }}
           align="start"
           side="bottom"
           sideOffset={6}
           collisionPadding={12}
           sticky="always"
-          className="popover-panel z-[var(--z-popover-portal)] max-w-[min(360px,calc(100vw-24px))] overflow-hidden rounded-[var(--radius-overlay)] border border-[var(--color-line-strong)] bg-surface shadow-[var(--shadow-popover)] focus:outline-none"
+          className="popover-panel z-[var(--z-popover-portal)] flex max-h-[var(--radix-popover-content-available-height)] max-w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-[var(--color-line-strong)] bg-surface shadow-[var(--shadow-popover)] focus:outline-none"
           style={{ width: "min(360px, max(220px, var(--radix-popover-trigger-width)))" }}
         >
           {options.length > 4 ? (
             <div className="flex items-center gap-2 border-b border-line bg-surface px-2.5 py-2 focus-within:border-[var(--color-focus-ring)] focus-within:ring-2 focus-within:ring-[var(--color-focus-ring)]/20">
               <MagnifyingGlass size={14} aria-hidden className="text-faint" />
               <input
-                autoFocus
+                ref={search}
+                role="combobox"
+                aria-expanded
+                aria-autocomplete="list"
+                aria-activedescendant={activeId}
                 value={query}
                 onChange={(event) => {
                   setQuery(event.target.value);
-                  setActive(0);
+                  setCursor(null);
                 }}
-                onKeyDown={onKeyDown}
-                placeholder="filter…"
+                onKeyDown={navigate}
+                placeholder="Filter options…"
                 aria-label={`filter ${ariaLabel}`}
                 aria-controls={listId}
                 className="h-6 w-full bg-transparent text-small text-fg placeholder:text-faint focus:outline-none focus-visible:outline-none"
               />
-              <X
-                size={13}
-                aria-hidden
-                className="shrink-0 cursor-pointer text-faint hover:text-fg"
-                onClick={() => setQuery("")}
-              />
+              {query && (
+                <button type="button" aria-label="Clear filter"
+                  className="shrink-0 rounded p-1.5 text-faint hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                  onClick={() => { setQuery(""); setCursor(value); search.current?.focus(); }}>
+                  <X size={14} aria-hidden />
+                </button>
+              )}
             </div>
           ) : null}
-          <div id={listId} role="listbox" aria-label={ariaLabel}>
-            <div className="max-h-[264px] overflow-auto py-1">
+          <div ref={list} id={listId} role="listbox" aria-label={ariaLabel}
+            aria-activedescendant={activeId} tabIndex={options.length > 4 ? -1 : 0}
+            onKeyDown={navigate} className="min-h-0 max-h-72 overflow-y-auto py-1 focus:outline-none">
               {filtered.length === 0 ? (
-                <div className="px-3 py-2 text-small text-faint">no match</div>
+                <div className="px-3 py-2 text-small text-faint">No matching options</div>
               ) : (
                 groups.map((group, groupIndex) => (
                   <div
@@ -235,13 +283,15 @@ export function Select({
                         key={`${option.group ?? ""}:${option.value}`}
                         type="button"
                         role="option"
+                        id={`${listId}-${index}`}
+                        tabIndex={-1}
                         aria-selected={option.value === value}
                         disabled={option.disabled}
-                        onMouseEnter={() => setActive(index)}
+                        onMouseMove={() => !option.disabled && setCursor(option.value)}
                         onClick={() => choose(option)}
                         className={cx(
                           "flex w-full items-center gap-2 px-3 py-1.5 text-left text-small focus-visible:outline-none",
-                          index === active && "bg-[var(--color-selected)]",
+                          option === active && "bg-[var(--color-selected)]",
                           option.value === value ? "font-medium text-fg" : "text-fg",
                           option.disabled && "cursor-not-allowed text-faint",
                         )}
@@ -257,7 +307,6 @@ export function Select({
                   </div>
                 ))
               )}
-            </div>
           </div>
           {footer ? (
             <div className="border-t border-line bg-surface px-2.5 py-2">{footer}</div>

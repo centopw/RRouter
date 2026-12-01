@@ -107,13 +107,14 @@ export function RequestLog({
     {
       key: "ts",
       title: "Time",
-      width: "92px",
+      width: "104px",
       render: (row) => (
         <span className="whitespace-nowrap font-mono text-small text-muted tnum">
           {new Date(row.ts * 1000).toLocaleTimeString(undefined, {
             hour: "2-digit",
             minute: "2-digit",
             second: "2-digit",
+            hourCycle: "h23",
           })}
         </span>
       ),

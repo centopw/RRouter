@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useBlocker } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 import {
@@ -7,6 +7,7 @@ import {
   Button,
   Card,
   CardHeader,
+  ConfirmDialog,
   ErrorNote,
   Field,
   Input,
@@ -16,12 +17,24 @@ import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-
 
 const BRAND_KEYS = ["brand_name", "brand_color", "logo_url", "footer_text"] as const;
 
+/** The fields this form owns. The PUT is a partial patch, like Runtime's: a stale copy of
+ *  retention, capture or panel keys can never be written back over a newer value. */
+function brandPatch(draft: Brand): Brand {
+  return Object.fromEntries(BRAND_KEYS.map((key) => [key, draft[key]]));
+}
+
+/** The four brand values as one string, for spotting a change made in another tab. */
+function brandKey(value: Brand | undefined): string | null {
+  return value ? BRAND_KEYS.map((key) => `${key}:${value[key] ?? ""}`).join("\n") : null;
+}
+
 /** Deployment identity: the name, mark and accent colour this gateway is presented with. */
 export default function GeneralSettings() {
   const client = useQueryClient();
   const settings = useGatewaySettings();
 
   const [draft, setDraft] = useState<Brand>({});
+  const [baseline, setBaseline] = useState<Brand | null>(null);
   const [dirty, setDirty] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<unknown>(null);
@@ -29,6 +42,7 @@ export default function GeneralSettings() {
   useEffect(() => {
     if (!settings.data || dirty) return;
     setDraft(settings.data);
+    setBaseline(settings.data);
   }, [settings.data, dirty]);
 
   const set = (key: (typeof BRAND_KEYS)[number]) => (value: string) => {
@@ -41,7 +55,8 @@ export default function GeneralSettings() {
     setSaving(true);
     setError(null);
     try {
-      await api.put<Brand>("/api/settings", draft);
+      const saved = await api.put<Brand>("/api/settings", brandPatch(draft));
+      client.setQueryData(GATEWAY_SETTINGS_KEY, saved);
       setDirty(false);
       await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
     } catch (e) {
@@ -50,6 +65,29 @@ export default function GeneralSettings() {
       setSaving(false);
     }
   };
+
+  // The four brand fields were rewritten elsewhere (another admin, another tab) since this
+  // form loaded; saving still writes only these fields, but it would overwrite theirs.
+  const storedChanged =
+    dirty && baseline !== null && brandKey(settings.data) !== brandKey(baseline);
+
+  // In-app navigation while the form holds unsaved edits. A data router is required, and
+  // the settings page is mounted under `createBrowserRouter`.
+  const blocker = useBlocker(
+    ({ currentLocation, nextLocation }) =>
+      dirty && !saving && currentLocation.pathname !== nextLocation.pathname,
+  );
+
+  // Tab close and reload cannot be blocked by the router, so they get a native prompt.
+  useEffect(() => {
+    if (!dirty) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = "";
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
 
   const [isDarkTheme, setIsDarkTheme] = useState(
     () =>
@@ -193,18 +231,40 @@ export default function GeneralSettings() {
             />
           </Field>
         </div>
+        {storedChanged ? (
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-3">
+            <p role="status" className="text-caption leading-snug text-[var(--color-warn-ink)]">
+              Another admin changed the saved branding after this form loaded. Saving replaces
+              those four fields with what is shown here.
+            </p>
+            <Button size="sm" variant="quiet" onClick={() => setDirty(false)}>
+              reload saved values
+            </Button>
+          </div>
+        ) : null}
         <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3">
           <Button variant="primary" onClick={() => void save()} disabled={saving || !dirty}>
             {saving ? "Saving…" : "Save branding"}
           </Button>
           {dirty ? <span className="text-small text-faint">Unsaved changes</span> : null}
           {error ? (
-            <span className="text-small text-neg">
-              {error instanceof Error ? error.message : String(error)}
-            </span>
+            <ErrorNote error={error} title="Could not save branding" className="w-full" />
           ) : null}
         </div>
       </Card>
+
+      <ConfirmDialog
+        open={blocker.state === "blocked"}
+        title="Discard unsaved changes?"
+        message="The branding edits on this page were never saved. Leaving this page discards them."
+        confirmLabel="Discard changes"
+        onConfirm={() => {
+          if (blocker.state === "blocked") blocker.proceed();
+        }}
+        onClose={() => {
+          if (blocker.state === "blocked") blocker.reset();
+        }}
+      />
     </>
   );
 }

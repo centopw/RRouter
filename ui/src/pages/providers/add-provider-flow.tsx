@@ -1265,7 +1265,7 @@ export function ProviderCodesCard({
                 <span className="min-w-0 break-words font-medium">{provider.display}</span>
                 <span className="font-mono text-caption text-faint">{provider.id}</span>
                 {provider.custom ? <Badge tone="accent">custom</Badge> : null}
-                <span className="ml-auto flex items-center gap-2">
+                <span className="ml-auto flex items-center gap-3">
                   {editing === provider.id ? (
                     <>
                       <Input
@@ -1284,7 +1284,7 @@ export function ProviderCodesCard({
                       />
                       <button
                         type="button"
-                        className="text-caption underline underline-offset-2 disabled:opacity-50"
+                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         disabled={save.isPending || draft.trim() === ""}
                         onClick={() => save.mutate({ id: provider.id, code: draft.trim() })}
                       >
@@ -1292,7 +1292,7 @@ export function ProviderCodesCard({
                       </button>
                       <button
                         type="button"
-                        className="text-caption text-muted underline underline-offset-2"
+                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-muted underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         onClick={() => setEditing(null)}
                       >
                         cancel
@@ -1305,7 +1305,7 @@ export function ProviderCodesCard({
                       </code>
                       <button
                         type="button"
-                        className="text-caption underline underline-offset-2"
+                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         onClick={() => {
                           setEditing(provider.id);
                           setDraft(provider.code);
@@ -1317,7 +1317,7 @@ export function ProviderCodesCard({
                       {provider.custom ? (
                         <button
                           type="button"
-                          className="text-caption text-neg underline underline-offset-2 disabled:opacity-50"
+                          className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-neg underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                           disabled={remove.isPending}
                           onClick={() => {
                             if (confirming === provider.id) {

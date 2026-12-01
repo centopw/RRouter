@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useMemo, useState } from "react";
 import {
   Badge,
@@ -270,13 +271,35 @@ export default function Webhooks() {
           <ErrorNote error={failure} />
         </div>
       ) : null}
-      {list.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={list.error} onRetry={() => void list.refetch()} />
-        </div>
-      ) : null}
-
-      <Card className="mb-6">
+      <QueryContent query={list} label="webhook endpoints">
+        <Card>
+          <CardHeader
+            title="Endpoints"
+            action={
+              <span className="text-caption text-faint tnum">
+                {rows.length}
+                {list.data?.max ? ` of ${list.data.max}` : ""} registered
+              </span>
+            }
+          />
+          {rows.length === 0 ? (
+            <EmptyState>
+              No webhook endpoints yet. Add one to receive events such as
+              <span className="font-mono"> key.created</span> or
+              <span className="font-mono"> connection.degraded</span>.
+            </EmptyState>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={rows}
+              rowKey={(row) => row.id}
+              rowHeaderKey="url"
+              scrollLabel="Webhook endpoints"
+            />
+          )}
+        </Card>
+      </QueryContent>
+      <Card className="mt-5">
         <CardHeader
           title="Delivery queue"
           action={
@@ -285,16 +308,11 @@ export default function Webhooks() {
             </span>
           }
         />
-        {status.isError ? (
-          <div className="px-6 pb-5">
-            <ErrorNote error={status.error} onRetry={() => void status.refetch()} />
-          </div>
-        ) : (
-          <>
-            <div className="grid gap-3 px-6 pb-4 sm:grid-cols-5">
+        <QueryContent query={status} label="delivery queue">
+            <div className="grid grid-cols-2 gap-2 px-4 pb-4 sm:grid-cols-5 sm:px-5">
               <Figure label="pending" value={status.data?.outbox.pending ?? 0} tone="neutral" />
               <Figure
-                label="delivering / retrying"
+                label="In progress"
                 value={status.data?.outbox.delivering ?? 0}
                 tone="warn"
               />
@@ -310,7 +328,6 @@ export default function Webhooks() {
               columns={attemptColumns}
               rows={status.data?.recent}
               rowKey={(row) => String(row.id)}
-              loading={status.isLoading}
               scrollLabel="Recent webhook attempts"
               maxBodyHeight="20rem"
               empty="No deliveries yet. Events appear here once an endpoint is registered and something happens."
@@ -320,37 +337,7 @@ export default function Webhooks() {
               this screen, and a signing secret is never shown. <span className="text-muted">unmatched</span> is
               terminal: the event was recorded but no enabled endpoint subscribed to its type.
             </p>
-          </>
-        )}
-      </Card>
-
-      <Card>
-        <CardHeader
-          title="Endpoints"
-          action={
-            <span className="text-caption text-faint tnum">
-              {rows.length}
-              {list.data?.max ? ` of ${list.data.max}` : ""} registered
-            </span>
-          }
-        />
-        {list.isLoading ? (
-          <DataTable columns={columns} rows={undefined} rowKey={(row) => row.id} loading scrollLabel="Webhook endpoints" />
-        ) : rows.length === 0 ? (
-          <EmptyState>
-            No webhook endpoints yet. Add one to receive events such as
-            <span className="font-mono"> key.created</span> or
-            <span className="font-mono"> connection.degraded</span>.
-          </EmptyState>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={rows}
-            rowKey={(row) => row.id}
-            rowHeaderKey="url"
-            scrollLabel="Webhook endpoints"
-          />
-        )}
+        </QueryContent>
       </Card>
     </>
   );
@@ -532,6 +519,15 @@ function WebhookModal({
   const urlIssue = url.trim() === "" ? null : urlProblem(url);
   const secretIssue = secretProblem(secret, webhook === null);
   const events = star ? ["*"] : selected;
+  // Escape, the X and a backdrop click must not throw away a half-filled endpoint.
+  const openedEvents = (webhook?.event_types ?? []).filter((type) => type !== "*");
+  const dirty =
+    url !== (webhook?.url ?? "") ||
+    secret !== "" ||
+    enabled !== (webhook?.enabled ?? true) ||
+    star !== (webhook?.event_types.includes("*") ?? false) ||
+    selected.length !== openedEvents.length ||
+    selected.some((type) => !openedEvents.includes(type));
 
   const submit = () => {
     const problem =
@@ -571,17 +567,18 @@ function WebhookModal({
       width="lg"
       open
       onClose={onClose}
+      dirty={dirty}
       description="Deliveries are POSTed with an HMAC signature derived from the named environment variable. The dashboard never stores or displays that value."
-      footer={
+      footer={({ requestClose }) => (
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <Button onClick={requestClose} disabled={busy}>
             cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy}>
             {busy ? "saving…" : webhook ? "save" : "add endpoint"}
           </Button>
         </>
-      }
+      )}
     >
       <div className="flex flex-col gap-4">
         <Field label="url" hint="https:// is required; http:// only for a loopback receiver">

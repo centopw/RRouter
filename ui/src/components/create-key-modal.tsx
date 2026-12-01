@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import {
@@ -49,6 +49,9 @@ export function CreateKeyModal({
 }) {
   const client = useQueryClient();
   const formRef = useRef<HTMLDivElement>(null);
+  // The failure is rendered above the footer button, so this is where focus lands when a
+  // submit fails — the operator reads the reason instead of pressing Create again.
+  const failureRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<KeyScope>("inference");
   const [team, setTeam] = useState("");
@@ -72,6 +75,13 @@ export function CreateKeyModal({
   // Preserved after POST /api/keys succeeds so a PATCH retry never mints a duplicate key.
   const [minted, setMinted] = useState<NewKey | null>(null);
   const [created, setCreated] = useState<NewKey | null>(null);
+
+  useEffect(() => {
+    if (!failure) return;
+    // Focus after paint so the note exists and the footer is where the button was pressed.
+    const frame = window.requestAnimationFrame(() => failureRef.current?.focus());
+    return () => window.cancelAnimationFrame(frame);
+  }, [failure]);
 
   const rpmProblem = intLimitProblem(rpm);
   const tpmProblem = intLimitProblem(tpm);
@@ -149,6 +159,9 @@ export function CreateKeyModal({
         title="Key created"
         open
         onClose={finish}
+        // The secret exists only in this panel: Escape, X and the scrim now ask before
+        // discarding it. Done goes straight through `finish`, so it never prompts.
+        dirty
         description="Copy it now — the secret is stored hashed and won't be shown again."
         footer={
           <>
@@ -182,28 +195,45 @@ export function CreateKeyModal({
       title="Create API key"
       open
       onClose={minted ? finish : onClose}
+      // Once the POST succeeded the plaintext exists only in the banner below: dismissing it
+      // would discard the one-time secret, so that state asks first too.
+      dirty={minted !== null}
       description="Limits are optional; empty means unlimited. The key is minted only when you create it."
-      footer={
-        minted ? (
-          <>
-            <Button onClick={finish} disabled={busy}>
-              Close without limits
-            </Button>
-            <Button variant="primary" onClick={submit} disabled={busy}>
-              {busy ? "Saving limits…" : "Retry saving limits"}
-            </Button>
-          </>
-        ) : (
-          <>
-            <Button onClick={onClose} disabled={busy}>
-              Cancel
-            </Button>
-            <Button variant="primary" onClick={submit} disabled={busy}>
-              {busy ? "Creating…" : "Create key"}
-            </Button>
-          </>
-        )
-      }
+      footer={({ requestClose }) => (
+        <>
+          {/* The reason a submit failed sits where the button was pressed, not at the
+              bottom of an overflow-auto body. Focus moves here from the effect above. */}
+          {failure ? (
+            <div ref={failureRef} tabIndex={-1} className="w-full">
+              <ErrorNote error={failure} />
+            </div>
+          ) : null}
+          {minted ? (
+            <>
+              <Button onClick={finish} disabled={busy}>
+                Close without limits
+              </Button>
+              <Button
+                variant="primary"
+                onClick={submit}
+                loading={busy}
+                pendingLabel="Saving limits…"
+              >
+                Retry saving limits
+              </Button>
+            </>
+          ) : (
+            <>
+              <Button onClick={requestClose} disabled={busy}>
+                Cancel
+              </Button>
+              <Button variant="primary" onClick={submit} loading={busy} pendingLabel="Creating…">
+                Create key
+              </Button>
+            </>
+          )}
+        </>
+      )}
     >
       <div ref={formRef} className="flex flex-col gap-4">
         {minted ? (
@@ -235,10 +265,9 @@ export function CreateKeyModal({
               { id: "admin", label: "Admin" },
             ]}
             value={scope}
-            onChange={(v) => {
-              if (!busy) setScope(v as KeyScope);
-            }}
+            onChange={setScope}
             ariaLabel="key scope"
+            disabled={busy}
           />
         </Field>
         <Field
@@ -363,7 +392,6 @@ export function CreateKeyModal({
             </span>
           </span>
         </div>
-        {failure ? <ErrorNote error={failure} /> : null}
       </div>
     </Modal>
   );

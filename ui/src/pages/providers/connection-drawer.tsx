@@ -60,6 +60,7 @@ export function ConnectionDrawer({
   isAdmin,
   testing,
   toggling,
+  toggleError,
   lastTest,
   onTest,
   onToggle,
@@ -76,6 +77,8 @@ export function ConnectionDrawer({
   isAdmin: boolean;
   testing: boolean;
   toggling: boolean;
+  /** The enable/disable request failed; the page banner sits behind this dialog's scrim. */
+  toggleError?: unknown;
   lastTest: ConnectionTestResult | null;
   onTest: () => void;
   onToggle: () => void;
@@ -234,14 +237,19 @@ export function ConnectionDrawer({
       open
       dirty={isAdmin && dirty}
       onClose={onClose}
-      footer={
+      footer={({ requestClose }) =>
         isAdmin ? (
           <>
             <Button
               variant="danger"
-              disabled={busy}
+              disabled={busy || dirty}
+              title={
+                dirty
+                  ? "Save or discard your edits before removing this account."
+                  : undefined
+              }
               onClick={() => {
-                onClose();
+                requestClose();
                 onRemove();
               }}
               className="mr-auto"
@@ -324,6 +332,18 @@ export function ConnectionDrawer({
                 size="md"
               />
             </div>
+            {toggleError ? (
+              <ErrorNote
+                error={toggleError}
+                title={
+                  connection.is_active
+                    ? "Could not disable this account"
+                    : "Could not enable this account"
+                }
+                onRetry={onToggle}
+                className="px-2.5 py-1.5"
+              />
+            ) : null}
             {!connection.is_active && refusal ? (
               <Button
                 variant="secondary"

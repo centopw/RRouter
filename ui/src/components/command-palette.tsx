@@ -1,19 +1,12 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useDialogFocus } from "./use-dialog-focus";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Graph, Plugs, Plus } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import { cx } from "../lib/cx";
 import { useFeatureFlag } from "../lib/flags";
 import { useModels } from "../lib/queries";
-
-export type PaletteNavItem = {
-  to: string;
-  label: string;
-  icon: ReactNode;
-  group: string;
-  /** Hidden from members and viewers; the matching route is guarded too. */
-  adminOnly?: boolean;
-};
+import { paletteDestinations, type Navigation } from "../app/navigation";
 
 export type PaletteEntry = {
   id: string;
@@ -33,20 +26,22 @@ const iconGlyph = (Icon: typeof Plus) => <Icon size={17} weight="regular" aria-h
 export function CommandPalette({
   open,
   onClose,
-  nav,
+  groups,
   isAdmin,
 }: {
   open: boolean;
   onClose: () => void;
-  nav: PaletteNavItem[];
+  groups: Navigation;
   isAdmin: boolean;
 }) {
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const navigate = useNavigate();
-  const models = useModels();
+  const models = useModels(open && query.trim().length > 0);
+  const nav = useMemo(() => paletteDestinations(groups), [groups]);
   const showQuickActions = useFeatureFlag("commandPaletteActions");
   const listboxId = useId();
+  const focus = useDialogFocus();
   const listRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -77,7 +72,7 @@ export function CommandPalette({
     }> = [
       {
         id: "action-create-key",
-        label: "Create API key",
+        label: "Manage API keys",
         hint: "/access/keys",
         keywords: "new key token secret access",
         icon: iconGlyph(Plus),
@@ -86,9 +81,10 @@ export function CommandPalette({
       },
       {
         id: "action-add-provider",
-        label: "Add provider connection",
+        label: "Manage provider connections",
         hint: "/providers",
-        keywords: "connect upstream account oauth",
+        keywords: "add connect upstream account oauth",
+        adminOnly: true,
         icon: iconGlyph(Plugs),
         run: () => go("/providers"),
       },
@@ -125,13 +121,12 @@ export function CommandPalette({
     const pageHits = nav
       .filter(
         (n) =>
-          (isAdmin || !n.adminOnly) &&
-          (!q ||
+          !q ||
             n.label.toLowerCase().includes(q) ||
             n.group.toLowerCase().includes(q) ||
-            n.to.toLowerCase().includes(q)),
+            n.to.toLowerCase().includes(q),
       )
-      .slice(0, 8);
+      .slice(0, q ? undefined : 8);
     // Group headings are the nav's own group labels: one source, no second taxonomy.
     const pageGroups: Array<{ title: string; items: PaletteEntry[] }> = [];
     for (const p of pageHits) {
@@ -140,7 +135,7 @@ export function CommandPalette({
         section: p.group,
         label: p.label,
         hint: p.to,
-        icon: p.icon,
+        icon: iconGlyph(p.icon),
         run: () => go(p.to),
       };
       const group = pageGroups.find((candidate) => candidate.title === p.group);
@@ -166,7 +161,7 @@ export function CommandPalette({
 
     const all = [...actions, ...pages, ...modelHits];
     return { actions, pageGroups, pages, modelHits, all };
-  }, [nav, query, models.data, isAdmin, showQuickActions, go, onClose]);
+  }, [nav, query, models.data, isAdmin, showQuickActions, go]);
 
   const clampedIndex =
     results.all.length === 0 ? -1 : Math.min(Math.max(0, activeIndex), results.all.length - 1);
@@ -216,13 +211,12 @@ export function CommandPalette({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[var(--z-command)] bg-[var(--color-scrim-modal)]" />
-        <Dialog.Content className="dialog-panel fixed left-1/2 top-[14vh] z-[var(--z-command)] w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-[var(--radius-overlay)] border border-line-strong bg-surface shadow-[var(--shadow-modal)] focus:outline-none">
+        <Dialog.Content {...focus} className="dialog-panel fixed left-1/2 top-[14vh] z-[var(--z-command)] w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-[var(--radius-overlay)] border border-line-strong bg-surface shadow-[var(--shadow-modal)] focus:outline-none">
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <Dialog.Description className="sr-only">
             Run quick actions or jump to a dashboard page or model.
           </Dialog.Description>
           <input
-            autoFocus
             role="combobox"
             aria-expanded={open}
             aria-controls={listboxId}

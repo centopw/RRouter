@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   Button,
@@ -211,7 +211,7 @@ export function PlaygroundKeyModal({ onClose }: { onClose: () => void }) {
           <p className="text-small text-faint">minting the key…</p>
         )}
         <p className="text-small text-muted">
-          Deleting the row revokes this key; the playground mints a new one on its next visit.
+          Deleting the row removes this key; the playground mints a new one on its next visit.
           Limits, models and guardrails stay editable here like any other key.
         </p>
       </div>
@@ -275,6 +275,9 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   }, [baseline, map.data]);
 
   const first = useRef<HTMLButtonElement>(null);
+  // The scope consequence text sits beside the radiogroup rather than in a Field, so its
+  // id is wired to the control by hand.
+  const scopeHintId = useId();
   // Modal focuses its own container in an effect that runs after this one; the
   // animation frame puts focus in the first control instead.
   useEffect(() => {
@@ -457,28 +460,36 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
       open
       dirty={isDirty}
       onClose={onClose}
-      footer={
+      footer={({ requestClose, dirty }) => (
         <>
           {formProblem ? (
             <span role="alert" className="w-full text-small text-neg">
               {formProblem}
             </span>
           ) : null}
-          <Link
-            to="/quickstart"
-            onClick={onClose}
-            className="mr-auto text-small font-medium text-muted hover:text-fg hover:underline"
-          >
-            Quick start with this key →
-          </Link>
-          <Button onClick={onClose} disabled={busy}>
+          {!dirty ? (
+            <Link
+              to="/quickstart"
+              onClick={onClose}
+              className="mr-auto text-small font-medium text-muted hover:text-fg hover:underline"
+            >
+              Quick start with this key →
+            </Link>
+          ) : null}
+          <Button onClick={requestClose} disabled={busy}>
             Cancel
           </Button>
-          <Button variant="primary" disabled={busy || nameInvalid} onClick={submit}>
-            {busy ? "Saving…" : "Save changes"}
+          <Button
+            variant="primary"
+            disabled={nameInvalid}
+            loading={busy}
+            pendingLabel="Saving…"
+            onClick={submit}
+          >
+            Save changes
           </Button>
         </>
-      }
+      )}
     >
       <div className="flex flex-col gap-5">
         <section className="flex min-w-0 flex-col gap-2">
@@ -641,13 +652,12 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                     <Segmented
                       options={SCOPES}
                       value={scope}
-                      onChange={(v) => {
-                        if (!busy) setScope(v);
-                      }}
+                      onChange={setScope}
                       ariaLabel="key scope"
-                      className={busy ? "pointer-events-none opacity-60" : undefined}
+                      aria-describedby={scopeHintId}
+                      disabled={busy}
                     />
-                    <span className="text-caption text-faint">
+                    <span id={scopeHintId} className="text-caption text-faint">
                       Admin keys manage the gateway and cannot spend tokens; inference keys call /v1 and
                       obey limits and guardrails.
                     </span>

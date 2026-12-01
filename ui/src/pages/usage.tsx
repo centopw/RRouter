@@ -9,6 +9,7 @@
  * and the full provider → account → model drill-down table across all providers.
  */
 
+import { QueryContent } from "../components/query-content";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import { Button, Card, ErrorNote, PageHeader, Segmented, cx } from "../components/ui";
@@ -359,18 +360,16 @@ export default function UsagePage() {
         </div>
       ) : null}
 
-      {summary.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={summary.error} onRetry={() => void summary.refetch()} />
-        </div>
-      ) : null}
-
-      <OverviewKpiRow
-        kpis={kpis}
-        rangeLabel={range.id}
-        spendSeries={usageTrend.spendMicros}
-        isAdmin={isAdmin}
-      />
+      <QueryContent query={summary} label="usage totals">
+        <OverviewKpiRow
+          kpis={kpis}
+          rangeLabel={range.id}
+          spendSeries={usageTrend.spendMicros}
+          isAdmin={isAdmin}
+          connectionsLoaded={connections.isSuccess}
+          quotaError={quotaError}
+        />
+      </QueryContent>
 
       <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_316px]">
         <TrackedProvidersTable
@@ -379,6 +378,7 @@ export default function UsagePage() {
           isAdmin={isAdmin}
           quotaLoaded={quotaLoaded}
           quotaError={quotaError}
+          retryQuotas={() => { void quotas.refetch(); void subscriptions.refetch(); }}
           expandedCharts={expandedCharts}
           onToggleChart={handleToggleChart}
           now={snapshotNow}
@@ -386,31 +386,36 @@ export default function UsagePage() {
 
         <div className="flex min-w-0 flex-col gap-4">
           <QuotaAlertsCard
+            quotaError={quotaError}
             alerts={quotaAlerts}
             isAdmin={isAdmin}
             quotaLoaded={quotaLoaded}
             hasTracked={trackedAccounts.length > 0}
           />
-          <UsageBreakdownCard breakdown={usageBreakdown} rangeLabel={range.id} />
+          {summary.isSuccess && <UsageBreakdownCard breakdown={usageBreakdown} rangeLabel={range.id} />}
         </div>
       </div>
 
       <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_316px]">
-        <UsageTrendCard
+        {trendQuery.isError ? (
+          <ErrorNote title="Could not load usage trend" error={trendQuery.error} onRetry={() => void trendQuery.refetch()} />
+        ) : <UsageTrendCard
           trend={usageTrend}
           range={range}
           now={snapshotNow}
           loading={trendQuery.isLoading}
-        />
-        <RecentActivityCard
+        />}
+        {recentEvents.isError ? (
+          <ErrorNote title="Could not load recent activity" error={recentEvents.error} onRetry={() => void recentEvents.refetch()} />
+        ) : <RecentActivityCard
           events={filteredRecentEvents}
           providerDisplayMap={providerDisplayMap}
           colorByProvider={colorByProvider}
           loading={recentEvents.isLoading}
-        />
+        />}
       </div>
 
-      <div className="flex flex-col gap-3">
+      {summary.isSuccess && <div className="flex flex-col gap-3">
         {!providerFilter ? (
           <UnroutedDisclosure summary={unroutedSummary} rangeLabel={range.id} />
         ) : null}
@@ -460,7 +465,7 @@ export default function UsagePage() {
             </div>
           ) : null}
         </Card>
-      </div>
+      </div>}
     </>
   );
 }

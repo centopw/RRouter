@@ -28,6 +28,8 @@ export default function ProfileSettings() {
   const user = me.data?.user;
   const sessions = me.data?.sessions ?? [];
   const currentSession = sessions.find((session) => session.current) ?? null;
+  /** Only a successful read can say "no session": pending and failed are their own state. */
+  const loaded = me.isSuccess;
 
   const saveName = () => {
     setFailure(null);
@@ -62,23 +64,31 @@ export default function ProfileSettings() {
             title="Identity"
             action={user ? <Badge tone="accent">{user.role}</Badge> : null}
           />
-          <div className="flex flex-col gap-4 px-5 pb-5">
-            <Field label="name" hint="Shown in the sidebar and the audit trail.">
-              <Input value={name} onChange={setName} ariaLabel="display name" />
-            </Field>
-            <Field label="email" hint="Your sign-in identity; ask an admin to change it.">
-              <Input value={user?.email ?? ""} onChange={() => {}} disabled ariaLabel="email" />
-            </Field>
-            <div className="flex justify-end">
-              <Button
-                variant="primary"
-                disabled={update.isPending || !user || name.trim() === "" || name.trim() === user.name}
-                onClick={saveName}
-              >
-                {update.isPending ? "saving…" : "Save name"}
-              </Button>
+          {loaded && user ? (
+            <div className="flex flex-col gap-4 px-5 pb-5">
+              <Field label="name" hint="Shown in the sidebar and the audit trail.">
+                <Input value={name} onChange={setName} ariaLabel="display name" />
+              </Field>
+              <Field label="email" hint="Your sign-in identity; ask an admin to change it.">
+                <Input value={user.email} onChange={() => {}} disabled ariaLabel="email" />
+              </Field>
+              <div className="flex justify-end">
+                <Button
+                  variant="primary"
+                  disabled={update.isPending || name.trim() === "" || name.trim() === user.name}
+                  onClick={saveName}
+                >
+                  {update.isPending ? "saving…" : "Save name"}
+                </Button>
+              </div>
             </div>
-          </div>
+          ) : (
+            <p className="px-5 pb-5 text-small text-faint" role="status">
+              {me.isPending
+                ? "Reading your profile…"
+                : "Profile unavailable until the request above succeeds."}
+            </p>
+          )}
         </Card>
 
         <Card>
@@ -86,7 +96,13 @@ export default function ProfileSettings() {
             title="This session"
             action={currentSession ? <Badge tone="pos">this device</Badge> : null}
           />
-          {currentSession ? (
+          {!loaded ? (
+            <p className="px-5 pb-5 text-small text-faint" role="status">
+              {me.isPending
+                ? "Reading the session you are signed in on…"
+                : "Session unavailable until the request above succeeds."}
+            </p>
+          ) : currentSession ? (
             <div className="flex flex-col gap-3 px-5 pb-5">
               <div>
                 <p className="text-small font-medium text-fg">

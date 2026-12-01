@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
   ArrowUp,
@@ -190,6 +190,7 @@ export function Composer({
 }: ComposerProps) {
   const templates = useTemplates();
   const createTemplate = useCreateTemplate();
+  const endpointHintId = useId();
 
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
@@ -426,20 +427,25 @@ export function Composer({
                       </div>
                     </div>
 
-                    <Field
-                      label="Endpoint"
-                      hint="The body is built for this dialect; the gateway translates the reply back."
-                    >
-                      <div className="flex flex-wrap items-center gap-3">
-                        <Segmented
-                          options={DIALECTS}
-                          value={dialect}
-                          onChange={onDialectChange}
-                          ariaLabel="endpoint dialect"
-                        />
-                        <code className="truncate font-mono text-caption text-muted">
-                          {ENDPOINTS[dialect]}
-                        </code>
+                    <Field label="Endpoint">
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex flex-wrap items-center gap-3">
+                          <Segmented
+                            options={DIALECTS}
+                            value={dialect}
+                            onChange={onDialectChange}
+                            ariaLabel="endpoint dialect"
+                            aria-describedby={endpointHintId}
+                          />
+                          <code className="truncate font-mono text-caption text-muted">
+                            {ENDPOINTS[dialect]}
+                          </code>
+                        </div>
+                        {/* Field cannot reach the Segmented through a wrapper div, so the
+                            hint is rendered here with an id the control points at. */}
+                        <span id={endpointHintId} className="text-caption text-faint">
+                          The body is built for this dialect; the gateway translates the reply back.
+                        </span>
                       </div>
                     </Field>
 

@@ -326,8 +326,9 @@ export function ModelsSection({
                           disabled={probing}
                           onClick={() => onProbeModel(row)}
                           ariaLabel={`Try ${row.model}`}
+                          pendingLabel="Testing…"
                         >
-                          {probing ? "Testing…" : "Try"}
+                          Try
                         </Button>
                       </td>
                     </tr>
@@ -388,8 +389,9 @@ export function ModelsSection({
                       disabled={probing}
                       onClick={() => onProbeModel(row)}
                       ariaLabel={`Try ${row.model}`}
+                      pendingLabel="Testing…"
                     >
-                      {probing ? "Testing…" : "Try"}
+                      Try
                     </Button>
                   </div>
 

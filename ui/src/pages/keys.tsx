@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Key as KeyIcon, MagnifyingGlass, Trash } from "@phosphor-icons/react";
@@ -6,7 +7,6 @@ import {
   Button,
   Card,
   ConfirmDialog,
-  ErrorNote,
   Input,
   PageHeader,
   Segmented,
@@ -15,7 +15,6 @@ import { IconButton } from "../components/atoms";
 import { DataTable, type Column } from "../components/table";
 import { ConnectionCard } from "../components/connection-card";
 import { CreateKeyModal } from "../components/create-key-modal";
-import { usd } from "../lib/format";
 import { qk, useKeys, useSystem, useTeams } from "../lib/queries";
 import { api, type KeyResult } from "../lib/api";
 import { KeySettingsDrawer, PlaygroundKeyModal } from "./keys/key-settings-drawer";
@@ -36,7 +35,7 @@ export default function Keys() {
   const client = useQueryClient();
   const [editing, setEditing] = useState<KeyResult | null>(null);
   const [creating, setCreating] = useState(false);
-  const [revoking, setRevoking] = useState<KeyResult | null>(null);
+  const [deleting, setDeleting] = useState<KeyResult | null>(null);
   const [revealing, setRevealing] = useState(false);
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
@@ -66,7 +65,6 @@ export default function Keys() {
 
   const configured = allRows.filter((row) => row.kind !== "playground").length;
   const activeCount = allRows.filter((row) => statusOf(row).label === "active").length;
-  const totalSpent = allRows.reduce((sum, row) => sum + row.spent_micros, 0);
   const filtering = query.trim().length > 0 || statusFilter !== "all";
   const clearFilters = () => {
     setQuery("");
@@ -93,7 +91,7 @@ export default function Keys() {
       ) : null}
       <IconButton
         label={`Delete key ${r.name ?? r.id}`}
-        onClick={() => setRevoking(r)}
+        onClick={() => setDeleting(r)}
         className="hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]"
       >
         <Trash size={15} aria-hidden />
@@ -177,26 +175,27 @@ export default function Keys() {
   return (
     <>
       <ConfirmDialog
-        open={revoking !== null}
-        title="Revoke key"
+        open={deleting !== null}
+        title="Delete key"
         message={
           <>
-            Every client using <span className="font-mono">{revoking?.name ?? revoking?.id}</span>{" "}
-            stops working immediately. This cannot be undone.
+            Delete <span className="font-mono">{deleting?.name ?? deleting?.id}</span>? It stops
+            authenticating immediately, and the key&apos;s id, spend and quota history are removed
+            with it. This cannot be undone.
           </>
         }
-        confirmLabel="Revoke key"
+        confirmLabel="Delete key"
         busy={remove.isPending}
         error={remove.error}
         onConfirm={() => {
-          if (revoking) {
-            remove.mutate(revoking.id, { onSuccess: () => setRevoking(null) });
+          if (deleting) {
+            remove.mutate(deleting.id, { onSuccess: () => setDeleting(null) });
           }
         }}
         onClose={() => {
           if (!remove.isPending) {
             remove.reset();
-            setRevoking(null);
+            setDeleting(null);
           }
         }}
       />
@@ -213,123 +212,122 @@ export default function Keys() {
 
       <ConnectionCard />
 
-      {keys.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={keys.error} onRetry={() => void keys.refetch()} />
-        </div>
-      ) : null}
-
-      <Card>
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-5 py-4">
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <h2 className="text-lead font-semibold">Keys</h2>
-              <span className="text-caption text-faint tnum">
-                {filtering ? `${visibleRows.length} of ${allRows.length}` : `${allRows.length} total`}
-              </span>
+      <QueryContent query={keys} label="API keys">
+        <Card>
+          <div className="flex flex-wrap items-start justify-between gap-4 border-b border-line px-5 py-4">
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-baseline gap-2">
+                <h2 className="text-lead font-semibold">Keys</h2>
+                <span className="text-caption text-faint tnum">
+                  {filtering ? `${visibleRows.length} of ${allRows.length}` : `${allRows.length} total`}
+                </span>
+              </div>
+              <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-muted">
+                <span>
+                  <span className="font-medium text-fg tnum">{activeCount}</span> active
+                </span>
+                <span>
+                  <span className="font-medium text-fg tnum">{configured}</span> operator{" "}
+                  {configured === 1 ? "key" : "keys"}
+                </span>
+              </div>
             </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-small text-muted">
-              <span>
-                <span className="font-medium text-fg tnum">{activeCount}</span> active
-              </span>
-              <span>
-                <span className="font-medium text-fg tnum">{usd(totalSpent)}</span> spent
-              </span>
-              <span>
-                <span className="font-medium text-fg tnum">{configured}</span> operator{" "}
-                {configured === 1 ? "key" : "keys"}
-              </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-[210px] max-[640px]:w-full">
+                <MagnifyingGlass
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint"
+                />
+                <Input
+                  value={query}
+                  onChange={setQuery}
+                  placeholder="Search keys"
+                  ariaLabel="Search keys"
+                  className="pl-8"
+                />
+              </div>
+              <Segmented
+                options={[
+                  { id: "all", label: "All" },
+                  { id: "active", label: "Active" },
+                  { id: "disabled", label: "Disabled" },
+                ]}
+                value={statusFilter}
+                onChange={setStatusFilter}
+                ariaLabel="Filter keys by status"
+              />
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative w-[210px] max-[640px]:w-full">
-              <MagnifyingGlass
-                size={14}
-                aria-hidden
-                className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint"
-              />
-              <Input
-                value={query}
-                onChange={setQuery}
-                placeholder="Search keys"
-                ariaLabel="Search keys"
-                className="pl-8"
-              />
-            </div>
-            <Segmented
-              options={[
-                { id: "all", label: "All" },
-                { id: "active", label: "Active" },
-                { id: "disabled", label: "Disabled" },
-              ]}
-              value={statusFilter}
-              onChange={setStatusFilter}
-              ariaLabel="Filter keys by status"
+          <div className="hidden lg:block">
+            <DataTable
+              columns={columns}
+              rows={visibleRows}
+              rowKey={(r) => r.id}
+              empty={emptyState}
+              tableLayout="fixed"
+              rowHeaderKey="key"
+              stickyRight="actions"
+              scrollLabel="API keys"
             />
           </div>
-        </div>
-        <div className="hidden lg:block">
-          <DataTable
-            columns={columns}
-            rows={visibleRows}
-            rowKey={(r) => r.id}
-            loading={keys.isLoading}
-            empty={emptyState}
-            tableLayout="fixed"
-            rowHeaderKey="key"
-            stickyRight="actions"
-            scrollLabel="API keys"
-          />
-        </div>
-        <div className="lg:hidden">
-          {keys.isLoading && visibleRows.length === 0 ? (
-            <div className="px-5 py-10 text-center text-body text-faint">loading…</div>
-          ) : visibleRows.length === 0 ? (
-            <div className="px-5 py-10 text-center text-body text-faint">{emptyState}</div>
-          ) : (
-            <div className="divide-y divide-[var(--color-rule)]">
-              {visibleRows.map((row) => (
-                <article key={row.id} className="px-4 py-4">
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <KeyCell
-                        row={row}
-                        team={teamName(row.team_id)}
-                        onOpen={() => setEditing(row)}
-                      />
-                    </div>
-                    {actionsFor(row)}
-                  </div>
-                  <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-t border-line pt-3">
-                    <div className="flex min-w-0 flex-col gap-1.5">
-                      <div className="flex min-w-0 items-center gap-2">
-                        <TeamCell team={teamName(row.team_id)} />
-                        <span aria-hidden className="text-faint">·</span>
-                        <StatusCell row={row} />
-                      </div>
-                      <LimitsCell row={row} />
-                    </div>
-                    <SpendCell row={row} />
-                  </div>
-                </article>
-              ))}
-            </div>
-          )}
-        </div>
-        <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3 text-caption text-faint">
-          <span className="ml-auto flex items-center gap-1.5">
-            {system.data?.require_api_key ? (
-              <>
-                clients must present a key · <Badge>RROUTER_REQUIRE_API_KEY=true</Badge>
-              </>
+          <div className="lg:hidden">
+            {visibleRows.length === 0 ? (
+              <div className="px-5 py-10 text-center text-body text-faint">{emptyState}</div>
             ) : (
-              <>
-                enforcement is off · <Badge>RROUTER_REQUIRE_API_KEY=false</Badge>
-              </>
+              <div className="divide-y divide-[var(--color-rule)]">
+                {visibleRows.map((row) => (
+                  <article key={row.id} className="px-4 py-4">
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0 flex-1">
+                        <KeyCell
+                          row={row}
+                          team={teamName(row.team_id)}
+                          onOpen={() => setEditing(row)}
+                        />
+                      </div>
+                      {actionsFor(row)}
+                    </div>
+                    <div className="mt-3 grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3 border-t border-line pt-3">
+                      <div className="flex min-w-0 flex-col gap-1.5">
+                        <div className="flex min-w-0 items-center gap-2">
+                          <TeamCell team={teamName(row.team_id)} />
+                          <span aria-hidden className="text-faint">·</span>
+                          <StatusCell row={row} />
+                        </div>
+                        <LimitsCell row={row} />
+                      </div>
+                      <SpendCell row={row} />
+                    </div>
+                  </article>
+                ))}
+              </div>
             )}
-          </span>
-        </div>
-      </Card>
+          </div>
+          <div className="flex flex-wrap items-center gap-2 border-t border-line px-5 py-3 text-caption text-faint">
+            <span className="ml-auto flex items-center gap-1.5">
+              {system.isPending ? (
+                <span role="status">checking enforcement…</span>
+              ) : system.isError ? (
+                <>
+                  enforcement unknown · <Badge>RROUTER_REQUIRE_API_KEY</Badge> was not reported
+                  <Button variant="quiet" size="sm" onClick={() => void system.refetch()}>
+                    Retry
+                  </Button>
+                </>
+              ) : system.data?.require_api_key ? (
+                <>
+                  clients must present a key · <Badge>RROUTER_REQUIRE_API_KEY=true</Badge>
+                </>
+              ) : (
+                <>
+                  enforcement is off · <Badge>RROUTER_REQUIRE_API_KEY=false</Badge>
+                </>
+              )}
+            </span>
+          </div>
+        </Card>
+      </QueryContent>
 
       {creating ? (
         <CreateKeyModal

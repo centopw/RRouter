@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { safeNext } from "./sign-in";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../lib/api";
 import { apiCode, inviteMeta, signUp } from "../../lib/auth";
 import { qk } from "../../lib/queries";
 import {
@@ -50,14 +51,15 @@ export default function Invite() {
     );
   }
   if (meta.isError) {
+    const invalid = meta.error instanceof ApiError && [404, 410].includes(meta.error.status);
     return (
       <AuthShell>
         <AuthCard>
           <AuthTitle
-            title="This invitation has expired"
-            lead="Invitation links work once and expire. Ask an admin to send you a new one."
+            title={invalid ? "Invitation unavailable" : "Could not load your invitation"}
+            lead={invalid ? "Ask an administrator for a new invitation link." : "Check your connection to the gateway and try again."}
           />
-          <AuthActions>
+          <AuthActions secondary={!invalid && <Button onClick={() => void meta.refetch()}>Try again</Button>}>
             <AuthPrimary type="button" onClick={() => navigate("/sign-in", { replace: true })}>
               Back to sign in
             </AuthPrimary>

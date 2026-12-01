@@ -60,6 +60,12 @@ export default function Providers() {
   const usage24h = useUsageSummaryByConnection(24, true, teamFilter);
   // Both limit sources answered: only then may an account without bars read "no cap set".
   const quotaLoaded = isAdmin && quotas.isSuccess && subscriptions.isSuccess;
+  // A failed limit request is not a role fact: it must say so and offer a retry.
+  const quotaFailed = isAdmin && (quotas.isError || subscriptions.isError);
+  const quotaError = quotas.error ?? subscriptions.error;
+  // Same split for traffic: an empty map from a failed request is not "no traffic".
+  const trafficLoaded = usage24h.status === "success";
+  const trafficFailed = usage24h.isError;
 
   const [filter, setFilter] = useState<ProviderFilter>("connected");
   const [adding, setAdding] = useState(false);
@@ -424,9 +430,7 @@ export default function Providers() {
             <ErrorNote error={connections.error} onRetry={() => void connections.refetch()} />
           )}
         </div>
-      ) : null}
-
-      {!connections.isLoading && accounts.length === 0 ? (
+      ) : connections.isSuccess && accounts.length === 0 ? (
         teamFilter ? (
           <EmptyTeamProviders
             teamLabel={teamName(teamFilter) ?? "this team"}
@@ -447,6 +451,9 @@ export default function Providers() {
               disabledProviders={providerCounts.disabled}
               filter={filter}
               onFilter={setFilter}
+              trafficLoaded={trafficLoaded}
+              trafficFailed={trafficFailed}
+              onRetryTraffic={() => void usage24h.refetch()}
             />
           ) : null}
           <ProviderInventory
@@ -456,7 +463,16 @@ export default function Providers() {
             quotas={quotas.data}
             subscriptions={subscriptions.data}
             quotaLoaded={quotaLoaded}
+            quotaFailed={quotaFailed}
+            quotaError={quotaError}
+            onRetryLimits={() => {
+              void quotas.refetch();
+              void subscriptions.refetch();
+            }}
             trafficById={trafficById}
+            trafficLoaded={trafficLoaded}
+            trafficFailed={trafficFailed}
+            onRetryTraffic={() => void usage24h.refetch()}
             providers={providers.data}
             oauth={oauth.data}
             selectedId={inspected?.id}
@@ -518,6 +534,7 @@ export default function Providers() {
           isAdmin={isAdmin}
           testing={testingId === inspected.id}
           toggling={toggle.isPending && toggle.variables?.id === inspected.id}
+          toggleError={toggle.variables?.id === inspected.id ? toggle.error : null}
           lastTest={testsById[inspected.id] ?? null}
           onTest={() => test.mutate(inspected.id)}
           onToggle={() => requestToggle(inspected)}

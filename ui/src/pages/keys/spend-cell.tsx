@@ -13,7 +13,7 @@ export const WINDOW_NOW: Record<BudgetWindow, string | null> = {
 
 const EXPIRING_SOON_SECS = 7 * 86_400;
 
-/** Inactive outranks expired: a revoked key is disabled whatever its date says. */
+/** Inactive outranks expired: a disabled key is off whatever its date says. */
 export function statusOf(row: KeyResult): {
   label: string;
   tone: "pos" | "neutral" | "warn";
@@ -136,7 +136,7 @@ export function KeyCell({
             onClick={onOpen}
             title={rowSummary(row, team)}
             aria-label={`Open settings for ${label}`}
-            className="min-w-0 truncate rounded-sm text-left text-body font-medium text-fg underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25"
+            className="min-w-0 truncate rounded-sm text-left text-body font-medium text-fg underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
             {name}
           </button>
