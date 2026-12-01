@@ -145,8 +145,20 @@ export type AuditEvent = {
   detail: string | null;
 };
 
-export async function listAudit(kind?: string, before?: number): Promise<AuditEvent[]> {
-  const params = new URLSearchParams({ limit: "100" });
+/** Events per `/api/audit` request. The server clamps `limit` to 1–500. */
+export const AUDIT_PAGE_SIZE = 100;
+
+/**
+ * Newest first, optionally narrowed to one exact `kind`. `before` is the **row id** to page
+ * below (the store keyset-pages on `id`, not on `ts`), so a caller walks the whole log by
+ * passing the oldest loaded event's id back in.
+ */
+export async function listAudit(
+  kind?: string,
+  before?: number,
+  limit: number = AUDIT_PAGE_SIZE,
+): Promise<AuditEvent[]> {
+  const params = new URLSearchParams({ limit: String(limit) });
   if (kind) params.set("kind", kind);
   if (before) params.set("before", String(before));
   const body = await api.get<{ data?: AuditEvent[] }>(`/api/audit?${params}`);

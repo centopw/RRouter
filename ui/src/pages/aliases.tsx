@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PencilSimple, Plus, Trash } from "@phosphor-icons/react";
@@ -18,7 +19,7 @@ import { DataTable, type Column } from "../components/table";
 import { ModelSelect } from "../components/model-select";
 import { qk, useAliases } from "../lib/queries";
 import { api, type Alias } from "../lib/api";
-import { normalisedPreview } from "../lib/model-name";
+import { canonicalSlug, normalisedPreview } from "../lib/model-name";
 
 export default function Aliases() {
   const aliases = useAliases();
@@ -30,6 +31,11 @@ export default function Aliases() {
   const [target, setTarget] = useState("");
   const [pending, setPending] = useState<{ alias: string } | null>(null);
   const [editing, setEditing] = useState(false);
+  /** The values the drawer opened with, so `dirty` means "changed since opening". */
+  const [opened, setOpened] = useState<{ name: string; target: string }>({
+    name: "",
+    target: "",
+  });
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: qk.aliases });
@@ -41,6 +47,7 @@ export default function Aliases() {
     setName("");
     setTarget("");
     setEditing(false);
+    setOpened({ name: "", target: "" });
     setDrawerOpen(false);
   };
 
@@ -48,6 +55,7 @@ export default function Aliases() {
     setName("");
     setTarget("");
     setEditing(false);
+    setOpened({ name: "", target: "" });
     save.reset();
     setDrawerOpen(true);
   };
@@ -56,6 +64,7 @@ export default function Aliases() {
     setName(row.alias);
     setTarget(row.target);
     setEditing(true);
+    setOpened({ name: row.alias, target: row.target });
     save.reset();
     setDrawerOpen(true);
   };
@@ -72,7 +81,13 @@ export default function Aliases() {
   }, [editParam, aliases.data]);
 
   const save = useMutation({
-    mutationFn: () => api.post<Alias>("/api/aliases", { alias: name.trim(), target }),
+    // The name is the record's key: edit mode posts the name the row was opened with, so a
+    // save can only update that alias, never fork a second one.
+    mutationFn: () =>
+      api.post<Alias>("/api/aliases", {
+        alias: editing ? opened.name : name.trim(),
+        target,
+      }),
     onSuccess: () => {
       reset();
       invalidate();
@@ -85,6 +100,28 @@ export default function Aliases() {
   });
 
   const aliasList = aliases.data ?? [];
+  const dirty = name !== opened.name || target !== opened.target;
+  // Create must not upsert onto a name that already exists: POST /api/aliases replaces the
+  // target of an existing row, silently rerouting every client pinned to that name. Compare
+  // in the server's canonical form, since `Fast` and `fast` store as the same alias.
+  const canonical = canonicalSlug(name.trim());
+  const clash =
+    editing || canonical === ""
+      ? undefined
+      : aliasList.find((item) => canonicalSlug(item.alias) === canonical);
+  const nameError = clash
+    ? `An alias named “${clash.alias}” already exists. Edit it to change its target.`
+    : undefined;
+  // With no loaded list there is nothing to compare against, so saving waits rather than
+  // risking the upsert this check exists to prevent.
+  const namesPending = aliases.data === undefined;
+  // An errored first load leaves `data` undefined forever unless the reader retries, and the
+  // retry on the page table sits behind this modal — so the drawer names the cause itself.
+  const namesFailed = namesPending && aliases.isError;
+  // Only a first load is "checking"; a failed load shows the ErrorNote instead.
+  const namesChecking = namesPending && !namesFailed;
+  const blocked =
+    nameError !== undefined || namesPending || !name.trim() || !target || save.isPending;
 
   const columns: Array<Column<Alias>> = [
     { key: "alias", title: "Alias", render: (r) => <span className="font-mono text-small">{r.alias}</span> },
@@ -135,44 +172,56 @@ export default function Aliases() {
         }
       />
 
-      {aliases.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={aliases.error} onRetry={() => void aliases.refetch()} />
-        </div>
-      ) : null}
-
       <Modal
         open={drawerOpen}
         onClose={() => {
           if (!save.isPending) reset();
         }}
+        dirty={dirty}
         title={editing ? `Edit alias · ${name}` : "Create alias"}
         description="Point a stable model name at any model this gateway serves."
         width="md"
-        footer={
+        footer={({ requestClose }) => (
           <>
-            <Button variant="quiet" onClick={reset} disabled={save.isPending}>
+            <Button variant="quiet" onClick={requestClose} disabled={save.isPending}>
               Cancel
             </Button>
             <Button
               variant="primary"
               onClick={() => formRef.current?.requestSubmit()}
-              disabled={!name.trim() || !target || save.isPending}
+              disabled={blocked}
             >
               {save.isPending ? "Saving…" : editing ? "Update alias" : "Save alias"}
             </Button>
           </>
-        }
+        )}
       >
         <form
           ref={formRef}
           className="flex flex-col gap-4"
           onSubmit={(e) => {
             e.preventDefault();
-            if (name.trim() && target && !save.isPending) save.mutate();
+            if (!blocked) save.mutate();
           }}
         >
-          <Field label="Alias" hint="The name clients send">
+          {namesFailed ? (
+            <ErrorNote
+              title="Could not load existing aliases to check names"
+              error={aliases.error}
+              onRetry={() => void aliases.refetch()}
+            />
+          ) : null}
+          <Field
+            label="Alias"
+            hint={
+              editing
+                ? "The name is the alias's key. To rename it, delete this alias and create the new one."
+                : namesChecking
+                  ? "Checking the saved aliases for this name…"
+                  : "The name clients send"
+            }
+            error={nameError}
+          >
             <Input
               value={name}
               onChange={setName}
@@ -180,8 +229,10 @@ export default function Aliases() {
               ariaLabel="alias name"
               autoFocus
               disabled={save.isPending}
+              readOnly={editing}
+              className={editing ? "bg-surface-2 text-muted" : undefined}
             />
-            <NamePreviewHint name={name} />
+            <NamePreviewHint name={editing ? "" : name} />
           </Field>
           <Field label="Target" hint="Any model listed in this gateway">
             <ModelSelect
@@ -196,58 +247,59 @@ export default function Aliases() {
         </form>
       </Modal>
 
-      <Card>
-        <CardHeader
-          title="Saved aliases"
-          action={
-            <span className="text-caption text-faint tnum">
-              {aliasList.length} total
-            </span>
-          }
-        />
-        <ConfirmDialog
-          open={pending !== null}
-          title="Delete alias"
-          message={
-            <>
-              Clients calling <span className="font-mono">{pending?.alias}</span> will get a
-              model-not-found error until they use another name.
-            </>
-          }
-          confirmLabel="Delete alias"
-          busy={remove.isPending}
-          error={remove.error}
-          onConfirm={() => {
-            if (pending) {
-              remove.mutate(pending.alias, { onSuccess: () => setPending(null) });
+      <QueryContent query={aliases} label="aliases">
+        <Card>
+          <CardHeader
+            title="Saved aliases"
+            action={
+              <span className="text-caption text-faint tnum">
+                {aliasList.length} total
+              </span>
             }
-          }}
-          onClose={() => {
-            if (!remove.isPending) {
-              remove.reset();
-              setPending(null);
+          />
+          <ConfirmDialog
+            open={pending !== null}
+            title="Delete alias"
+            message={
+              <>
+                Clients calling <span className="font-mono">{pending?.alias}</span> will get a
+                model-not-found error until they use another name.
+              </>
             }
-          }}
-        />
+            confirmLabel="Delete alias"
+            busy={remove.isPending}
+            error={remove.error}
+            onConfirm={() => {
+              if (pending) {
+                remove.mutate(pending.alias, { onSuccess: () => setPending(null) });
+              }
+            }}
+            onClose={() => {
+              if (!remove.isPending) {
+                remove.reset();
+                setPending(null);
+              }
+            }}
+          />
 
-        <DataTable
-          columns={columns}
-          rows={aliases.data}
-          rowKey={(r) => r.alias}
-          loading={aliases.isLoading}
-          tableLayout="fixed"
-          stickyRight="actions"
-          empty={
-            <div className="flex flex-col items-center gap-2">
-              <span>No aliases. Clients can still call provider/model directly.</span>
-              <Button variant="primary" onClick={openCreate}>
-                <Plus size={15} aria-hidden />
-                Create alias
-              </Button>
-            </div>
-          }
-        />
-      </Card>
+          <DataTable
+            columns={columns}
+            rows={aliases.data}
+            rowKey={(r) => r.alias}
+            tableLayout="fixed"
+            stickyRight="actions"
+            empty={
+              <div className="flex flex-col items-center gap-2">
+                <span>No aliases. Clients can still call provider/model directly.</span>
+                <Button variant="primary" onClick={openCreate}>
+                  <Plus size={15} aria-hidden />
+                  Create alias
+                </Button>
+              </div>
+            }
+          />
+        </Card>
+      </QueryContent>
     </>
   );
 }

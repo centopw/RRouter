@@ -57,7 +57,7 @@ export function Textarea({
       disabled={disabled}
       readOnly={readOnly}
       required={required}
-      aria-label={ariaLabel ?? placeholder}
+      aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
       aria-describedby={ariaDescribedBy}
       placeholder={placeholder}

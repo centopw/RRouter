@@ -1,4 +1,4 @@
-/** Unified component barrel (all 27 atoms and 13 molecules). */
+/** Unified component barrel (all 27 atoms and 12 molecules). */
 export { cx } from "../../lib/cx";
 
 // Atoms (27 modules)
@@ -30,7 +30,7 @@ export { useCopy } from "./useCopy";
 export type { Gap } from "./layout";
 export type { TextVariant, Tone } from "./typography";
 
-// Molecules (13 modules)
+// Molecules (12 modules)
 export { AlertBanner, type AlertTone } from "../molecules/AlertBanner";
 export { Card } from "../molecules/Card";
 export { CardFooter } from "../molecules/CardFooter";
@@ -43,4 +43,3 @@ export { Field } from "../molecules/Field";
 export { Modal, type ModalWidth } from "../molecules/Modal";
 export { PageHeader } from "../molecules/PageHeader";
 export { PageLayout, type PageDensity, type PageLayoutVariant } from "../molecules/PageLayout";
-export { Tabs } from "../molecules/Tabs";

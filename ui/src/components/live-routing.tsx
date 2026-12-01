@@ -10,7 +10,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { ArrowCounterClockwise, DotsSixVertical } from "@phosphor-icons/react";
-import { Button, Card, PageHeader, cx } from "./ui";
+import { Button, Card, ErrorNote, PageHeader, cx } from "./ui";
 import { BrandMark, type BrandMarkState } from "./brand-mark";
 import { ProviderIcon, providerBrand } from "./provider-icon";
 import { ago } from "../lib/format";
@@ -176,12 +176,23 @@ export function LiveRoutingCard({
   events,
   providers,
   loading,
+  error,
+  onRetry,
+  stale,
+  sampleLimit,
   standalone,
 }: {
   events?: UsageEvent[];
   /** Providers with an active connection, so a quiet account still appears. */
   providers?: string[];
   loading?: boolean;
+  /** The telemetry query's error. A non-null value means the feed is down, not idle. */
+  error?: unknown;
+  onRetry?: () => void;
+  /** The usage feed itself failed, so the map and its counts are the last known snapshot. */
+  stale?: boolean;
+  /** How many events `events` may contain; the header labels the counts as a sample. */
+  sampleLimit?: number;
   /** Expands canvas height and renders a PageHeader when mounted as a full page. */
   standalone?: boolean;
 } = {}) {
@@ -193,14 +204,21 @@ export function LiveRoutingCard({
       events={events}
       providers={providers}
       loading={loading}
+      error={error}
+      onRetry={onRetry}
+      stale={stale}
+      sampleLimit={sampleLimit}
       standalone={standalone ?? false}
     />
   );
 }
 
+/** The standalone route's event cap: `/api/usage?limit=200` returns at most this many rows. */
+const STANDALONE_SAMPLE_LIMIT = 200;
+
 function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
   const isAdmin = useIsAdmin();
-  const live = useLiveUsage(200);
+  const live = useLiveUsage(STANDALONE_SAMPLE_LIMIT);
   const connections = useConnections(isAdmin);
   const providerIds = useMemo(() => {
     const seen = isAdmin
@@ -208,12 +226,23 @@ function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
       : (live.data ?? []).map((event) => event.provider);
     return [...new Set(seen)].sort();
   }, [isAdmin, connections.data, live.data]);
+  // Two queries feed this screen; either one failing means the map is not showing live
+  // state, so both are surfaced rather than rendered as "no traffic".
+  const failure: unknown = live.isError
+    ? (live.error ?? "The usage feed request failed.")
+    : isAdmin && connections.isError
+      ? (connections.error ?? "The provider list request failed.")
+      : undefined;
+  const retry = () => {
+    if (live.isError) void live.refetch();
+    if (isAdmin && connections.isError) void connections.refetch();
+  };
 
   return (
     <>
       <PageHeader
         title="Topology"
-        subtitle="Live upstream routing map across active providers over the last 15 minutes."
+        subtitle="Live upstream routing map across active providers. Counts cover the newest 200 events of the last 15 minutes."
         actions={
           isAdmin ? (
             <Link
@@ -229,6 +258,10 @@ function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
         events={live.data ?? []}
         providers={providerIds}
         loading={live.isLoading || (isAdmin && connections.isLoading)}
+        error={failure}
+        onRetry={retry}
+        stale={live.isError}
+        sampleLimit={STANDALONE_SAMPLE_LIMIT}
         standalone={standalone}
       />
     </>
@@ -239,11 +272,19 @@ function LiveRoutingCanvas({
   events,
   providers,
   loading,
+  error,
+  onRetry,
+  stale,
+  sampleLimit,
   standalone,
 }: {
   events: UsageEvent[];
   providers: string[];
   loading?: boolean;
+  error?: unknown;
+  onRetry?: () => void;
+  stale?: boolean;
+  sampleLimit?: number;
   standalone: boolean;
 }) {
   const [now, setNow] = useState(() => Math.floor(Date.now() / 1000));
@@ -370,6 +411,24 @@ function LiveRoutingCanvas({
   ).length;
   const latestTs = nodes.reduce((latest, node) => Math.max(latest, node.lastTs), 0);
   const active = activeCount > 0;
+  // A failed poll must never read as an idle gateway: the header says the feed is down and
+  // the canvas keeps the last known map, labelled, rather than the "no traffic" copy.
+  // Callers pass `q.isError ? q.error : null`, so a passed null means the fetch succeeded:
+  // only a non-null error is a failure.
+  const failed = error != null;
+  // Which query failed decides the wording: a dead usage feed leaves a stale map, while a
+  // failed provider list only means some quiet providers may be missing from it.
+  const usageDown = failed && stale === true;
+  const connectionsDown = failed && !usageDown;
+  const staleMap = usageDown && nodes.length > 0;
+  // The query returns at most `sampleLimit` rows, newest first. At the cap the totals are a
+  // lower bound ("200+"), never the whole 15-minute window. A passed null means "no cap",
+  // the same as leaving the prop out.
+  const saturated = sampleLimit != null && events.length >= sampleLimit;
+  const sampleLabel =
+    sampleLimit != null && saturated
+      ? `the newest ${events.length}+ events`
+      : `the newest ${events.length} ${events.length === 1 ? "event" : "events"}`;
 
   useLayoutEffect(() => {
     if (nodes.length === 0) return;
@@ -492,34 +551,68 @@ function LiveRoutingCanvas({
             <span
               className={cx(
                 "flex items-center gap-1.5 rounded-full px-2 py-0.5 text-caption font-medium",
-                active
-                  ? "bg-[var(--color-pos-tint)] text-[var(--color-pos)]"
-                  : "bg-surface-2 text-faint",
+                failed
+                  ? "bg-[var(--color-warn-tint)] text-[var(--color-warn-ink)]"
+                  : active
+                    ? "bg-[var(--color-pos-tint)] text-[var(--color-pos)]"
+                    : "bg-surface-2 text-faint",
               )}
             >
               <span
                 aria-hidden
                 className={cx(
                   "h-1.5 w-1.5 rounded-full",
-                  active ? "live-dot bg-[var(--color-pos)]" : "bg-[var(--color-faint)]",
+                  failed
+                    ? "bg-[var(--color-warn)]"
+                    : active
+                      ? "live-dot bg-[var(--color-pos)]"
+                      : "bg-[var(--color-faint)]",
                 )}
               />
-              {active ? `${activeCount} ${activeCount === 1 ? "provider" : "providers"} active` : "idle"}
+              {failed
+                ? usageDown
+                  ? "feed down · stale"
+                  : "provider list unavailable"
+                : active
+                  ? `${activeCount} ${activeCount === 1 ? "provider" : "providers"} active`
+                  : "idle"}
             </span>
           </div>
           <p className="mt-0.5 max-w-[60ch] text-small text-muted">
-            Drag a provider to arrange the canvas. The map reads the last 15 minutes and
-            refreshes every 5 seconds.
+            Drag a provider to arrange the canvas. Card and header counts come from the
+            events the usage API returned for the last 15 minutes — a sample, not a full
+            window total. Refreshes every 5 seconds.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-small text-muted">
-          <span>
-            <span className="font-mono text-fg tnum">{totalRequests}</span> requests
+          <span
+            className="inline-flex flex-wrap items-baseline gap-x-1.5"
+            title="Counted from the events the usage API returned, newest first. Per-provider counts use the same sample."
+          >
+            <span className="font-mono text-fg tnum">
+              {totalRequests}
+              {saturated ? "+" : ""}
+            </span>
+            <span>requests</span>
+            <span aria-hidden className="text-faint">
+              ·
+            </span>
+            <span className={totalErrors > 0 ? "text-neg" : "text-faint"}>
+              <span className="font-mono tnum">{totalErrors}</span> errors
+            </span>
+            {events.length > 0 ? (
+              <span className="text-faint">in the last 15m, from {sampleLabel}</span>
+            ) : null}
           </span>
-          <span className={totalErrors > 0 ? "text-neg" : "text-faint"}>
-            <span className="font-mono tnum">{totalErrors}</span> errors
+          <span className="text-faint">
+            {latestTs > 0
+              ? `last ${ago(latestTs)}`
+              : usageDown
+                ? "feed down"
+                : connectionsDown
+                  ? "provider list unavailable"
+                  : "no traffic yet"}
           </span>
-          <span className="text-faint">{latestTs > 0 ? `last ${ago(latestTs)}` : "no traffic yet"}</span>
           <Button variant="quiet" onClick={resetLayout} className="h-8">
             <ArrowCounterClockwise size={13} aria-hidden />
             Auto arrange
@@ -527,7 +620,18 @@ function LiveRoutingCanvas({
         </div>
       </div>
 
-      {loading && events.length === 0 ? (
+      {failed ? (
+        <div className="px-5 pt-4">
+          <ErrorNote
+            title={usageDown ? "Live usage feed unavailable" : "Provider list unavailable"}
+            error={error}
+            onRetry={onRetry}
+            className="mb-1"
+          />
+        </div>
+      ) : null}
+
+      {loading && events.length === 0 && !failed ? (
         <div
           aria-hidden
           className={cx(
@@ -536,9 +640,11 @@ function LiveRoutingCanvas({
           )}
         />
       ) : nodes.length === 0 ? (
-        <div className={cx("px-6 text-center text-body text-faint", standalone ? "py-20" : "py-12")}>
-          No provider traffic yet. The map fills in as requests arrive.
-        </div>
+        failed ? null : (
+          <div className={cx("px-6 text-center text-body text-faint", standalone ? "py-20" : "py-12")}>
+            No provider traffic yet. The map fills in as requests arrive.
+          </div>
+        )
       ) : (
         <div
           ref={canvasRef}
@@ -620,7 +726,8 @@ function LiveRoutingCanvas({
               />
               <span className="mt-1 text-body font-semibold text-fg">RRouter</span>
               <span className="text-caption text-faint tnum">
-                {totalRequests} in window
+                {totalRequests}
+                {saturated ? "+" : ""} in sample
               </span>
             </div>
           </div>
@@ -741,7 +848,15 @@ function LiveRoutingCanvas({
           <span aria-hidden className="h-1.5 w-5 rounded-full bg-[var(--color-neg)]" />
           latest event failed
         </span>
-        <span className="ml-auto">5s refresh · 15m window</span>
+        <span className="ml-auto">
+          {failed
+            ? usageDown
+              ? staleMap
+                ? "feed down · last known snapshot"
+                : "feed down"
+              : "provider list unavailable"
+            : `5s refresh · 15m window${sampleLimit != null ? ` · newest ${sampleLimit} events` : ""}`}
+        </span>
       </div>
     </Card>
   );

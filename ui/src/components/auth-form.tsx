@@ -13,37 +13,23 @@ import {
 import { Link } from "react-router-dom";
 import { Button, cx, useCopy } from "./ui";
 import { BrandMark } from "./brand-mark";
+import { saveBlob } from "../lib/http";
 import { passwordStrength, MIN_PASSWORD } from "../lib/auth";
 
-/**
- * The signed-out chrome: logo and name left, gateway address right, version below. No
- * sidebar, no navigation — every auth screen shares it.
- */
-export function AuthShell({
-  children,
-  width = 440,
-  footer = true,
-}: {
-  children: ReactNode;
-  width?: number;
-  footer?: boolean;
-}) {
+/** Shared frame identifies the gateway throughout sign-in, invitation and recovery. */
+export function AuthShell({ children, width = 440 }: { children: ReactNode; width?: number }) {
   return (
-    <div className="flex min-h-full flex-col bg-bg text-fg">
-      <header className="flex h-16 shrink-0 items-center gap-3 border-b border-line px-4 min-[820px]:px-7">
-        <BrandMark decorative className="h-[28px] w-[46px] shrink-0 select-none" />
-        <span className="text-lead font-semibold tracking-[-0.01em]">RRouter</span>
-      </header>
-      <main className="flex flex-1 justify-center px-4 py-10 min-[560px]:py-16">
-        <div className="w-full" style={{ maxWidth: width }}>
-          {children}
+    <div className="flex min-h-dvh flex-col bg-bg text-fg">
+      <header className="border-b border-line bg-surface">
+        <div className="mx-auto flex min-h-16 max-w-[1120px] items-center gap-3 px-4 sm:px-8">
+          <BrandMark decorative className="h-7 w-11" />
+          <span className="text-lead font-semibold">RRouter</span>
+          <span className="ml-auto max-w-[55%] truncate font-mono text-small text-muted" title={window.location.host}>{window.location.host}</span>
         </div>
+      </header>
+      <main className="flex flex-1 justify-center px-4 py-7 sm:py-12">
+        <div className="w-full" style={{ maxWidth: width }}>{children}</div>
       </main>
-      {footer ? (
-        <footer className="pb-8 text-center text-caption text-faint">
-          Self-hosted · everything stays on this machine
-        </footer>
-      ) : null}
     </div>
   );
 }
@@ -74,7 +60,7 @@ export function AuthTitle({
   const ref = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     ref.current?.focus();
-  }, []);
+  }, [title]);
   return (
     <div className="mb-6">
       {badge ? <div className="mb-3">{badge}</div> : null}
@@ -346,12 +332,7 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
   const [copied, copy] = useCopy();
   const download = () => {
     const blob = new Blob([`${text}\n`], { type: "text/plain" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = "rrouter-recovery-codes.txt";
-    anchor.click();
-    URL.revokeObjectURL(url);
+    saveBlob(blob, "rrouter-recovery-codes.txt");
   };
   return (
     <div className="flex flex-col gap-4">
@@ -371,6 +352,10 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
         </Button>
         <Button onClick={download}>Download .txt</Button>
         <Button onClick={() => window.print()}>Print</Button>
+        {/* The label flip is invisible to a screen reader; this announces the copy once. */}
+        <span role="status" aria-live="polite" className="sr-only">
+          {copied === text ? "Copied to clipboard" : ""}
+        </span>
       </div>
     </div>
   );

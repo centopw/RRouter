@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PencilSimple, Play, Plus, Trash } from "@phosphor-icons/react";
@@ -21,7 +22,7 @@ import { ModelChain } from "../components/model-select";
 import { IconButton } from "../components/atoms";
 import { qk, useCombos, useModels } from "../lib/queries";
 import { api, type Combo, type ComboStrategy } from "../lib/api";
-import { normalisedPreview } from "../lib/model-name";
+import { canonicalSlug, normalisedPreview } from "../lib/model-name";
 
 /** The rows-per-page choices every table in the app offers. */
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -124,6 +125,13 @@ export default function Combos() {
   const [editing, setEditing] = useState(false);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(PAGE_SIZES[0]!);
+  /** The values the drawer opened with, so `dirty` means "changed since opening". */
+  const [opened, setOpened] = useState<{
+    name: string;
+    chain: string[];
+    strategy: ComboStrategy;
+    routerModel: string;
+  }>({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: qk.combos });
@@ -137,6 +145,7 @@ export default function Combos() {
     setStrategy("fallback");
     setRouterModel("");
     setEditing(false);
+    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
     setDrawerOpen(false);
   };
 
@@ -146,16 +155,26 @@ export default function Combos() {
     setStrategy("fallback");
     setRouterModel("");
     setEditing(false);
+    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
     save.reset();
     setDrawerOpen(true);
   };
 
   const openEdit = (combo: Combo) => {
+    const nextChain = combo.models.length > 0 ? combo.models : [""];
+    const nextStrategy = strategyOf(combo);
+    const nextRouterModel = combo.router_model ?? "";
     setName(combo.name);
-    setChain(combo.models.length > 0 ? combo.models : [""]);
-    setStrategy(strategyOf(combo));
-    setRouterModel(combo.router_model ?? "");
+    setChain(nextChain);
+    setStrategy(nextStrategy);
+    setRouterModel(nextRouterModel);
     setEditing(true);
+    setOpened({
+      name: combo.name,
+      chain: nextChain,
+      strategy: nextStrategy,
+      routerModel: nextRouterModel,
+    });
     save.reset();
     setDrawerOpen(true);
   };
@@ -172,9 +191,11 @@ export default function Combos() {
   }, [editParam, combos.data]);
 
   const save = useMutation({
+    // The name is the record's key: edit mode posts the name the row was opened with, so a
+    // save can only replace that combo, never fork a second one.
     mutationFn: () =>
       api.post<Combo>("/api/combos", {
-        name: name.trim(),
+        name: editing ? opened.name : name.trim(),
         models: chain.filter(Boolean),
         strategy,
         // Only a smart combo carries a router; the API treats the field as absent otherwise.
@@ -204,6 +225,34 @@ export default function Combos() {
 
   const problem = formProblem(name, chain, strategy, routerModel);
   const comboList = combos.data ?? [];
+  const chainUnchanged =
+    chain.length === opened.chain.length &&
+    chain.every((model, index) => model === opened.chain[index]);
+  const dirty =
+    name !== opened.name ||
+    strategy !== opened.strategy ||
+    routerModel !== opened.routerModel ||
+    !chainUnchanged;
+  // Create must not upsert onto a name that already exists: POST /api/combos replaces the
+  // combo stored under that name, so a typed collision would rewrite a live chain in place.
+  const canonical = canonicalSlug(name.trim());
+  const clash =
+    editing || canonical === ""
+      ? undefined
+      : comboList.find((item) => canonicalSlug(item.name) === canonical);
+  const nameError = clash
+    ? `A combo named “${clash.name}” already exists. Edit it to change its chain.`
+    : undefined;
+  // With no loaded list there is nothing to compare against, so saving waits rather than
+  // risking the upsert this check exists to prevent.
+  const namesPending = combos.data === undefined;
+  // An errored first load leaves `data` undefined forever unless the reader retries, and the
+  // retry on the page table sits behind this modal — so the drawer names the cause itself.
+  const namesFailed = namesPending && combos.isError;
+  // Only a first load is "checking"; a failed load shows the ErrorNote instead.
+  const namesChecking = namesPending && !namesFailed;
+  const blocked =
+    problem !== null || nameError !== undefined || namesPending || save.isPending;
   // The table is paginated here, so a shrinking list never strands the reader on a dead page.
   const lastPage = Math.max(1, Math.ceil(comboList.length / size));
   const currentPage = Math.min(page, lastPage);
@@ -301,44 +350,56 @@ export default function Combos() {
         }
       />
 
-      {combos.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={combos.error} onRetry={() => void combos.refetch()} />
-        </div>
-      ) : null}
-
       <Modal
         open={drawerOpen}
         onClose={() => {
           if (!save.isPending) reset();
         }}
+        dirty={dirty}
         title={editing ? `Edit combo · ${name}` : "Create combo"}
         description="Name a candidate chain and choose how requests select the starting model."
         width="lg"
-        footer={
+        footer={({ requestClose }) => (
           <>
-            <Button variant="quiet" onClick={reset} disabled={save.isPending}>
+            <Button variant="quiet" onClick={requestClose} disabled={save.isPending}>
               Cancel
             </Button>
             <Button
               variant="primary"
               onClick={() => formRef.current?.requestSubmit()}
-              disabled={problem !== null || save.isPending}
+              disabled={blocked}
             >
               {save.isPending ? "Saving…" : editing ? "Update combo" : "Save combo"}
             </Button>
           </>
-        }
+        )}
       >
         <form
           ref={formRef}
           className="flex min-w-0 flex-col gap-4"
           onSubmit={(event) => {
             event.preventDefault();
-            if (problem === null && !save.isPending) save.mutate();
+            if (!blocked) save.mutate();
           }}
         >
-          <Field label="Combo name" hint="The name clients send">
+          {namesFailed ? (
+            <ErrorNote
+              title="Could not load existing combos to check names"
+              error={combos.error}
+              onRetry={() => void combos.refetch()}
+            />
+          ) : null}
+          <Field
+            label="Combo name"
+            hint={
+              editing
+                ? "The name is the combo's key. To rename it, delete this combo and create the new one."
+                : namesChecking
+                  ? "Checking the saved combos for this name…"
+                  : "The name clients send"
+            }
+            error={nameError}
+          >
             <Input
               value={name}
               onChange={setName}
@@ -346,8 +407,10 @@ export default function Combos() {
               ariaLabel="combo name"
               autoFocus
               disabled={save.isPending}
+              readOnly={editing}
+              className={editing ? "bg-surface-2 text-muted" : undefined}
             />
-            <NamePreviewHint name={name} />
+            <NamePreviewHint name={editing ? "" : name} />
           </Field>
 
           <fieldset className="min-w-0">
@@ -453,46 +516,47 @@ export default function Combos() {
         }}
       />
 
-      <Card>
-        <CardHeader
-          title="Saved combos"
-          action={
-            <span className="text-caption text-faint tnum">
-              {comboList.length} total
-            </span>
-          }
-        />
-        <DataTable
-          columns={columns}
-          rows={combos.isLoading ? undefined : pagedCombos}
-          rowKey={(r) => r.name}
-          loading={combos.isLoading}
-          tableLayout="fixed"
-          stickyRight="actions"
-          scrollLabel="saved combos"
-          pagination={{
-            page: currentPage,
-            size,
-            total: comboList.length,
-            sizes: PAGE_SIZES,
-            label: "combos",
-            onPage: setPage,
-            onSize: (next) => {
-              setSize(next);
-              setPage(1);
-            },
-          }}
-          empty={
-            <div className="flex flex-col items-center gap-2">
-              <span>No combos yet. A combo is a name your clients can send in place of a model.</span>
-              <Button variant="secondary" onClick={openCreate}>
-                <Plus size={15} aria-hidden />
-                Create combo
-              </Button>
-            </div>
-          }
-        />
-      </Card>
+      <QueryContent query={combos} label="combos">
+        <Card>
+          <CardHeader
+            title="Saved combos"
+            action={
+              <span className="text-caption text-faint tnum">
+                {comboList.length} total
+              </span>
+            }
+          />
+          <DataTable
+            columns={columns}
+            rows={pagedCombos}
+            rowKey={(r) => r.name}
+            tableLayout="fixed"
+            stickyRight="actions"
+            scrollLabel="saved combos"
+            pagination={{
+              page: currentPage,
+              size,
+              total: comboList.length,
+              sizes: PAGE_SIZES,
+              label: "combos",
+              onPage: setPage,
+              onSize: (next) => {
+                setSize(next);
+                setPage(1);
+              },
+            }}
+            empty={
+              <div className="flex flex-col items-center gap-2">
+                <span>No combos yet. A combo is a name your clients can send in place of a model.</span>
+                <Button variant="secondary" onClick={openCreate}>
+                  <Plus size={15} aria-hidden />
+                  Create combo
+                </Button>
+              </div>
+            }
+          />
+        </Card>
+      </QueryContent>
     </>
   );
 }

@@ -61,7 +61,6 @@ import {
 import {
   authState,
   getMe,
-  listAudit,
   revokeOtherSessions,
   revokeSession,
   updateMe,
@@ -83,6 +82,8 @@ import {
 /** Query keys live here so invalidation after a mutation is always exact. */
 export const qk = {
   health: ["health"] as const,
+  /** `GET /ready`: the process *and* a read of its store, unlike `/health`. */
+  ready: ["ready"] as const,
   system: ["system"] as const,
   connections: ["connections"] as const,
   accountQuotas: ["accounts", "quotas"] as const,
@@ -90,7 +91,7 @@ export const qk = {
   quotaPings: ["quota-pings"] as const,
   authState: ["auth", "state"] as const,
   me: ["auth", "me"] as const,
-  audit: (kind: string) => ["audit", kind] as const,
+  auditPages: (kind: string) => ["audit", "pages", kind] as const,
   users: ["users"] as const,
   invites: ["users", "invites"] as const,
   keys: ["keys"] as const,
@@ -138,21 +139,44 @@ export function useHealth() {
   });
 }
 
-export function useSystem(enabled = true) {
+/** `GET /ready` — 200 when the process and its store both answer, 503 when the store does not. */
+export type Ready = { ready: boolean; version: string; error?: string };
+
+/**
+ * Readiness, for pages that must not call a gateway with an unreachable store "healthy".
+ * `/health` only proves the process is up; `/ready` reads the store. A 503 is the answer,
+ * not a transient failure, so retries are off.
+ */
+export function useReady(enabled = true) {
+  return useQuery({
+    queryKey: qk.ready,
+    queryFn: () => api.get<Ready>("/ready"),
+    enabled,
+    refetchInterval: 5_000,
+    retry: false,
+  });
+}
+
+/** A query a page polls on its own cadence; `refetchInterval: false` opts out. */
+export type PollOptions = { refetchInterval?: number | false };
+
+export function useSystem(enabled = true, options: PollOptions = {}) {
   return useQuery({
     queryKey: qk.system,
     queryFn: () => api.get<SystemInfo>("/api/system"),
     enabled,
+    ...options,
   });
 }
 
 /** Accounts the caller may see, optionally narrowed to one team (`?team_id=`). */
-export function useConnections(enabled = true, teamId?: string) {
+export function useConnections(enabled = true, teamId?: string, options: PollOptions = {}) {
   return useQuery({
     queryKey: [...qk.connections, teamId ?? ""] as const,
     queryFn: () =>
       list<Connection>(teamId ? `/api/connections?team_id=${encodeURIComponent(teamId)}` : "/api/connections"),
     enabled,
+    ...options,
   });
 }
 
@@ -1092,10 +1116,6 @@ export function useRevokeInvite() {
 }
 
 // ---------------------------------------------------------------- audit and account
-
-export function useAudit(kind: string) {
-  return useQuery({ queryKey: qk.audit(kind), queryFn: () => listAudit(kind || undefined) });
-}
 
 export function useMe() {
   return useQuery({ queryKey: qk.me, queryFn: getMe });

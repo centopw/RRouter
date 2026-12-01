@@ -1,8 +1,10 @@
+import { Button } from "../../components/ui";
 import { useEffect, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { adminToken, SIGN_IN_REQUIRED_EVENT } from "../../lib/api";
 import { useAuthState, useIsAdmin } from "../../lib/queries";
-import { AuthNotice, AuthShell } from "../../components/auth-form";
+import { adminRequiredState } from "../../app/admin-gate";
+import { AuthCard, AuthNotice, AuthShell } from "../../components/auth-form";
 
 /** Where a signed-out operator is sent, preserving the page they wanted. */
 function signInPath(location: { pathname: string; search: string }): string {
@@ -32,7 +34,7 @@ export function AuthGuard({ children }: { children: ReactNode }) {
 
   if (state.isLoading) {
     return (
-      <AuthShell footer={false}>
+      <AuthShell>
         <p className="text-center text-body text-muted">Loading…</p>
       </AuthShell>
     );
@@ -40,7 +42,8 @@ export function AuthGuard({ children }: { children: ReactNode }) {
   if (state.isError) {
     return (
       <AuthShell>
-        <AuthNotice>Cannot reach the gateway. Check that RRouter is running.</AuthNotice>
+        <AuthCard><AuthNotice>Cannot reach the gateway. Check that RRouter is running.</AuthNotice>
+          <Button className="mt-3" onClick={() => void state.refetch()}>Try again</Button></AuthCard>
       </AuthShell>
     );
   }
@@ -56,12 +59,12 @@ export function AuthGuard({ children }: { children: ReactNode }) {
 /**
  * Page guard for the admin-only routes. The nav already hides them, so this covers a
  * typed URL or a bookmark: a reader lands on Activity instead of a page whose first
- * request would be refused.
+ * request would be refused, with router state the shell turns into a one-line notice.
  */
 export function RequireAdmin({ children }: { children: ReactNode }) {
   const state = useAuthState();
   const admin = useIsAdmin();
   if (state.isLoading) return null;
-  if (!admin) return <Navigate to="/activity" replace />;
+  if (!admin) return <Navigate to="/activity" replace state={adminRequiredState} />;
   return <>{children}</>;
 }

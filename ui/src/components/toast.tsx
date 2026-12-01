@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import * as ToastPrimitive from "@radix-ui/react-toast";
 import { CheckCircle, Info, WarningCircle, X } from "@phosphor-icons/react";
-import { cx } from "./ui";
+import { cx } from "../lib/cx";
 
 type Tone = "pos" | "neg" | "info";
 type Toast = { id: number; tone: Tone; title: string; detail?: string };

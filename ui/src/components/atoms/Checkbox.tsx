@@ -1,7 +1,9 @@
 import * as RadixCheckbox from "@radix-ui/react-checkbox";
 import { Check, Minus } from "@phosphor-icons/react";
-import type { Ref } from "react";
+import { useCallback, useEffect, useRef, type Ref } from "react";
 import { cx } from "../../lib/cx";
+
+let warnedUnnamed = false;
 
 /** Radix Checkbox with the dashboard's square control and an optional clickable label. */
 export function Checkbox({
@@ -25,9 +27,27 @@ export function Checkbox({
   className?: string;
   rootRef?: Ref<HTMLButtonElement>;
 }) {
+  const own = useRef<HTMLButtonElement | null>(null);
+  const setRef = useCallback(
+    (node: HTMLButtonElement | null) => {
+      own.current = node;
+      if (typeof rootRef === "function") rootRef(node);
+      else if (rootRef) rootRef.current = node;
+    },
+    [rootRef],
+  );
+  // Self-guard only: callers that name the control by wrapping it in their own <label> pass.
+  useEffect(() => {
+    if (!import.meta.env?.DEV || label || ariaLabel) return;
+    if (!own.current || own.current.closest("label")) return;
+    if (warnedUnnamed) return;
+    warnedUnnamed = true;
+    console.warn("Checkbox: no label, ariaLabel or ancestor <label>; the control has no accessible name.");
+  }, [label, ariaLabel]);
+
   const control = (
     <RadixCheckbox.Root
-      ref={rootRef}
+      ref={setRef}
       checked={indeterminate ? "indeterminate" : checked}
       onCheckedChange={(next) => onChange(next === true)}
       disabled={disabled}

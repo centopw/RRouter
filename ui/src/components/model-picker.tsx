@@ -163,7 +163,7 @@ function Row({
       className="flex min-w-0 items-center gap-2 px-2.5 py-1 text-small hover:bg-[var(--color-row-hover)]"
       title={ref_}
     >
-      <Checkbox checked={checked} disabled={disabled} onChange={onToggle} />
+      <Checkbox checked={checked} disabled={disabled} onChange={onToggle} ariaLabel={label} />
       <span className={cx("truncate", dim ? "text-faint" : "text-muted")}>{label}</span>
       {free ? <Badge tone="pos">Free</Badge> : null}
       {unavailable ? <Badge tone="warn">unavailable</Badge> : null}

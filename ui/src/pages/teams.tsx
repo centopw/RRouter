@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -48,6 +49,16 @@ const ROLES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "viewer", label: "Viewer" },
 ];
 
+/**
+ * The provider-connection read, as the detail card needs it. `status` decides whether an
+ * empty assignment list means "nothing assigned" (success) or "we do not know yet".
+ */
+type ConnectionsAvailability = {
+  status: "pending" | "error" | "success";
+  error: unknown;
+  retry: () => void;
+};
+
 export default function Teams() {
   const isAdmin = useIsAdmin();
   const teams = useTeams();
@@ -71,6 +82,14 @@ export default function Teams() {
     }
     return map;
   }, [connections.data]);
+
+  // A failed or pending read is not "no upstreams": the map is empty either way.
+  const connectionsReady = connections.isSuccess;
+  const connectionsAvailability: ConnectionsAvailability = {
+    status: connections.isError ? "error" : connections.isPending ? "pending" : "success",
+    error: connections.error,
+    retry: () => void connections.refetch(),
+  };
 
   const columns: Array<Column<Team>> = [
     {
@@ -101,6 +120,31 @@ export default function Teams() {
       render: (team) => {
         const teamConns = connectionsByTeam.get(team.id) ?? [];
         const activeCount = teamConns.filter((c) => c.is_active).length;
+        // Until the list answers, "0 assigned" would be a claim the page cannot make.
+        if (!connectionsReady) {
+          return (
+            <div className="flex flex-wrap items-center gap-2 text-small">
+              <span
+                className="text-caption text-faint"
+                title={
+                  connections.isError
+                    ? "the provider connections could not be loaded"
+                    : undefined
+                }
+              >
+                {connections.isError ? "unknown" : "checking…"}
+              </span>
+              {isAdmin ? (
+                <Link
+                  to={`/providers?team=${encodeURIComponent(team.id)}`}
+                  className="whitespace-nowrap text-caption font-medium text-[var(--color-accent-text)] hover:underline"
+                >
+                  View →
+                </Link>
+              ) : null}
+            </div>
+          );
+        }
         return (
           <div className="flex flex-wrap items-center gap-2 text-small">
             {teamConns.length === 0 ? (
@@ -221,37 +265,32 @@ export default function Teams() {
         }
       />
 
-      {teams.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={teams.error} onRetry={() => void teams.refetch()} />
-        </div>
-      ) : null}
-
-      <Card className="mb-6">
-        <CardHeader
-          title="All teams"
-          action={
-            <span className="text-caption text-faint tnum">
-              {rows.length} {rows.length === 1 ? "team" : "teams"}
-            </span>
-          }
-        />
-        {rows.length === 0 && !teams.isLoading ? (
-          <EmptyState>
-            {isAdmin
-              ? "No teams yet. Create one, then assign keys to it from the API Keys page."
-              : "You are not a member of any team. Ask an administrator to add you to one."}
-          </EmptyState>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={rows}
-            rowKey={(team) => team.id}
-            selectedKey={current?.id}
-            loading={teams.isLoading}
+      <QueryContent query={teams} label="teams">
+        <Card className="mb-6">
+          <CardHeader
+            title="All teams"
+            action={
+              <span className="text-caption text-faint tnum">
+                {rows.length} {rows.length === 1 ? "team" : "teams"}
+              </span>
+            }
           />
-        )}
-      </Card>
+          {rows.length === 0 ? (
+            <EmptyState>
+              {isAdmin
+                ? "No teams yet. Create one, then assign keys to it from the API Keys page."
+                : "You are not a member of any team. Ask an administrator to add you to one."}
+            </EmptyState>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={rows}
+              rowKey={(team) => team.id}
+              selectedKey={current?.id}
+            />
+          )}
+        </Card>
+      </QueryContent>
 
       {current ? (
         <TeamDetail
@@ -259,6 +298,7 @@ export default function Teams() {
           team={current}
           isAdmin={isAdmin}
           assignedConnections={connectionsByTeam.get(current.id) ?? []}
+          connections={connectionsAvailability}
         />
       ) : null}
     </>
@@ -296,10 +336,12 @@ function TeamDetail({
   team,
   isAdmin,
   assignedConnections,
+  connections,
 }: {
   team: Team;
   isAdmin: boolean;
   assignedConnections: Connection[];
+  connections: ConnectionsAvailability;
 }) {
   const members = useTeamMembers(team.id);
   const me = useAuthState().data?.user;
@@ -320,6 +362,7 @@ function TeamDetail({
   const [failure, setFailure] = useState<unknown>(null);
   const [email, setEmail] = useState("");
   const [role, setRole] = useState("member");
+  const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
 
   // A different team is a different form: the key prop remounts, but the values above are
   // seeded from the row, so keep them in step if the row itself changes after a save.
@@ -407,9 +450,17 @@ function TeamDetail({
                 <Button
                   variant="quiet"
                   disabled={removeMember.isPending}
-                  onClick={() => removeMember.mutate({ id: team.id, userId: member.user_id })}
+                  onClick={() => {
+                    setRemovingMemberId(member.user_id);
+                    // The row leaves only when the members query refetches; a refused
+                    // removal leaves it in place and shows the reason under the roster.
+                    removeMember.mutate(
+                      { id: team.id, userId: member.user_id },
+                      { onSettled: () => setRemovingMemberId(null) },
+                    );
+                  }}
                 >
-                  remove
+                  {removingMemberId === member.user_id ? "removing…" : "remove"}
                 </Button>
               ),
           },
@@ -535,24 +586,42 @@ function TeamDetail({
         <CardHeader
           title="Assigned provider connections"
           action={
-            <div className="flex flex-wrap items-center gap-3">
-              <span className="text-caption text-faint tnum">
-                {assignedConnections.filter((c) => c.is_active).length} active of{" "}
-                {assignedConnections.length} assigned
+            connections.status === "success" ? (
+              <div className="flex flex-wrap items-center gap-3">
+                <span className="text-caption text-faint tnum">
+                  {assignedConnections.filter((c) => c.is_active).length} active of{" "}
+                  {assignedConnections.length} assigned
+                </span>
+                {isAdmin ? (
+                  <Link
+                    to={`/providers?team=${encodeURIComponent(team.id)}`}
+                    className="text-caption font-medium text-[var(--color-accent-text)] hover:underline"
+                  >
+                    Manage in Providers →
+                  </Link>
+                ) : null}
+              </div>
+            ) : (
+              <span className="text-caption text-faint">
+                {connections.status === "error"
+                  ? "connection list unavailable"
+                  : "checking assignments…"}
               </span>
-              {isAdmin ? (
-                <Link
-                  to={`/providers?team=${encodeURIComponent(team.id)}`}
-                  className="text-caption font-medium text-[var(--color-accent-text)] hover:underline"
-                >
-                  Manage in Providers →
-                </Link>
-              ) : null}
-            </div>
+            )
           }
         />
         <div className="px-6 pb-5">
-          {assignedConnections.filter((c) => c.is_active).length === 0 ? (
+          {connections.status === "error" ? (
+            <ErrorNote
+              title="Could not load the provider connections"
+              error={connections.error}
+              onRetry={connections.retry}
+            />
+          ) : connections.status === "pending" ? (
+            <p role="status" className="text-small text-muted">
+              Checking which provider connections are assigned…
+            </p>
+          ) : assignedConnections.filter((c) => c.is_active).length === 0 ? (
             <div className="rounded-[var(--radius-card)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3.5 py-2.5 text-small text-[var(--color-warn-ink)]">
               <span className="font-medium">No active provider connections assigned.</span>{" "}
               Team-scoped keys will fail with <span className="font-mono">no eligible upstream</span>{" "}
@@ -623,6 +692,14 @@ function TeamDetail({
             empty="No members yet."
           />
         )}
+        {removeMember.isError ? (
+          <div className="px-6 pb-4 pt-3">
+            <ErrorNote
+              title="Could not remove the member"
+              error={removeMember.error}
+            />
+          </div>
+        ) : null}
         {canManageMembers ? (
           <div className="flex flex-wrap items-end gap-3 border-t border-line px-6 py-4">
             <div className="min-w-[220px] flex-1">

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Badge, Button, Card, CardHeader, ConfirmDialog, Disclosure, ErrorNote } from "./ui";
+import { Badge, Button, Card, CardHeader, ConfirmDialog, CopyButton, Disclosure, ErrorNote } from "./ui";
 import { Checkbox, Grid, Stack } from "./atoms";
 import { useToast } from "./toast";
 import { api, getUpdateStatus, type UpdateStatus } from "../lib/api";
@@ -66,15 +66,6 @@ export function UpdateCard() {
       void client.invalidateQueries({ queryKey: ["update"] });
     } catch (e) {
       setFailure(e);
-    }
-  };
-
-  const copy = async (command: string) => {
-    try {
-      await navigator.clipboard.writeText(command);
-      toast.success("Copied", command);
-    } catch (e) {
-      toast.error("Could not copy", e instanceof Error ? e.message : String(e));
     }
   };
 
@@ -162,9 +153,7 @@ export function UpdateCard() {
                 <code className="min-w-0 flex-1 truncate rounded border border-line bg-surface px-2 py-1 font-mono text-caption text-fg">
                   {status.deployment.command}
                 </code>
-                <Button variant="quiet" onClick={() => void copy(status.deployment.command ?? "")}>
-                  copy
-                </Button>
+                <CopyButton value={status.deployment.command} label="Copy command" />
               </div>
             ) : null}
           </div>

@@ -8,6 +8,10 @@ export function Toggle({
   label,
   disabled = false,
   size = "md",
+  id,
+  "aria-describedby": ariaDescribedBy,
+  "aria-labelledby": ariaLabelledBy,
+  "aria-invalid": ariaInvalid,
 }: {
   checked: boolean;
   onChange: (next: boolean) => void;
@@ -15,13 +19,21 @@ export function Toggle({
   disabled?: boolean;
   /** `sm` is the in-table switch; `md` is the settings switch. */
   size?: "sm" | "md";
+  id?: string;
+  "aria-describedby"?: string;
+  "aria-labelledby"?: string;
+  "aria-invalid"?: boolean;
 }) {
   const small = size === "sm";
   return (
     <Switch.Root
       checked={checked}
       onCheckedChange={onChange}
-      aria-label={label}
+      id={id}
+      aria-label={ariaLabelledBy ? undefined : label}
+      aria-labelledby={ariaLabelledBy}
+      aria-describedby={ariaDescribedBy}
+      aria-invalid={ariaInvalid || undefined}
       disabled={disabled}
       className={cx(
         "relative shrink-0 cursor-pointer rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",

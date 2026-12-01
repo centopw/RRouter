@@ -19,6 +19,7 @@ import {
   Button,
   Card,
   Dot,
+  ErrorNote,
   Meter,
   barText,
   cx,
@@ -103,6 +104,9 @@ export function ProvidersKpiRow({
   connectedProviders,
   filter,
   onFilter,
+  trafficLoaded,
+  trafficFailed,
+  onRetryTraffic,
 }: {
   summary: ProvidersSummary;
   connectedProviders: number;
@@ -111,6 +115,11 @@ export function ProvidersKpiRow({
   disabledProviders: number;
   filter: ProviderFilter;
   onFilter: (next: ProviderFilter) => void;
+  /** False while the 24h usage summary has not answered yet. */
+  trafficLoaded: boolean;
+  /** True when that request failed: its empty map is not "no traffic". */
+  trafficFailed: boolean;
+  onRetryTraffic: () => void;
 }) {
   const overall = providerVerdict(summary);
   const readyPercent =
@@ -136,10 +145,28 @@ export function ProvidersKpiRow({
       >
         <Dot tone={overall.dot} />
         <span className="min-w-0 flex-1">{overall.sentence}</span>
-        <span className="hidden shrink-0 text-caption text-faint tnum sm:block">
-          {summary.traffic24h.requests > 0
-            ? `${compact(summary.traffic24h.requests)} requests · ${summary.traffic24h.errorRate > 0 ? `${summary.traffic24h.errorRate.toFixed(1)}% errors` : "no errors"} (24h)`
-            : "No traffic in 24h"}
+        <span className="hidden shrink-0 items-center text-caption text-faint tnum sm:flex">
+          {trafficFailed ? (
+            <button
+              type="button"
+              onClick={onRetryTraffic}
+              className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1 text-caption text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              Usage unavailable — retry
+            </button>
+          ) : !trafficLoaded ? (
+            <span>Loading usage…</span>
+          ) : summary.traffic24h.requests > 0 ? (
+            <span>
+              {compact(summary.traffic24h.requests)} requests ·{" "}
+              {summary.traffic24h.errorRate > 0
+                ? `${summary.traffic24h.errorRate.toFixed(1)}% errors`
+                : "no errors"}{" "}
+              (24h)
+            </span>
+          ) : (
+            <span>No traffic in 24h</span>
+          )}
         </span>
       </div>
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
@@ -374,10 +401,19 @@ function LimitBars({
   quota,
   subscription,
   quotaLoaded,
+  quotaFailed,
+  quotaError,
+  isAdmin,
+  onRetryLimits,
 }: {
   quota?: AccountQuotaRow;
   subscription?: AccountSubscription;
   quotaLoaded: boolean;
+  /** The limit requests failed — distinct from a role that may not read them. */
+  quotaFailed: boolean;
+  quotaError?: unknown;
+  isAdmin: boolean;
+  onRetryLimits: () => void;
 }) {
   const bars = quotaBars(quota, subscription);
   if (bars.length > 0) {
@@ -404,12 +440,25 @@ function LimitBars({
   if (subscription?.error) {
     return <span className="text-caption text-faint">Limits unavailable — the provider did not answer.</span>;
   }
-  if (!quotaLoaded) {
+  if (quotaFailed) {
+    return (
+      <ErrorNote
+        error={quotaError ?? new Error("The quotas and subscription plans did not load.")}
+        title="Limits could not be loaded"
+        onRetry={onRetryLimits}
+        className="px-2.5 py-1.5"
+      />
+    );
+  }
+  if (!isAdmin) {
     return (
       <span className="text-caption text-faint" aria-label="Limits unavailable for this role">
         Limits hidden for this role
       </span>
     );
+  }
+  if (!quotaLoaded) {
+    return <span className="text-caption text-faint">Loading limits…</span>;
   }
   return <span className="text-caption text-faint">No limit set — this account is uncapped.</span>;
 }
@@ -501,7 +550,11 @@ function AccountRow({
   quota,
   subscription,
   quotaLoaded,
+  quotaFailed,
+  quotaError,
   traffic,
+  trafficLoaded,
+  trafficFailed,
   isAdmin,
   selected,
   testing,
@@ -513,13 +566,19 @@ function AccountRow({
   onTest,
   onToggle,
   onRemove,
+  onRetryLimits,
+  onRetryTraffic,
 }: {
   connection: Connection;
   providers?: ModelProvider[];
   quota?: AccountQuotaRow;
   subscription?: AccountSubscription;
   quotaLoaded: boolean;
+  quotaFailed: boolean;
+  quotaError?: unknown;
   traffic?: AccountTraffic24h;
+  trafficLoaded: boolean;
+  trafficFailed: boolean;
   isAdmin: boolean;
   selected: boolean;
   testing: boolean;
@@ -531,6 +590,8 @@ function AccountRow({
   onTest: (connectionId: string) => void;
   onToggle: (connection: Connection) => void;
   onRemove: (connection: Connection) => void;
+  onRetryLimits: () => void;
+  onRetryTraffic: () => void;
 }) {
   const custom = isCustomConnection(connection);
   const display = displayOf(connection.provider);
@@ -539,7 +600,12 @@ function AccountRow({
   const lastError = connection.last_error?.trim() || null;
   const requests24h = traffic?.requests ?? 0;
   const errors24h = traffic?.errors ?? 0;
-  const sentence = accountSentence(status, traffic);
+  const sentence =
+    status.kind === "ready" && !trafficLoaded
+      ? trafficFailed
+        ? "Ready · usage totals unavailable"
+        : "Ready · loading usage…"
+      : accountSentence(status, traffic);
 
   return (
     <li
@@ -568,10 +634,23 @@ function AccountRow({
           {custom ? <Badge tone="neutral">custom</Badge> : null}
           <span className="shrink-0 text-caption text-faint">
             {connection.team_id ? `${ownerLabel} team` : "Shared"}
-            {requests24h > 0
-              ? ` · ${compact(requests24h)} req/24h${errors24h > 0 ? ` · ${compact(errors24h)} errors` : ""}`
-              : " · idle 24h"}
+            {trafficFailed
+              ? null
+              : !trafficLoaded
+                ? " · usage…"
+                : requests24h > 0
+                  ? ` · ${compact(requests24h)} req/24h${errors24h > 0 ? ` · ${compact(errors24h)} errors` : ""}`
+                  : " · idle 24h"}
           </span>
+          {trafficFailed ? (
+            <button
+              type="button"
+              onClick={onRetryTraffic}
+              className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1 text-caption text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              · usage unavailable — retry
+            </button>
+          ) : null}
         </span>
         <span className="flex shrink-0 items-center gap-1.5">
           <StatusCell connection={connection} status={status} testing={testing} lastTest={lastTest} />
@@ -608,7 +687,15 @@ function AccountRow({
       <div className="grid min-w-0 gap-2.5 border-t border-rule pt-2 sm:grid-cols-2">
         <div className="min-w-0">
           <span className="mb-1 block text-caption font-medium text-ink-soft">Limits</span>
-          <LimitBars quota={quota} subscription={subscription} quotaLoaded={quotaLoaded} />
+          <LimitBars
+            quota={quota}
+            subscription={subscription}
+            quotaLoaded={quotaLoaded}
+            quotaFailed={quotaFailed}
+            quotaError={quotaError}
+            isAdmin={isAdmin}
+            onRetryLimits={onRetryLimits}
+          />
           <PaceNote subscription={subscription} />
         </div>
         <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-1.5 text-caption">
@@ -657,7 +744,11 @@ function ProviderCard({
   quotas,
   subscriptions,
   quotaLoaded,
+  quotaFailed,
+  quotaError,
   trafficById,
+  trafficLoaded,
+  trafficFailed,
   providers,
   oauth,
   isAdmin,
@@ -672,6 +763,8 @@ function ProviderCard({
   onTest,
   onToggle,
   onRemove,
+  onRetryLimits,
+  onRetryTraffic,
 }: {
   group: ProviderGroup;
   expanded: boolean;
@@ -679,7 +772,11 @@ function ProviderCard({
   quotas?: AccountQuotaRow[];
   subscriptions?: AccountSubscription[];
   quotaLoaded: boolean;
+  quotaFailed: boolean;
+  quotaError?: unknown;
   trafficById: ReadonlyMap<string, AccountTraffic24h>;
+  trafficLoaded: boolean;
+  trafficFailed: boolean;
   providers?: ModelProvider[];
   oauth?: OAuthProvider[];
   isAdmin: boolean;
@@ -694,6 +791,8 @@ function ProviderCard({
   onTest: (connectionId: string) => void;
   onToggle: (connection: Connection) => void;
   onRemove: (connection: Connection) => void;
+  onRetryLimits: () => void;
+  onRetryTraffic: () => void;
 }) {
   const quotaBy = useMemo(
     () => new Map((quotas ?? []).map((row) => [row.connection_id, row])),
@@ -828,7 +927,11 @@ function ProviderCard({
               quota={quotaBy.get(connection.id)}
               subscription={subscriptionBy.get(connection.id)}
               quotaLoaded={quotaLoaded}
+              quotaFailed={quotaFailed}
+              quotaError={quotaError}
               traffic={trafficById.get(connection.id)}
+              trafficLoaded={trafficLoaded}
+              trafficFailed={trafficFailed}
               isAdmin={isAdmin}
               selected={selectedId === connection.id}
               testing={testingId === connection.id}
@@ -840,6 +943,8 @@ function ProviderCard({
               onTest={onTest}
               onToggle={onToggle}
               onRemove={onRemove}
+              onRetryLimits={onRetryLimits}
+              onRetryTraffic={onRetryTraffic}
             />
           ))}
         </ul>
@@ -897,7 +1002,11 @@ export function ProviderInventory({
   quotas,
   subscriptions,
   quotaLoaded,
+  quotaFailed,
+  quotaError,
   trafficById,
+  trafficLoaded,
+  trafficFailed,
   providers,
   oauth,
   isAdmin,
@@ -913,6 +1022,8 @@ export function ProviderInventory({
   onTest,
   onToggle,
   onRemove,
+  onRetryLimits,
+  onRetryTraffic,
   onOpenCodes,
 }: {
   groups: ProviderGroup[];
@@ -921,7 +1032,11 @@ export function ProviderInventory({
   quotas?: AccountQuotaRow[];
   subscriptions?: AccountSubscription[];
   quotaLoaded: boolean;
+  quotaFailed: boolean;
+  quotaError?: unknown;
   trafficById: ReadonlyMap<string, AccountTraffic24h>;
+  trafficLoaded: boolean;
+  trafficFailed: boolean;
   providers?: ModelProvider[];
   oauth?: OAuthProvider[];
   isAdmin: boolean;
@@ -937,6 +1052,8 @@ export function ProviderInventory({
   onTest: (connectionId: string) => void;
   onToggle: (connection: Connection) => void;
   onRemove: (connection: Connection) => void;
+  onRetryLimits: () => void;
+  onRetryTraffic: () => void;
   onOpenCodes: () => void;
 }) {
   const [page, setPage] = useState(1);
@@ -1024,7 +1141,11 @@ export function ProviderInventory({
                 quotas={quotas}
                 subscriptions={subscriptions}
                 quotaLoaded={quotaLoaded}
+                quotaFailed={quotaFailed}
+                quotaError={quotaError}
                 trafficById={trafficById}
+                trafficLoaded={trafficLoaded}
+                trafficFailed={trafficFailed}
                 providers={providers}
                 oauth={oauth}
                 isAdmin={isAdmin}
@@ -1039,6 +1160,8 @@ export function ProviderInventory({
                 onTest={onTest}
                 onToggle={onToggle}
                 onRemove={onRemove}
+                onRetryLimits={onRetryLimits}
+                onRetryTraffic={onRetryTraffic}
               />
             ))}
           </ul>

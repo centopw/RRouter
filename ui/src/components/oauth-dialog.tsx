@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import { CheckCircle } from "@phosphor-icons/react";
-import { Badge, Button, Dot, ErrorNote, Field, Modal, cx } from "./ui";
+import { Badge, Button, CopyButton, Dot, ErrorNote, Field, Modal, cx } from "./ui";
 import { ProviderIcon } from "./provider-icon";
 import { type OAuthProvider } from "../lib/api";
 import { callbackErrorText, callbackProblem, useOAuthFlow } from "../lib/oauth";
@@ -74,10 +74,6 @@ export function OAuthDialog({
     onClose();
   };
 
-  const copy = (value: string) => {
-    void navigator.clipboard.writeText(value);
-  };
-
   const redirect = challenge?.kind === "pkce" ? challenge.redirect_uri : null;
   const problem = paste ? callbackProblem(callback, redirect ?? "") : null;
   const manualError = paste && isCompleteError ? callbackErrorText(completeError) : null;
@@ -97,19 +93,18 @@ export function OAuthDialog({
       footer={
         connected ? (
           <>
-            <Button variant="quiet" onClick={finish}>
-              Done
+            <Button variant={onViewProviders ? "quiet" : "primary"} onClick={finish}>
+              {onViewProviders ? "Done" : "Continue"}
             </Button>
-            <Button
+            {onViewProviders ? <Button
               variant="primary"
               onClick={() => {
                 onConnected(connected.name ?? provider.display, connected.warning);
-                if (onViewProviders) onViewProviders();
-                else onClose();
+                onViewProviders();
               }}
             >
               View providers
-            </Button>
+            </Button> : null}
           </>
         ) : (
           <>
@@ -241,9 +236,7 @@ export function OAuthDialog({
                     >
                       {challenge.redirect_uri}
                     </code>
-                    <Button onClick={() => copy(challenge.redirect_uri)} ariaLabel="copy redirect uri">
-                      copy
-                    </Button>
+                    <CopyButton value={challenge.redirect_uri} label="Copy redirect uri" />
                   </div>
                 </Field>
                 <Field
@@ -270,9 +263,7 @@ export function OAuthDialog({
                     >
                       open
                     </Button>
-                    <Button onClick={() => copy(challenge.authorize_url)} ariaLabel="copy authorize url">
-                      copy
-                    </Button>
+                    <CopyButton value={challenge.authorize_url} label="Copy authorize url" />
                   </div>
                 </Field>
 
@@ -322,9 +313,7 @@ export function OAuthDialog({
                     <code className="min-w-0 rounded-lg border border-line-strong bg-[var(--color-surface-2)] px-3 py-2 font-mono tnum text-title tracking-[0.18em] text-fg">
                       {challenge.user_code}
                     </code>
-                    <Button onClick={() => copy(challenge.user_code)} ariaLabel="copy user code">
-                      copy
-                    </Button>
+                    <CopyButton value={challenge.user_code} label="Copy user code" />
                   </div>
                 </Field>
                 <Field label="verification page" hint={`polling every ${pollSeconds}s`}>
@@ -337,9 +326,7 @@ export function OAuthDialog({
                     >
                       {challenge.verification_uri}
                     </a>
-                    <Button onClick={() => copy(challenge.verification_uri)} ariaLabel="copy verification page">
-                      copy
-                    </Button>
+                    <CopyButton value={challenge.verification_uri} label="Copy verification page" />
                   </div>
                 </Field>
                 <p className="text-caption text-faint">

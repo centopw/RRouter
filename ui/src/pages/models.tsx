@@ -1173,6 +1173,32 @@ export default function Models() {
           unavailable until the library answers.
         </AlertBanner>
       ) : null}
+      {aliases.isError || combos.isError ? (
+        <AlertBanner
+          title={
+            aliases.isError && combos.isError
+              ? "Aliases and combos could not be loaded"
+              : aliases.isError
+                ? "Aliases could not be loaded"
+                : "Combos could not be loaded"
+          }
+          className="mb-4"
+          actions={
+            <Button
+              variant="ghost"
+              onClick={() => {
+                if (aliases.isError) void aliases.refetch();
+                if (combos.isError) void combos.refetch();
+              }}
+            >
+              Retry
+            </Button>
+          }
+        >
+          Their rows are missing from this table and its counts; /v1 still routes them by name
+          until the list answers.
+        </AlertBanner>
+      ) : null}
       {layout.isError && presetId ? (
         <div className="mb-4">
           <ErrorNote error={layout.error} onRetry={() => void layout.refetch()} />

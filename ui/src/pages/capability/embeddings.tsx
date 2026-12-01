@@ -7,8 +7,7 @@ export default function EmbeddingsCapability() {
       capability="embeddings"
       title="Embeddings"
       endpoint="POST /v1/embeddings"
-      providerWording="eligible"
-      eligibilityNote="Eligible providers are OpenAI-dialect; the upstream must expose /embeddings."
+      eligibilityNote="These providers speak the OpenAI dialect. Check that your endpoint supports embeddings."
     />
   );
 }

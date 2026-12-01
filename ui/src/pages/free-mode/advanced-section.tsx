@@ -421,8 +421,9 @@ export function AdvancedSection({
                 loading={importDoc.isPending}
                 disabled={!canImport}
                 onClick={runImport}
+                pendingLabel="Importing…"
               >
-                {importDoc.isPending ? "Importing…" : "Import"}
+                Import
               </Button>
             </div>
           </div>
@@ -440,8 +441,9 @@ export function AdvancedSection({
                 loading={discover.isPending}
                 disabled={discover.isPending}
                 onClick={runDiscover}
+                pendingLabel="Discovering…"
               >
-                {discover.isPending ? "Discovering…" : "Discover from accounts"}
+                Discover from accounts
               </Button>
             </div>
 

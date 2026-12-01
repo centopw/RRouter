@@ -16,6 +16,7 @@ export default defineConfig({
       "/api": target,
       "/v1": target,
       "/health": target,
+      "/ready": target,
       "/ext": target,
     },
   },

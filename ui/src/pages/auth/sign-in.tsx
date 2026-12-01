@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { ApiError } from "../../lib/api";
 import { apiCode, signIn } from "../../lib/auth";
 import { qk } from "../../lib/queries";
 import {
@@ -65,9 +66,11 @@ export default function SignIn() {
         setFailure(
           code === "too_many_attempts"
             ? "Too many attempts. Try again in a minute."
-            : "Email or password is incorrect. Check both, or reset your password.",
+            : code === "invalid_credentials" || (error instanceof ApiError && error.status === 401)
+              ? "Email or password is incorrect. Check both, or reset your password."
+              : "Could not sign in. Check the gateway connection and try again.",
         );
-        setPassword("");
+        if (code === "invalid_credentials") setPassword("");
       })
       .finally(() => setBusy(false));
   };
@@ -77,7 +80,7 @@ export default function SignIn() {
   return (
     <AuthShell>
       <AuthCard>
-        <AuthTitle title="Sign in" lead="Welcome back. Sign in to continue." />
+        <AuthTitle title="Sign in" lead="Use your gateway account to open the dashboard." />
         <form onSubmit={submit} className="flex flex-col gap-5">
           <AuthField label="Email" htmlFor="signin-email">
             <AuthInput
@@ -108,7 +111,7 @@ export default function SignIn() {
           <AuthActions
             secondary={
               <Button size="lg" onClick={() => navigate(registerTo)}>
-                Register
+                Use an invitation
               </Button>
             }
           >

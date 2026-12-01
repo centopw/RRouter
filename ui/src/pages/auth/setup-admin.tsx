@@ -17,7 +17,7 @@ import {
   PasswordField,
   RecoveryCodes,
 } from "../../components/auth-form";
-import { Badge } from "../../components/ui";
+import { Button } from "../../components/ui";
 import { Heading } from "../../components/atoms";
 
 /** A1 first run, then A2 recovery codes. The setup code proves control of the machine. */
@@ -34,8 +34,8 @@ export default function SetupAdmin() {
   const [codes, setCodes] = useState<string[] | null>(null);
   const [stored, setStored] = useState(false);
 
-  if (state.data?.initialized && codes === null) {
-    return <Navigate to="/sign-in" replace />;
+  if (state.data?.initialized && codes === null && !busy) {
+    return <Navigate to={state.data.user ? "/" : "/sign-in"} replace />;
   }
 
   const submit = (event: FormEvent) => {
@@ -44,15 +44,17 @@ export default function SetupAdmin() {
     setBusy(true);
     setFailure(null);
     setupAdmin({ setup_code: code.trim(), name: name.trim(), email: email.trim(), password })
-      .then(async (result) => {
+      .then((result) => {
+        setCodes(result.recovery_codes);
+        setPassword("");
+        setCode("");
         client.setQueryData(qk.authState, {
           initialized: true,
           setup_code_required: false,
           signup: "invite_only",
           user: result.user,
         });
-        await client.invalidateQueries({ queryKey: qk.authState });
-        setCodes(result.recovery_codes);
+        void client.invalidateQueries({ queryKey: qk.authState });
       })
       .catch((error: unknown) => {
         const message = error instanceof Error ? error.message : String(error);
@@ -77,16 +79,12 @@ export default function SetupAdmin() {
       <AuthShell width={540}>
         <AuthCard>
           <AuthTitle
-            badge={<Badge tone="pos"><span className="tnum">Account created · 2 of 2</span></Badge>}
             title="Save your recovery codes"
-            lead="There is no reset email on a self-hosted gateway. Each of these works once, and this is the only time they are shown."
+            lead="Store these codes in your password manager. Each code can reset your password once."
           />
           <RecoveryCodes codes={codes} />
-          <div className="mt-5 rounded-[var(--radius-card)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-small text-[var(--color-warn-ink)]">
-            These are shown only once.
-          </div>
           <div className="mt-4">
-            <Checkbox checked={stored} onChange={setStored} label="I have stored these somewhere safe" />
+            <Checkbox checked={stored} onChange={setStored} label="I saved my recovery codes" />
           </div>
           <AuthActions>
             <AuthPrimary type="button" disabled={!stored} onClick={() => navigate("/setup", { replace: true })}>
@@ -98,29 +96,36 @@ export default function SetupAdmin() {
     );
   }
 
+  if (state.isLoading || state.isError) {
+    return <AuthShell><AuthCard>
+      <AuthTitle title={state.isError ? "Cannot reach the gateway" : "Checking gateway setup…"} />
+      {state.isError && <Button onClick={() => void state.refetch()}>Try again</Button>}
+    </AuthCard></AuthShell>;
+  }
+
   const canSubmit =
     code.trim().length > 0 && name.trim().length > 0 && email.trim().length > 0 && password.length >= 12;
 
   return (
-    <AuthShell width={960}>
-      <div className="grid gap-6 min-[880px]:grid-cols-[minmax(0,1fr)_320px]">
+    <AuthShell width={896}>
+      <div className="grid items-start gap-5 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)] lg:gap-12">
+        <aside className="pt-2 lg:pt-8">
+          <h2 className="text-title font-semibold tracking-tight">Set up your gateway</h2>
+          <p className="mt-2 max-w-[34ch] text-body text-muted">Create the owner account, then connect your first provider and send a request.</p>
+          <div className="mt-5 border-l-2 border-accent-text pl-4">
+            <Heading level={3} className="text-body font-semibold">Find your setup code</Heading>
+            <p className="mt-1 max-w-[36ch] text-small leading-relaxed text-muted">Open the terminal or container logs where RRouter started. Look for <code className="font-mono text-fg">Setup code: XXXX-XXXX</code>.</p>
+          </div>
+        </aside>
         <AuthCard>
           <AuthTitle
-            badge={<Badge tone="accent"><span className="tnum">First-time setup · 1 of 2</span></Badge>}
-            title="Create the administrator account"
-            lead="This is the first account on this RRouter. It becomes the owner, with full admin permission."
+            title="Create your owner account"
+            lead="Use this email and password to sign in to the dashboard."
           />
           <form onSubmit={submit} className="flex flex-col gap-4">
             <AuthField
               label="Setup code"
               htmlFor="setup-code"
-              hint={
-                <>
-                  Printed in the terminal where RRouter started, as{" "}
-                  <code className="font-mono text-caption">Setup code: XXXX-XXXX</code>. It proves
-                  you control this machine.
-                </>
-              }
               problem={failure?.field === "setup_code" ? failure.message : null}
             >
               <AuthInput
@@ -174,46 +179,10 @@ export default function SetupAdmin() {
                 {busy ? "Creating…" : "Create admin account"}
               </AuthPrimary>
             </AuthActions>
-            <p className="text-center text-caption text-faint">Everything stays on this machine.</p>
           </form>
         </AuthCard>
 
-        <aside className="rounded-[16px] border border-line bg-surface-2 px-5 py-6">
-          <Heading level={2} className="text-body font-semibold">What an admin can do</Heading>
-          <ul className="mt-3 space-y-2 text-small text-muted">
-            {[
-              "Add, test and remove provider accounts",
-              "Edit models, aliases and fallback combos",
-              "Create and revoke gateway keys",
-              "Invite people and manage their roles",
-            ].map((item) => (
-              <li key={item} className="flex gap-2">
-                <span aria-hidden className="text-pos">
-                  ✓
-                </span>
-                {item}
-              </li>
-            ))}
-          </ul>
-          <Heading level={2} className="mt-5 text-body font-semibold">Roles you can give later</Heading>
-          <dl className="mt-2 space-y-2 text-small">
-            <div>
-              <dt className="font-medium">Admin</dt>
-              <dd className="text-muted">Everything on this page.</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Member</dt>
-              <dd className="text-muted">Signs in; admin surfaces stay closed.</dd>
-            </div>
-            <div>
-              <dt className="font-medium">Viewer</dt>
-              <dd className="text-muted">Read-only account.</dd>
-            </div>
-          </dl>
-          <p className="mt-5 border-t border-line pt-4 text-caption leading-relaxed text-faint">
-            The first account is the permanent owner. It can't be removed or demoted.
-          </p>
-        </aside>
+
       </div>
     </AuthShell>
   );

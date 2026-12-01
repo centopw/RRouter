@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
   Badge,
@@ -76,6 +76,26 @@ function RequestInspectorBody({
   onNext,
   positionLabel,
 }: Omit<RequestInspectorDrawerProps, "open" | "row"> & { row: UsageEvent }) {
+  // This drawer is non-modal: Radix then closes by focusing its Dialog.Trigger, which this
+  // Modal does not render, and cancels the default restore — so focus would land on <body>.
+  // Remember the row that opened the panel and put focus back there when it unmounts.
+  const [opener] = useState<HTMLElement | null>(() =>
+    typeof document !== "undefined" && document.activeElement instanceof HTMLElement
+      ? document.activeElement
+      : null,
+  );
+  useEffect(
+    () => () => {
+      requestAnimationFrame(() => {
+        if (!opener?.isConnected) return;
+        if (document.activeElement === null || document.activeElement === document.body) {
+          opener.focus({ preventScroll: true });
+        }
+      });
+    },
+    [opener],
+  );
+
   useEffect(() => {
     if (!onPrev && !onNext) return;
     const onKeyDown = (event: KeyboardEvent) => {

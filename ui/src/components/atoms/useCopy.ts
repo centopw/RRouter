@@ -1,46 +1,57 @@
 import { useEffect, useRef, useState } from "react";
+import { useToast } from "../toast";
 
-/** Clipboard write with the pre-Clipboard-API fallback; returns a transient flag. */
+/** Plain HTTP deployments may only support the selection-based clipboard API. */
+function copySelection(value: string): boolean {
+  const previous = document.activeElement;
+  const area = document.createElement("textarea");
+  area.value = value;
+  area.readOnly = true;
+  area.style.cssText = "position:fixed;left:0;top:0;opacity:0";
+  // Focus must stay inside the active modal when its focus trap is enabled.
+  const host = previous?.closest('[role="dialog"], [role="alertdialog"]') ?? document.body;
+  host.appendChild(area);
+  try {
+    area.select();
+    area.setSelectionRange(0, value.length);
+    return document.execCommand("copy");
+  } catch {
+    return false;
+  } finally {
+    area.remove();
+    if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+  }
+}
+
 export function useCopy(): [string | null, (value: string) => void] {
   const [copied, setCopied] = useState<string | null>(null);
-  const timer = useRef<number | null>(null);
-  useEffect(() => () => {
-    if (timer.current !== null) window.clearTimeout(timer.current);
-  }, []);
-  return [
-    copied,
-    (value: string) => {
-      const done = () => {
-        setCopied(value);
-        if (timer.current !== null) window.clearTimeout(timer.current);
-        timer.current = window.setTimeout(() => setCopied(null), 1_500);
-      };
-      // On an insecure origin (plain http on a LAN address) `navigator.clipboard` is
-      // undefined, not merely rejected. Guard the property before calling it.
-      const legacy = () => {
-        const area = document.createElement("textarea");
-        area.value = value;
-        area.setAttribute("readonly", "");
-        area.style.position = "fixed";
-        area.style.top = "0";
-        area.style.left = "0";
-        area.style.opacity = "0";
-        document.body.appendChild(area);
-        area.select();
-        area.setSelectionRange(0, value.length);
-        try {
-          if (document.execCommand("copy")) done();
-        } finally {
-          area.remove();
-        }
-      };
-      try {
-        const write = navigator.clipboard?.writeText;
-        if (write) void write.call(navigator.clipboard, value).then(done).catch(legacy);
-        else legacy();
-      } catch {
-        legacy();
-      }
-    },
-  ];
+  const [revision, setRevision] = useState(0);
+  const latest = useRef(0);
+  const toast = useToast();
+  useEffect(() => () => { latest.current++; }, []);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = window.setTimeout(() => setCopied(null), 1_500);
+    return () => window.clearTimeout(timer);
+  }, [copied, revision]);
+
+  async function copy(value: string) {
+    const attempt = ++latest.current;
+    let success = false;
+    try {
+      await navigator.clipboard.writeText(value);
+      success = true;
+    } catch {
+      if (attempt === latest.current) success = copySelection(value);
+    }
+    if (attempt !== latest.current) return;
+    if (success) {
+      setCopied(value);
+      setRevision(attempt);
+    } else {
+      setCopied(null);
+      toast.error("Clipboard unavailable", "Allow clipboard access or select the text and copy it manually.");
+    }
+  }
+  return [copied, copy];
 }

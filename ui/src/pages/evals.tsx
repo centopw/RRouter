@@ -1,3 +1,4 @@
+import { QueryContent } from "../components/query-content";
 import { useEffect, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { CaretDown } from "@phosphor-icons/react";
@@ -173,38 +174,33 @@ export default function Evals() {
         }
       />
 
-      {suites.isError ? (
-        <div className="mb-4">
-          <ErrorNote error={suites.error} onRetry={() => void suites.refetch()} />
-        </div>
-      ) : null}
-
-      <Card className="mb-6">
-        <CardHeader
-          title="Suites"
-          action={
-            <span className="text-caption text-faint tnum">
-              {rows.length} {rows.length === 1 ? "suite" : "suites"}
-            </span>
-          }
-        />
-        {rows.length === 0 && !suites.isLoading ? (
-          <EmptyState>
-            {isAdmin
-              ? "No suites yet. Create one, write the shared context, add a few cases, then run against a model."
-              : "No eval suites yet."}
-          </EmptyState>
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={rows}
-            rowKey={(suite) => suite.id}
-            selectedKey={current?.id}
-            loading={suites.isLoading}
-            scrollLabel="Eval suites"
+      <QueryContent query={suites} label="eval suites">
+        <Card className="mb-6">
+          <CardHeader
+            title="Suites"
+            action={
+              <span className="text-caption text-faint tnum">
+                {rows.length} {rows.length === 1 ? "suite" : "suites"}
+              </span>
+            }
           />
-        )}
-      </Card>
+          {rows.length === 0 ? (
+            <EmptyState>
+              {isAdmin
+                ? "No suites yet. Create one, write the shared context, add a few cases, then run against a model."
+                : "No eval suites yet."}
+            </EmptyState>
+          ) : (
+            <DataTable
+              columns={columns}
+              rows={rows}
+              rowKey={(suite) => suite.id}
+              selectedKey={current?.id}
+              scrollLabel="Eval suites"
+            />
+          )}
+        </Card>
+      </QueryContent>
 
       {current ? <SuiteWorkspace key={current.id} suite={current} isAdmin={isAdmin} /> : null}
     </>
@@ -236,6 +232,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
   const [problem, setProblem] = useState<string | null>(null);
   const [contextProblem, setContextProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
+  const [removingCase, setRemovingCase] = useState<EvalCase | null>(null);
 
   const run = useEvalRun(runId);
   const cases = detail.data?.cases ?? [];
@@ -372,7 +369,11 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
               <Button
                 variant="quiet"
                 disabled={deleteCase.isPending}
-                onClick={() => deleteCase.mutate({ suiteId: suite.id, caseId: row.id })}
+                onClick={() => {
+                  // A failed delete stays on the page, so clear it only on a new attempt.
+                  deleteCase.reset();
+                  setRemovingCase(row);
+                }}
               >
                 remove
               </Button>
@@ -451,6 +452,33 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
 
   return (
     <div className="flex min-w-0 flex-col gap-6">
+      <ConfirmDialog
+        open={removingCase !== null}
+        title="Remove eval case"
+        message={
+          <>
+            Remove <span className="font-mono">{removingCase?.input}</span> from{" "}
+            <span className="font-medium">{suite.name}</span>? Past runs keep their recorded
+            result, but the case itself cannot be restored.
+          </>
+        }
+        confirmLabel="Remove case"
+        busy={deleteCase.isPending}
+        error={deleteCase.error}
+        onConfirm={() => {
+          if (removingCase) {
+            deleteCase.mutate(
+              { suiteId: suite.id, caseId: removingCase.id },
+              { onSuccess: () => setRemovingCase(null) },
+            );
+          }
+        }}
+        onClose={() => {
+          // Keep the failure visible under the Cases card once the dialog is dismissed.
+          if (!deleteCase.isPending) setRemovingCase(null);
+        }}
+      />
+
       {failure ? <ErrorNote error={failure} /> : null}
 
       <div className="grid min-w-0 gap-6 xl:grid-cols-[minmax(0,26rem)_minmax(0,1fr)]">
@@ -562,7 +590,12 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                 <Button
                   variant="primary"
                   onClick={startRun}
-                  disabled={start.isPending || cases.length === 0 || model === ""}
+                  disabled={
+                    start.isPending ||
+                    model === "" ||
+                    detail.isPending ||
+                    (detail.isSuccess && cases.length === 0)
+                  }
                 >
                   {start.isPending ? "starting…" : "Run suite"}
                 </Button>
@@ -583,23 +616,34 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
               title="Cases"
               action={
                 <span className="text-caption text-faint tnum">
-                  {cases.length} {cases.length === 1 ? "case" : "cases"}
+                  {detail.isSuccess
+                    ? `${cases.length} ${cases.length === 1 ? "case" : "cases"}`
+                    : null}
                 </span>
               }
             />
-            {cases.length === 0 ? (
-              <p className="px-5 pb-5 text-small text-muted">
-                This suite has no cases yet. Add the prompts a good answer should handle.
-              </p>
+            {detail.isError ? (
+              <div className="px-5 pb-5">
+                <ErrorNote error={detail.error} onRetry={() => void detail.refetch()} />
+              </div>
             ) : null}
-            <DataTable
-              columns={caseColumns}
-              rows={cases}
-              rowKey={(row) => row.id}
-              loading={detail.isLoading}
-              scrollLabel={`Cases in ${suite.name}`}
-              empty="No cases yet."
-            />
+            {!detail.isError || detail.data ? (
+              <>
+                {detail.isSuccess && cases.length === 0 ? (
+                  <p className="px-5 pb-5 text-small text-muted">
+                    This suite has no cases yet. Add the prompts a good answer should handle.
+                  </p>
+                ) : null}
+                <DataTable
+                  columns={caseColumns}
+                  rows={cases}
+                  rowKey={(row) => row.id}
+                  loading={detail.isLoading}
+                  scrollLabel={`Cases in ${suite.name}`}
+                  empty={detail.isSuccess ? "No cases yet." : "Cases could not be loaded."}
+                />
+              </>
+            ) : null}
             {isAdmin ? (
               <div className="flex flex-col gap-3 border-t border-line px-5 py-4">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
@@ -627,6 +671,9 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                   </Button>
                 </div>
                 {createCase.isError ? <ErrorNote error={createCase.error} /> : null}
+                {deleteCase.isError && removingCase === null ? (
+                  <ErrorNote error={deleteCase.error} />
+                ) : null}
               </div>
             ) : null}
           </Card>
@@ -709,18 +756,31 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
           title="Runs"
           action={
             <span className="text-caption text-faint tnum">
-              {runs.length === 0 ? "none yet" : `${runs.length} recent`}
+              {detail.isSuccess
+                ? runs.length === 0
+                  ? "none yet"
+                  : `${runs.length} recent`
+                : null}
             </span>
           }
         />
-        <DataTable
-          columns={runColumns}
-          rows={runs}
-          rowKey={(row) => row.id}
-          loading={detail.isLoading}
-          scrollLabel={`Runs of ${suite.name}`}
-          empty="No runs yet. Pick a model and run the suite."
-        />
+        {detail.isError ? (
+          <div className="px-5 pb-5">
+            <ErrorNote error={detail.error} onRetry={() => void detail.refetch()} />
+          </div>
+        ) : null}
+        {!detail.isError || detail.data ? (
+          <DataTable
+            columns={runColumns}
+            rows={runs}
+            rowKey={(row) => row.id}
+            loading={detail.isLoading}
+            scrollLabel={`Runs of ${suite.name}`}
+            empty={
+              detail.isSuccess ? "No runs yet. Pick a model and run the suite." : "Runs could not be loaded."
+            }
+          />
+        ) : null}
       </Card>
     </div>
   );
@@ -834,6 +894,11 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
   const [systemPrompt, setSystemPrompt] = useState(suite?.system_prompt ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const busy = create.isPending || update.isPending;
+  // Escape and a backdrop click must not throw away a typed name, description or context.
+  const dirty =
+    name !== (suite?.name ?? "") ||
+    description !== (suite?.description ?? "") ||
+    systemPrompt !== (suite?.system_prompt ?? "");
 
   const submit = () => {
     const trimmed = name.trim();
@@ -872,16 +937,17 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
       title={suite ? "Edit suite" : "New eval suite"}
       open
       onClose={onClose}
-      footer={
+      dirty={dirty}
+      footer={({ requestClose }) => (
         <>
-          <Button onClick={onClose} disabled={busy}>
+          <Button onClick={requestClose} disabled={busy}>
             cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy}>
             {busy ? "saving…" : suite ? "save" : "create suite"}
           </Button>
         </>
-      }
+      )}
     >
       <div className="flex flex-col gap-4">
         <Field label="name" hint="unique across this gateway">

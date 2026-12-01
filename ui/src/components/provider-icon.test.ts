@@ -1,34 +1,13 @@
 /**
  * Tests for `ProviderIcon` baseUrl favicon host resolution and fallback rendering.
  *
- * Run with `node --test src/components/provider-icon.test.ts` from `ui/`.
+ * Run with `npm test` from `ui/`.
  */
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
-import { registerHooks } from "node:module";
 import { test } from "node:test";
-import { fileURLToPath } from "node:url";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { transformWithOxc } from "vite";
-
-const iconUrl = new URL("./provider-icon.tsx", import.meta.url);
-const iconPath = fileURLToPath(iconUrl);
-const transformed = await transformWithOxc(readFileSync(iconPath, "utf8"), iconPath, {
-  lang: "tsx",
-  jsx: { runtime: "automatic" },
-});
-
-registerHooks({
-  load(url, context, nextLoad) {
-    if (url === iconUrl.href) {
-      return { format: "module", source: transformed.code, shortCircuit: true };
-    }
-    return nextLoad(url, context);
-  },
-});
-
-const { ProviderIcon, faviconHostFromBaseUrl } = await import("./provider-icon.tsx");
+import { ProviderIcon, faviconHostFromBaseUrl } from "./provider-icon";
 
 test("faviconHostFromBaseUrl extracts public hostnames from valid URLs", () => {
   assert.equal(
