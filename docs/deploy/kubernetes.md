@@ -25,12 +25,14 @@ Expose the Service through an Ingress. Do not publish the pod port directly.
 
 The manifest leaves `RROUTER_ALLOW_REMOTE_ADMIN=false`, so the admin API is loopback-only and
 an Ingress cannot reach it. To administer the gateway through an Ingress, enable remote admin
-and close it with one of:
+**and** supply the token — startup refuses the flag without it:
 
-- `RROUTER_ADMIN_TOKEN` from a Secret, sent as `Authorization: Bearer` or `x-admin-token`; or
-- an Ingress that authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP allowlist).
+- `RROUTER_ADMIN_TOKEN` from a Secret, sent as `Authorization: Bearer` or `x-admin-token`;
+- an Ingress that authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP allowlist)
+  *and* forwards the token to the gateway.
 
-Set `RROUTER_ALLOW_REMOTE_ADMIN=true` only after one of those controls is in place.
+The token is the credential: the gateway cannot see an Ingress's own authentication, so a
+purely external gate leaves a non-loopback admin API answering 403.
 
 The dashboard prompts for the admin token and keeps it in the tab's sessionStorage. Never
 expose `/api` publicly without one of these controls.

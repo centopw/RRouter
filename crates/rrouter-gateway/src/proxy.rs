@@ -7,7 +7,7 @@
 
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::task::{Context, Poll};
 use std::time::{Duration, Instant};
@@ -761,8 +761,7 @@ async fn special_inner(
     kind: Special,
     trace: &RequestTrace,
 ) -> Result<Response> {
-    let caller = state.authenticate(headers).await?;
-    trace.set_key(caller.key_id());
+    let caller = trace.authenticate(state, headers).await?;
     let body: Value = serde_json::from_slice(raw)?;
     let requested = body
         .get("model")
@@ -1104,8 +1103,7 @@ async fn passthrough_inner(
     kind: Pass,
     trace: &RequestTrace,
 ) -> Result<Response> {
-    let caller = state.authenticate(headers).await?;
-    trace.set_key(caller.key_id());
+    let caller = trace.authenticate(state, headers).await?;
     match kind {
         Pass::Voices => voices_inner(state, headers, trace, &caller).await,
         Pass::Transcriptions => transcriptions_inner(state, headers, raw, trace, &caller).await,
@@ -1984,8 +1982,7 @@ async fn handle(
     trace: &RequestTrace,
     permit: Option<OwnedSemaphorePermit>,
 ) -> Result<Response> {
-    let caller = state.authenticate(headers).await?;
-    trace.set_key(caller.key_id());
+    let caller = trace.authenticate(state, headers).await?;
     let started = Instant::now();
     // One snapshot for the whole request: planning, cache and usage bookkeeping below all
     // read the same configuration even if a reload lands mid-request.
@@ -2162,7 +2159,7 @@ async fn handle(
     let cache_key = if caching
         && (config.cache == CacheMode::Sqlite || config.semantic_cache == CacheMode::Sqlite)
     {
-        match attempt.cache_key(&plan.candidates[0]) {
+        match attempt.cache_key(&plan.candidates[0], &cache_scope(&caller)) {
             Ok(key) => Some(key),
             Err(e) => {
                 tracing::warn!(error = %e, "response cache: canonical request unavailable");
@@ -3289,6 +3286,16 @@ struct CacheKey {
     dialect: Dialect,
 }
 
+/// The exact-cache scope of the caller: the key that will be billed for the answer.
+///
+/// A stored body is only ever served back to the credential that produced it. The cache
+/// key otherwise hashes the request alone, so any other key — on another team, or with
+/// another owner — sending the identical body would be served the first one's response
+/// bytes. Anonymous traffic has no key and keeps the single shared bucket it already had.
+fn cache_scope(caller: &Caller) -> String {
+    caller.key_id().map(|id| id.to_string()).unwrap_or_default()
+}
+
 /// Write `value` with object keys sorted, so two spellings of the same JSON request
 /// hash to the same key. Arrays keep their order: message and tool order are part of
 /// the request. Scalars are rendered by `serde_json`, so numbers keep their value.
@@ -3729,16 +3736,15 @@ impl Attempt<'_> {
 
     /// Identity of the exact upstream request this attempt would send for `candidate`.
     ///
-    /// The key covers the canonical request the gateway would put on the wire — the
-    /// resolved model (already patched into the body), messages, system, tools, sampling
-    /// fields, and any dialect passthrough — plus both dialects. Two requests share an
-    /// entry only when they are the same request to the same API in the same shape.
+    /// The key covers the caller's `scope` (see [`cache_scope`]) and the canonical
+    /// request the gateway would put on the wire — the resolved model (already patched
+    /// into the body), messages, system, tools, sampling fields, and any dialect
+    /// passthrough — plus both dialects. Two requests share an entry only when the same
+    /// key sends the same request to the same API in the same shape.
     ///
     /// A per-key model mapping is deliberately *not* part of the key: a mapping changes
-    /// routing, and that routing is already baked into the resolved model and dialect,
-    /// so a key with a mapping and a key without one share an entry when they resolve
-    /// to the same upstream request.
-    fn cache_key(&self, candidate: &Candidate) -> Result<CacheKey> {
+    /// routing, and that routing is already baked into the resolved model and dialect.
+    fn cache_key(&self, candidate: &Candidate, scope: &str) -> Result<CacheKey> {
         let dialect = self.route_dialect(candidate);
         if dialect == Dialect::GoogleCodeAssist || dialect == Dialect::QoderAgent {
             return Err(Error::Translation(format!(
@@ -3747,6 +3753,8 @@ impl Attempt<'_> {
         }
         let body = self.body_for(candidate, dialect, None, None, &[])?;
         let mut canonical = String::with_capacity(1024);
+        canonical.push_str(scope);
+        canonical.push('\n');
         canonical.push_str(self.inbound.as_str());
         canonical.push('\n');
         canonical.push_str(dialect.as_str());
@@ -4609,6 +4617,10 @@ struct RequestTrace {
     span: tracing::Span,
     /// Next attempt number; also gives the label of the last one.
     attempts: AtomicU32,
+    /// Whether this request got past `authenticate`. A failure raised before that point
+    /// has no caller to attribute a usage row to, and is the one failure an unauthenticated
+    /// client can produce at will, so [`RequestTrace::fail_at`] writes no row for it.
+    authenticated: AtomicBool,
     /// Milliseconds from sending the upstream request to its response headers. Set by
     /// every dispatch attempt and read once the winner is known.
     upstream_ms: AtomicU32,
@@ -4673,6 +4685,7 @@ impl RequestTrace {
             trace: started.context,
             tracestate: started.tracestate,
             attempts: AtomicU32::new(0),
+            authenticated: AtomicBool::new(false),
             upstream_ms: AtomicU32::new(0),
             budget_hold: Mutex::new(None),
             inner: Mutex::new(labels),
@@ -4738,6 +4751,19 @@ impl RequestTrace {
 
     fn set_key(&self, key: Option<Uuid>) {
         self.labels().key = key;
+    }
+
+    /// Authenticate the request and mark the trace as identified.
+    ///
+    /// The mark is what lets [`Self::fail_at`] tell a refusal it may record from one it
+    /// must not: a request that never authenticated has no caller to attribute a usage
+    /// row to, and a rejected attempt is the one write anyone who can reach a `/v1` route
+    /// can drive without a credential.
+    async fn authenticate(&self, state: &AppState, headers: &HeaderMap) -> Result<Caller> {
+        let caller = state.authenticate(headers).await?;
+        self.set_key(caller.key_id());
+        self.authenticated.store(true, Ordering::Relaxed);
+        Ok(caller)
     }
 
     /// Remember what the key may still spend. Called once, right after admission.
@@ -5060,6 +5086,15 @@ impl RequestTrace {
             error = %err,
             "request failed"
         );
+        // A request refused before it authenticated has no caller to attribute the row to,
+        // and it is the one failure anyone who can reach a `/v1` route can produce per
+        // request without a credential. Recording it would let an anonymous client grow
+        // the usage table (and the access log) without bound, so it is answered and left
+        // out of usage accounting. Nothing is lost: the refusal is in the log line above
+        // and in `rrouter_requests_total`.
+        if !self.authenticated.load(Ordering::Relaxed) {
+            return self.respond(started, error_response(inbound, err));
+        }
         let meta = self.meta();
         // A request that failed before any provider was dispatched leaves `provider`
         // empty; record the stable reason so the dashboard can bucket these instead of
@@ -6220,8 +6255,7 @@ async fn embeddings_inner(
     raw: &[u8],
     trace: &RequestTrace,
 ) -> Result<Response> {
-    let caller = state.authenticate(headers).await?;
-    trace.set_key(caller.key_id());
+    let caller = trace.authenticate(state, headers).await?;
     let mut body: Value = serde_json::from_slice(raw)?;
     // The dashboard's embeddings page sends only the text: fill in the operator's stored
     // default. The body is otherwise relayed verbatim, so only a rewritten body replaces

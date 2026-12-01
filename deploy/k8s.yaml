@@ -42,7 +42,7 @@ spec:
             - { name: RROUTER_HOST, value: "0.0.0.0" }
             - { name: RROUTER_PORT, value: "20128" }
             - { name: RROUTER_DATA_DIR, value: "/data" }
-            # Keep false unless an admin token or authenticating Ingress is configured.
+            # Requires an admin token Secret: the gateway refuses the flag without one.
             - { name: RROUTER_ALLOW_REMOTE_ADMIN, value: "false" }
             - { name: RUST_LOG, value: "rrouter=info" }
             # Prefer a secret for the master key in real clusters:

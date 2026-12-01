@@ -6,6 +6,10 @@ Every `/v1` response carries `x-request-id`; the same id is stored on the usage 
 each candidate attempt. `GET /api/usage/{id}` returns the request and its attempts
 (provider, status, latency, error), so fallback is visible instead of inferred.
 
+A request refused before it authenticated — missing/invalid key, a disabled or expired key,
+a key used at the wrong scope — still carries `x-request-id`, but it has no usage row to
+look up: the id only joins its log line and its metric. See [API → Admin](API.md#admin).
+
 W3C trace context is accepted and continued (`x-trace-id`); exporting spans over OTLP/HTTP
 is optional — build with `--features otel` and set `RROUTER_OTEL_ENDPOINT`. Default builds
 link no OpenTelemetry crates. See [Telemetry](TELEMETRY.md).
@@ -31,10 +35,10 @@ sum(rrouter_breaker_open)
 The Vite + React dashboard is served at `/app` and embedded in the binary. It needs Node
 only to build.
 
-- **Activity** — requests, tokens, latency, error rate, traffic chart, model table and
-  request detail with the attempt timeline.
-- **Logs** — the full request log, filterable by range/status/provider/model/key, with
-  backward paging and the same request detail.
+- **Activity** shows requests, failures, tokens and average latency for the selected time
+  range and team. Filter the latest 200 requests, open one to trace its attempts, or
+  inspect the live routing map below the log.
+- **System logs** shows the gateway process log. Use Activity for per-request traces.
 - **Models** — registry, provider coverage, disabled models and presets.
 - **Providers** — accounts, subscription limits, quota windows and auto-ping.
 - **Evals** — suites with shared context, optional judge, cases and expandable results.

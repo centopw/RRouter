@@ -11,7 +11,7 @@ name="rrouter-smoke-$$"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 docker run -d --name "$name" -p 20128:20128 -v "$name:/data" \
-  -e RROUTER_ALLOW_REMOTE_ADMIN=true "$ref" >/dev/null
+  -e RROUTER_ALLOW_REMOTE_ADMIN=true -e RROUTER_ADMIN_TOKEN="$name-smoke-token" "$ref" >/dev/null
 
 ok=0
 for _ in $(seq 1 30); do

@@ -210,6 +210,10 @@ request model/provider  >  stored default  >  the endpoint's own 400
   that has no native search surface, `/v1/rerank` with no plan candidate, `/v1/embeddings`
   on a provider whose dialect is neither OpenAI Chat nor OpenAI Embeddings).
 
+In the dashboard, the **Default route** field appears above the providers on each capability
+page. Save a reference there, or empty the field and choose **Clear default**. Open a
+provider to view its accounts and send a test request with an inference key.
+
 A stored value must be a non-empty, already-trimmed string of at most 200 characters;
 `null` clears the slot. `PUT /api/settings` deep-merges the block, so naming one capability
 keeps the other two, and a number, empty, padded or over-long value answers `400`.
@@ -246,10 +250,19 @@ Rows are sorted by display name, then provider id.
 ## Admin
 
 `/api/*` is the admin surface: providers, keys, models, presets, teams, webhooks, evals,
-usage, settings and quota pings. It is loopback-only unless `RROUTER_ALLOW_REMOTE_ADMIN=true`
-and is additionally protected by `RROUTER_ADMIN_TOKEN` when set. See [Security](SECURITY.md).
+usage, settings and quota pings. It answers loopback callers only; a non-loopback
+deployment sets `RROUTER_ALLOW_REMOTE_ADMIN=true` *and* `RROUTER_ADMIN_TOKEN`, and every
+admin request off loopback then needs that token. See [Security](SECURITY.md).
 
 Usage reads are aggregated in SQL:
+
+A request refused by authentication is answered but not logged to `usage`: missing or
+invalid key, a disabled or expired key, and a key used at the wrong scope all return their
+`401`/`403` with `x-request-id`, yet write no usage row and no access line. There is no
+caller to attribute a row to, and one row per rejected attempt would let anyone who can
+reach a `/v1` route grow the database. Those refusals are visible in the `request failed`
+log line and counted in `rrouter_requests_total{status}`; `GET /api/usage/{id}` therefore
+has nothing to return for a rejected request.
 
 | Query | Answers |
 | --- | --- |

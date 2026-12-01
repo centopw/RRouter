@@ -31,7 +31,7 @@ Every key is optional and matches the environment variable in lowercase:
 | `log_filter` | `RUST_LOG` | |
 | `static_dir` | `RROUTER_STATIC_DIR` | |
 | `cors_origins` | `RROUTER_CORS_ORIGINS` | array of origins; `*` is refused |
-| `allow_remote_admin` | `RROUTER_ALLOW_REMOTE_ADMIN` | |
+| `allow_remote_admin` | `RROUTER_ALLOW_REMOTE_ADMIN` | permits a non-loopback bind; refused at startup without `admin_token` |
 | `admin_token` | `RROUTER_ADMIN_TOKEN` | **reference only** |
 | `max_concurrency` | `RROUTER_MAX_CONCURRENCY` | |
 | `max_attempts` | `RROUTER_MAX_ATTEMPTS` | clamped to 1–8 |
@@ -169,7 +169,7 @@ is bookkeeping, not behaviour.
 | --- | --- |
 | Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token` |
 | Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs` |
-| Rejected at reload | `allow_remote_admin: false` on a non-loopback bind — the same combination startup refuses, so adopting it would silently disconnect the admin API |
+| Rejected at reload | `allow_remote_admin: false` on a non-loopback bind, and `allow_remote_admin: true` without `admin_token` (or dropping the token while the flag is on) — the same combinations startup refuses, so adopting them would silently disconnect the admin API |
 
 Why the split:
 

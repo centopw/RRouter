@@ -19,13 +19,16 @@ include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 
 /// `true` when a dashboard was embedded at build time.
 pub fn is_built() -> bool {
-    !ASSETS.is_empty()
+    index().is_some()
 }
 
 /// Exact file lookup.
 pub fn get(path: &str) -> Option<&'static Asset> {
     let trimmed = path.trim_start_matches('/');
-    ASSETS.iter().find(|a| a.path == trimmed)
+    let index = ASSETS
+        .binary_search_by_key(&trimmed, |asset| asset.path)
+        .ok()?;
+    Some(&ASSETS[index])
 }
 
 /// The SPA entry point, used for client-side routes like `/app/models`.

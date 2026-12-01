@@ -1,7 +1,10 @@
-# Local, single-node deployment. Publish the port on loopback only: the admin API is
-# protected by the loopback gate, so exposing 20128 on a public interface would expose
-# provider credentials and key management to anyone who can reach it. Put a reverse
-# proxy with authentication in front if it must be reachable remotely.
+# Local, single-node deployment. Publish the port on loopback only: the admin API needs
+# a credential, so exposing 20128 on a public interface would expose provider credentials
+# and key management to anyone who can reach it. Inside the container the gateway binds
+# 0.0.0.0, so admin requests arrive from the bridge address rather than loopback: that
+# needs RROUTER_ALLOW_REMOTE_ADMIN *and* RROUTER_ADMIN_TOKEN, because the token — never
+# the peer address — is what authenticates them. Keep the token out of this file; export
+# it (e.g. `export RROUTER_ADMIN_TOKEN=$(openssl rand -hex 32)`) before `docker compose up`.
 services:
   rrouter:
     image: ghcr.io/centopw/rrouter:latest
@@ -10,10 +13,10 @@ services:
     ports:
       - "127.0.0.1:20128:20128"
     environment:
-      # Inside a container the admin requests arrive from the bridge address, not
-      # loopback, so the gate needs an explicit decision. Combined with the loopback
-      # port binding above, only this host can reach it.
       RROUTER_ALLOW_REMOTE_ADMIN: "true"
+      # Required: compose stops with a clear message when this is unset, instead of
+      # starting a gateway whose admin API would admit every peer on the network.
+      RROUTER_ADMIN_TOKEN: "${RROUTER_ADMIN_TOKEN:?set RROUTER_ADMIN_TOKEN to a random secret}"
       RROUTER_REQUIRE_API_KEY: "false"
       RROUTER_DATA_DIR: /data
       RROUTER_PORT: "20128"

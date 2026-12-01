@@ -20,24 +20,31 @@ docker logs rrouter | grep "Setup code"
 ```
 
 Publish on loopback unless a reverse proxy with authentication is in front. A container
-request reaches the gateway from the bridge network, so the admin gate needs:
+request reaches the gateway from the bridge network, not loopback, so remote admin needs
+**both** the flag and a token — the flag alone is refused at startup:
 
 ```sh
--e RROUTER_ALLOW_REMOTE_ADMIN=true
+-e RROUTER_ALLOW_REMOTE_ADMIN=true \
+-e RROUTER_ADMIN_TOKEN=<random secret>
 ```
 
-Only do that when the port is loopback-published or the proxy authenticates `/api/*` and
-`/metrics`. For a shared gateway also set `RROUTER_REQUIRE_API_KEY=true`.
+A proxy that authenticates `/api/*` and `/metrics` must also pass the token through (for
+example with an `x-admin-token` header it injects). For a shared gateway also set
+`RROUTER_REQUIRE_API_KEY=true`.
 
 ## Compose
 
 The repository includes [`docker-compose.yml`](../../docker-compose.yml) with the volume,
-health check and stop grace period:
+health check and stop grace period. It requires the admin token in the environment and
+stops with a message when it is missing:
 
 ```sh
+export RROUTER_ADMIN_TOKEN=$(openssl rand -hex 32)
 docker compose up -d
 docker compose logs -f rrouter
 ```
+
+Keep that value: the dashboard asks for it once and keeps it in the tab's sessionStorage.
 
 ## Build locally
 

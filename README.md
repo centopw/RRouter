@@ -34,10 +34,13 @@ encryption key material and the dashboard all live inside the binary and one dat
 
 <p align="center"><img src="docs/assets/readme/features.png" alt="Protocol translation, failover, encrypted secrets, quota auto-ping"></p>
 
-<p align="center"><img src="docs/assets/readme/panel-observe.png" alt="Activity dashboard and Models registry"></p>
-<p align="center"><img src="docs/assets/readme/panel-access.png" alt="Providers and API Keys"></p>
-<p align="center"><img src="docs/assets/readme/panel-ops.png" alt="Evals and Webhooks"></p>
-<p align="center"><img src="docs/assets/readme/panel-mobile.png" alt="Responsive dashboard on mobile"></p>
+| Activity | Model registry |
+| --- | --- |
+| [![Activity dashboard](docs/screenshots/activity.png)](docs/screenshots/activity.png) | [![Models registry](docs/screenshots/models.png)](docs/screenshots/models.png) |
+| **Provider accounts** | **API keys** |
+| [![Providers](docs/screenshots/providers.png)](docs/screenshots/providers.png) | [![API keys](docs/screenshots/keys.png)](docs/screenshots/keys.png) |
+
+[Evaluation suites](docs/screenshots/evals.png) · [Webhook delivery](docs/screenshots/webhooks.png) · [Models on mobile](docs/screenshots/models-mobile.png) · [Webhooks on mobile](docs/screenshots/webhooks-mobile.png)
 
 ## Install
 
@@ -64,9 +67,13 @@ cargo build --release
 # http://127.0.0.1:20128
 ```
 
-The first visit asks for the **setup code printed in the terminal** (`Setup code: XXXX-XXXX`),
-then creates the owner account and shows ten recovery codes. Store them: they are the only
-password-reset path besides the local CLI.
+On first launch, enter the setup code from the terminal or container logs, create the
+owner account, and save the ten recovery codes. Each code can reset your password once.
+
+The setup wizard lets you connect a provider, create a client key and send your first
+request. **Send test request** uses the new key against a live model. You can also copy
+the example into your own client and leave the wizard open to see the result. After a
+successful request, **Configure a client** opens Quick start with that model selected.
 
 ## Deploy
 

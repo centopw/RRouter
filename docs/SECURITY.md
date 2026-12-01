@@ -4,8 +4,10 @@
   `<data>/master.key` created `0600`, or `RROUTER_MASTER_KEY`.
 - Gateway keys are stored as SHA-256 hashes; plaintext is shown once.
 - The admin API never returns token material, only `has_*` booleans.
-- `RROUTER_ALLOW_REMOTE_ADMIN=false` by default. Admin routes are loopback-only unless the
-  operator enables remote admin and protects them with `RROUTER_ADMIN_TOKEN` or a proxy.
+- `RROUTER_ALLOW_REMOTE_ADMIN=false` by default. Admin routes are loopback-only; the flag
+  only permits a non-loopback bind and is refused at startup without `RROUTER_ADMIN_TOKEN`,
+  because the peer address never authenticates an admin request. A proxy in front must
+  authenticate `/api/*` **and** pass the token through.
   `RROUTER_CORS_ORIGINS=*` is rejected at startup.
 - Dashboard accounts use argon2id. Session cookies, recovery codes and invitation tokens are
   stored only as hashes. The owner cannot be demoted, disabled or deleted. Cookie writes

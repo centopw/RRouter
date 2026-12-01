@@ -65,6 +65,8 @@ check(
 
 # The pages: every page file exists, and the known shared component stays listed.
 pages = sm.ui_pages()
+check(pages.get("activity") == "ui/src/pages/activity/index.tsx", "parent route with an index page")
+check(sm.nav_entries().get("activity") == "Activity", "navigation labels use the same keys as pages")
 check(len(pages) > 20, f"ui_pages() found only {len(pages)} routes")
 check(pages.get("providers") == "ui/src/pages/providers.tsx", "providers route -> page")
 check(all(sm.is_file(p) for p in pages.values()), "a route points at a missing page")

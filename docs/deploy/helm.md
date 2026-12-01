@@ -13,7 +13,9 @@ helm install rrouter deploy/helm/rrouter \
 ```
 
 `allowRemoteAdmin` defaults to `false`, so the admin API stays loopback-only. Enabling it
-without a token makes the admin API reachable to anything on the pod network.
+requires `admin.value`/`admin.existingSecret`: the deployment then authenticates remote
+admin requests with that token, and the gateway refuses to start when the flag is set
+without one. An Ingress that authenticates `/api/*` must also forward the token.
 
 Get the first-run setup code:
 
@@ -39,10 +41,10 @@ The chart name plus release name produces `rrouter-rrouter` unless you override
 | `image.tag` | chart `appVersion` | Pin a release |
 | `persistence.size` | `1Gi` | PVC for SQLite/master key |
 | `persistence.existingClaim` | empty | Use an existing PVC |
-| `admin.value` / `admin.existingSecret` | empty | `RROUTER_ADMIN_TOKEN`; without it authenticate at the Ingress |
+| `admin.value` / `admin.existingSecret` | empty | `RROUTER_ADMIN_TOKEN`; required when `allowRemoteAdmin` is true |
 | `masterKey.value` / `masterKey.existingSecret` | empty | Prefer a Secret in production |
 | `requireApiKey` | `true` | Require `sk-rr-…` on `/v1` |
-| `allowRemoteAdmin` | `false` | Enable only with `admin.value`/`admin.existingSecret` or authenticating Ingress |
+| `allowRemoteAdmin` | `false` | Requires `admin.value`/`admin.existingSecret`; the gateway refuses the flag without a token |
 | `ingress.enabled` | `false` | Enable the Ingress template |
 
 Create secrets instead of putting values in the release:

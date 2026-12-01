@@ -937,9 +937,9 @@ pub struct AttemptRecord {
 
 /// One stored exact-match response.
 ///
-/// `key` is the hash of the canonical request ([`cache_key`]); `body` is the JSON the
-/// client received, never a prompt. `hits` counts how often the entry was served, and
-/// `expires_at` (unix seconds) is the last second it may be served.
+/// `key` is the hash of the caller's key id and the canonical request ([`cache_key`]);
+/// `body` is the JSON the client received, never a prompt. `hits` counts how often the
+/// entry was served, and `expires_at` (unix seconds) is the last second it may be served.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CacheEntry {
     pub key: String,

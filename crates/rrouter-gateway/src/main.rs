@@ -654,10 +654,20 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
     if !config.host.is_loopback() && !config.allow_remote_admin {
         return Err(format!(
             "RROUTER_HOST={} is not loopback but RROUTER_ALLOW_REMOTE_ADMIN is false; \
-             set RROUTER_ALLOW_REMOTE_ADMIN=true to serve the admin API remotely, or \
-             bind 127.0.0.1",
+             set RROUTER_ALLOW_REMOTE_ADMIN=true and RROUTER_ADMIN_TOKEN=<token> to serve \
+             the admin API remotely, or bind 127.0.0.1",
             config.host
         ));
+    }
+    // The flag permits a non-loopback bind; it is not itself a credential. Without a
+    // token no admin request off loopback can authenticate — and admitting every peer
+    // on the network instead is exactly what this refuses.
+    if config.allow_remote_admin && config.admin_token.is_none() {
+        return Err(
+            "RROUTER_ALLOW_REMOTE_ADMIN=true requires RROUTER_ADMIN_TOKEN; remote admin is \
+             authenticated by the token, never by the peer address"
+                .to_string(),
+        );
     }
 
     let listener = tokio::net::TcpListener::bind(config.socket_addr())
@@ -666,7 +676,9 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
     tracing::info!(
         "{BANNER} {} listening on http://{}{}",
         env!("CARGO_PKG_VERSION"),
-        config.socket_addr(),
+        listener
+            .local_addr()
+            .map_err(|e| format!("bound address: {e}"))?,
         if config.require_api_key {
             " (api key required)"
         } else {

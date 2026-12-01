@@ -522,12 +522,15 @@ async fn cors(
 /// 1. a configured `RROUTER_ADMIN_TOKEN` presented in the request,
 /// 2. a live key with `scope=admin` (`Authorization: Bearer …` or `x-admin-token`),
 /// 3. a dashboard session whose account has the `admin` role,
-/// 4. no token configured and the peer is loopback (or `RROUTER_ALLOW_REMOTE_ADMIN`).
+/// 4. no token configured and the peer is loopback.
 ///
-/// A configured token still *replaces* the loopback rule instead of adding to it: behind
-/// a reverse proxy every peer is the proxy, so the socket address proves nothing about
-/// who is calling. `X-Forwarded-For` is deliberately never consulted — it is
-/// client-written.
+/// The socket address is the *only* address-based trust: `RROUTER_ALLOW_REMOTE_ADMIN`
+/// does not admit a peer, it only permits binding beyond loopback (the startup check in
+/// the binary) — and that requires a configured token, so a remote caller always has to
+/// present one. A configured token still *replaces* the loopback rule
+/// instead of adding to it: behind a reverse proxy every peer is the proxy, so the
+/// socket address proves nothing about who is calling. `X-Forwarded-For` is deliberately
+/// never consulted — it is client-written.
 ///
 /// A live inference-scoped key is `403 admin_required`: naming the scope is more useful
 /// than `401`, because the caller holds a real key and only lacks the authority. A
@@ -720,7 +723,11 @@ async fn access(state: &Arc<AppState>, facts: &Probe) -> Result<Access, Box<Resp
             }
         }
     }
-    if config.admin_token.is_none() && (facts.loopback || config.allow_remote_admin) {
+    // The peer address proves identity only on loopback. `allow_remote_admin` is *not*
+    // consulted here: it says "this host may serve the admin API off loopback", and a
+    // deployment that does so must have an admin token (enforced at startup), because
+    // every peer on a container or shared network is at least as untrusted as any other.
+    if config.admin_token.is_none() && facts.loopback {
         return Ok(Access::Admin);
     }
     // Only a credential that could be a gateway key is worth a database lookup: an
@@ -867,8 +874,7 @@ fn admin_loopback_only(dialect: rrouter_core::Dialect) -> Response {
     let mut resp = error::error_response(
         dialect,
         &rrouter_core::Error::Unauthorized(
-            "admin API is loopback-only (set RROUTER_ALLOW_REMOTE_ADMIN=true or RROUTER_ADMIN_TOKEN)"
-                .into(),
+            "admin API is loopback-only (set RROUTER_ADMIN_TOKEN to serve it remotely)".into(),
         ),
     );
     *resp.status_mut() = axum::http::StatusCode::FORBIDDEN;
