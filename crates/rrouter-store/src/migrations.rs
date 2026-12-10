@@ -4,13 +4,21 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 52;
+pub const SCHEMA_VERSION: i64 = 53;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53,
 ];
+
+const V53: &str = r#"
+ALTER TABLE usage ADD COLUMN end_user TEXT;
+ALTER TABLE usage ADD COLUMN tag TEXT;
+CREATE INDEX IF NOT EXISTS idx_usage_session_ts ON usage(session_id, ts);
+CREATE INDEX IF NOT EXISTS idx_usage_end_user_ts ON usage(end_user, ts);
+CREATE INDEX IF NOT EXISTS idx_usage_tag_ts ON usage(tag, ts);
+"#;
 
 const V52: &str = r#"
 ALTER TABLE provider_profiles ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD';

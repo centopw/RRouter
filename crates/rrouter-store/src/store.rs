@@ -631,6 +631,8 @@ pub struct UsageRecord {
     pub reasoning_effort: Option<String>,
     pub reasoning_tokens: u32,
     pub session_id: Option<String>,
+    pub end_user: Option<String>,
+    pub tag: Option<String>,
     pub fallback_reason: Option<String>,
     pub unrouted_reason: Option<String>,
     pub resolved_ref: Option<String>,
@@ -662,7 +664,134 @@ pub struct UsageQuery {
     pub bare_model: Option<String>,
     pub key_id: Option<Uuid>,
     pub status: Option<StatusFilter>,
+    pub session_id: Option<String>,
+    pub end_user: Option<String>,
+    pub tag: Option<String>,
     pub limit: usize,
+}
+
+pub const MAX_ATTRIBUTION_ROWS: usize = 500;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UsageDimension {
+    Session,
+    EndUser,
+    Tag,
+}
+
+impl UsageDimension {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Session => "session",
+            Self::EndUser => "end_user",
+            Self::Tag => "tag",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "session" | "session_id" => Some(Self::Session),
+            "user" | "end_user" | "end-user" => Some(Self::EndUser),
+            "tag" => Some(Self::Tag),
+            _ => None,
+        }
+    }
+
+    fn column(self) -> &'static str {
+        match self {
+            Self::Session => "session_id",
+            Self::EndUser => "end_user",
+            Self::Tag => "tag",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageAttributionQuery {
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub session_id: Option<String>,
+    pub end_user: Option<String>,
+    pub tag: Option<String>,
+    pub group_by: UsageDimension,
+    pub limit: usize,
+}
+
+impl Default for UsageAttributionQuery {
+    fn default() -> Self {
+        Self {
+            since: None,
+            until: None,
+            session_id: None,
+            end_user: None,
+            tag: None,
+            group_by: UsageDimension::Session,
+            limit: MAX_ATTRIBUTION_ROWS,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UsageAttributionSummary {
+    pub value: Option<String>,
+    pub requests: u64,
+    pub errors: u64,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub cache_read_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub cost_micros: u64,
+    pub avg_latency_ms: u32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BudgetScope {
+    Key,
+    Team,
+}
+
+impl BudgetScope {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Key => "key",
+            Self::Team => "team",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct BudgetUtilisation {
+    pub scope: BudgetScope,
+    pub id: Uuid,
+    pub team_id: Option<Uuid>,
+    pub name: String,
+    pub window: BudgetWindow,
+    pub window_start: Option<i64>,
+    pub resets_at: Option<i64>,
+    pub tokens_used: u64,
+    pub tokens_limit: u64,
+    pub cost_micros_used: u64,
+    pub cost_micros_limit: u64,
+}
+
+impl BudgetUtilisation {
+    pub fn tokens_ratio(&self) -> Option<f64> {
+        (self.tokens_limit > 0).then(|| self.tokens_used as f64 / self.tokens_limit as f64)
+    }
+
+    pub fn cost_ratio(&self) -> Option<f64> {
+        (self.cost_micros_limit > 0)
+            .then(|| self.cost_micros_used as f64 / self.cost_micros_limit as f64)
+    }
+
+    pub fn ratio(&self) -> Option<f64> {
+        match (self.tokens_ratio(), self.cost_ratio()) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4604,6 +4733,9 @@ impl Store {
                  AND (?9 IS NULL \
                       OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
                       OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
+                 AND (?10 IS NULL OR session_id = ?10) \
+                 AND (?11 IS NULL OR end_user = ?11) \
+                 AND (?12 IS NULL OR tag = ?12) \
                  ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)
                 ))
@@ -4620,6 +4752,9 @@ impl Store {
                         query.bare_model.as_deref(),
                         key_id.as_deref(),
                         status,
+                        query.session_id.as_deref(),
+                        query.end_user.as_deref(),
+                        query.tag.as_deref(),
                     ],
                     row_to_usage,
                 )
@@ -4672,6 +4807,163 @@ impl Store {
             Ok(out)
         })
         .await
+    }
+}
+
+impl Store {
+    pub async fn usage_attribution(
+        &self,
+        query: &UsageAttributionQuery,
+        teams: Option<&[Uuid]>,
+    ) -> Result<Vec<UsageAttributionSummary>> {
+        let query_owned = query.clone();
+        let teams_owned = teams.map(Vec::from);
+        crate::store::db(self, move |s| -> Result<Vec<UsageAttributionSummary>> {
+            let query = &query_owned;
+            let teams = teams_owned.as_deref();
+            let limit = i64::try_from(query.limit.clamp(1, MAX_ATTRIBUTION_ROWS)).unwrap_or(1);
+            let group = query.group_by.column();
+            let (team_sql, team_args) = team_filter(teams, 7);
+            let mut args: Vec<SqlValue> = vec![
+                query.since.into(),
+                query.until.into(),
+                query.session_id.clone().into(),
+                query.end_user.clone().into(),
+                query.tag.clone().into(),
+            ];
+            args.push(limit.into());
+            args.extend(team_args);
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {group}, count(*), \
+                            sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
+                            sum(input_tokens), sum(output_tokens), \
+                            sum(cache_read_tokens), sum(cache_write_tokens), \
+                            sum(cost_micros), avg(latency_ms) \
+                     FROM usage WHERE ts >= coalesce(?1, -9223372036854775808) \
+                     AND (?2 IS NULL OR ts < ?2) \
+                     AND (?3 IS NULL OR session_id = ?3) \
+                     AND (?4 IS NULL OR end_user = ?4) \
+                     AND (?5 IS NULL OR tag = ?5) {team_sql} \
+                     GROUP BY {group} ORDER BY sum(cost_micros) DESC, count(*) DESC LIMIT ?6"
+                ))
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map(params_from_iter(args), |r| {
+                    let avg: Option<f64> = r.get(8)?;
+                    Ok(UsageAttributionSummary {
+                        value: r.get(0)?,
+                        requests: r.get_u64(1)?,
+                        errors: r.get_u64(2)?,
+                        input_tokens: r.get_u64(3)?,
+                        output_tokens: r.get_u64(4)?,
+                        cache_read_tokens: r.get_u64(5)?,
+                        cache_write_tokens: r.get_u64(6)?,
+                        cost_micros: r.get_u64(7)?,
+                        avg_latency_ms: avg.unwrap_or(0.0).round().clamp(0.0, u32::MAX as f64)
+                            as u32,
+                    })
+                })
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
+    }
+
+    pub async fn budget_utilisation(&self) -> Result<Vec<BudgetUtilisation>> {
+        let teams = self.teams().await?;
+        let keys = self.list_api_keys().await?;
+        let now = now();
+
+        let mut windows: Vec<(BudgetWindow, Option<i64>)> = Vec::new();
+        let mut note = |window: BudgetWindow| {
+            let since = window_start(window, now);
+            if !windows.iter().any(|(w, s)| *w == window && *s == since) {
+                windows.push((window, since));
+            }
+        };
+        for team in &teams {
+            if team.budget_tokens > 0 || team.budget_micros > 0 {
+                note(team.budget_window);
+            }
+        }
+        for key in &keys {
+            if key.is_live(now) && (key.budget_tokens > 0 || key.budget_micros > 0) {
+                note(key.budget_window);
+            }
+        }
+
+        let mut key_tokens: std::collections::HashMap<(Option<i64>, Uuid), u64> =
+            std::collections::HashMap::new();
+        let mut key_costs: std::collections::HashMap<(Option<i64>, Uuid), u64> =
+            std::collections::HashMap::new();
+        let mut team_spend: std::collections::HashMap<
+            (Option<i64>, Uuid),
+            crate::teams::TeamSpend,
+        > = std::collections::HashMap::new();
+        for (_, since) in &windows {
+            for (id, tokens) in self.api_key_spend_all(*since).await? {
+                key_tokens.insert((*since, id), tokens);
+            }
+            for (id, cost) in self.api_key_cost_spend_all(*since).await? {
+                key_costs.insert((*since, id), cost);
+            }
+            for (id, spend) in self.team_spend_all(*since).await? {
+                team_spend.insert((*since, id), spend);
+            }
+        }
+
+        let mut out = Vec::new();
+        for team in teams {
+            if team.budget_tokens == 0 && team.budget_micros == 0 {
+                continue;
+            }
+            let start = window_start(team.budget_window, now);
+            let spend = team_spend
+                .get(&(start, team.id))
+                .copied()
+                .unwrap_or_default();
+            out.push(BudgetUtilisation {
+                scope: BudgetScope::Team,
+                id: team.id,
+                team_id: None,
+                name: team.name,
+                window: team.budget_window,
+                window_start: start,
+                resets_at: start.and_then(|s| window_reset(team.budget_window, s)),
+                tokens_used: spend.tokens,
+                tokens_limit: team.budget_tokens,
+                cost_micros_used: spend.cost_micros,
+                cost_micros_limit: team.budget_micros,
+            });
+        }
+        for key in keys {
+            if !key.is_live(now) || (key.budget_tokens == 0 && key.budget_micros == 0) {
+                continue;
+            }
+            let start = window_start(key.budget_window, now);
+            out.push(BudgetUtilisation {
+                scope: BudgetScope::Key,
+                id: key.id,
+                team_id: key.team_id,
+                name: key.name.clone().unwrap_or_else(|| key.id.to_string()),
+                window: key.budget_window,
+                window_start: start,
+                resets_at: start.and_then(|s| window_reset(key.budget_window, s)),
+                tokens_used: key_tokens.get(&(start, key.id)).copied().unwrap_or(0),
+                tokens_limit: key.budget_tokens,
+                cost_micros_used: key_costs.get(&(start, key.id)).copied().unwrap_or(0),
+                cost_micros_limit: key.budget_micros,
+            });
+        }
+        out.sort_by(|a, b| {
+            b.ratio()
+                .partial_cmp(&a.ratio())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
     }
 }
 
@@ -5358,8 +5650,8 @@ fn opt_uuid_col(raw: Option<String>) -> rusqlite::Result<Option<Uuid>> {
 const USAGE_COLUMNS: &str = "id, ts, request_id, provider, model, connection_id, endpoint, \
      input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, \
      status, streamed, error, key_id, cost_micros, upstream_ms, trace_id, requested_model, \
-     finish_reason, reasoning_effort, reasoning_tokens, session_id, fallback_reason, \
-     unrouted_reason, resolved_ref, route_trail";
+     finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
+     fallback_reason, unrouted_reason, resolved_ref, route_trail";
 
 fn row_to_usage(r: &Row<'_>) -> rusqlite::Result<UsageRecord> {
     let cid: Option<String> = r.get(5)?;
@@ -5391,10 +5683,12 @@ fn row_to_usage(r: &Row<'_>) -> rusqlite::Result<UsageRecord> {
         reasoning_effort: r.get(22)?,
         reasoning_tokens: r.get(23)?,
         session_id: r.get(24)?,
-        fallback_reason: r.get(25)?,
-        unrouted_reason: r.get(26)?,
-        resolved_ref: r.get(27)?,
-        route_trail: r.get(28)?,
+        end_user: r.get(25)?,
+        tag: r.get(26)?,
+        fallback_reason: r.get(27)?,
+        unrouted_reason: r.get(28)?,
+        resolved_ref: r.get(29)?,
+        route_trail: r.get(30)?,
     })
 }
 
@@ -5664,11 +5958,11 @@ pub(crate) fn insert_usage(conn: &Sql, r: &UsageRecord) -> Result<()> {
              (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
               output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
               streamed, error, cost_micros, upstream_ms, trace_id, team_id, requested_model, \
-              finish_reason, reasoning_effort, reasoning_tokens, session_id, fallback_reason, \
-              unrouted_reason, resolved_ref, route_trail) \
+              finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
+              fallback_reason, unrouted_reason, resolved_ref, route_trail) \
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-                     ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, ?26, \
-                     ?27, ?28)",
+                     ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, \
+                     ?26, ?27, ?28, ?29, ?30)",
             params![
                 r.ts,
                 r.request_id.map(|u| u.to_string()).unwrap_or_default(),
@@ -5694,6 +5988,8 @@ pub(crate) fn insert_usage(conn: &Sql, r: &UsageRecord) -> Result<()> {
                 r.reasoning_effort,
                 r.reasoning_tokens,
                 r.session_id,
+                r.end_user,
+                r.tag,
                 r.fallback_reason,
                 r.unrouted_reason,
                 r.resolved_ref,
@@ -6235,6 +6531,8 @@ mod capture_tests {
             reasoning_effort: None,
             reasoning_tokens: 0,
             session_id: None,
+            end_user: None,
+            tag: None,
             fallback_reason: None,
             unrouted_reason: None,
             resolved_ref: None,
