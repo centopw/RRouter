@@ -283,6 +283,9 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     }
     let mut value = Value::Object(body);
     merge_extra(&mut value, req, D);
+    if wire.auto_cache {
+        crate::cache::anthropic_breakpoints(&mut value);
+    }
     Ok(value)
 }
 
