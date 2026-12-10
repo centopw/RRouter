@@ -1924,9 +1924,15 @@ async fn handle(
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let combo_start = combo_rotation(state, &model, &canonical, key_id, trace).await?;
     let capacity = crate::provider_usage::cached_hints();
+    let fit_models = rrouter_router::request_models(&body)?;
+    let fit = rrouter_router::ContextFit {
+        prompt_tokens: rrouter_router::estimate_prompt_tokens(&body),
+        max_tokens: rrouter_router::requested_max_tokens(&body),
+        models: &fit_models,
+    };
     let plan = match state
         .planner
-        .plan_with_capacity(
+        .plan_fitted(
             state.catalog.as_ref(),
             state.store.as_ref(),
             PlanRequest {
@@ -1942,6 +1948,7 @@ async fn handle(
                 combo_start,
                 default_group: caller.default_group(),
             },
+            fit,
             Some(&capacity),
             f64::from(config.subscription_reserve_percent),
         )
@@ -2394,9 +2401,15 @@ async fn complete_traced(
     let affinity = affinity_of(&canonical);
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
+    let fit_models = rrouter_router::request_models(body)?;
+    let fit = rrouter_router::ContextFit {
+        prompt_tokens: rrouter_router::estimate_prompt_tokens(body),
+        max_tokens: rrouter_router::requested_max_tokens(body),
+        models: &fit_models,
+    };
     let plan = state
         .planner
-        .plan_with_capacity(
+        .plan_fitted(
             state.catalog.as_ref(),
             state.store.as_ref(),
             PlanRequest {
@@ -2412,6 +2425,7 @@ async fn complete_traced(
                 combo_start,
                 default_group: None,
             },
+            fit,
             Some(&capacity),
             f64::from(config.subscription_reserve_percent),
         )
@@ -2959,7 +2973,7 @@ fn settle_verdict(
         Ok(_) => verdict.ok(),
         Err(err) => verdict.fail(
             breaker_status(err),
-            err.retry_after_secs().map(Duration::from_secs),
+            crate::error::retry_after_secs(err).map(Duration::from_secs),
         ),
     }
 }
@@ -3282,12 +3296,12 @@ fn record_cache_hit(
             reasoning_effort: meta.reasoning_effort,
             reasoning_tokens: 0,
             session_id: meta.session_id,
+            end_user: meta.end_user,
+            tag: meta.tag,
             fallback_reason: meta.fallback_reason,
             unrouted_reason: None,
             resolved_ref: trace.resolved_ref(),
             route_trail: trace.route_trail(),
-            end_user: None,
-            tag: None,
         },
         budget_hold,
         None,
@@ -3464,7 +3478,10 @@ impl Attempt<'_> {
         } else {
             let mut request = self.canonical.clone();
             request.model = candidate.model.clone();
-            let wire = self.provider(candidate)?.wire_profile();
+            let wire = self
+                .provider(candidate)?
+                .wire_profile()
+                .with_auto_cache(self.state.cache_breakpoints());
             rrouter_translate::build_request_with(dialect, &request, self.upstream_stream, &wire)?
         };
         drop_unsupported_sampling(&candidate.provider, &mut body);
@@ -4369,6 +4386,8 @@ struct TraceLabels {
     reasoning_effort: Option<String>,
     service_tier: Option<String>,
     session_id: Option<String>,
+    end_user: Option<String>,
+    tag: Option<String>,
     fallback_reason: Option<String>,
     resolved_ref: Option<String>,
     route_trail: Vec<String>,
@@ -4387,8 +4406,11 @@ impl RequestTrace {
             .and_then(|headers| headers.get("tracestate"))
             .and_then(|value| value.to_str().ok());
         let started = crate::telemetry::start(traceparent, tracestate);
+        let (end_user, tag) = crate::headers::attribution(headers);
         let labels = TraceLabels {
             session_id: session_id_of(headers),
+            end_user,
+            tag,
             ..TraceLabels::default()
         };
         Self {
@@ -4432,6 +4454,8 @@ impl RequestTrace {
             reasoning_effort: labels.reasoning_effort.clone(),
             service_tier: labels.service_tier.clone(),
             session_id: labels.session_id.clone(),
+            end_user: labels.end_user.clone(),
+            tag: labels.tag.clone(),
             fallback_reason: labels.fallback_reason.clone(),
         }
     }
@@ -4798,12 +4822,12 @@ impl RequestTrace {
             reasoning_effort: meta.reasoning_effort,
             reasoning_tokens: 0,
             session_id: meta.session_id,
+            end_user: meta.end_user,
+            tag: meta.tag,
             fallback_reason: meta.fallback_reason,
             unrouted_reason,
             resolved_ref: self.resolved_ref(),
             route_trail: self.route_trail(),
-            end_user: None,
-            tag: None,
         };
         let store = Arc::clone(&state.store);
         let access_log = state.config.load().access_log;
@@ -4871,6 +4895,8 @@ impl RequestTrace {
             reasoning_effort: labels.reasoning_effort.clone(),
             reasoning_tokens: 0,
             session_id: labels.session_id.clone(),
+            end_user: labels.end_user.clone(),
+            tag: labels.tag.clone(),
             fallback_reason: labels.fallback_reason.clone(),
             unrouted_reason: None,
             resolved_ref: labels.resolved_ref.clone(),
@@ -4878,8 +4904,6 @@ impl RequestTrace {
                 let trail = labels.route_trail.join("\n");
                 (!trail.is_empty()).then_some(trail)
             },
-            end_user: None,
-            tag: None,
         };
         drop(labels);
         self.mark_recorded();
@@ -5227,7 +5251,7 @@ impl Wire {
     fn close_with_error(&mut self, err: Error) -> Bytes {
         self.verdict.fail(
             breaker_status(&err),
-            err.retry_after_secs().map(Duration::from_secs),
+            crate::error::retry_after_secs(&err).map(Duration::from_secs),
         );
         self.terminal_error = Some((err.status(), err.to_string()));
         self.terminal_refusal = err.refusal();
@@ -5491,6 +5515,8 @@ struct RequestMeta {
     reasoning_effort: Option<String>,
     service_tier: Option<String>,
     session_id: Option<String>,
+    end_user: Option<String>,
+    tag: Option<String>,
     fallback_reason: Option<String>,
 }
 
@@ -5562,12 +5588,12 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
         reasoning_effort: r.meta.reasoning_effort,
         reasoning_tokens: usage.reasoning_tokens,
         session_id: r.meta.session_id,
+        end_user: r.meta.end_user,
+        tag: r.meta.tag,
         fallback_reason: r.meta.fallback_reason,
         unrouted_reason: None,
         resolved_ref: r.resolved_ref,
         route_trail: r.route_trail,
-        end_user: None,
-        tag: None,
     };
     let service_tier = r.meta.service_tier;
     spawn_record(state, rec, r.budget_hold, service_tier);

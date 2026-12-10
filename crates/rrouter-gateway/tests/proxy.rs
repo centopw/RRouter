@@ -5270,6 +5270,8 @@ async fn usage_export_csv_has_the_contract_header_and_escapes_cells() {
             "session_id",
             "method",
             "protocol",
+            "end_user",
+            "tag",
         ],
         "header is a contract"
     );
@@ -5303,6 +5305,8 @@ async fn usage_export_csv_has_the_contract_header_and_escapes_cells() {
             "",
             "POST",
             "openai_chat",
+            "",
+            "",
         ]
     );
     assert_eq!(
@@ -5333,6 +5337,8 @@ async fn usage_export_csv_has_the_contract_header_and_escapes_cells() {
             "",
             "POST",
             "openai_chat",
+            "",
+            "",
         ],
         "absent ids are empty cells, streamed is a boolean"
     );

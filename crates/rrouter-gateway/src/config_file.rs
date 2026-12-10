@@ -103,6 +103,10 @@ struct FileConfig {
     semantic_embedding_model: Option<String>,
     semantic_cache_ttl_secs: Option<u64>,
     semantic_cache_max_entries: Option<usize>,
+    cache_breakpoints: Option<bool>,
+    health_probe_interval_secs: Option<u64>,
+    failure_policy: Option<rrouter_router::FailurePolicy>,
+    health: Option<rrouter_router::health::HealthConfig>,
     #[serde(default)]
     egress: Option<serde_json::Value>,
 }
@@ -111,6 +115,8 @@ struct FileConfig {
 pub struct FileLayer {
     pub path: PathBuf,
     values: BTreeMap<&'static str, String>,
+    failure_policy: Option<rrouter_router::FailurePolicy>,
+    health: Option<rrouter_router::health::HealthConfig>,
 }
 
 impl FileLayer {
@@ -219,6 +225,12 @@ impl FileLayer {
             "usage_retention_days",
             file.usage_retention_days,
         );
+        insert_num(&mut values, "cache_breakpoints", file.cache_breakpoints);
+        insert_num(
+            &mut values,
+            "health_probe_interval_secs",
+            file.health_probe_interval_secs,
+        );
         if let Some(origins) = file.cors_origins {
             values.insert("cors_origins", origins.join(","));
         }
@@ -236,7 +248,17 @@ impl FileLayer {
         Ok(Self {
             path: path.to_path_buf(),
             values,
+            failure_policy: file.failure_policy,
+            health: file.health,
         })
+    }
+
+    pub fn failure_policy(&self) -> Option<&rrouter_router::FailurePolicy> {
+        self.failure_policy.as_ref()
+    }
+
+    pub fn health(&self) -> Option<&rrouter_router::health::HealthConfig> {
+        self.health.as_ref()
     }
 
     pub fn get(&self, field: &str) -> Option<&str> {
