@@ -1,1 +1,0 @@
-import{t as e}from"./shared-CH2gt5fl.js";import{ut as t}from"./ui-jlgfdTci.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`})}export{r as default};
