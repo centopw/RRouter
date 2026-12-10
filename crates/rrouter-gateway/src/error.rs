@@ -31,17 +31,48 @@ pub fn error_body(inbound: Dialect, err: &Error) -> Value {
         return rrouter_translate::upstream_error_body(inbound, status, payload.as_ref(), body);
     }
     let message = err.to_string();
-    let obj = error_object_with(status, &message, err.code());
+    let obj = error_object_with(status, &message, error_code(err, &message));
     match inbound {
         Dialect::AnthropicMessages => json!({ "type": "error", "error": obj }),
         _ => json!({ "error": obj }),
     }
 }
 
+fn error_code(err: &Error, message: &str) -> Option<&'static str> {
+    if let Some(code) = err.code() {
+        return Some(code);
+    }
+    if err.status() == 400 && message.contains(rrouter_router::CONTEXT_LENGTH_EXCEEDED) {
+        return Some(rrouter_router::CONTEXT_LENGTH_EXCEEDED);
+    }
+    None
+}
+
+const MAX_RETRY_AFTER_SECS: u64 = 86_400;
+
+pub fn retry_after_secs(err: &Error) -> Option<u64> {
+    let secs = err.retry_after_secs().or_else(|| match err {
+        Error::Upstream {
+            payload: Some(payload),
+            ..
+        } => payload.get("retry_after").and_then(|value| {
+            value.as_u64().or_else(|| {
+                value
+                    .as_f64()
+                    .filter(|secs| secs.is_finite() && *secs >= 0.0)
+                    .map(|secs| secs.ceil() as u64)
+            })
+        }),
+        _ => None,
+    })?;
+    Some(secs.min(MAX_RETRY_AFTER_SECS))
+}
+
 pub fn error_response(inbound: Dialect, err: &Error) -> Response {
     let status = StatusCode::from_u16(err.status()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut resp = (status, axum::Json(error_body(inbound, err))).into_response();
-    if let Some(secs) = err.retry_after_secs() {
+    let secs = retry_after_secs(err).or_else(|| matches!(status.as_u16(), 429 | 503).then_some(1));
+    if let Some(secs) = secs {
         if let Ok(value) = axum::http::HeaderValue::from_str(&secs.to_string()) {
             resp.headers_mut()
                 .insert(axum::http::header::RETRY_AFTER, value);

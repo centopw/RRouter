@@ -58,6 +58,10 @@ Every key is optional and matches the environment variable in lowercase:
 | `usage_retention_days` | `RROUTER_USAGE_RETENTION_DAYS` | clamped to 0–3650 |
 | `log_format` | `RROUTER_LOG_FORMAT` | `text`, `json` |
 | `access_log` | `RROUTER_ACCESS_LOG` | |
+| `cache_breakpoints` | `RROUTER_CACHE_BREAKPOINTS` | default `true`; insert Anthropic prompt-cache breakpoints automatically when a request is re-encoded; reloadable |
+| `health_probe_interval_secs` | `RROUTER_HEALTH_PROBE_INTERVAL_SECS` | default 30; `0` disables the paid-path liveness probe; clamped to 0–86400; reloadable |
+| `failure_policy` | — | nested error-class retry policy, see below; restart-only |
+| `health` | — | nested candidate-health settings, see below; restart-only |
 | `egress` | `RROUTER_EGRESS_POOL` | nested `{"pool":[…]}`; the free-mode egress pool, see below |
 
 `host` and `port` are **not** file keys: they are recognised only to produce a precise
@@ -69,6 +73,66 @@ OpenTelemetry export settings (`RROUTER_OTEL_ENDPOINT`, `RROUTER_OTEL_SERVICE_NA
 `RROUTER_OTEL_SAMPLE_RATIO`) are **environment-only**: they are read only by builds with
 the `otel` cargo feature, and the config file loader rejects them as unknown keys rather
 than silently ignoring them. See [TELEMETRY.md](TELEMETRY.md) §6.
+
+## Failure policy
+
+`failure_policy` decides, per error class and per provider, whether an attempt is retried on
+the same candidate, failed over to the next one, or stopped. An absent block keeps the
+built-in table; the retry-after ceiling caps how long a `Retry-After` hint may extend a
+same-candidate retry before the attempt is treated as a failover.
+
+```json
+{
+  "failure_policy": {
+    "retry_after_ceiling_secs": 60,
+    "classes": { "overload": "retry_same", "rate_limit": "failover" },
+    "providers": { "anthropic": { "rate_limit": "retry_same" } }
+  }
+}
+```
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `retry_after_ceiling_secs` | 60 | a hint above this turns `retry_same` into a failover |
+| `classes` | built-in table | actions for `auth`, `rate_limit`, `overload`, `server`, `timeout`, `transport`, `context_length`, `content_policy`, `refusal`, `bad_request`, `other` |
+| `providers` | none | per-provider `ClassRules` replacing the matching class entries |
+
+Each action is `retry_same`, `failover` or `stop`. Unknown keys inside the block are
+refused at startup with the file named. The block is read when the dispatcher is built, so
+a change on reload is reported as `restart_required` and never applied live.
+
+## Health
+
+`health` configures the circuit breaker and the candidate-health window that feeds routing.
+Keys are LiteLLM's (`cooldown_time` is accepted as an alias of `cooldown_time_secs`).
+
+```json
+{
+  "health": {
+    "allowed_fails": 3,
+    "cooldown_time": 30,
+    "window_secs": 60,
+    "min_samples": 5,
+    "error_rate": 0.5,
+    "latency_threshold_ms": 0,
+    "probes": 1
+  }
+}
+```
+
+| Field | Default | Notes |
+| --- | --- | --- |
+| `allowed_fails` | 3 | consecutive failures before the breaker opens; floored at 1 |
+| `cooldown_time_secs` / `cooldown_time` | 30 | how long a tripped candidate stays benched; floored at 1 |
+| `window_secs` | 60 | rolling window for the error rate and latency mean |
+| `min_samples` | 5 | requests before `error_rate` can mark a candidate degraded |
+| `error_rate` | 0.5 | degraded threshold, clamped to 0–1 |
+| `latency_threshold_ms` | 0 | mean latency counted as one error at this threshold; `0` disables the latency term |
+| `probes` | 1 | half-open probe slots per epoch |
+
+The block is bound into the breaker at startup, so a change on reload is reported as
+`restart_required` and never applied live. `health_probe_interval_secs` is the separate,
+reloadable knob that drives the liveness probe loop.
 
 ## Egress pool
 
@@ -214,8 +278,8 @@ is bookkeeping, not behaviour.
 
 | Class | Fields |
 | --- | --- |
-| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token` |
-| Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs` |
+| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token`, `cache_breakpoints`, `health_probe_interval_secs` |
+| Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs`, `failure_policy`, `health` |
 | Rejected at reload | `allow_remote_admin: false` on a non-loopback bind, and `allow_remote_admin: true` without `admin_token` (or dropping the token while the flag is on) — the same combinations startup refuses, so adopting them would silently disconnect the admin API |
 
 Why the split:
@@ -227,6 +291,10 @@ Why the split:
 - Retry knobs and `connect_timeout_secs` are baked into the dispatcher (which also owns the
   circuit-breaker state) and the HTTP client; swapping them would discard state or silently
   keep using the old value, so they are restart-only rather than "applied but ineffective".
+- `failure_policy` and `health` are copied into the dispatcher and its breaker when they are
+  constructed; they share the retry knobs' restart-only treatment. `cache_breakpoints` is read
+  from the request snapshot and `health_probe_interval_secs` is read by the probe loop each
+  cycle, so both apply live.
 - `host` / `port` cannot even appear in the file — the loader refuses them with a targeted
   error — and are restart-only if they ever differ.
 

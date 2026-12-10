@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 use rrouter_gateway::auth::Auth;
 use rrouter_gateway::{
     app,
-    config::{Config, Loaded, LogFormat},
-    state::{concurrency_for, dispatcher},
+    config::{Config, Loaded, LogFormat, RoutingSettings},
+    state::{concurrency_for, dispatcher_with},
     AppState,
 };
 use rrouter_router::Catalog;
@@ -70,9 +70,9 @@ fn main() -> ExitCode {
     }
 
     #[cfg(feature = "otel")]
-    let result = run(loaded.config, loaded.otel);
+    let result = run(loaded.config, loaded.routing, loaded.otel);
     #[cfg(not(feature = "otel"))]
-    let result = run(loaded.config);
+    let result = run(loaded.config, loaded.routing);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -499,17 +499,21 @@ fn build_http_client(config: &Config) -> Result<reqwest::Client, String> {
 }
 
 #[cfg(not(feature = "otel"))]
-fn run(config: Config) -> Result<(), String> {
+fn run(config: Config, routing: RoutingSettings) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
     let log = init_tracing(&config.log_filter, config.log_format);
-    runtime.block_on(serve(config, log))
+    runtime.block_on(serve(config, routing, log))
 }
 
 #[cfg(feature = "otel")]
-fn run(config: Config, otel: Option<rrouter_gateway::config::OtelConfig>) -> Result<(), String> {
+fn run(
+    config: Config,
+    routing: RoutingSettings,
+    otel: Option<rrouter_gateway::config::OtelConfig>,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -523,7 +527,7 @@ fn run(config: Config, otel: Option<rrouter_gateway::config::OtelConfig>) -> Res
     };
     let log = init_tracing(&config.log_filter, config.log_format, exporter.as_ref());
     runtime.block_on(async move {
-        let result = serve(config, log).await;
+        let result = serve(config, routing, log).await;
         if let Some(exporter) = exporter {
             let flushed = tokio::time::timeout(
                 Duration::from_secs(5),
@@ -545,7 +549,7 @@ fn run(config: Config, otel: Option<rrouter_gateway::config::OtelConfig>) -> Res
     })
 }
 
-async fn serve(config: Config, log: LogReload) -> Result<(), String> {
+async fn serve(config: Config, routing: RoutingSettings, log: LogReload) -> Result<(), String> {
     std::fs::create_dir_all(&config.data_dir)
         .map_err(|e| format!("create data dir {}: {e}", config.data_dir.display()))?;
     let store = Store::open(&config.db_path(), config.master_key.clone())
@@ -568,10 +572,10 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
         planner: rrouter_router::Planner::with_free_rotation(rrouter_router::FreeRotation::new()),
-        dispatcher: Arc::new(dispatcher(&config)),
+        dispatcher: Arc::new(dispatcher_with(&config, &routing)),
         http,
         proxy_clients: Default::default(),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config.clone()),
+        config: rrouter_gateway::config::ConfigSnapshot::new(config.clone()).with_routing(routing),
         started: Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),
         counters: Default::default(),
@@ -599,6 +603,13 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
     }
 
     state.spawn_retention();
+
+    {
+        let probe_state = Arc::clone(&state);
+        rrouter_gateway::probe::spawn_liveness_probe(&state, move |_config| {
+            probe_state.health_probe_interval().unwrap_or_default()
+        });
+    }
 
     spawn_config_reload(Arc::clone(&state), log);
 

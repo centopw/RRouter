@@ -2205,7 +2205,8 @@
         "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
-        "ui/tests/browser/dashboard.spec.ts"
+        "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/usage-attribution.test.ts"
       ]
     },
     "activity": {
@@ -2435,6 +2436,7 @@
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
         "ui/tests/http.test.ts",
+        "ui/tests/usage-attribution.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
     },
@@ -3984,6 +3986,7 @@
         "crates/rrouter-gateway/tests/keys.rs",
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
+        "crates/rrouter-gateway/tests/ops_wiring.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/model_presets_smoke.py",
@@ -4405,6 +4408,7 @@
         "docs/API.md",
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
+        "docs/CONFIG.md",
         "docs/DEPLOY.md",
         "docs/FREE_MODE.md",
         "docs/MODELS.md",
@@ -4553,6 +4557,7 @@
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/oauth_providers.rs",
+        "crates/rrouter-gateway/tests/ops_wiring.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
@@ -7405,7 +7410,7 @@
         "ui/src/lib/activity.ts": 1,
         "ui/src/lib/api.ts": 2,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
         "ui/src/lib/free-mode.ts": 2,
@@ -7417,6 +7422,8 @@
         "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/usage/aggregate.ts": 1,
+        "ui/src/pages/usage/attribution-model.ts": 2,
+        "ui/src/pages/usage/attribution.tsx": 1,
         "ui/src/pages/usage/board-model.ts": 1,
         "ui/src/pages/usage/chart-geometry.ts": 4,
         "ui/src/pages/usage/limit-chart.tsx": 3,
@@ -7557,6 +7564,8 @@
         "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
         "ui/src/pages/usage/aggregate.ts",
+        "ui/src/pages/usage/attribution-model.ts",
+        "ui/src/pages/usage/attribution.tsx",
         "ui/src/pages/usage/board-model.ts",
         "ui/src/pages/usage/chart-geometry.ts",
         "ui/src/pages/usage/limit-chart.tsx",
@@ -7580,6 +7589,7 @@
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
+        "crates/rrouter-gateway/tests/ops_wiring.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
@@ -7595,6 +7605,7 @@
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/pace.test.ts",
+        "ui/tests/usage-attribution.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
     }
@@ -7742,6 +7753,7 @@
     "crates/rrouter-gateway/tests/combos.rs",
     "crates/rrouter-gateway/tests/compression.rs",
     "crates/rrouter-gateway/tests/config_file.rs",
+    "crates/rrouter-gateway/tests/config_wiring.rs",
     "crates/rrouter-gateway/tests/connection_scope.rs",
     "crates/rrouter-gateway/tests/dispatch_faults.rs",
     "crates/rrouter-gateway/tests/edge_admission.rs",
@@ -7758,6 +7770,7 @@
     "crates/rrouter-gateway/tests/models.rs",
     "crates/rrouter-gateway/tests/oauth_flow.rs",
     "crates/rrouter-gateway/tests/oauth_providers.rs",
+    "crates/rrouter-gateway/tests/ops_wiring.rs",
     "crates/rrouter-gateway/tests/otel.rs",
     "crates/rrouter-gateway/tests/probes.rs",
     "crates/rrouter-gateway/tests/proxy.rs",
@@ -7765,6 +7778,7 @@
     "crates/rrouter-gateway/tests/quota_history.rs",
     "crates/rrouter-gateway/tests/reload.rs",
     "crates/rrouter-gateway/tests/rerank.rs",
+    "crates/rrouter-gateway/tests/routing_wiring.rs",
     "crates/rrouter-gateway/tests/search.rs",
     "crates/rrouter-gateway/tests/teams.rs",
     "crates/rrouter-gateway/tests/updates.rs",
@@ -7812,6 +7826,7 @@
     "ui/tests/pace.test.ts",
     "ui/tests/refusal.test.ts",
     "ui/tests/request-inspector.test.ts",
+    "ui/tests/usage-attribution.test.ts",
     "ui/tests/usage-board.test.ts"
   ],
   "unused_endpoints": [

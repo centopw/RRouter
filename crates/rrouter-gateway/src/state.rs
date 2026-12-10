@@ -11,7 +11,9 @@ use rrouter_router::{model_allowed, Catalog};
 use rrouter_store::{ApiKey, Guardrails, KeyKind, KeyScope, Store};
 use uuid::Uuid;
 
-use crate::config::{config_file::EnvLookup, Config, ConfigSnapshot, ReloadOutcome};
+use crate::config::{
+    config_file::EnvLookup, Config, ConfigSnapshot, ReloadOutcome, RoutingSettings,
+};
 
 const MINUTE: Duration = Duration::from_secs(60);
 
@@ -106,7 +108,11 @@ pub enum Slot {
 }
 
 pub fn dispatcher(config: &Config) -> rrouter_router::Dispatcher {
-    rrouter_router::Dispatcher::new(rrouter_router::Breaker::new())
+    dispatcher_with(config, &RoutingSettings::default())
+}
+
+pub fn dispatcher_with(config: &Config, routing: &RoutingSettings) -> rrouter_router::Dispatcher {
+    rrouter_router::Dispatcher::new(rrouter_router::Breaker::with_health(routing.health))
         .with_max_attempts(config.max_attempts)
         .with_hedge((config.hedge_ms > 0).then(|| Duration::from_millis(config.hedge_ms)))
         .with_retry_policy(rrouter_router::dispatch::RetryPolicy {
@@ -115,6 +121,7 @@ pub fn dispatcher(config: &Config) -> rrouter_router::Dispatcher {
             max: Duration::from_millis(config.retry_max_ms),
             budget: Some(Duration::from_secs(config.request_timeout_secs)),
         })
+        .with_failure_policy(routing.failure_policy.clone())
 }
 
 pub fn concurrency_for(max_concurrency: usize) -> Option<Arc<tokio::sync::Semaphore>> {
@@ -308,6 +315,35 @@ impl AppState {
         std::time::Duration::from_secs(self.config.load().request_timeout_secs)
     }
 
+    pub fn routing(&self) -> Arc<RoutingSettings> {
+        self.config.routing()
+    }
+
+    pub fn failure_policy(&self) -> &rrouter_router::FailurePolicy {
+        self.dispatcher.failure_policy()
+    }
+
+    pub fn breaker(&self) -> &rrouter_router::Breaker {
+        self.dispatcher.breaker()
+    }
+
+    pub fn health(&self) -> &rrouter_router::health::Health {
+        self.dispatcher.breaker().health()
+    }
+
+    pub fn health_config(&self) -> rrouter_router::health::HealthConfig {
+        self.dispatcher.breaker().config()
+    }
+
+    pub fn cache_breakpoints(&self) -> bool {
+        self.config.routing().cache_breakpoints
+    }
+
+    pub fn health_probe_interval(&self) -> Option<std::time::Duration> {
+        let secs = self.config.routing().health_probe_interval_secs;
+        (secs > 0).then(|| std::time::Duration::from_secs(secs))
+    }
+
     pub fn max_request_bytes(&self) -> usize {
         crate::proxy::max_body_bytes()
     }
@@ -347,16 +383,25 @@ impl AppState {
 
     pub fn reload_from_file(&self, path: &Path) -> Result<ReloadOutcome, String> {
         let loaded = Config::load_reloadable_env(path)?;
-        Ok(self.apply_reload(&loaded.config))
+        Ok(self.apply_reload_with(&loaded.config, &loaded.routing))
     }
 
     pub fn reload_from(&self, path: &Path, env: EnvLookup<'_>) -> Result<ReloadOutcome, String> {
         let loaded = Config::load_reloadable(path, env)?;
-        Ok(self.apply_reload(&loaded.config))
+        Ok(self.apply_reload_with(&loaded.config, &loaded.routing))
     }
 
     pub fn apply_reload(&self, candidate: &Config) -> ReloadOutcome {
-        let outcome = self.config.apply(candidate);
+        let routing = self.config.routing();
+        self.apply_reload_with(candidate, &routing)
+    }
+
+    pub fn apply_reload_with(
+        &self,
+        candidate: &Config,
+        routing: &RoutingSettings,
+    ) -> ReloadOutcome {
+        let outcome = self.config.apply_routing(candidate, routing);
         if outcome.applied {
             self.sync_subsystems(&outcome.config);
             tracing::info!(

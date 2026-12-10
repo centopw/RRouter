@@ -39,6 +39,8 @@ const DEFAULT_CACHE_MAX_ENTRIES: usize = 1_000;
 const MAX_CACHE_ENTRIES: usize = 100_000;
 const DEFAULT_SEMANTIC_TTL_SECS: usize = 3_600;
 const DEFAULT_SEMANTIC_THRESHOLD: f64 = 0.92;
+const DEFAULT_HEALTH_PROBE_INTERVAL_SECS: u64 = 30;
+const MAX_HEALTH_PROBE_INTERVAL_SECS: usize = 86_400;
 const DEFAULT_SUBSCRIPTION_RESERVE_PERCENT: u8 = 90;
 
 const DEFAULT_USAGE_RETENTION_DAYS: usize = 0;
@@ -192,6 +194,60 @@ impl Raw {
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoutingSettings {
+    pub failure_policy: rrouter_router::FailurePolicy,
+    pub health: rrouter_router::health::HealthConfig,
+    pub cache_breakpoints: bool,
+    pub health_probe_interval_secs: u64,
+}
+
+impl Default for RoutingSettings {
+    fn default() -> Self {
+        Self {
+            failure_policy: rrouter_router::FailurePolicy::default(),
+            health: rrouter_router::health::HealthConfig::default().sanitized(),
+            cache_breakpoints: true,
+            health_probe_interval_secs: DEFAULT_HEALTH_PROBE_INTERVAL_SECS,
+        }
+    }
+}
+
+impl RoutingSettings {
+    pub fn plan_against(&self, candidate: &RoutingSettings) -> ReloadPlan {
+        let mut plan = ReloadPlan::default();
+        if self.failure_policy != candidate.failure_policy {
+            plan.restart_required.push(RestartRequired {
+                field: "failure_policy",
+                reason: "built into the dispatcher at startup; restart to apply",
+            });
+        }
+        if self.health != candidate.health {
+            plan.restart_required.push(RestartRequired {
+                field: "health",
+                reason: "the circuit breaker is built with it at startup; restart to apply",
+            });
+        }
+        if self.cache_breakpoints != candidate.cache_breakpoints {
+            push_changed(
+                &mut plan,
+                "cache_breakpoints",
+                self.cache_breakpoints.to_string(),
+                candidate.cache_breakpoints.to_string(),
+            );
+        }
+        if self.health_probe_interval_secs != candidate.health_probe_interval_secs {
+            push_changed(
+                &mut plan,
+                "health_probe_interval_secs",
+                self.health_probe_interval_secs.to_string(),
+                candidate.health_probe_interval_secs.to_string(),
+            );
+        }
+        plan
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(transparent)]
 pub struct SourceMap(BTreeMap<&'static str, Origin>);
@@ -219,6 +275,7 @@ pub struct Loaded {
     pub config: Config,
     pub sources: SourceMap,
     pub config_file: Option<PathBuf>,
+    pub routing: RoutingSettings,
     #[cfg(feature = "otel")]
     pub otel: Option<OtelConfig>,
 }
@@ -318,6 +375,7 @@ impl Loaded {
             config: &self.config,
             sources: Some(&self.sources),
             config_file: self.config_file.as_deref(),
+            routing: Some(&self.routing),
         }
     }
 
@@ -327,21 +385,42 @@ impl Loaded {
 }
 
 #[derive(Debug)]
-pub struct ConfigSnapshot(RwLock<Arc<Config>>, crate::egress::EgressPool);
+pub struct ConfigSnapshot {
+    config: RwLock<Arc<Config>>,
+    routing: RwLock<Arc<RoutingSettings>>,
+    egress: crate::egress::EgressPool,
+}
 
 impl ConfigSnapshot {
     pub fn new(config: Config) -> Self {
         let egress = crate::egress::EgressPool::seeded(&config);
-        Self(RwLock::new(Arc::new(config)), egress)
+        Self {
+            config: RwLock::new(Arc::new(config)),
+            routing: RwLock::new(Arc::new(RoutingSettings::default())),
+            egress,
+        }
+    }
+
+    pub fn with_routing(mut self, routing: RoutingSettings) -> Self {
+        self.routing = RwLock::new(Arc::new(routing));
+        self
     }
 
     pub fn egress(&self) -> &crate::egress::EgressPool {
-        &self.1
+        &self.egress
     }
 
     pub fn load(&self) -> Arc<Config> {
         let guard = self
-            .0
+            .config
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&guard)
+    }
+
+    pub fn routing(&self) -> Arc<RoutingSettings> {
+        let guard = self
+            .routing
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
         Arc::clone(&guard)
@@ -350,7 +429,7 @@ impl ConfigSnapshot {
     pub fn store(&self, config: Arc<Config>) -> Arc<Config> {
         std::mem::replace(
             &mut *self
-                .0
+                .config
                 .write()
                 .unwrap_or_else(|poisoned| poisoned.into_inner()),
             config,
@@ -373,6 +452,35 @@ impl ConfigSnapshot {
             plan,
             config: next,
             applied: true,
+        }
+    }
+
+    pub fn apply_routing(&self, candidate: &Config, routing: &RoutingSettings) -> ReloadOutcome {
+        let current = self.load();
+        let mut plan = ReloadPlan::between(&current, candidate);
+        let previous_routing = self.routing();
+        let routing_plan = previous_routing.plan_against(routing);
+        plan.changed.extend(routing_plan.changed);
+        plan.restart_required.extend(routing_plan.restart_required);
+        plan.rejected.extend(routing_plan.rejected);
+        if plan.changed.is_empty() && plan.restart_required.is_empty() {
+            return ReloadOutcome {
+                plan,
+                config: current,
+                applied: false,
+            };
+        }
+        let applied = !plan.changed.is_empty();
+        let next = Arc::new(current.reloaded(candidate, &plan));
+        let _previous = self.store(Arc::clone(&next));
+        *self
+            .routing
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(routing.clone());
+        ReloadOutcome {
+            plan,
+            config: next,
+            applied,
         }
     }
 }
@@ -1133,6 +1241,36 @@ impl Config {
             MAX_USAGE_RETENTION_DAYS,
             &mut problems,
         );
+        let cache_breakpoints = bool_var(
+            source.raw("cache_breakpoints", "RROUTER_CACHE_BREAKPOINTS"),
+            true,
+            &mut problems,
+        );
+        let health_probe_interval_secs = clamped_var(
+            source.raw(
+                "health_probe_interval_secs",
+                "RROUTER_HEALTH_PROBE_INTERVAL_SECS",
+            ),
+            DEFAULT_HEALTH_PROBE_INTERVAL_SECS as usize,
+            0,
+            MAX_HEALTH_PROBE_INTERVAL_SECS,
+            &mut problems,
+        ) as u64;
+        let routing = RoutingSettings {
+            failure_policy: file
+                .as_ref()
+                .and_then(FileLayer::failure_policy)
+                .cloned()
+                .unwrap_or_default(),
+            health: file
+                .as_ref()
+                .and_then(FileLayer::health)
+                .cloned()
+                .unwrap_or_default()
+                .sanitized(),
+            cache_breakpoints,
+            health_probe_interval_secs,
+        };
 
         #[cfg(feature = "otel")]
         let otel = otel_setting(&mut source, &mut problems);
@@ -1186,6 +1324,7 @@ impl Config {
             },
             sources,
             config_file: file.map(|file| file.path),
+            routing,
         })
     }
 
@@ -1202,6 +1341,7 @@ impl Config {
             config: self,
             sources: None,
             config_file: None,
+            routing: None,
         }
     }
 }
@@ -1400,13 +1540,15 @@ pub struct Redacted<'a> {
     config: &'a Config,
     sources: Option<&'a SourceMap>,
     config_file: Option<&'a Path>,
+    routing: Option<&'a RoutingSettings>,
 }
 
 impl Serialize for Redacted<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let c = self.config;
-        let extra = if self.sources.is_some() { 2 } else { 0 };
+        let extra =
+            if self.sources.is_some() { 2 } else { 0 } + if self.routing.is_some() { 4 } else { 0 };
         let mut st = s.serialize_struct("Config", 37 + extra)?;
         st.serialize_field("host", &c.host.to_string())?;
         st.serialize_field("port", &c.port)?;
@@ -1471,6 +1613,15 @@ impl Serialize for Redacted<'_> {
                 &self.config_file.map(|path| path.to_string_lossy()),
             )?;
             st.serialize_field("sources", sources)?;
+        }
+        if let Some(routing) = self.routing {
+            st.serialize_field("failure_policy", &routing.failure_policy)?;
+            st.serialize_field("health", &routing.health)?;
+            st.serialize_field("cache_breakpoints", &routing.cache_breakpoints)?;
+            st.serialize_field(
+                "health_probe_interval_secs",
+                &routing.health_probe_interval_secs,
+            )?;
         }
         st.end()
     }
@@ -2126,7 +2277,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 37));
+        assert_eq!(loaded.sources.counts(), (0, 0, 39));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2304,7 +2455,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 34));
+        assert_eq!(sources.counts(), (1, 2, 36));
     }
 
     #[test]
@@ -2317,8 +2468,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 34));
-        assert_eq!(env + file + defaults, 37);
+        assert_eq!((env, file, defaults), (1, 2, 36));
+        assert_eq!(env + file + defaults, 39);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {

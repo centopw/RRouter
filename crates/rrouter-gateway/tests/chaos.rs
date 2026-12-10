@@ -340,7 +340,6 @@ async fn a_rate_limited_account_is_sent_exactly_one_request() {
 }
 
 #[tokio::test]
-#[ignore = "F6: fixed by r1-dispatch"]
 async fn retry_after_seconds_reaches_the_client() {
     let p = run(
         "openai",
@@ -353,7 +352,6 @@ async fn retry_after_seconds_reaches_the_client() {
 }
 
 #[tokio::test]
-#[ignore = "F6: fixed by r1-dispatch"]
 async fn retry_after_http_date_reaches_the_client_as_seconds() {
     let p = run(
         "openai",
@@ -368,7 +366,6 @@ async fn retry_after_http_date_reaches_the_client_as_seconds() {
 }
 
 #[tokio::test]
-#[ignore = "F6: fixed by r1-dispatch"]
 async fn retry_after_beyond_a_day_is_capped() {
     let p = run(
         "openai",
@@ -421,4 +418,12 @@ async fn a_client_timeout_cancels_the_upstream_connection() {
         .wait_until("the upstream socket to close", |c| c.open() == 0)
         .await;
     assert!(chaos.cancelled() >= 1, "the mock never saw the cancel");
+}
+
+#[tokio::test]
+async fn a_503_answer_carries_a_retry_after() {
+    let p = run("openai", CHAT_PATH, chat(false), Fault::status(503)).await;
+    assert_eq!(p.ex.status, 503, "{}", p.ex.text());
+    let value = p.ex.header("retry-after");
+    assert_eq!(value.as_deref(), Some("1"), "retry-after was {value:?}");
 }
