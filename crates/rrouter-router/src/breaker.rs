@@ -3,7 +3,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const OPEN_SERVER_ERROR: Duration = Duration::from_secs(30);
+use crate::health::{Health, HealthConfig, HealthSignal};
+
 const OPEN_AUTH_ERROR: Duration = Duration::from_secs(300);
 const BACKOFF_BASE: Duration = Duration::from_secs(30);
 const BACKOFF_CAP: Duration = Duration::from_secs(3600);
@@ -53,8 +54,10 @@ impl Entry {
 
 pub struct Breaker {
     policy: Policy,
+    config: HealthConfig,
     entries: Mutex<HashMap<Uuid, Entry>>,
     model_entries: Mutex<HashMap<(Uuid, String), ModelEntry>>,
+    health: Health,
 }
 
 impl Default for Breaker {
@@ -65,19 +68,71 @@ impl Default for Breaker {
 
 impl Breaker {
     pub fn new() -> Self {
-        Self::with_policy(3, OPEN_SERVER_ERROR, 1)
+        Self::with_health(HealthConfig::default())
     }
 
     pub fn with_policy(failures: u32, open_for: Duration, probes: u8) -> Self {
+        let config = HealthConfig {
+            allowed_fails: failures,
+            cooldown_time_secs: open_for.as_secs().max(1),
+            probes,
+            ..HealthConfig::default()
+        }
+        .sanitized();
         Self {
             policy: Policy {
                 failures: failures.max(1),
                 open_for,
                 probes: probes.max(1),
             },
+            config,
             entries: Mutex::new(HashMap::new()),
             model_entries: Mutex::new(HashMap::new()),
+            health: Health::new(config),
         }
+    }
+
+    pub fn with_health(config: HealthConfig) -> Self {
+        let config = config.sanitized();
+        Self {
+            policy: Policy {
+                failures: config.allowed_fails,
+                open_for: config.cooldown(),
+                probes: config.probes,
+            },
+            config,
+            entries: Mutex::new(HashMap::new()),
+            model_entries: Mutex::new(HashMap::new()),
+            health: Health::new(config),
+        }
+    }
+
+    pub fn config(&self) -> HealthConfig {
+        self.config
+    }
+
+    pub fn health(&self) -> &Health {
+        &self.health
+    }
+
+    pub fn health_view(&self) -> crate::health::HealthView {
+        self.health.view()
+    }
+
+    pub fn health_view_at(&self, now: Instant) -> crate::health::HealthView {
+        self.health.view_at(now)
+    }
+
+    pub fn health_signal(&self, conn: Uuid, model: &str) -> HealthSignal {
+        self.health.signal(conn, model)
+    }
+
+    pub fn is_unhealthy(&self, conn: Uuid, model: &str) -> bool {
+        self.health.benched_for(conn, model).is_some()
+    }
+
+    pub fn is_degraded(&self, conn: Uuid, model: &str) -> bool {
+        self.config.is_degraded(&self.health.signal(conn, model))
     }
 
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<Uuid, Entry>> {
@@ -109,12 +164,13 @@ impl Breaker {
 
     pub fn check_candidate_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Duration> {
         let connection = self.check_at(conn, now);
-        let model = self.check_model_at(conn, model, now);
-        match (connection, model) {
-            (Some(a), Some(b)) => Some(a.max(b)),
-            (Some(wait), None) | (None, Some(wait)) => Some(wait),
-            (None, None) => None,
-        }
+        let model_cooldown = self.check_model_at(conn, model, now);
+        let health = self.health.signal_at(conn, model, now).benched_for;
+        connection
+            .into_iter()
+            .chain(model_cooldown)
+            .chain(health)
+            .max()
     }
 
     pub fn claim_candidate(&self, conn: Uuid, model: &str) -> Result<ProbeTicket, Duration> {
@@ -127,7 +183,7 @@ impl Breaker {
         model: &str,
         now: Instant,
     ) -> Result<ProbeTicket, Duration> {
-        if let Some(wait) = self.check_model_at(conn, model, now) {
+        if let Some(wait) = self.check_candidate_at(conn, model, now) {
             return Err(wait);
         }
         self.claim_at(conn, now)
@@ -183,9 +239,22 @@ impl Breaker {
     pub fn record_success_for(&self, conn: Uuid, model: &str) {
         self.model_lock().remove(&(conn, model.to_string()));
         self.record_success(conn);
+        self.health.record(conn, model, true, None);
     }
 
     pub fn record_success_ticket(&self, conn: Uuid, ticket: ProbeTicket) {
+        self.apply_success(conn, ticket);
+    }
+
+    pub fn record_success_for_ticket(&self, conn: Uuid, model: &str, ticket: ProbeTicket) {
+        if !self.apply_success(conn, ticket) {
+            return;
+        }
+        self.model_lock().remove(&(conn, model.to_string()));
+        self.health.record(conn, model, true, None);
+    }
+
+    fn apply_success(&self, conn: Uuid, ticket: ProbeTicket) -> bool {
         let mut map = self.lock();
         let entry = map.entry(conn).or_insert_with(Entry::new);
         let current = match (entry.state, ticket) {
@@ -198,11 +267,80 @@ impl Breaker {
             entry.consecutive_failures = 0;
             entry.rate_limit_strikes = 0;
         }
+        current
     }
 
-    pub fn record_success_for_ticket(&self, conn: Uuid, model: &str, ticket: ProbeTicket) {
+    fn ticket_is_current(&self, conn: Uuid, ticket: ProbeTicket) -> bool {
+        let map = self.lock();
+        let entry = map.get(&conn);
+        match (entry.map(|entry| entry.state), ticket) {
+            (None, ProbeTicket::None) | (Some(BreakerState::Closed), _) => true,
+            (Some(BreakerState::HalfOpen { .. }), ProbeTicket::Probe { epoch }) => {
+                entry.is_some_and(|entry| entry.epoch == epoch)
+            }
+            _ => false,
+        }
+    }
+
+    pub fn record_probe_ok(&self, conn: Uuid, model: &str, ticket: ProbeTicket) -> bool {
+        self.record_probe_ok_at(conn, model, ticket, Instant::now())
+    }
+
+    pub fn record_probe_ok_at(
+        &self,
+        conn: Uuid,
+        model: &str,
+        ticket: ProbeTicket,
+        now: Instant,
+    ) -> bool {
+        if !self.apply_success(conn, ticket) {
+            return false;
+        }
         self.model_lock().remove(&(conn, model.to_string()));
-        self.record_success_ticket(conn, ticket);
+        self.health.record_at(conn, model, true, None, now);
+        true
+    }
+
+    pub fn record_probe_fail(
+        &self,
+        conn: Uuid,
+        model: &str,
+        status: u16,
+        retry_after: Option<Duration>,
+        ticket: ProbeTicket,
+    ) -> bool {
+        self.record_probe_fail_at(conn, model, status, retry_after, ticket, Instant::now())
+    }
+
+    pub fn record_probe_fail_at(
+        &self,
+        conn: Uuid,
+        model: &str,
+        status: u16,
+        retry_after: Option<Duration>,
+        ticket: ProbeTicket,
+        now: Instant,
+    ) -> bool {
+        if !self.ticket_is_current(conn, ticket) {
+            return false;
+        }
+        self.record_failure_for_at(conn, model, status, retry_after, now);
+        true
+    }
+
+    pub fn observe(&self, conn: Uuid, model: &str, ok: bool, latency: Option<Duration>) {
+        self.health.record(conn, model, ok, latency);
+    }
+
+    pub fn observe_at(
+        &self,
+        conn: Uuid,
+        model: &str,
+        ok: bool,
+        latency: Option<Duration>,
+        now: Instant,
+    ) {
+        self.health.record_at(conn, model, ok, latency, now);
     }
 
     fn record_rate_limit_answered(&self, conn: Uuid) {
@@ -231,6 +369,7 @@ impl Breaker {
         retry_after: Option<Duration>,
         now: Instant,
     ) {
+        self.health.record_at(conn, model, false, None, now);
         if status == 429 {
             let mut map = self.model_lock();
             let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
@@ -247,6 +386,15 @@ impl Breaker {
             drop(map);
             self.record_rate_limit_answered(conn);
             return;
+        }
+        if let Some(hint) = retry_after {
+            let wait = hint.min(BACKOFF_CAP);
+            let mut map = self.model_lock();
+            let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
+                until: now,
+                strikes: 0,
+            });
+            entry.until = entry.until.max(now + wait);
         }
         self.record_failure_at(conn, status, retry_after, now);
     }
@@ -284,6 +432,7 @@ impl Breaker {
         let was_half_open = matches!(entry.state, BreakerState::HalfOpen { .. });
         entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
 
+        let hinted = retry_after.unwrap_or(Duration::ZERO).min(BACKOFF_CAP);
         let open_for = match status {
             429 => {
                 entry.rate_limit_strikes = entry.rate_limit_strikes.saturating_add(1);
@@ -293,8 +442,8 @@ impl Breaker {
                     .min(BACKOFF_CAP);
                 retry_after.unwrap_or(exp).min(BACKOFF_CAP)
             }
-            401 | 403 => OPEN_AUTH_ERROR,
-            _ => self.policy.open_for,
+            401 | 403 => OPEN_AUTH_ERROR.max(hinted),
+            _ => self.policy.open_for.max(hinted),
         };
 
         let tripped = status == 429
