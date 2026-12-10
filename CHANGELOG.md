@@ -2,6 +2,27 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.41.0 — 2026-12-10
+
+### Features
+
+- feat(models): detect metadata and per-request, tiered and non-USD pricing from any provider model list ([`903c74c`](https://github.com/centopw/RRouter/commit/903c74c48f359c997bba22d1367bb1d02bce75ba))
+- feat(activity): show tokens per second in the request inspector ([`9a493a4`](https://github.com/centopw/RRouter/commit/9a493a4592faaf60a2c2d59c441bbbf9d1daa802))
+- feat(models): probe model capacity and capabilities from the models page and provider import ([`c10147c`](https://github.com/centopw/RRouter/commit/c10147c44e5f5ecebf28abd7f2a5bf412458e7ab))
+
+### Bug Fixes
+
+- fix(reasoning): translate thinking budgets to the intended effort and clamp to supported levels ([`4ea0c66`](https://github.com/centopw/RRouter/commit/4ea0c66da87af5ef91f2285b3ba22f73b26a4ab0))
+- fix(models): prune preset and combo entries of removed providers ([`0fd431c`](https://github.com/centopw/RRouter/commit/0fd431c8643b292372e0ad976476362ce8b081b8))
+
+### Performance
+
+- perf(combos): keep a conversation on one round-robin member so provider prompt caches stay warm ([`505a09b`](https://github.com/centopw/RRouter/commit/505a09b84e7ef62b2734204ac397783d357c6fb8))
+
+### Refactoring
+
+- refactor: strip code comments, enforce the no-comments rule, and record rationale as ADRs ([`ea57c60`](https://github.com/centopw/RRouter/commit/ea57c6075fb4d68f53e7f52cd710531c8571206e))
+
 ## 0.40.2 — 2026-12-01
 
 ### Bug Fixes
