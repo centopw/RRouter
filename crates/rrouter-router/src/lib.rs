@@ -16,4 +16,6 @@ pub use dispatch::{AttemptOutcome, Dispatcher, DEFAULT_MAX_ATTEMPTS};
 pub use free_mode::FreeRotation;
 pub use planner::{canary_seed, CanaryRule, PlanRequest, Planner, Strategy};
 pub use policy::{candidate_allowed, model_allowed, DataCollection, ProviderPolicy};
-pub use stream_dispatch::ByteStream;
+pub use stream_dispatch::{
+    peek_first_frame, with_idle_timeout, ByteStream, Peeked, StreamVerdict, PEEK_LIMIT,
+};

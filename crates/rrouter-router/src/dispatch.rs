@@ -173,27 +173,27 @@ impl Dispatcher {
         Fut: Future<Output = Result<T>>,
     {
         while sends < self.max_attempts {
+            if expired(deadline) {
+                last.get_or_insert_with(deadline_error);
+                break;
+            }
             let Some((candidate, mut claim)) = self.next_claim(plan, &mut order).await else {
                 break;
             };
             let mut retries = 0usize;
             loop {
                 sends += 1;
-                let result = send(candidate.clone()).await;
+                let result = bounded(deadline, send(candidate.clone())).await;
                 match result {
                     Ok(resp) => {
-                        claim.disarm();
-                        self.breaker
-                            .record_success_for(candidate.connection, &candidate.model);
+                        claim.succeed(&candidate.model);
                         return Ok(AttemptOutcome {
                             candidate,
                             result: Ok(resp),
                         });
                     }
                     Err(err) if !err.is_retryable_upstream() => {
-                        claim.disarm();
-                        self.breaker
-                            .record_success_for(candidate.connection, &candidate.model);
+                        claim.succeed(&candidate.model);
                         return Ok(AttemptOutcome {
                             candidate,
                             result: Err(err),
@@ -282,7 +282,7 @@ impl Dispatcher {
         };
         order.retain(|idx| *idx != a && *idx != b);
 
-        let primary_fut = send(primary.clone());
+        let primary_fut = bounded(deadline, send(primary.clone()));
         tokio::pin!(primary_fut);
 
         let early = tokio::select! {
@@ -293,7 +293,7 @@ impl Dispatcher {
 
         let Some(result) = early else {
             *sends += 2;
-            let hedge_fut = send(secondary.clone());
+            let hedge_fut = bounded(deadline, send(secondary.clone()));
             tokio::pin!(hedge_fut);
             let (primary_first, result) = tokio::select! {
                 biased;
@@ -303,9 +303,7 @@ impl Dispatcher {
             if primary_first {
                 return match result {
                     Ok(resp) => {
-                        p_claim.disarm();
-                        self.breaker
-                            .record_success_for(primary.connection, &primary.model);
+                        p_claim.succeed(&primary.model);
                         drop(h_claim);
                         Some(AttemptOutcome {
                             candidate: primary,
@@ -313,9 +311,7 @@ impl Dispatcher {
                         })
                     }
                     Err(err) if !err.is_retryable_upstream() => {
-                        p_claim.disarm();
-                        self.breaker
-                            .record_success_for(primary.connection, &primary.model);
+                        p_claim.succeed(&primary.model);
                         drop(h_claim);
                         Some(AttemptOutcome {
                             candidate: primary,
@@ -337,9 +333,7 @@ impl Dispatcher {
             }
             return match result {
                 Ok(resp) => {
-                    h_claim.disarm();
-                    self.breaker
-                        .record_success_for(secondary.connection, &secondary.model);
+                    h_claim.succeed(&secondary.model);
                     drop(p_claim);
                     Some(AttemptOutcome {
                         candidate: secondary,
@@ -347,9 +341,7 @@ impl Dispatcher {
                     })
                 }
                 Err(err) if !err.is_retryable_upstream() => {
-                    h_claim.disarm();
-                    self.breaker
-                        .record_success_for(secondary.connection, &secondary.model);
+                    h_claim.succeed(&secondary.model);
                     drop(p_claim);
                     Some(AttemptOutcome {
                         candidate: secondary,
@@ -373,9 +365,7 @@ impl Dispatcher {
         *sends += 1;
         match result {
             Ok(resp) => {
-                p_claim.disarm();
-                self.breaker
-                    .record_success_for(primary.connection, &primary.model);
+                p_claim.succeed(&primary.model);
                 drop(h_claim);
                 Some(AttemptOutcome {
                     candidate: primary,
@@ -383,9 +373,7 @@ impl Dispatcher {
                 })
             }
             Err(err) if !err.is_retryable_upstream() => {
-                p_claim.disarm();
-                self.breaker
-                    .record_success_for(primary.connection, &primary.model);
+                p_claim.succeed(&primary.model);
                 drop(h_claim);
                 Some(AttemptOutcome {
                     candidate: primary,
@@ -417,18 +405,14 @@ impl Dispatcher {
     ) -> Option<AttemptOutcome<T>> {
         match result {
             Ok(resp) => {
-                claim.disarm();
-                self.breaker
-                    .record_success_for(candidate.connection, &candidate.model);
+                claim.succeed(&candidate.model);
                 Some(AttemptOutcome {
                     candidate,
                     result: Ok(resp),
                 })
             }
             Err(err) if !err.is_retryable_upstream() => {
-                claim.disarm();
-                self.breaker
-                    .record_success_for(candidate.connection, &candidate.model);
+                claim.succeed(&candidate.model);
                 Some(AttemptOutcome {
                     candidate,
                     result: Err(err),
@@ -529,6 +513,16 @@ impl ProbeClaim {
     pub(crate) fn disarm(&mut self) {
         self.ticket = ProbeTicket::None;
     }
+
+    pub(crate) fn succeed(&mut self, model: &str) {
+        let ticket = std::mem::replace(&mut self.ticket, ProbeTicket::None);
+        self.breaker
+            .record_success_for_ticket(self.conn, model, ticket);
+    }
+
+    pub(crate) fn take_ticket(&mut self) -> ProbeTicket {
+        std::mem::replace(&mut self.ticket, ProbeTicket::None)
+    }
 }
 
 impl Drop for ProbeClaim {
@@ -556,6 +550,27 @@ pub(crate) fn blocked_plan(plan: &Plan, wait: Option<Duration>) -> Error {
             plan.model
         ),
         retry_after_secs: secs,
+    }
+}
+
+pub(crate) fn expired(deadline: Option<Instant>) -> bool {
+    deadline.is_some_and(|at| Instant::now() >= at)
+}
+
+pub(crate) fn deadline_error() -> Error {
+    Error::Timeout("request deadline exceeded".to_string())
+}
+
+pub(crate) async fn bounded<T>(
+    deadline: Option<Instant>,
+    attempt: impl Future<Output = Result<T>>,
+) -> Result<T> {
+    let Some(at) = deadline else {
+        return attempt.await;
+    };
+    match tokio::time::timeout_at(at.into(), attempt).await {
+        Ok(result) => result,
+        Err(_) => Err(deadline_error()),
     }
 }
 

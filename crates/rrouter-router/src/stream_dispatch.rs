@@ -1,25 +1,60 @@
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::stream::BoxStream;
 use futures_util::{Stream, StreamExt};
 use rrouter_core::{Error, Result};
 
-use crate::breaker::Breaker;
+use crate::breaker::{Breaker, ProbeTicket};
 use crate::candidate::Candidate;
 use crate::dispatch::{no_route, retry_after, retry_wait, status_of};
 use crate::Dispatcher;
 
 pub type ByteStream = BoxStream<'static, Result<Bytes>>;
 
+#[derive(Debug, Clone, Copy)]
+enum Settled {
+    Ok,
+    Failed {
+        status: u16,
+        retry_after: Option<Duration>,
+    },
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct StreamVerdict(Arc<Mutex<Option<Settled>>>);
+
+impl StreamVerdict {
+    pub fn ok(&self) {
+        self.slot().get_or_insert(Settled::Ok);
+    }
+
+    pub fn fail(&self, status: u16, retry_after: Option<Duration>) {
+        *self.slot() = Some(Settled::Failed {
+            status,
+            retry_after,
+        });
+    }
+
+    fn get(&self) -> Option<Settled> {
+        *self.slot()
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Settled>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 impl Dispatcher {
     pub async fn run_streaming<F, Fut>(
         &self,
         plan: &crate::candidate::Plan,
         open: F,
-    ) -> Result<(Candidate, ByteStream)>
+    ) -> Result<(Candidate, ByteStream, StreamVerdict)>
     where
         F: Fn(Candidate) -> Fut,
         Fut: Future<Output = Result<ByteStream>>,
@@ -33,28 +68,32 @@ impl Dispatcher {
         let mut last: Option<Error> = None;
         let mut sends = 0usize;
         while sends < self.max_attempts() {
+            if crate::dispatch::expired(deadline) {
+                last.get_or_insert_with(crate::dispatch::deadline_error);
+                break;
+            }
             let Some((candidate, mut claim)) = self.next_claim(plan, &mut order).await else {
                 break;
             };
             let mut retries = 0usize;
             loop {
                 sends += 1;
-                let opened = open(candidate.clone()).await;
+                let opened = crate::dispatch::bounded(deadline, open(candidate.clone())).await;
                 match opened {
                     Ok(stream) => {
-                        claim.disarm();
+                        let verdict = StreamVerdict::default();
                         let committed = Committed::new(
                             stream,
                             self.breaker_arc(),
                             candidate.connection,
                             candidate.model.clone(),
+                            claim.take_ticket(),
+                            verdict.clone(),
                         );
-                        return Ok((candidate, Box::pin(committed)));
+                        return Ok((candidate, Box::pin(committed), verdict));
                     }
                     Err(err) if !err.is_retryable_upstream() => {
-                        claim.disarm();
-                        self.breaker
-                            .record_success_for(candidate.connection, &candidate.model);
+                        claim.succeed(&candidate.model);
                         return Err(err);
                     }
                     Err(err) => {
@@ -95,39 +134,65 @@ impl Dispatcher {
 
 struct Committed {
     inner: ByteStream,
-    breaker: std::sync::Arc<Breaker>,
+    breaker: Arc<Breaker>,
     conn: uuid::Uuid,
     model: String,
+    ticket: ProbeTicket,
+    verdict: StreamVerdict,
     settled: bool,
+    ended: bool,
 }
 
 impl Committed {
     fn new(
         inner: ByteStream,
-        breaker: std::sync::Arc<Breaker>,
+        breaker: Arc<Breaker>,
         conn: uuid::Uuid,
         model: String,
+        ticket: ProbeTicket,
+        verdict: StreamVerdict,
     ) -> Self {
         Self {
             inner,
             breaker,
             conn,
             model,
+            ticket,
+            verdict,
             settled: false,
+            ended: false,
         }
     }
 
-    fn settle_success(&mut self) {
-        if !self.settled {
-            self.settled = true;
-            self.breaker.record_success_for(self.conn, &self.model);
+    fn settle(&mut self, reached_end: bool) {
+        if self.settled {
+            return;
+        }
+        self.settled = true;
+        match self.verdict.get() {
+            Some(Settled::Failed {
+                status,
+                retry_after,
+            }) => self
+                .breaker
+                .record_failure_for(self.conn, &self.model, status, retry_after),
+            Some(Settled::Ok) => {
+                self.breaker
+                    .record_success_for_ticket(self.conn, &self.model, self.ticket)
+            }
+            None if reached_end => {
+                self.breaker
+                    .record_success_for_ticket(self.conn, &self.model, self.ticket)
+            }
+            None => self.breaker.release_probe(self.conn, self.ticket),
         }
     }
 }
 
 impl Drop for Committed {
     fn drop(&mut self) {
-        self.settle_success();
+        let ended = self.ended;
+        self.settle(ended);
     }
 }
 
@@ -142,22 +207,109 @@ impl Stream for Committed {
         match this.inner.poll_next_unpin(cx) {
             Poll::Ready(Some(Ok(chunk))) => Poll::Ready(Some(Ok(chunk))),
             Poll::Ready(Some(Err(err))) => {
-                this.settled = true;
-                this.breaker.record_failure_for(
-                    this.conn,
-                    &this.model,
-                    status_of(&err),
-                    retry_after(&err),
-                );
+                this.verdict.fail(status_of(&err), retry_after(&err));
+                this.settle(false);
                 Poll::Ready(Some(Err(err)))
             }
             Poll::Ready(None) => {
-                this.settle_success();
+                this.ended = true;
                 Poll::Ready(None)
             }
             Poll::Pending => Poll::Pending,
         }
     }
+}
+
+pub const PEEK_LIMIT: usize = 256 * 1024;
+
+pub struct Peeked {
+    pub stream: ByteStream,
+    pub committed: bool,
+}
+
+pub async fn peek_first_frame<F>(
+    stream: ByteStream,
+    limit: usize,
+    wait: Duration,
+    mut meaningful: F,
+) -> Result<Peeked>
+where
+    F: FnMut(&[u8]) -> Result<bool>,
+{
+    let deadline = (!wait.is_zero()).then(|| tokio::time::Instant::now() + wait);
+    let mut inner = stream;
+    let mut buffered: Vec<u8> = Vec::new();
+    loop {
+        let next = match deadline {
+            Some(at) => match tokio::time::timeout_at(at, inner.next()).await {
+                Ok(next) => next,
+                Err(_) => {
+                    return Err(Error::Timeout(format!(
+                        "upstream stream produced no first frame within {}s",
+                        wait.as_secs().max(1)
+                    )))
+                }
+            },
+            None => inner.next().await,
+        };
+        match next {
+            Some(Err(err)) => return Err(err),
+            Some(Ok(chunk)) => {
+                buffered.extend_from_slice(&chunk);
+                if meaningful(&buffered)? {
+                    let head = Bytes::from(buffered);
+                    let rest = futures_util::stream::once(async move { Ok(head) }).chain(inner);
+                    return Ok(Peeked {
+                        stream: Box::pin(rest),
+                        committed: true,
+                    });
+                }
+                if buffered.len() >= limit {
+                    return Err(Error::Upstream {
+                        provider: String::new(),
+                        status: 502,
+                        body: format!(
+                            "upstream sent {} KiB without completing a first frame",
+                            limit / 1024
+                        ),
+                        payload: None,
+                    });
+                }
+            }
+            None => {
+                return Err(Error::Transport(
+                    "upstream stream ended before its first frame".to_string(),
+                ))
+            }
+        }
+    }
+}
+
+pub fn with_idle_timeout(inner: ByteStream, first: Duration, idle: Duration) -> ByteStream {
+    Box::pin(futures_util::stream::unfold(
+        (inner, first, false),
+        move |(mut inner, wait, done)| async move {
+            if done {
+                return None;
+            }
+            let next = if wait.is_zero() {
+                Ok(inner.next().await)
+            } else {
+                tokio::time::timeout(wait, inner.next()).await
+            };
+            match next {
+                Ok(Some(item)) => Some((item, (inner, idle, false))),
+                Ok(None) => None,
+                Err(_) => Some((
+                    Err(Error::Timeout(format!(
+                        "upstream stream produced no data for {}s",
+                        wait.as_secs().max(1)
+                    ))),
+                    (inner, idle, true),
+                )),
+            }
+        },
+    ))
 }
 
 pub fn byte_stream<S>(stream: S) -> ByteStream

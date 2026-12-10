@@ -15,6 +15,10 @@ pub const DEFAULT_PORT: u16 = 20128;
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_DATA_DIR: &str = "./data";
 const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 600;
+const DEFAULT_STREAM_FIRST_BYTE_TIMEOUT_SECS: u64 = 60;
+const DEFAULT_STREAM_IDLE_TIMEOUT_SECS: u64 = 120;
+const DEFAULT_MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
+const DEFAULT_MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 15;
 const DEFAULT_LOG: &str = "rrouter=info";
 const DEFAULT_HEDGE_MS: usize = 0;
@@ -96,6 +100,10 @@ pub struct Config {
     pub master_key: Option<String>,
     pub require_api_key: bool,
     pub request_timeout_secs: u64,
+    pub stream_first_byte_timeout_secs: u64,
+    pub stream_idle_timeout_secs: u64,
+    pub max_response_bytes: usize,
+    pub max_error_body_bytes: usize,
     pub connect_timeout_secs: u64,
     pub log_filter: String,
     pub static_dir: Option<PathBuf>,
@@ -422,6 +430,16 @@ impl Config {
                 "request_timeout_secs" => {
                     next.request_timeout_secs = candidate.request_timeout_secs;
                 }
+                "stream_first_byte_timeout_secs" => {
+                    next.stream_first_byte_timeout_secs = candidate.stream_first_byte_timeout_secs;
+                }
+                "stream_idle_timeout_secs" => {
+                    next.stream_idle_timeout_secs = candidate.stream_idle_timeout_secs;
+                }
+                "max_response_bytes" => next.max_response_bytes = candidate.max_response_bytes,
+                "max_error_body_bytes" => {
+                    next.max_error_body_bytes = candidate.max_error_body_bytes;
+                }
                 "require_api_key" => next.require_api_key = candidate.require_api_key,
                 "strategy" => next.strategy = candidate.strategy,
                 "usage_retention_days" => {
@@ -604,6 +622,37 @@ impl ReloadPlan {
                 old.request_timeout_secs.to_string(),
                 new.request_timeout_secs.to_string(),
             );
+        }
+        for (field, old_value, new_value) in [
+            (
+                "stream_first_byte_timeout_secs",
+                old.stream_first_byte_timeout_secs,
+                new.stream_first_byte_timeout_secs,
+            ),
+            (
+                "stream_idle_timeout_secs",
+                old.stream_idle_timeout_secs,
+                new.stream_idle_timeout_secs,
+            ),
+            (
+                "max_response_bytes",
+                old.max_response_bytes as u64,
+                new.max_response_bytes as u64,
+            ),
+            (
+                "max_error_body_bytes",
+                old.max_error_body_bytes as u64,
+                new.max_error_body_bytes as u64,
+            ),
+        ] {
+            if old_value != new_value {
+                push_changed(
+                    &mut plan,
+                    field,
+                    old_value.to_string(),
+                    new_value.to_string(),
+                );
+            }
         }
         if old.log_filter != new.log_filter {
             push_changed(
@@ -863,6 +912,34 @@ impl Config {
             DEFAULT_REQUEST_TIMEOUT_SECS,
             &mut problems,
         );
+        let stream_first_byte_timeout_secs = secs_var_allow_zero(
+            source.raw(
+                "stream_first_byte_timeout_secs",
+                "RROUTER_STREAM_FIRST_BYTE_TIMEOUT_SECS",
+            ),
+            DEFAULT_STREAM_FIRST_BYTE_TIMEOUT_SECS,
+            &mut problems,
+        );
+        let stream_idle_timeout_secs = secs_var_allow_zero(
+            source.raw(
+                "stream_idle_timeout_secs",
+                "RROUTER_STREAM_IDLE_TIMEOUT_SECS",
+            ),
+            DEFAULT_STREAM_IDLE_TIMEOUT_SECS,
+            &mut problems,
+        );
+        let max_response_bytes = usize_var(
+            source.raw("max_response_bytes", "RROUTER_MAX_RESPONSE_BYTES"),
+            DEFAULT_MAX_RESPONSE_BYTES,
+            &mut problems,
+        )
+        .max(1);
+        let max_error_body_bytes = usize_var(
+            source.raw("max_error_body_bytes", "RROUTER_MAX_ERROR_BODY_BYTES"),
+            DEFAULT_MAX_ERROR_BODY_BYTES,
+            &mut problems,
+        )
+        .max(1);
         let connect_timeout_secs = secs_var(
             source.raw("connect_timeout_secs", "RROUTER_CONNECT_TIMEOUT_SECS"),
             DEFAULT_CONNECT_TIMEOUT_SECS,
@@ -1074,6 +1151,10 @@ impl Config {
                 master_key,
                 require_api_key,
                 request_timeout_secs,
+                stream_first_byte_timeout_secs,
+                stream_idle_timeout_secs,
+                max_response_bytes,
+                max_error_body_bytes,
                 connect_timeout_secs,
                 log_filter,
                 static_dir,
@@ -1325,7 +1406,7 @@ impl Serialize for Redacted<'_> {
         use serde::ser::SerializeStruct;
         let c = self.config;
         let extra = if self.sources.is_some() { 2 } else { 0 };
-        let mut st = s.serialize_struct("Config", 33 + extra)?;
+        let mut st = s.serialize_struct("Config", 37 + extra)?;
         st.serialize_field("host", &c.host.to_string())?;
         st.serialize_field("port", &c.port)?;
         st.serialize_field("data_dir", &c.data_dir.to_string_lossy())?;
@@ -1340,6 +1421,13 @@ impl Serialize for Redacted<'_> {
         )?;
         st.serialize_field("require_api_key", &c.require_api_key)?;
         st.serialize_field("request_timeout_secs", &c.request_timeout_secs)?;
+        st.serialize_field(
+            "stream_first_byte_timeout_secs",
+            &c.stream_first_byte_timeout_secs,
+        )?;
+        st.serialize_field("stream_idle_timeout_secs", &c.stream_idle_timeout_secs)?;
+        st.serialize_field("max_response_bytes", &c.max_response_bytes)?;
+        st.serialize_field("max_error_body_bytes", &c.max_error_body_bytes)?;
         st.serialize_field("connect_timeout_secs", &c.connect_timeout_secs)?;
         st.serialize_field(
             "static_dir",
@@ -1406,6 +1494,10 @@ mod tests {
             master_key: None,
             require_api_key: false,
             request_timeout_secs: 600,
+            stream_first_byte_timeout_secs: 60,
+            stream_idle_timeout_secs: 120,
+            max_response_bytes: 32 * 1024 * 1024,
+            max_error_body_bytes: 64 * 1024,
             connect_timeout_secs: 15,
             log_filter: DEFAULT_LOG.into(),
             static_dir: None,
@@ -2033,7 +2125,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 33));
+        assert_eq!(loaded.sources.counts(), (0, 0, 37));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2211,7 +2303,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 30));
+        assert_eq!(sources.counts(), (1, 2, 34));
     }
 
     #[test]
@@ -2224,8 +2316,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 30));
-        assert_eq!(env + file + defaults, 33);
+        assert_eq!((env, file, defaults), (1, 2, 34));
+        assert_eq!(env + file + defaults, 37);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {

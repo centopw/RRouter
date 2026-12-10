@@ -823,7 +823,7 @@ async fn send_special(
     let status = resp.status();
     if !status.is_success() {
         let retry_after = crate::free_mode::retry_after_header_secs(resp.headers());
-        let bytes = resp.bytes().await.map_err(transport_error)?;
+        let bytes = read_truncated(resp, body_caps(state).1).await?;
         return Err(upstream_error(
             &candidate,
             status.as_u16(),
@@ -831,7 +831,7 @@ async fn send_special(
             retry_after,
         ));
     }
-    let bytes = resp.bytes().await.map_err(transport_error)?;
+    let bytes = read_capped(resp, body_caps(state).0).await?;
     Ok(serde_json::from_slice(&bytes)?)
 }
 
@@ -1193,7 +1193,7 @@ async fn send_json(
         .send()
         .await
         .map_err(transport_error)?;
-    read_json(&candidate, resp).await
+    read_json(&candidate, resp, body_caps(state)).await
 }
 
 async fn send_speech(
@@ -1218,7 +1218,7 @@ async fn send_speech(
     let status = resp.status();
     if !status.is_success() {
         let retry_after = crate::free_mode::retry_after_header_secs(resp.headers());
-        let bytes = resp.bytes().await.map_err(transport_error)?;
+        let bytes = read_truncated(resp, body_caps(state).1).await?;
         return Err(upstream_error(
             &candidate,
             status.as_u16(),
@@ -1252,7 +1252,7 @@ async fn send_multipart(
         .send()
         .await
         .map_err(transport_error)?;
-    read_json(&candidate, resp).await
+    read_json(&candidate, resp, body_caps(state)).await
 }
 
 async fn send_voices(
@@ -1270,14 +1270,18 @@ async fn send_voices(
         .send()
         .await
         .map_err(transport_error)?;
-    read_json(&candidate, resp).await
+    read_json(&candidate, resp, body_caps(state)).await
 }
 
-async fn read_json(candidate: &Candidate, resp: reqwest::Response) -> Result<(StatusCode, Value)> {
+async fn read_json(
+    candidate: &Candidate,
+    resp: reqwest::Response,
+    caps: (usize, usize),
+) -> Result<(StatusCode, Value)> {
     let status = resp.status();
     if !status.is_success() {
         let retry_after = crate::free_mode::retry_after_header_secs(resp.headers());
-        let bytes = resp.bytes().await.map_err(transport_error)?;
+        let bytes = read_truncated(resp, caps.1).await?;
         return Err(upstream_error(
             candidate,
             status.as_u16(),
@@ -1285,7 +1289,7 @@ async fn read_json(candidate: &Candidate, resp: reqwest::Response) -> Result<(St
             retry_after,
         ));
     }
-    let bytes = resp.bytes().await.map_err(transport_error)?;
+    let bytes = read_capped(resp, caps.0).await?;
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
@@ -1654,12 +1658,12 @@ async fn try_free_fallback(
                 .run_streaming(&plan, |c| attempt.open_stream(c))
                 .await
             {
-                Ok((candidate, bytes)) => {
+                Ok((candidate, mut bytes, verdict)) => {
                     let open = StreamRoute {
                         upstream: attempt.route_dialect(&candidate),
                         client_model: candidate.model.clone(),
                     };
-                    reassemble(&open, bytes)
+                    reassemble(&open, &mut bytes, &verdict)
                         .await
                         .map(|assembled| (candidate, assembled))
                 }
@@ -1716,12 +1720,12 @@ async fn try_free_fallback(
         return Ok(http_resp);
     }
 
-    let (candidate, bytes) = match state
+    let (candidate, bytes, verdict) = match state
         .dispatcher
         .run_streaming(&plan, |c| attempt.open_stream(c))
         .await
     {
-        Ok(pair) => pair,
+        Ok(triple) => triple,
         Err(_) => {
             trace.set_fallback_reason(None);
             restore_paid_labels(trace, &paid_labels);
@@ -1752,6 +1756,7 @@ async fn try_free_fallback(
         },
         open,
         bytes,
+        verdict,
         caller.output_guardrails().cloned(),
         redact_pii,
     );
@@ -2019,12 +2024,12 @@ async fn handle(
 
     if !client_stream {
         let (served, out) = if upstream_stream {
-            let (candidate, bytes) = match state
+            let (candidate, mut bytes, verdict) = match state
                 .dispatcher
                 .run_streaming(&plan, |c| attempt.open_stream(c))
                 .await
             {
-                Ok(pair) => pair,
+                Ok(triple) => triple,
                 Err(err) => {
                     return try_free_fallback(
                         state,
@@ -2048,7 +2053,7 @@ async fn handle(
                 upstream: attempt.route_dialect(&candidate),
                 client_model: candidate.model.clone(),
             };
-            let mut assembled = reassemble(&open, bytes).await?;
+            let mut assembled = reassemble(&open, &mut bytes, &verdict).await?;
             let recorded = Recorded {
                 candidate: &candidate,
                 model: &plan.model,
@@ -2187,12 +2192,12 @@ async fn handle(
         return Ok(resp);
     }
 
-    let (candidate, bytes) = match state
+    let (candidate, bytes, verdict) = match state
         .dispatcher
         .run_streaming(&plan, |c| attempt.open_stream(c))
         .await
     {
-        Ok(pair) => pair,
+        Ok(triple) => triple,
         Err(err) => {
             return try_free_fallback(
                 state,
@@ -2235,6 +2240,7 @@ async fn handle(
         },
         open,
         bytes,
+        verdict,
         caller.output_guardrails().cloned(),
         redact_pii,
     ))
@@ -2380,7 +2386,7 @@ async fn complete_traced(
         return Ok((candidate, resp));
     }
 
-    let (candidate, bytes) = state
+    let (candidate, mut bytes, verdict) = state
         .dispatcher
         .run_streaming(&plan, |c| attempt.open_stream(c))
         .await?;
@@ -2388,7 +2394,7 @@ async fn complete_traced(
         upstream: attempt.route_dialect(&candidate),
         client_model: candidate.model.clone(),
     };
-    let assembled = reassemble(&open, bytes).await?;
+    let assembled = reassemble(&open, &mut bytes, &verdict).await?;
     let recorded = Recorded {
         candidate: &candidate,
         model: &plan.model,
@@ -2416,7 +2422,20 @@ async fn complete_traced(
     Ok((candidate, assembled))
 }
 
-async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_core::ChatResponse> {
+async fn reassemble(
+    open: &StreamRoute,
+    bytes: &mut ByteStream,
+    verdict: &rrouter_router::StreamVerdict,
+) -> Result<rrouter_core::ChatResponse> {
+    let outcome = reassemble_stream(open, bytes).await;
+    settle_verdict(verdict, &outcome);
+    outcome
+}
+
+async fn reassemble_stream(
+    open: &StreamRoute,
+    bytes: &mut ByteStream,
+) -> Result<rrouter_core::ChatResponse> {
     use futures_util::StreamExt as _;
 
     let mut decoder = rrouter_translate::StreamDecoder::new(open.upstream, &open.client_model);
@@ -2427,7 +2446,8 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
     let mut finish = rrouter_core::FinishReason::Stop;
     let mut id = String::new();
     let mut model = open.client_model.clone();
-    let mut stream = bytes;
+    let mut signature: Option<String> = None;
+    let stream = bytes;
 
     let absorb = |events: Vec<StreamEvent>,
                   text: &mut String,
@@ -2436,7 +2456,8 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
                   usage: &mut Usage,
                   finish: &mut rrouter_core::FinishReason,
                   id: &mut String,
-                  model: &mut String| {
+                  model: &mut String,
+                  signature: &mut Option<String>| {
         for ev in events {
             match ev {
                 StreamEvent::Start {
@@ -2463,7 +2484,14 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
                         slot.3.push_str(&partial_json);
                     }
                 }
-                StreamEvent::OpaqueItem(_) => {}
+                StreamEvent::OpaqueItem(item) => {
+                    if item.get("op").and_then(Value::as_str) == Some("signature") {
+                        *signature = item
+                            .get("signature")
+                            .and_then(Value::as_str)
+                            .map(str::to_string);
+                    }
+                }
                 StreamEvent::Done { reason, usage: u } => {
                     *finish = reason;
                     if let Some(u) = u {
@@ -2486,6 +2514,7 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
             &mut finish,
             &mut id,
             &mut model,
+            &mut signature,
         );
     }
     let events = decoder.finish()?;
@@ -2498,24 +2527,29 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
         &mut finish,
         &mut id,
         &mut model,
+        &mut signature,
     );
 
     let mut parts: Vec<rrouter_core::Part> = Vec::with_capacity(tools.len() + 2);
     if !reasoning.is_empty() {
         parts.push(rrouter_core::Part::Reasoning {
             text: reasoning,
-            signature: None,
+            signature,
         });
     }
     if !text.is_empty() {
         parts.push(rrouter_core::Part::Text(text));
     }
     for (_, tid, name, args) in tools {
-        let input = serde_json::from_str(&args).map_err(|e| {
-            rrouter_core::Error::Translation(format!(
-                "tool call {name:?} ({tid}) returned invalid JSON arguments: {e}"
-            ))
-        })?;
+        let input = if args.trim().is_empty() {
+            Value::Object(Default::default())
+        } else {
+            serde_json::from_str(&args).map_err(|e| {
+                rrouter_core::Error::Translation(format!(
+                    "tool call {name:?} ({tid}) returned invalid JSON arguments: {e}"
+                ))
+            })?
+        };
         parts.push(rrouter_core::Part::ToolUse {
             id: tid,
             name,
@@ -2778,6 +2812,88 @@ fn reasoning_effort_of(body: &Value) -> Option<String> {
 
 fn request_headers(spec: &ProviderSpec, creds: &Credentials) -> Result<axum::http::HeaderMap> {
     outbound_headers(spec, creds, None)
+}
+
+fn body_caps(state: &AppState) -> (usize, usize) {
+    let config = state.config.load();
+    (config.max_response_bytes, config.max_error_body_bytes)
+}
+
+fn stream_timeouts(state: &AppState) -> (Duration, Duration) {
+    let config = state.config.load();
+    (
+        Duration::from_secs(config.stream_first_byte_timeout_secs),
+        Duration::from_secs(config.stream_idle_timeout_secs),
+    )
+}
+
+fn first_frame_commits(
+    decoder: &mut rrouter_translate::StreamDecoder,
+    chunk: &[u8],
+) -> Result<bool> {
+    let events = decoder.push(chunk)?;
+    Ok(events.iter().any(|event| match event {
+        StreamEvent::TextDelta(text) | StreamEvent::ReasoningDelta(text) => !text.is_empty(),
+        StreamEvent::ToolCallStart { .. }
+        | StreamEvent::ToolCallArgsDelta { .. }
+        | StreamEvent::OpaqueItem(_)
+        | StreamEvent::Done { .. } => true,
+        StreamEvent::Start { .. } => false,
+    }))
+}
+
+fn breaker_status(err: &Error) -> u16 {
+    match err.refusal() {
+        Some(refusal) => refusal.upstream_status(),
+        None => err.status(),
+    }
+}
+
+fn settle_verdict(
+    verdict: &rrouter_router::StreamVerdict,
+    result: &Result<rrouter_core::ChatResponse>,
+) {
+    match result {
+        Ok(_) => verdict.ok(),
+        Err(err) => verdict.fail(
+            breaker_status(err),
+            err.retry_after_secs().map(Duration::from_secs),
+        ),
+    }
+}
+
+fn oversize(cap: usize) -> Error {
+    Error::Transport(format!("upstream response exceeds {cap} bytes"))
+}
+
+async fn read_capped(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
+    if resp.content_length().is_some_and(|len| len > cap as u64) {
+        return Err(oversize(cap));
+    }
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(transport_error)?;
+        if buf.len() + chunk.len() > cap {
+            return Err(oversize(cap));
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(Bytes::from(buf))
+}
+
+async fn read_truncated(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
+    let mut stream = resp.bytes_stream();
+    let mut buf = Vec::new();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(transport_error)?;
+        let room = cap.saturating_sub(buf.len());
+        buf.extend_from_slice(&chunk[..chunk.len().min(room)]);
+        if buf.len() >= cap {
+            break;
+        }
+    }
+    Ok(Bytes::from(buf))
 }
 
 fn transport_error(e: reqwest::Error) -> Error {
@@ -3077,18 +3193,6 @@ fn record_cache_hit(
 struct StreamRoute {
     upstream: Dialect,
     client_model: String,
-}
-
-struct OpenStream {
-    bytes: ByteStream,
-}
-
-impl Stream for OpenStream {
-    type Item = Result<Bytes>;
-
-    fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Result<Bytes>>> {
-        self.bytes.as_mut().poll_next(cx)
-    }
 }
 
 struct Failure {
@@ -3675,11 +3779,10 @@ impl Attempt<'_> {
                 },
                 None => (prepared.headers.clone(), None),
             };
-            let mut request = prepared
-                .http
-                .post(url)
-                .headers(headers)
-                .timeout(self.state.request_timeout());
+            let mut request = prepared.http.post(url).headers(headers);
+            if !self.upstream_stream {
+                request = request.timeout(self.state.request_timeout());
+            }
             request = match body {
                 Some(body) => request.body(body),
                 None => request.json(wire),
@@ -3696,10 +3799,9 @@ impl Attempt<'_> {
                     }
                     let rate_limited = carries_rate_limit_headers(resp.headers());
                     let retry_after = crate::free_mode::retry_after_header_secs(resp.headers());
-                    let bytes = resp
-                        .bytes()
+                    let bytes = read_truncated(resp, body_caps(self.state).1)
                         .await
-                        .map_err(|e| Box::new(Failure::transport(transport_error(e))))?;
+                        .map_err(|e| Box::new(Failure::transport(e)))?;
                     if let Some(id) = prepared.egress.as_deref() {
                         if crate::egress::is_relay_refusal(status.as_u16(), &bytes) {
                             self.state.egress().record_refusal(id, crate::now_unix());
@@ -3960,17 +4062,31 @@ impl Attempt<'_> {
         trace: std::sync::Arc<AttemptTrace>,
     ) -> Result<ChatResponse> {
         let (resp, dialect) = self.attempt_response(&candidate, &trace).await?;
-        let bytes = resp.bytes().await.map_err(transport_error)?;
-        let value: Value = serde_json::from_slice(&bytes)?;
+        let bytes = read_capped(resp, body_caps(self.state).0).await?;
+        let value: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Upstream {
+            provider: candidate.provider.clone(),
+            status: 502,
+            body: format!("upstream returned a non-JSON body: {e}"),
+            payload: None,
+        })?;
         rrouter_translate::parse_response(dialect, &value)
     }
 
     async fn open_stream(&self, candidate: Candidate) -> Result<ByteStream> {
-        self.trace
-            .time(self.state, candidate, |c, trace| {
-                self.open_stream_inner(c, trace)
-            })
-            .await
+        let (first, _) = stream_timeouts(self.state);
+        let opening = self.trace.time(self.state, candidate, |c, trace| {
+            self.open_stream_inner(c, trace)
+        });
+        if first.is_zero() {
+            return opening.await;
+        }
+        match tokio::time::timeout(first, opening).await {
+            Ok(result) => result,
+            Err(_) => Err(Error::Timeout(format!(
+                "upstream produced no first byte within {}s",
+                first.as_secs()
+            ))),
+        }
     }
 
     async fn open_stream_inner(
@@ -3979,8 +4095,10 @@ impl Attempt<'_> {
         trace: std::sync::Arc<AttemptTrace>,
     ) -> Result<ByteStream> {
         let (resp, dialect) = self.attempt_response(&candidate, &trace).await?;
+        let (first, idle) = stream_timeouts(self.state);
         if dialect == Dialect::QoderAgent {
-            return qoder_stream(resp).await;
+            let bytes = qoder_stream(resp).await?;
+            return Ok(rrouter_router::with_idle_timeout(bytes, idle, idle));
         }
         let content_type = resp
             .headers()
@@ -3988,29 +4106,54 @@ impl Attempt<'_> {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_string();
+        if content_type.starts_with("text/html") {
+            return Err(Error::Upstream {
+                provider: candidate.provider.clone(),
+                status: 502,
+                body: "upstream answered a stream request with an HTML page".to_string(),
+                payload: None,
+            });
+        }
         if content_type.starts_with("application/json")
             && matches!(dialect, Dialect::OpenAiChat | Dialect::GoogleCodeAssist)
         {
-            let body: Value = resp.json().await.map_err(transport_error)?;
-            if dialect == Dialect::OpenAiChat {
+            let bytes = read_capped(resp, body_caps(self.state).0).await?;
+            let body: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Upstream {
+                provider: candidate.provider.clone(),
+                status: 502,
+                body: format!("upstream returned a non-JSON body: {e}"),
+                payload: None,
+            })?;
+            let bytes: ByteStream = if dialect == Dialect::OpenAiChat {
+                if !body.get("choices").is_some_and(Value::is_array) {
+                    return Err(Error::Upstream {
+                        provider: candidate.provider.clone(),
+                        status: 502,
+                        body: "upstream answered a stream request with a JSON body that is not a chat completion".to_string(),
+                        payload: None,
+                    });
+                }
                 let frames = json_chat_as_sse(&body, &candidate.model);
-                return Ok(Box::pin(OpenStream {
-                    bytes: Box::pin(futures_util::stream::once(async move { Ok(frames) })),
-                }));
-            }
-            let frame = format!(
-                "data: {}\n\n",
-                serde_json::to_string(&body).unwrap_or_else(|_| "{}".into())
-            );
-            return Ok(Box::pin(OpenStream {
-                bytes: Box::pin(futures_util::stream::once(
+                Box::pin(futures_util::stream::once(async move { Ok(frames) }))
+            } else {
+                let frame = format!(
+                    "data: {}\n\n",
+                    serde_json::to_string(&body).unwrap_or_else(|_| "{}".into())
+                );
+                Box::pin(futures_util::stream::once(
                     async move { Ok(Bytes::from(frame)) },
-                )),
-            }));
+                ))
+            };
+            return Ok(rrouter_router::with_idle_timeout(bytes, idle, idle));
         }
-        Ok(Box::pin(OpenStream {
-            bytes: Box::pin(resp.bytes_stream().map(|c| c.map_err(transport_error))),
-        }))
+        let raw: ByteStream = Box::pin(resp.bytes_stream().map(|c| c.map_err(transport_error)));
+        let mut probe = rrouter_translate::StreamDecoder::new(dialect, &candidate.model);
+        let peeked =
+            rrouter_router::peek_first_frame(raw, rrouter_router::PEEK_LIMIT, first, |chunk| {
+                first_frame_commits(&mut probe, chunk)
+            })
+            .await?;
+        Ok(rrouter_router::with_idle_timeout(peeked.stream, idle, idle))
     }
 }
 
@@ -4700,6 +4843,7 @@ struct Wire {
     guard_max: usize,
     guard_text_tail: String,
     guard_reasoning_tail: String,
+    verdict: rrouter_router::StreamVerdict,
 }
 
 impl Wire {
@@ -4710,6 +4854,7 @@ impl Wire {
         incoming: ByteStream,
         guardrails: Option<Guardrails>,
         redact_pii: bool,
+        verdict: rrouter_router::StreamVerdict,
     ) -> Self {
         let guard_max = guardrails
             .as_ref()
@@ -4741,6 +4886,7 @@ impl Wire {
             guard_max,
             guard_text_tail: String::new(),
             guard_reasoning_tail: String::new(),
+            verdict,
         }
     }
 
@@ -4807,6 +4953,7 @@ impl Wire {
                 self.stream_redactor = None;
                 self.pending.clear();
                 self.failed = true;
+                self.verdict.fail(403, None);
                 let err = Error::Forbidden {
                     code: "output_blocked",
                     message,
@@ -4820,6 +4967,7 @@ impl Wire {
                     Ok(None) => {}
                     Err(e) => {
                         self.failed = true;
+                        self.verdict.fail(breaker_status(&e), None);
                         self.pending.clear();
                         return Some(join(out, Bytes::from(error_frame(self.inbound, &e))));
                     }
@@ -4832,6 +4980,7 @@ impl Wire {
                 Ok(bytes) => out = Some(join(out, bytes)),
                 Err(e) => {
                     self.failed = true;
+                    self.verdict.fail(breaker_status(&e), None);
                     self.stream_redactor = None;
                     self.pending.clear();
                     return Some(join(out, Bytes::from(error_frame(self.inbound, &e))));
@@ -4862,6 +5011,10 @@ impl Wire {
     }
 
     fn close_with_error(&mut self, err: Error) -> Bytes {
+        self.verdict.fail(
+            breaker_status(&err),
+            err.retry_after_secs().map(Duration::from_secs),
+        );
         self.terminal_error = Some((err.status(), err.to_string()));
         self.terminal_refusal = err.refusal();
         let tail = match self.flush_stream_tail_mode(true) {
@@ -4936,7 +5089,10 @@ impl Stream for Wire {
                 Poll::Ready(None) => {
                     this.finished = true;
                     return match this.decoder.finish() {
-                        Ok(events) => Poll::Ready(this.drain_events(events)),
+                        Ok(events) => {
+                            this.verdict.ok();
+                            Poll::Ready(this.drain_events(events))
+                        }
                         Err(e) => {
                             this.failed = true;
                             Poll::Ready(Some(this.close_with_error(e)))
@@ -4982,12 +5138,6 @@ impl ResponseStream {
             .map(|at| at.saturating_duration_since(pending.started));
         if let Some(refusal) = self.inner.terminal_refusal {
             self.inner.hang_up();
-            pending.state.dispatcher.breaker().record_failure_for(
-                pending.candidate.connection,
-                &pending.candidate.model,
-                refusal.upstream_status(),
-                None,
-            );
             let detail = self
                 .inner
                 .terminal_error
@@ -5067,6 +5217,7 @@ fn stream_response(
     pending: PendingRecord,
     open: StreamRoute,
     bytes: ByteStream,
+    verdict: rrouter_router::StreamVerdict,
     guardrails: Option<Guardrails>,
     redact_pii: bool,
 ) -> Response {
@@ -5077,6 +5228,7 @@ fn stream_response(
         bytes,
         guardrails,
         redact_pii,
+        verdict,
     );
     let stream = ResponseStream {
         inner: wire,
@@ -5380,7 +5532,7 @@ async fn send_embedding_once(
         .await
         .map_err(transport_error)?;
     let status = resp.status();
-    let bytes = resp.bytes().await.map_err(transport_error)?;
+    let bytes = read_capped(resp, body_caps(state).0).await?;
     if !status.is_success() {
         return Err(Error::Upstream {
             provider: candidate.provider.clone(),
@@ -5562,7 +5714,7 @@ async fn embeddings_inner(
     };
     let status = resp.status();
     let content_type = resp.headers().get(header::CONTENT_TYPE).cloned();
-    let bytes = resp.bytes().await.map_err(transport_error)?;
+    let bytes = read_capped(resp, body_caps(state).0).await?;
     if status.is_success() {
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
             record_once(
@@ -5717,6 +5869,7 @@ mod tests {
             incoming,
             None,
             false,
+            rrouter_router::StreamVerdict::default(),
         );
         let frame = wire.close_with_error(Error::Translation("bad stream".into()));
         assert!(String::from_utf8_lossy(&frame).contains("bad stream"));

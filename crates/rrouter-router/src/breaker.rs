@@ -185,6 +185,26 @@ impl Breaker {
         self.record_success(conn);
     }
 
+    pub fn record_success_ticket(&self, conn: Uuid, ticket: ProbeTicket) {
+        let mut map = self.lock();
+        let entry = map.entry(conn).or_insert_with(Entry::new);
+        let current = match (entry.state, ticket) {
+            (BreakerState::Closed, _) => true,
+            (BreakerState::HalfOpen { .. }, ProbeTicket::Probe { epoch }) => epoch == entry.epoch,
+            _ => false,
+        };
+        if current {
+            entry.state = BreakerState::Closed;
+            entry.consecutive_failures = 0;
+            entry.rate_limit_strikes = 0;
+        }
+    }
+
+    pub fn record_success_for_ticket(&self, conn: Uuid, model: &str, ticket: ProbeTicket) {
+        self.model_lock().remove(&(conn, model.to_string()));
+        self.record_success_ticket(conn, ticket);
+    }
+
     fn record_rate_limit_answered(&self, conn: Uuid) {
         let mut map = self.lock();
         let entry = map.entry(conn).or_insert_with(Entry::new);
@@ -307,5 +327,45 @@ impl Breaker {
                 other => other,
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_success_from_a_stale_probe_epoch_does_not_close_the_breaker() {
+        let breaker = Breaker::with_policy(1, Duration::from_secs(1), 1);
+        let conn = Uuid::new_v4();
+        let start = Instant::now();
+        breaker.record_failure_at(conn, 500, None, start);
+        let stale = breaker
+            .claim_at(conn, start + Duration::from_secs(2))
+            .expect("half-open probe");
+        breaker.record_failure_at(conn, 500, None, start + Duration::from_secs(3));
+        breaker.record_success_ticket(conn, stale);
+        assert!(breaker
+            .check_at(conn, start + Duration::from_secs(3))
+            .is_some());
+        let current = breaker
+            .claim_at(conn, start + Duration::from_secs(5))
+            .expect("second half-open probe");
+        breaker.record_success_ticket(conn, stale);
+        assert!(breaker
+            .check_at(conn, start + Duration::from_secs(5))
+            .is_some());
+        breaker.record_success_ticket(conn, current);
+        assert!(breaker
+            .check_at(conn, start + Duration::from_secs(5))
+            .is_none());
+    }
+
+    #[test]
+    fn a_success_while_closed_stays_closed() {
+        let breaker = Breaker::new();
+        let conn = Uuid::new_v4();
+        breaker.record_success_ticket(conn, ProbeTicket::None);
+        assert!(breaker.check(conn).is_none());
     }
 }

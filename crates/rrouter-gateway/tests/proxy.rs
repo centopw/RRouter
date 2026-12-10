@@ -291,6 +291,10 @@ fn config(require_api_key: bool) -> Config {
         master_key: None,
         require_api_key,
         request_timeout_secs: 30,
+        stream_first_byte_timeout_secs: 60,
+        stream_idle_timeout_secs: 120,
+        max_response_bytes: 32 * 1024 * 1024,
+        max_error_body_bytes: 64 * 1024,
         connect_timeout_secs: 5,
         log_filter: "rrouter=info".into(),
         static_dir: None,
@@ -1269,8 +1273,12 @@ async fn a_revoked_token_is_not_terminalised() {
 #[tokio::test]
 async fn a_streamed_error_frame_retires_the_account() {
     let wire = format!(
-        "event: message_start\ndata: {}\n\nevent: error\ndata: {}\n\n",
+        "event: message_start\ndata: {}\n\nevent: content_block_start\ndata: {}\n\nevent: content_block_delta\ndata: {}\n\nevent: error\ndata: {}\n\n",
         json!({"type": "message_start", "message": {"id": "msg_1", "model": "sonnet-4-5"}}),
+        json!({"type": "content_block_start", "index": 0,
+               "content_block": {"type": "text", "text": ""}}),
+        json!({"type": "content_block_delta", "index": 0,
+               "delta": {"type": "text_delta", "text": "hi"}}),
         json!({"type": "error", "error": {"type": "invalid_request_error",
                "message": "This credential is only authorized for use with Claude Code"}})
     );

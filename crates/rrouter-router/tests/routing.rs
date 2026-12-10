@@ -1306,7 +1306,7 @@ async fn streamed_success_settles_the_breaker_on_drop() {
     breaker.record_failure(conn, 500, None);
     breaker.record_failure(conn, 500, None);
 
-    let (_, committed) = Dispatcher::with_shared_breaker(breaker.clone())
+    let (_, committed, _) = Dispatcher::with_shared_breaker(breaker.clone())
         .run_streaming(&plan, |_c| async {
             Ok(byte_stream(futures_util::stream::iter(vec![Ok(
                 Bytes::from_static(b"data: x\n\n"),
@@ -1315,6 +1315,8 @@ async fn streamed_success_settles_the_breaker_on_drop() {
         .await
         .expect("stream accepted");
 
+    let mut committed = committed;
+    while committed.next().await.is_some() {}
     drop(committed);
 
     for _ in 0..2 {
@@ -1491,7 +1493,7 @@ async fn streaming_retries_the_same_candidate_before_first_byte() {
     let plan = plan_of(2);
     let first = plan.candidates[0].connection;
     let sent = Mutex::new(Vec::new());
-    let (winner, stream) = dispatcher
+    let (winner, stream, _) = dispatcher
         .run_streaming(&plan, |c| {
             let n = {
                 let mut sent = sent.lock().unwrap();
@@ -1529,7 +1531,7 @@ async fn streaming_zero_retries_fails_over_immediately() {
     let plan = plan_of(2);
     let first = plan.candidates[0].connection;
     let sent = Mutex::new(Vec::new());
-    let (winner, stream) = dispatcher
+    let (winner, stream, _) = dispatcher
         .run_streaming(&plan, |c| {
             sent.lock().unwrap().push(c.connection);
             async move {
@@ -1584,7 +1586,7 @@ async fn streaming_midstream_error_is_terminal_and_not_retried() {
     let dispatcher = retrying(2, 1, 50);
     let plan = plan_of(2);
     let sent = Mutex::new(Vec::new());
-    let (winner, mut stream) = dispatcher
+    let (winner, mut stream, _) = dispatcher
         .run_streaming(&plan, |c| {
             sent.lock().unwrap().push(c.connection);
             async move {
@@ -2367,7 +2369,7 @@ async fn streamed_model_rate_limit_does_not_block_a_sibling_model() {
     let plan = plan_models(connection, &["a", "b"]);
     let breaker = Arc::new(Breaker::new());
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker));
-    let (candidate, stream) = dispatcher
+    let (candidate, stream, _) = dispatcher
         .run_streaming(&plan, |candidate| async move {
             if candidate.model == "a" {
                 Err(upstream(429))

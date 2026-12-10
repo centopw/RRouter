@@ -26,7 +26,11 @@ Every key is optional and matches the environment variable in lowercase:
 | `data_dir` | `RROUTER_DATA_DIR` | |
 | `master_key` | `RROUTER_MASTER_KEY` | **reference only**, see below |
 | `require_api_key` | `RROUTER_REQUIRE_API_KEY` | |
-| `request_timeout_secs` | `RROUTER_REQUEST_TIMEOUT_SECS` | |
+| `request_timeout_secs` | `RROUTER_REQUEST_TIMEOUT_SECS` | whole-request budget; also the retry deadline across every attempt |
+| `stream_first_byte_timeout_secs` | `RROUTER_STREAM_FIRST_BYTE_TIMEOUT_SECS` | default 60; `0` disables; no commit to the client before the first meaningful frame |
+| `stream_idle_timeout_secs` | `RROUTER_STREAM_IDLE_TIMEOUT_SECS` | default 120; `0` disables; longest allowed gap between two upstream frames |
+| `max_response_bytes` | `RROUTER_MAX_RESPONSE_BYTES` | default 32 MiB; cap on a non-streaming success body |
+| `max_error_body_bytes` | `RROUTER_MAX_ERROR_BODY_BYTES` | default 64 KiB; cap on an upstream error body |
 | `connect_timeout_secs` | `RROUTER_CONNECT_TIMEOUT_SECS` | |
 | `log_filter` | `RUST_LOG` | |
 | `static_dir` | `RROUTER_STATIC_DIR` | |
@@ -210,7 +214,7 @@ is bookkeeping, not behaviour.
 
 | Class | Fields |
 | --- | --- |
-| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token` |
+| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token` |
 | Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs` |
 | Rejected at reload | `allow_remote_admin: false` on a non-loopback bind, and `allow_remote_admin: true` without `admin_token` (or dropping the token while the flag is on) — the same combinations startup refuses, so adopting them would silently disconnect the admin API |
 
