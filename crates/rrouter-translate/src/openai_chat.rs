@@ -1,5 +1,3 @@
-//! [OI] Chat Completions: JSON bodies and `data:`-framed SSE.
-
 use serde_json::{json, Map, Value};
 
 use rrouter_core::sse::{render_openai, SseCodec, SseFrame};
@@ -32,10 +30,6 @@ const KNOWN_KEYS: &[&str] = &[
     "reasoning",
     "reasoning_effort",
 ];
-
-// ---------------------------------------------------------------------------
-// Request in
-// ---------------------------------------------------------------------------
 
 pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     let model = req_str_field(body, "model", D)?;
@@ -71,8 +65,6 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     Ok(req)
 }
 
-/// Split leading `role:"system"` messages into `ChatRequest.system`; several
-/// system messages concatenate with a blank line.
 fn parse_messages(body: &Value) -> Result<(Option<String>, Vec<Message>)> {
     let raw = match body.get("messages") {
         None | Some(Value::Null) => return Ok((None, Vec::new())),
@@ -89,7 +81,6 @@ fn parse_messages(body: &Value) -> Result<(Option<String>, Vec<Message>)> {
             "system" | "developer" => {
                 let text = msg.get("content").map(content_text).unwrap_or_default();
                 system.push(text);
-                // Keep non-text parts (rare) as a system message rather than losing them.
                 if parts.iter().any(|p| !matches!(p, Part::Text(_))) {
                     out.push(Message {
                         role: Role::System,
@@ -167,7 +158,6 @@ fn parse_parts(msg: &Value, index: usize) -> Result<Vec<Part>> {
         }
     }
 
-    // A [OI] `role:"tool"` message carries the result in `content` + tool_call_id.
     if matches!(req_str(msg, "role"), Some("tool") | Some("function")) {
         let id = req_str(msg, "tool_call_id")
             .or_else(|| req_str(msg, "name"))
@@ -211,9 +201,6 @@ fn parse_parts(msg: &Value, index: usize) -> Result<Vec<Part>> {
             });
         }
     }
-    // Canonical order for an assistant turn is reasoning, then content, then calls: it is
-    // the order providers emit, and the only order Anthropic accepts (a `thinking` block
-    // must precede the text and tool_use blocks it produced).
     let mut ordered: Vec<Part> = Vec::with_capacity(parts.len() + calls.len() + 1);
     if let Some(text) = req_str(msg, "reasoning_content") {
         if !text.is_empty() {
@@ -240,15 +227,12 @@ fn parse_image(item: &Value) -> (String, Option<String>) {
     (url, media_type)
 }
 
-/// `data:image/png;base64,...` → `image/png`.
 fn data_url_media_type(url: &str) -> Option<String> {
     let rest = url.strip_prefix("data:")?;
     let (meta, _) = rest.split_once(',')?;
     Some(meta.split(';').next().unwrap_or(meta).to_owned())
 }
 
-/// Function tools in canonical form, plus the provider-native ones
-/// (`web_search`, `custom`, ...) that only the same dialect can accept.
 fn parse_tools(body: &Value) -> (Vec<ToolDef>, Option<Vec<Value>>) {
     let Some(items) = body.get("tools").and_then(Value::as_array) else {
         return (Vec::new(), None);
@@ -278,8 +262,6 @@ fn parse_tools(body: &Value) -> (Vec<ToolDef>, Option<Vec<Value>>) {
     (out, (!raw.is_empty()).then_some(raw))
 }
 
-/// Embeddings passthrough: keep the whole body in `extra` so `build_request`
-/// reproduces it for the same dialect.
 pub fn parse_embeddings_request(body: &Value) -> ChatRequest {
     let model = req_str(body, "model").unwrap_or_default().to_owned();
     let mut req = ChatRequest::new(model);
@@ -297,10 +279,6 @@ pub fn build_embeddings_request(req: &ChatRequest) -> Value {
     }
     body
 }
-
-// ---------------------------------------------------------------------------
-// Request out
-// ---------------------------------------------------------------------------
 
 pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Result<Value> {
     let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len() + 1);
@@ -334,9 +312,6 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     if let Some(choice) = &req.tool_choice {
         body.insert("tool_choice".into(), openai_tool_choice_value(choice));
     }
-    // The provider decides both the key and the default: OpenAI's own surface rejects
-    // `max_tokens` on current models, while Mistral-class providers answer 422 to
-    // `max_completion_tokens`. An explicit client value always wins.
     if let Some(n) = wire.max_tokens_opt(req.max_tokens) {
         body.insert(wire.max_tokens_key.as_str().into(), Value::from(n));
     }
@@ -359,8 +334,6 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     Ok(value)
 }
 
-/// Function tools in OpenAI wire form. Provider-native tools (`raw_tools`) are not
-/// included: only the dialect that produced them can accept them.
 pub(crate) fn function_tools(req: &ChatRequest) -> Vec<Value> {
     req.tools
         .iter()
@@ -379,15 +352,6 @@ pub(crate) fn function_tools(req: &ChatRequest) -> Vec<Value> {
         .collect()
 }
 
-/// `[OI]` has no tool part: each tool result becomes its own `role:"tool"` message, so
-/// one canonical message may expand to several wire messages.
-///
-/// Tool results are written **first**, because OpenAI requires them immediately after the
-/// assistant turn that requested the call. Anthropic carries `tool_result` blocks in the
-/// following *user* turn, so a translated turn is usually `[tool_result, text]`; writing
-/// the prose first would put a `user` message between the call and its result, and the
-/// empty `user` message that used to be emitted for a tool-only turn is rejected by
-/// providers that validate `content`.
 pub(crate) fn messages_out(msg: &Message) -> Result<Vec<Value>> {
     let mut out: Vec<Value> = Vec::new();
     let mut texts: Vec<Value> = Vec::new();
@@ -423,12 +387,9 @@ pub(crate) fn messages_out(msg: &Message) -> Result<Vec<Value>> {
             "content": if is_error { format!("error: {content}") } else { content },
         }));
     }
-    // A pure tool turn carries nothing else.
     if msg.role == Role::Tool {
         return Ok(out);
     }
-    // Nothing a `role` could describe: skip the message rather than send `content: null`
-    // to a provider that rejects it.
     if texts.is_empty() && calls.is_empty() && reasoning.is_empty() {
         return Ok(out);
     }
@@ -463,10 +424,6 @@ pub(crate) fn messages_out(msg: &Message) -> Result<Vec<Value>> {
     Ok(out)
 }
 
-// ---------------------------------------------------------------------------
-// Response in
-// ---------------------------------------------------------------------------
-
 pub fn parse_response(body: &Value) -> Result<ChatResponse> {
     let id = req_str(body, "id").unwrap_or_default().to_owned();
     let model = req_str(body, "model").unwrap_or_default().to_owned();
@@ -479,9 +436,6 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse> {
         .get("message")
         .ok_or_else(|| parse_err(D, "choice has no message"))?;
 
-    // Reasoning first: that is the order the provider emitted it in, and it is the only
-    // order Anthropic accepts (a `thinking` block must precede the text it explains).
-    // Reading text first put a translated `thinking` block after prose.
     let mut parts = Vec::new();
     if let Some(reasoning) = req_str(msg, "reasoning_content").or_else(|| req_str(msg, "reasoning"))
     {
@@ -526,10 +480,6 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse> {
         usage: usage_from_openai(body.get("usage")),
     })
 }
-
-// ---------------------------------------------------------------------------
-// Response out
-// ---------------------------------------------------------------------------
 
 pub fn build_response(resp: &ChatResponse) -> Result<Value> {
     let mut content = String::new();
@@ -577,11 +527,6 @@ pub fn build_response(resp: &ChatResponse) -> Result<Value> {
     }))
 }
 
-// ---------------------------------------------------------------------------
-// Streaming in
-// ---------------------------------------------------------------------------
-
-/// Per-index tool-call bookkeeping while decoding.
 #[derive(Debug, Default)]
 struct CallSlot {
     id: String,
@@ -631,13 +576,11 @@ impl OpenAiChatDecoder {
             return Ok(());
         }
         let Ok(v) = serde_json::from_str::<Value>(&frame.data) else {
-            return Ok(()); // keep-alive or non-JSON comment payload
+            return Ok(());
         };
         self.chunk(&v, out)
     }
 
-    /// Feed one already-unwrapped chunk. Qoder's envelope carries the OpenAI chunk as a
-    /// nested string, so a decoder of another dialect unwraps first and lands here.
     pub(crate) fn push_value(&mut self, v: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
         self.chunk(v, out)
     }
@@ -727,7 +670,6 @@ impl OpenAiChatDecoder {
         if self.done {
             return;
         }
-        // Some upstreams close the stream without any frame being parsed at all.
         if !self.sent_start {
             self.sent_start = true;
             out.push(StreamEvent::Start {
@@ -749,10 +691,6 @@ impl OpenAiChatDecoder {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// Streaming out
-// ---------------------------------------------------------------------------
 
 #[derive(Debug, Default)]
 pub struct OpenAiChatEncoder {
@@ -821,7 +759,6 @@ impl OpenAiChatEncoder {
                     }]}),
                 );
             }
-            // Chat has no envelope for a Responses-only opaque item.
             StreamEvent::OpaqueItem(_) => {}
             StreamEvent::Done { reason, usage } => {
                 self.done = true;
@@ -880,8 +817,6 @@ mod tests {
         assert_eq!(same["tools"][0]["function"]["strict"], true);
         assert_eq!(same["tools"][1], json!({"type": "web_search"}));
 
-        // Responses has no way to express the raw chat tool, so it is dropped rather
-        // than mislabelled as a function.
         let responses = build_request(Dialect::OpenAiResponses, &req, false).unwrap();
         assert_eq!(responses["tools"].as_array().expect("tools").len(), 1);
     }
@@ -921,7 +856,6 @@ mod tests {
                 input: json!({"city": "Hanoi"}),
             }]
         );
-        // And back out: arguments must be a JSON *string*, not an object.
         let built = build_request(D, &req, false).unwrap();
         let args = &built["messages"][0]["tool_calls"][0]["function"]["arguments"];
         assert!(

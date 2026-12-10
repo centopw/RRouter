@@ -10,19 +10,40 @@ required and is not invented when a client omits it.
 | `reasoning_effort: "high"` | Chat Completions | `effort = high` |
 | `reasoning: {effort, max_tokens, enabled, exclude}` | Chat / Responses | the same four controls |
 | `output_config: {effort}` | Anthropic Messages | `effort` |
-| `thinking: {type, budget_tokens}` | Anthropic Messages | `enabled`, `max_tokens` |
+| `thinking: {type, budget_tokens}` | Anthropic Messages | `enabled`, `max_tokens`, and an `effort` derived as below |
 
 Effort values are `max`, `xhigh`, `high`, `medium`, `low`, `minimal`, `none` (strongest
 first). Unknown values are refused with a translation error instead of being forwarded.
+
+### Anthropic thinking to effort
+
+When an Anthropic request has no `output_config.effort`, the effort comes from the absolute
+thinking budget, not from its share of `max_tokens`
+([ADR 0077](decisions/0077-reasoning-effort-translation.md)):
+
+| `thinking` | Effort |
+| --- | --- |
+| `budget_tokens` below 2,048 | `low` |
+| `budget_tokens` 2,048 to 12,287 | `medium` |
+| `budget_tokens` 12,288 or more | `high` |
+| `adaptive`, or `enabled` without a budget | `high` (Anthropic's default effort) |
+| `disabled` | none |
+
+An explicit `output_config.effort` always wins over the budget.
 
 ## Outbound mapping
 
 | Provider | Field |
 | --- | --- |
-| OpenAI Chat / OpenAI-compatible | `reasoning_effort` |
-| OpenAI Responses | `reasoning: {effort, summary: "auto"}` |
+| OpenAI Chat / OpenAI-compatible | `reasoning_effort`, clamped to `low`, `medium`, `high` or `none` |
+| OpenAI Responses | `reasoning: {effort, summary: "auto"}`, clamped the same way |
 | Anthropic | `thinking: {type:"enabled", budget_tokens}`; effort becomes a share of `max_tokens`, and `max_tokens` is raised so it stays above the budget |
 | Google Gemini / Code Assist | `generationConfig.thinkingConfig`; Gemini 3 gets a `thinkingLevel`, older models a `thinkingBudget` |
+
+On the OpenAI Chat and Responses wire `minimal` is sent as `low` and `xhigh` or `max` as
+`high`; a request already in that dialect is forwarded unchanged. Anthropic and Gemini keep
+the unclamped value. The usage row records the effort the provider actually received when
+the client sent none.
 
 Anthropic budgets are clamped to at least 1,024 tokens and always below `max_tokens`.
 `none` or `enabled: false` sends Anthropic `thinking: {"type":"disabled"}` and Gemini a

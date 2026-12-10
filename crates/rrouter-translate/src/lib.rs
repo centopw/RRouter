@@ -1,10 +1,3 @@
-//! Wire dialects ↔ canonical model.
-//!
-//! Every supported wire protocol is parsed into `rrouter_core` types and
-//! serialized back out of them, for both buffered bodies and streams. That keeps
-//! the proxy at 2N conversions (dialect ↔ canonical) instead of N² pairwise
-//! translators.
-
 pub mod anthropic;
 pub mod error;
 pub mod google_cca;
@@ -19,6 +12,7 @@ mod wire;
 pub use anthropic::{AnthropicDecoder, AnthropicEncoder};
 pub use error::{parse_provider_error, upstream_error_body, ProviderError};
 pub use openai_chat::{OpenAiChatDecoder, OpenAiChatEncoder};
+pub use reasoning::published_effort;
 pub use responses::{ResponsesDecoder, ResponsesEncoder};
 pub use wire::{MaxTokensKey, WireProfile, DEFAULT_MAX_TOKENS};
 
@@ -28,7 +22,6 @@ use rrouter_core::{
     ChatRequest, ChatResponse, Dialect, Error, FinishReason, Part, Result, StreamEvent, Usage,
 };
 
-/// Parse an inbound client body into canonical form.
 pub fn parse_request(dialect: Dialect, body: &Value) -> Result<ChatRequest> {
     match dialect {
         Dialect::OpenAiChat => openai_chat::parse_request(body),
@@ -44,22 +37,10 @@ pub fn parse_request(dialect: Dialect, body: &Value) -> Result<ChatRequest> {
     }
 }
 
-/// Serialize a canonical request into the outbound provider body for `dialect`.
-/// `stream` is authoritative over `req.stream`.
-///
-/// This is the provider-agnostic entry point: it assumes the widest-compatible wire
-/// shape (see [`WireProfile::default`]). Callers that know which provider will answer
-/// use [`build_request_with`] so the output cap is spelled the way that provider
-/// accepts it.
 pub fn build_request(dialect: Dialect, req: &ChatRequest, stream: bool) -> Result<Value> {
     build_request_with(dialect, req, stream, &WireProfile::default())
 }
 
-/// [`build_request`] with the provider's wire shape applied.
-///
-/// `wire` decides the output-cap key for the Chat dialect (`max_tokens` vs
-/// `max_completion_tokens`) and the cap sent when the client named none. Dialects with
-/// a fixed spelling (`max_tokens`, `max_output_tokens`) only use the default.
 pub fn build_request_with(
     dialect: Dialect,
     req: &ChatRequest,
@@ -82,7 +63,6 @@ pub fn build_request_with(
     }
 }
 
-/// Parse a non-streaming upstream body into canonical form.
 pub fn parse_response(dialect: Dialect, body: &Value) -> Result<ChatResponse> {
     match dialect {
         Dialect::OpenAiChat => openai_chat::parse_response(body),
@@ -92,14 +72,12 @@ pub fn parse_response(dialect: Dialect, body: &Value) -> Result<ChatResponse> {
             "embeddings responses have no canonical chat form".into(),
         )),
         Dialect::GoogleCodeAssist => google_cca::parse_response(body),
-        // The Qoder surface is SSE-only: a buffered body is not one of its shapes.
         Dialect::QoderAgent => Err(Error::Translation(
             "qoder agent answers as an SSE envelope, not a JSON body".into(),
         )),
     }
 }
 
-/// Serialize a canonical response into the inbound client dialect.
 pub fn build_response(dialect: Dialect, resp: &ChatResponse) -> Result<Value> {
     match dialect {
         Dialect::OpenAiChat => openai_chat::build_response(resp),
@@ -117,7 +95,6 @@ pub fn build_response(dialect: Dialect, resp: &ChatResponse) -> Result<Value> {
     }
 }
 
-/// Stateful per-stream decoder: bytes → [`SseFrame`](rrouter_core::sse::SseFrame) → [`StreamEvent`].
 pub enum StreamDecoder {
     OpenAiChat(OpenAiChatDecoder),
     Anthropic(AnthropicDecoder),
@@ -140,8 +117,6 @@ impl StreamDecoder {
         }
     }
 
-    /// Feed raw upstream bytes; returns the canonical events completed by them.
-    /// Terminal `Done` is emitted exactly once.
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>> {
         let mut out = Vec::new();
         match self {
@@ -154,7 +129,6 @@ impl StreamDecoder {
         Ok(out)
     }
 
-    /// Flush at EOF (upstream closed without a terminal signal).
     pub fn finish(&mut self) -> Result<Vec<StreamEvent>> {
         let mut out = Vec::new();
         match self {
@@ -168,7 +142,6 @@ impl StreamDecoder {
     }
 }
 
-/// Stateful per-stream encoder: [`StreamEvent`] → client-dialect SSE bytes.
 pub enum StreamEncoder {
     OpenAiChat(OpenAiChatEncoder),
     Anthropic(AnthropicEncoder),
@@ -182,15 +155,12 @@ impl StreamEncoder {
             Dialect::AnthropicMessages => Self::Anthropic(AnthropicEncoder::new(model)),
             Dialect::OpenAiResponses => Self::Responses(ResponsesEncoder::new(model)),
             Dialect::OpenAiEmbeddings => Self::OpenAiChat(OpenAiChatEncoder::new(model)),
-            // CCA and Qoder are upstream-only; the gateway never encodes a client
-            // response in either.
             Dialect::GoogleCodeAssist | Dialect::QoderAgent => {
                 Self::OpenAiChat(OpenAiChatEncoder::new(model))
             }
         }
     }
 
-    /// Wire bytes ready to write (empty for internal-only events).
     pub fn encode(&mut self, ev: &StreamEvent) -> Result<bytes::Bytes> {
         let out = match self {
             Self::OpenAiChat(e) => e.encode(ev),
@@ -200,11 +170,6 @@ impl StreamEncoder {
         Ok(out)
     }
 }
-
-// ---------------------------------------------------------------------------
-// Shared helpers. Flat free functions: every translator needs the same few
-// parsing primitives and there is no state to hang them off.
-// ---------------------------------------------------------------------------
 
 fn parse_err(dialect: Dialect, msg: &str) -> Error {
     Error::Translation(format!("{dialect}: {msg}"))
@@ -234,9 +199,6 @@ fn opt_f64(v: &Value, key: &str) -> Option<f64> {
     v.get(key).and_then(Value::as_f64)
 }
 
-/// Collect the body keys this crate does not model into `ChatRequest.extra`.
-/// Unknown fields never cross dialects: they are merged back only when the
-/// outbound dialect matches the dialect that produced them.
 fn capture_extra(
     body: &Value,
     known: &[&str],
@@ -258,36 +220,20 @@ fn capture_extra(
     Ok(())
 }
 
-/// Model id keys are routing inputs, never passthrough: forwarding a stale
-/// `model` from a different dialect would send the alias upstream verbatim.
 fn is_identity_key(key: &str) -> bool {
     matches!(key, "model" | "stream")
 }
 
-/// Request fields whose **name and meaning** are identical in both OpenAI dialects, so
-/// a client keeps them when the body is rebuilt for the other one.
-///
-/// Nothing is translated here: every key is written verbatim, which is only safe
-/// because these keys are documented by both APIs. A field with a different name or
-/// shape in the target (`response_format` vs `text.format`, `reasoning_effort` vs
-/// `reasoning.effort`, `metadata` whose schema differs per vendor) is deliberately
-/// absent — inventing a mapping would be worse than the drop.
 const PORTABLE_OPENAI_FIELDS: &[&str] = &["service_tier", "prompt_cache_key", "safety_identifier"];
 
 fn openai_family(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::OpenAiChat | Dialect::OpenAiResponses)
 }
 
-/// Whether `key` may travel from `from` into `to` unchanged.
 fn portable(key: &str, from: Dialect, to: Dialect) -> bool {
     from != to && openai_family(from) && openai_family(to) && PORTABLE_OPENAI_FIELDS.contains(&key)
 }
 
-/// Merge `req.extra` into `body`.
-///
-/// Everything travels when the outbound dialect is the one that produced the fields;
-/// across dialects only [`PORTABLE_OPENAI_FIELDS`] do, because every other field was
-/// captured precisely because this crate does not model its meaning.
 fn merge_extra(body: &mut Value, req: &ChatRequest, dialect: Dialect) {
     let Some((src, extra)) = &req.extra else {
         return;
@@ -305,11 +251,6 @@ fn merge_extra(body: &mut Value, req: &ChatRequest, dialect: Dialect) {
     }
 }
 
-/// Fields [`build_request_with`] will not carry into `target`.
-///
-/// A translation drops what the target cannot express; the names are reported here so a
-/// caller can log or annotate the request instead of losing the fact silently. Values
-/// are never invented, and nothing in this list is a field the gateway models itself.
 pub fn dropped_fields(req: &ChatRequest, target: Dialect) -> Vec<String> {
     let mut out = Vec::new();
     if let Some((src, extra)) = &req.extra {
@@ -328,8 +269,6 @@ pub fn dropped_fields(req: &ChatRequest, target: Dialect) -> Vec<String> {
         }
     }
     if target == Dialect::OpenAiResponses {
-        // The Responses API has no stop sequences, and a foreign turn's reasoning can
-        // only be replayed with the provider's own encrypted payload.
         if !req.stop.is_empty() {
             out.push("stop".to_string());
         }
@@ -346,7 +285,6 @@ pub fn dropped_fields(req: &ChatRequest, target: Dialect) -> Vec<String> {
     out
 }
 
-/// Concatenate stop sequences; accepts a string or an array of strings.
 fn parse_stop(v: &Value) -> Vec<String> {
     match v {
         Value::String(s) => vec![s.clone()],
@@ -359,12 +297,6 @@ fn parse_stop(v: &Value) -> Vec<String> {
     }
 }
 
-/// Parse a `tool_choice` value used by [OI] chat: the string form
-/// (`auto|none|required|<name>`) or the object form
-/// (`{"type":"function","function":{"name":…}}`).
-///
-/// The object form is what every OpenAI SDK sends for a forced tool; reading only `name`
-/// at the top level dropped the forcing silently on the way to another dialect.
 fn parse_openai_tool_choice(v: &Value) -> Option<rrouter_core::ToolChoice> {
     use rrouter_core::ToolChoice;
     if let Some(s) = v.as_str() {
@@ -412,7 +344,6 @@ fn openai_tool_choice_value(choice: &rrouter_core::ToolChoice) -> Value {
     }
 }
 
-/// `arguments` fragments arrive as strings but some providers send an object.
 fn arguments_to_string(v: &Value) -> String {
     match v {
         Value::String(s) => s.clone(),
@@ -428,7 +359,6 @@ fn parse_arguments(s: &str) -> Value {
     serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.to_owned()))
 }
 
-/// `arguments` is a JSON-encoded *string* in both [OI] dialects.
 fn arguments_value(input: &Value) -> Result<Value> {
     Ok(Value::String(match input {
         Value::String(s) => s.clone(),
@@ -512,7 +442,6 @@ fn usage_from_anthropic(u: Option<&Value>) -> Usage {
         output_tokens: u32_at(u, "output_tokens"),
         cache_read_tokens: u32_at(u, "cache_read_input_tokens"),
         cache_write_tokens: u32_at(u, "cache_creation_input_tokens"),
-        // Anthropic reports thinking tokens only inside `output_tokens`.
         reasoning_tokens: 0,
     }
 }
