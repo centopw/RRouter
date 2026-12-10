@@ -266,12 +266,12 @@ has nothing to return for a rejected request.
 
 | Query | Answers |
 | --- | --- |
-| `GET /api/usage?hours=&limit=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session |
+| `GET /api/usage?hours=&limit=&session_id=&end_user=&tag=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session, end user and tag; the three attribution parameters filter the log and the CSV export |
 | `GET /api/usage/series?hours=&bucket=5m\|hour\|day` | per-bucket requests, errors, tokens, cache, latency |
 | `GET /api/usage/series?by=model` | the same buckets split per model; `connection_id=<uuid>` narrows either series to one account |
 | `GET /api/accounts/usage` | each active account's provider-reported subscription windows (`id`, `used_percent`, `window_seconds`, `resets_at`) |
 | `GET /api/accounts/usage/{id}/history?window=<window_id>` | the sampled curve of one window: `{day, used_percent}` per UTC day, the day's peak, oldest first, at most 31 points; `window` is required and an unknown account is `404` |
-| `GET /api/usage/summary?hours=` | per-model totals; omit `hours` for all time |
+| `GET /api/usage/summary?hours=` | per-model totals; omit `hours` for all time. `group_by=connection` splits per account; `group_by=session\|end_user\|tag` returns attribution totals (`value`, `requests`, `errors`, tokens, `cost_micros`, `avg_latency_ms`) and accepts the same `session_id`, `end_user` and `tag` filters plus `limit` (at most 500 groups) |
 | `GET /api/usage/export.csv?…` | the same filters as the log, streamed CSV |
 | `GET /api/usage/{id}` | one request plus its candidate attempts |
 | `DELETE /api/usage/{id}` | delete one request-log row by row id or request id; `204` on success, `404` when absent, audited as `log_deleted`. Its attempts and captured bodies are removed in the same transaction |

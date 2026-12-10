@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use tokio::sync::Notify;
 
 use rrouter_core::{Error, Result};
-use rrouter_store::{OutboxEvent, Store};
+use rrouter_store::{BudgetUtilisation, OutboxEvent, Store};
 
 use crate::events::{
     self, Event, EventType, NextAttempt, RetryPolicy, SecretRef, HEADER_DELIVERY, HEADER_EVENT,
@@ -17,6 +17,62 @@ pub const DELIVERY_CONCURRENCY: usize = 4;
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const PRUNE_EVERY_SECS: i64 = 3_600;
+pub const BUDGET_THRESHOLDS: [u8; 2] = [80, 100];
+pub const BUDGET_SWEEP_SECS: i64 = 60;
+
+#[derive(Debug, Default)]
+pub struct BudgetWatch {
+    fired: std::collections::HashMap<(&'static str, uuid::Uuid, Option<i64>), u8>,
+}
+
+impl BudgetWatch {
+    pub fn crossings(&mut self, rows: &[BudgetUtilisation]) -> Vec<(u8, usize)> {
+        let mut next: std::collections::HashMap<(&'static str, uuid::Uuid, Option<i64>), u8> =
+            std::collections::HashMap::with_capacity(rows.len());
+        let mut out = Vec::new();
+        for (index, row) in rows.iter().enumerate() {
+            let Some(ratio) = row.ratio() else {
+                continue;
+            };
+            let percent = ((ratio * 100.0).floor().max(0.0) as u64).min(255) as u8;
+            let key = (row.scope.as_str(), row.id, row.window_start);
+            let prior = self.fired.get(&key).copied().unwrap_or(0);
+            let highest = next.entry(key).or_insert(prior);
+            for threshold in BUDGET_THRESHOLDS {
+                if percent >= threshold && threshold > *highest {
+                    out.push((threshold, index));
+                }
+            }
+            *highest = (*highest).max(percent);
+        }
+        self.fired = next;
+        out
+    }
+
+    pub fn fired(&self, row: &BudgetUtilisation) -> Option<u8> {
+        self.fired
+            .get(&(row.scope.as_str(), row.id, row.window_start))
+            .copied()
+    }
+}
+
+pub fn budget_threshold_payload(threshold: u8, row: &BudgetUtilisation) -> Value {
+    json!({
+        "scope": row.scope.as_str(),
+        "id": row.id.to_string(),
+        "team_id": row.team_id.map(|id| id.to_string()),
+        "name": row.name,
+        "window": row.window.as_str(),
+        "window_start": row.window_start,
+        "resets_at": row.resets_at,
+        "threshold_percent": threshold,
+        "ratio": row.ratio().map(|ratio| (ratio * 10_000.0).round() / 10_000.0),
+        "tokens_used": row.tokens_used,
+        "tokens_limit": row.tokens_limit,
+        "cost_micros_used": row.cost_micros_used,
+        "cost_micros_limit": row.cost_micros_limit,
+    })
+}
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeliveryReport {
@@ -43,6 +99,8 @@ async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
         Err(e) => tracing::warn!(error = %e, "webhook worker could not reclaim deliveries"),
     }
     let mut prune_at = now;
+    let mut budget_at = now;
+    let mut budgets = BudgetWatch::default();
     loop {
         tokio::select! {
             _ = stop.notified() => break,
@@ -61,6 +119,12 @@ async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
             Ok(_) => {}
             Err(e) => tracing::warn!(error = %e, "webhook poll failed"),
         }
+        if now >= budget_at {
+            budget_at = now.saturating_add(BUDGET_SWEEP_SECS);
+            if let Err(e) = sweep_budgets(&store, &mut budgets).await {
+                tracing::warn!(error = %e, "budget sweep failed");
+            }
+        }
         if now >= prune_at {
             prune_at = now.saturating_add(PRUNE_EVERY_SECS);
             let cutoff = now.saturating_sub(rrouter_store::OUTBOX_RETENTION_SECS);
@@ -72,6 +136,24 @@ async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
         }
     }
     tracing::info!("webhook worker stopped");
+}
+
+pub async fn sweep_budgets(store: &Store, watch: &mut BudgetWatch) -> Result<usize> {
+    let rows = store.budget_utilisation().await?;
+    let mut fired = 0;
+    for (threshold, index) in watch.crossings(&rows) {
+        let row = &rows[index];
+        let payload = budget_threshold_payload(threshold, row);
+        match enqueue_event(store, EventType::BudgetThreshold, payload).await {
+            Ok(true) => {
+                fired += 1;
+                tracing::info!(scope = row.scope.as_str(), id = %row.id, threshold, "budget threshold crossed");
+            }
+            Ok(false) => {}
+            Err(e) => tracing::warn!(error = %e, "budget threshold event failed"),
+        }
+    }
+    Ok(fired)
 }
 
 pub async fn deliver_due(

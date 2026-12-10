@@ -40,6 +40,7 @@ import {
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
 import { UsageTable, type AccountInfo } from "./usage/table";
+import { UsageAttributionCard } from "./usage/attribution";
 import { UnroutedDisclosure } from "./usage/unrouted";
 import { buildUnroutedSummary } from "./usage/unrouted-model";
 
@@ -401,6 +402,8 @@ export default function UsagePage() {
           loading={recentEvents.isLoading}
         />}
       </div>
+
+      <UsageAttributionCard hours={range.hours} rangeLabel={range.id} />
 
       {summary.isSuccess && <div className="flex flex-col gap-3">
         {!providerFilter ? (
