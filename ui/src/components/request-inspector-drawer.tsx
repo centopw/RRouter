@@ -28,16 +28,13 @@ export type RequestInspectorDrawerProps = {
   open?: boolean;
   onClose: () => void;
   baseUrl: string;
-  /** Key id -> key name; ids missing from the roster print as a dash. */
   keyNames?: Map<string, string>;
-  /** Connection label for this request, falling back to its recorded provider. */
   providerName?: string;
   onPrev?: (() => void) | null;
   onNext?: (() => void) | null;
   positionLabel?: string;
 };
 
-/** Non-blocking side drawer inspecting one gateway request, its timing, attempts, and replay links. */
 export function RequestInspectorDrawer({
   row,
   open,
@@ -76,9 +73,6 @@ function RequestInspectorBody({
   onNext,
   positionLabel,
 }: Omit<RequestInspectorDrawerProps, "open" | "row"> & { row: UsageEvent }) {
-  // This drawer is non-modal: Radix then closes by focusing its Dialog.Trigger, which this
-  // Modal does not render, and cancels the default restore — so focus would land on <body>.
-  // Remember the row that opened the panel and put focus back there when it unmounts.
   const [opener] = useState<HTMLElement | null>(() =>
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement
       ? document.activeElement
@@ -129,20 +123,14 @@ function RequestInspectorBody({
 
   const failed = row.status >= 400 || row.error !== null;
   const endpoint = row.endpoint ?? "/v1/chat/completions";
-  // Only streamed requests measure a first output, and only when it arrived before
-  // the stream ended; otherwise the split would be an invention.
   const measured = !failed && row.ttft_ms > 0 && row.ttft_ms < row.latency_ms;
   const generation = row.latency_ms - row.ttft_ms;
-  // The phases add up to the stored latency: upstream headers, model wait, generation.
   const phased = measured && row.upstream_ms > 0 && row.upstream_ms <= row.ttft_ms;
   const waitMs = phased ? row.ttft_ms - row.upstream_ms : 0;
 
   const detail = useUsageDetail(row.request_id || null);
   const registry = useModels();
   const { refetch } = detail;
-  // Attempts land when the request finishes, so reload on the transition from the
-  // in-flight status the log polled to the final one. Selecting another row is
-  // already a fresh query and must not double-fetch.
   const seen = useRef({ id: row.request_id, status: row.status });
   useEffect(() => {
     const prev = seen.current;
@@ -151,7 +139,6 @@ function RequestInspectorBody({
   }, [row.request_id, row.status, refetch]);
 
   const attempts = detail.data?.attempts ?? [];
-  // Status 0 means the attempt got no response at all, so it is a failure too.
   const failedAttempts = attempts.filter(
     (a) => a.status === 0 || a.status >= 400 || a.error !== null,
   );
@@ -162,8 +149,6 @@ function RequestInspectorBody({
 
   const requestedRef = requestedRefOf(row);
   const routedTo = routedTargetOf(row, registry.data);
-  // The resolution chain the gateway recorded: asked -> combo/alias -> targets. A row
-  // written before v48 (or by a non-chat route) has none, and shows nothing extra.
   const resolvedRef = row.resolved_ref?.trim() || "";
   const route = (row.route ?? row.route_trail?.split("\n") ?? [])
     .map((step) => step.trim())
@@ -264,6 +249,7 @@ function RequestInspectorBody({
             phased={phased}
             waitMs={waitMs}
             generation={generation}
+            outputTokens={row.output_tokens}
           />
         )}
 
@@ -412,8 +398,6 @@ function RequestInspectorBody({
           </section>
         ) : null}
 
-        {/* Collapsed by default and keyed by request, so the capture read happens only
-            when the reader asks for it and never carries over to the next row. */}
         {row.request_id ? (
           <Disclosure key={row.request_id} title="Captured bodies · request + response">
             <CaptureViewer requestId={row.request_id} />
@@ -422,6 +406,15 @@ function RequestInspectorBody({
       </div>
     </Modal>
   );
+}
+
+export function tokensPerSecondLabel(
+  outputTokens: number | null | undefined,
+  generationMs: number | null | undefined,
+): string | null {
+  if (!outputTokens || !generationMs || outputTokens <= 0 || generationMs <= 0) return null;
+  const rate = Math.round(outputTokens / (generationMs / 1000));
+  return rate > 0 && Number.isFinite(rate) ? `${rate} tok/s` : null;
 }
 
 function LatencyBreakdown({
@@ -433,6 +426,7 @@ function LatencyBreakdown({
   phased,
   waitMs,
   generation,
+  outputTokens,
 }: {
   latencyMs: number;
   ttftMs: number;
@@ -442,7 +436,9 @@ function LatencyBreakdown({
   phased: boolean;
   waitMs: number;
   generation: number;
+  outputTokens: number;
 }): ReactNode {
+  const rate = streamed && phased ? tokensPerSecondLabel(outputTokens, generation) : null;
   return (
     <div className="space-y-2">
       <div className="text-body text-muted">
@@ -455,6 +451,7 @@ function LatencyBreakdown({
             <div className="text-small text-faint">
               First output <span className="font-mono tnum">{ms(ttftMs)}</span> · generation{" "}
               <span className="font-mono tnum">{ms(generation)}</span>
+              {rate ? <span className="font-mono tnum"> · {rate}</span> : null}
             </div>
             <div
               aria-hidden
@@ -536,13 +533,11 @@ function DetailRow({
   );
 }
 
-/** `provider/model` of one attempt, as the attempt list spells it. */
 function attemptTargetName(attempt: RequestAttempt): string {
   const { provider, id } = splitRef(attempt.model);
   return `${provider ?? attempt.provider}/${id}`;
 }
 
-/** A replay command for the endpoint this request used; the key stays a placeholder. */
 export function curlFor(baseUrl: string, endpoint: string, model: string): string {
   const base = baseUrl.replace(/\/$/, "");
   if (endpoint === "/v1/messages") {
