@@ -11,7 +11,7 @@ them yet, so a green script (exit 0) is the actual claim of support.
 | Strategy | Request order | Best for |
 | --- | --- | --- |
 | `fallback` (default) | The stored order, top to bottom; the next model is tried only when the previous one fails. | A reliable primary with cheaper/secondary backups. |
-| `round_robin` | Starts one model later on every request (durable per-combo cursor) and wraps; a failure still falls through the rotated order. | Spreading load across equivalent models/accounts. |
+| `round_robin` | Starts at a member chosen by hashing the conversation, so every turn of one conversation starts on the same member; a failure still falls through the rotated order ([ADR 0076](decisions/0076-sticky-combo-rotation.md)). | Spreading conversations across equivalent models/accounts while keeping upstream prompt caches warm. |
 | `smart` | A **decision model** (`router_model`) picks one entry for the request; the list order is the fallback chain if the decision fails. | Cost/latency-aware routing with a cheap classifier. |
 
 ## API shape
@@ -57,15 +57,17 @@ POST /v1/chat/completions
 
 ## Round-robin semantics
 
-- The cursor is stored on the combo and survives restarts.
-- Request *n* starts at `cursor % len(models)` and advances the cursor once per routed
-  request; order wraps (`a, b, c, a, …`).
-- Within a request, failures still fall through the rotated order, so a dead first entry
-  costs a fallback, not the request.
-- `POST /api/combos` resets the cursor; duplicate concurrent requests may occasionally
-  start at the same position (at-most-once advancement is not a load balancer).
-- Round-robin distributes **requests**, not tokens: uneven response sizes still produce an
-  even request split.
+- The start member is `affinity % len(models)`, where the affinity hashes the model, the
+  system prompt, the first message and `prompt_cache_key`. It is stable for every turn of
+  a conversation, so the provider's prompt-prefix cache stays warm
+  ([ADR 0076](decisions/0076-sticky-combo-rotation.md)).
+- Distinct conversations hash to different starts, so load spreads across members in
+  aggregate; there is no stored cursor and no per-request write.
+- Within a request, failures still fall through the order rotated from the start, so a dead
+  first entry costs a fallback, not the request, and the order is the same every turn.
+- Requests with the same model, system prompt and first message share a member, so a
+  single long conversation (or a few that collide) loads one member more than the others.
+- Round-robin distributes **conversations**, not requests or tokens.
 
 ## Smart decision-model contract
 

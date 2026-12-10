@@ -1,10 +1,3 @@
-//! The proxy hot path: authenticate → parse once → plan → attempt → translate back.
-//!
-//! Non-streaming bodies are parsed exactly once and re-serialized once per dialect hop.
-//! Streaming bodies are never buffered: each upstream chunk is decoded to canonical
-//! events and re-encoded for the client, and whatever bytes the encoder produced are
-//! yielded immediately (at most one `Bytes` per upstream chunk).
-
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -38,65 +31,38 @@ use crate::state::{
     check_prompt, dialect_of, prompt_text, AppState, Caller, RateLimits, Slot, WindowUsage,
 };
 
-/// Request body limit: a 100k-token request plus base64 images still fits.
 const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
-/// Upstream error bodies are truncated to this many bytes before being passed on.
 const MAX_ERROR_BODY: usize = 4096;
 
-/// Rows one semantic lookup compares. The scan is already scope-filtered in SQL; this
-/// bound keeps a pathological table from turning one request into a million cosine calls.
 const SEMANTIC_SCAN_LIMIT: usize = 512;
-/// Smart-combo decision budget. The decision is an optimization, never a dependency.
 const SMART_DECISION_TIMEOUT: Duration = Duration::from_secs(8);
-/// Output cap for the decision call: one short JSON object.
 const SMART_DECISION_MAX_TOKENS: u32 = 128;
-/// User text included in the decision prompt.
 const SMART_PROMPT_CHARS: usize = 4_000;
-/// Exact-match cache control: `hit`/`miss` on the response, and the client's `bypass`
-/// opt-out on the request.
 const CACHE_HEADER: &str = "x-rrouter-cache";
 
 type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 
-/// Registry id of the Antigravity (Google Cloud Code Assist) provider.
 const GOOGLE_ANTIGRAVITY: &str = "google-antigravity";
 
 fn is_google_cca(provider: &str) -> bool {
     provider == GOOGLE_ANTIGRAVITY
 }
 
-/// Registry id of the Claude subscription (Anthropic OAuth) provider.
-///
-/// Only this id takes the refusal taxonomy: the `anthropic` API-key provider is a different
-/// credential, never subject to the subscription gate, and its `400`s are ordinary request
-/// errors.
 const CLAUDE_SUBSCRIPTION: &str = "claude";
 
 fn is_claude_subscription(provider: &str) -> bool {
     provider == CLAUDE_SUBSCRIPTION
 }
 
-/// `true` when an answer carried the provider's own rate-limit headers.
-///
-/// The one signal that separates a real throttle from the Claude subscription gate's fake
-/// `429`: every genuine throttle reports its budget, and the gate reports nothing at all.
 fn carries_rate_limit_headers(headers: &HeaderMap) -> bool {
     headers
         .keys()
         .any(|name| name.as_str().starts_with("anthropic-ratelimit-"))
 }
 
-/// Bytes of one captured body kept in the database.
-///
-/// Capture is a debugging aid, never a reason to fail a request or let the database grow
-/// without bound, so a longer body is stored as a prefix plus an explicit marker naming
-/// both sizes.
 const CAPTURE_CAP: usize = 64 * 1024;
 
-/// Headers whose values never reach the capture table. They are still listed by name so
-/// a reader can see that the client sent one; only the value is replaced.
 const CAPTURE_REDACTED: &[&str] = &[
-    // `x-edge-key` carries a free-mode account credential on an egress hop.
     "authorization",
     "x-api-key",
     "api-key",
@@ -104,17 +70,10 @@ const CAPTURE_REDACTED: &[&str] = &[
     "x-edge-key",
 ];
 
-/// The stored prefix of one body, and whether it was cut.
-///
-/// `total` is the byte count actually observed, which a live stream knows even when only
-/// a prefix was kept. The cut is moved back onto a character boundary so the stored text
-/// never ends in a mangled multibyte sequence.
 fn capture_text(raw: &[u8], total: usize) -> (String, bool) {
     if total <= CAPTURE_CAP {
         return match std::str::from_utf8(raw) {
             Ok(text) => (text.to_string(), false),
-            // An audio or multipart upload is counted, never stored as a lossy string:
-            // mojibake in the inspector would suggest the body was text.
             Err(_) => (format!("[binary body: {total} bytes not stored]"), false),
         };
     }
@@ -129,10 +88,6 @@ fn capture_text(raw: &[u8], total: usize) -> (String, bool) {
     (text, true)
 }
 
-/// The client's request headers as JSON, with every credential-bearing value replaced.
-///
-/// Only the client-facing headers are captured: the headers sent upstream carry the
-/// gateway's own provider credentials and must never be stored.
 fn capture_headers(headers: &HeaderMap) -> String {
     let mut map = serde_json::Map::new();
     for (name, value) in headers {
@@ -151,10 +106,6 @@ fn capture_headers(headers: &HeaderMap) -> String {
     Value::Object(map).to_string()
 }
 
-/// Store the request half of a capture, off the hot path.
-///
-/// Nothing is written while the setting is off, so an operator who never enables capture
-/// accumulates no rows to clean up afterwards.
 fn capture_request(state: &Arc<AppState>, request_id: Uuid, headers: &HeaderMap, raw: &[u8]) {
     if !crate::settings::capture_bodies() {
         return;
@@ -174,11 +125,6 @@ fn capture_request(state: &Arc<AppState>, request_id: Uuid, headers: &HeaderMap,
     });
 }
 
-/// Tee a response body into the capture table as it streams.
-///
-/// The client sees every chunk unchanged and immediately; the copy is bounded and is
-/// written when the body ends or is dropped (a disconnected client), whichever comes
-/// first. A response built while capture is off is returned untouched.
 fn capture_response(state: &Arc<AppState>, request_id: Uuid, resp: Response) -> Response {
     if !crate::settings::capture_bodies() {
         return resp;
@@ -195,21 +141,16 @@ fn capture_response(state: &Arc<AppState>, request_id: Uuid, resp: Response) -> 
     Response::from_parts(parts, Body::from_stream(stream))
 }
 
-/// The forwarding stream behind [`capture_response`].
 struct CaptureBody {
     inner: axum::body::BodyDataStream,
     store: Arc<rrouter_store::Store>,
     request_id: Uuid,
-    /// The first [`CAPTURE_CAP`] bytes seen, which is all that is stored.
     buffer: Vec<u8>,
-    /// Every byte forwarded, including the ones past the cap.
     total: usize,
     written: bool,
 }
 
 impl CaptureBody {
-    /// Write the stored copy once. Called from the stream end and from `Drop`; the flag
-    /// makes it idempotent because whichever comes first wins.
     fn flush(&mut self) {
         if self.written {
             return;
@@ -264,28 +205,18 @@ impl Drop for CaptureBody {
     }
 }
 
-/// Registry id of Qoder, whose COSY-signed envelope is rebuilt and re-signed per attempt.
 const QODER: &str = "qoder";
 
 fn is_qoder(provider: &str) -> bool {
     provider == QODER
 }
 
-/// `true` when a request to this provider's dialect can never be served from a cache: both
-/// upstream-only dialects embed per-attempt ids (and Qoder a timestamp-bound signature).
 fn cache_exempt(provider: &str) -> bool {
     is_google_cca(provider) || is_qoder(provider)
 }
 
-/// Bytes of upstream SSE buffered while looking for Qoder's first frame. Beyond this the
-/// gateway stops waiting and forwards what it has: a first frame that large is not a failure
-/// signal, and a client waiting on a completion matters more than a late peek.
 const QODER_PEEK_LIMIT: usize = 64 * 1024;
 
-/// Project id the CCA envelope must carry, from the credential's provider-specific data.
-///
-/// A missing project is a configuration error the operator can fix; answer `400` with the
-/// field's name instead of sending an envelope the backend will reject.
 fn cca_project(creds: &Credentials) -> Result<String> {
     creds
         .extra
@@ -301,55 +232,30 @@ fn cca_project(creds: &Credentials) -> Result<String> {
         })
 }
 
-/// One attempt's outbound target: primary URL, the CCA production fallback (when the
-/// primary is not already it), the dialect that URL speaks, its headers and, for CCA, the
-/// project id the envelope needs.
 struct Prepared {
     urls: Vec<String>,
     dialect: Dialect,
     headers: HeaderMap,
     project: Option<String>,
-    /// COSY state for a Qoder attempt; `None` for every other provider.
     qoder: Option<QoderPrepared>,
-    /// The account's own egress client: pinned to its proxy when it has one, so every
-    /// send for this attempt — including the catalog and signer calls a Qoder attempt
-    /// makes before the chat — leaves from the same address.
     http: reqwest::Client,
-    /// The pool member this send is routed through, when the attempt was rewritten to an
-    /// egress. The id is fed back to the pool's breaker after the send.
     egress: Option<String>,
-    /// The direct send this attempt was rewritten away from. Kept so a relay that rejects
-    /// RRouter's own credential (a relay-side 401/403) can be retried from the account's
-    /// own address instead of charging that refusal to the account's breaker.
     direct: Option<DirectLeg>,
 }
 
-/// The account's own target for an attempt, saved before an egress rewrite.
-///
-/// `http` is the account's per-account proxy client: the replay must leave from the same
-/// address the operator configured, never from the gateway's home address.
 struct DirectLeg {
     urls: Vec<String>,
     headers: HeaderMap,
     http: reqwest::Client,
 }
 
-/// What one Qoder attempt needs beyond its headers: the signer, the account's own
-/// `model_config` block for the model, and the envelope's model identity.
 struct QoderPrepared {
     signer: rrouter_auth::qoder::QoderCredentials,
     model_config: Value,
-    /// Canonical Qoder key, alias prefix stripped.
     model: String,
-    /// Stable per-(account, model) session id; the upstream keys its queue by it.
     session_id: String,
 }
 
-/// The bearer token a prepared attempt will actually send.
-///
-/// The `401` recovery compares this with what the store holds: if they differ, a peer
-/// already rotated the credential while this request was in flight and the stored token is
-/// the answer, so the refresh endpoint must not be contacted again.
 fn sent_bearer(prepared: &Prepared) -> Option<&str> {
     prepared
         .headers
@@ -376,10 +282,6 @@ fn google_cca_headers(
     Ok(headers)
 }
 
-/// Encode and sign one Qoder attempt: the obfuscated body plus the headers that cover it.
-///
-/// Separate from [`Prepared`] because the signature is body-bound: building it once per
-/// attempt (rather than once per request) is what makes a retry legal.
 fn signed_qoder_body(
     prepared: &Prepared,
     qoder: &QoderPrepared,
@@ -402,13 +304,6 @@ fn signed_qoder_body(
     Ok((headers, body))
 }
 
-/// Read Qoder's first SSE frame before the gateway commits to `200`.
-///
-/// The HTTP status is always `200`; a queued model, a quota block or an upstream failure
-/// arrives as the first `{statusCodeValue, body}` envelope. Those have to fail the attempt
-/// so the dispatcher can cool the candidate down and try the next one, which is only
-/// possible before a byte reaches the client. Everything buffered is forwarded untouched:
-/// the decoder re-reads it, so nothing is lost.
 pub(crate) async fn qoder_stream(resp: reqwest::Response) -> Result<ByteStream> {
     use bytes::Buf as _;
 
@@ -447,8 +342,6 @@ pub(crate) async fn qoder_stream(resp: reqwest::Response) -> Result<ByteStream> 
     }
 }
 
-/// The store combo a model reference resolves to, mirroring the planner's one alias
-/// hop and `combo:` prefix rule.
 async fn resolve_combo(
     state: &AppState,
     model: &str,
@@ -468,8 +361,6 @@ async fn resolve_combo(
     Ok(None)
 }
 
-/// Request-scoped combo rotation: `None` keeps stored order (fallback), `Some(i)` starts
-/// the model list at `i`. Round-robin advances the durable cursor exactly once here.
 async fn combo_rotation(
     state: &Arc<AppState>,
     model: &str,
@@ -482,7 +373,10 @@ async fn combo_rotation(
     };
     match combo.strategy {
         rrouter_store::ComboStrategy::Fallback => Ok(None),
-        rrouter_store::ComboStrategy::RoundRobin => Ok(state.store.next_combo_start(&name).await?),
+        rrouter_store::ComboStrategy::RoundRobin => Ok(match combo.models.len() {
+            0 => Some(0),
+            count => Some((affinity_of(canonical) % count as u64) as usize),
+        }),
         rrouter_store::ComboStrategy::Smart => Ok(Some(
             smart_start(state, &name, &combo, canonical, key, trace).await?,
         )),
@@ -506,8 +400,6 @@ async fn smart_start(
         tracing::warn!(request_id = %trace.request_id, combo = %name, "smart combo has no router_model; using the first candidate");
         return Ok(0);
     };
-    // Runtime recursion guard in addition to create-time validation: a later edit could
-    // make the router model a combo, and a decision must never re-enter one.
     if router == name || resolve_combo(state, router).await?.is_some() {
         tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo router_model resolves to a combo; using the first candidate");
         return Ok(0);
@@ -520,8 +412,6 @@ async fn smart_start(
         "temperature": 0.0,
         "stream": false,
     });
-    // Boxed: the decision path re-enters the proxy, and boxing breaks the async
-    // recursion cycle (runtime recursion itself is blocked by validation/guards).
     let call = Box::pin(complete_for(state, Dialect::OpenAiChat, &body, key));
     let decision = tokio::time::timeout(SMART_DECISION_TIMEOUT, call).await;
     let start = match decision {
@@ -583,31 +473,18 @@ fn smart_choice(response: &ChatResponse, models: &[String]) -> Option<usize> {
     models.iter().position(|model| model == choice)
 }
 
-/// The request's provider policy: the body's `provider` object with the `x-rrouter-*`
-/// headers laid over it. `None` means the request expressed no preference.
-///
-/// Parsed once per request so a validation error is a `400` before any planning, and so
-/// the policy cannot disagree with the body field that will be stripped from the
-/// outbound request (the gateway consumes `provider`; a provider must not see it).
 pub(crate) fn provider_policy(body: &Value, headers: &HeaderMap) -> Result<Option<ProviderPolicy>> {
     ProviderPolicy::from_request(body, |name| {
         headers.get(name).and_then(|value| value.to_str().ok())
     })
 }
 
-/// Admit a request, and record where the key stands whatever the answer.
-///
-/// A request refused by a rate limit still carries the headers: "remaining 0, reset in 1s"
-/// is the actionable form of the 429 the client is about to receive, and it is the same
-/// numbers the next successful response would report.
 async fn admit_or_explain(
     state: &crate::state::AppState,
     caller: &Caller,
     model: &str,
     trace: &RequestTrace,
 ) -> Result<()> {
-    // Budgeted keys/teams take their lock before the spend check; the guard moves into
-    // the response and is released only after the usage row is durable.
     let hold = state.budget_hold(caller).await?;
     match state.admit(caller, model).await {
         Ok(limits) => {
@@ -626,14 +503,11 @@ async fn admit_or_explain(
     }
 }
 
-/// Entry point for `/v1/chat/completions`, `/v1/messages`, `/v1/responses`.
 pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let inbound = dialect_of(req.uri());
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, Some(&parts.headers));
     let started = Instant::now();
-    // The slot is taken before the body is read: an overloaded gateway must not spend
-    // memory buffering a request it has already decided to refuse.
     let permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
         Slot::Full => return trace.respond(started, overloaded_response(inbound)),
@@ -656,13 +530,11 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
     }
 }
 
-/// `/v1/embeddings`: passthrough for [OI]-compatible providers, `501` otherwise.
 pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let inbound = dialect_of(req.uri());
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, Some(&parts.headers));
     let started = Instant::now();
-    // Held for this whole scope: a non-streaming response releases it when it is built.
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
         Slot::Full => {
@@ -682,21 +554,14 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
     };
     capture_request(&state, trace.request_id, &parts.headers, &raw);
     match embeddings_inner(&state, &parts.headers, &raw, &trace).await {
-        // Non-streaming: the permit dies with this scope, after the body is built.
         Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail(&state, started, Dialect::OpenAiEmbeddings, &e),
     }
 }
 
-/// Endpoints that only some providers implement. RRouter forwards the client body to the
-/// resolved provider instead of translating it: both are provider-native JSON shapes the
-/// canonical request cannot represent, and pretending with an estimate would be worse
-/// than a clear 501 for providers that do not have the endpoint.
 #[derive(Clone, Copy)]
 enum Special {
-    /// `POST /v1/messages/count_tokens` — Anthropic counts exactly.
     CountTokens,
-    /// `POST /v1/responses/compact` — OpenAI/Codex conversation compaction.
     Compact,
 }
 
@@ -708,7 +573,6 @@ impl Special {
         }
     }
 
-    /// Provider base URL for this endpoint family, when the provider has one.
     fn base(self, spec: &ProviderSpec) -> Option<&'static str> {
         match self {
             Self::CountTokens => spec.messages_url,
@@ -731,8 +595,6 @@ impl Special {
         }
     }
 
-    /// The client-facing path, recorded on usage rows: these endpoints have no canonical
-    /// dialect endpoint to fall back on.
     fn endpoint(self) -> &'static str {
         match self {
             Self::CountTokens => "/v1/messages/count_tokens",
@@ -753,7 +615,6 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), kind.dialect(), Some(&parts.headers));
     let started = Instant::now();
-    // Held for this whole scope: a non-streaming response releases it when it is built.
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
         Slot::Full => return trace.respond(started, overloaded_response(kind.dialect())),
@@ -772,7 +633,6 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
     };
     capture_request(state, trace.request_id, &parts.headers, &raw);
     match special_inner(state, &parts.headers, &raw, kind, &trace).await {
-        // Non-streaming: the permit dies with this scope, after the body is built.
         Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
     }
@@ -792,16 +652,9 @@ async fn special_inner(
         .and_then(Value::as_str)
         .ok_or_else(|| Error::BadRequest("missing model".into()))?
         .to_string();
-    // Per-key mapping first, then governance and planning, so the allowlist and the
-    // routed ref both see the model this key actually asked for.
     let model = state.mapped_model(caller.key_id(), &requested).await?;
     trace.set_model(&model);
     trace.set_requested_model(&requested);
-    // These endpoints forward a provider-native body, so the prompt is read through the
-    // canonical parser — but only for a key that has a policy: a body these parsers do
-    // not model must keep streaming through untouched for every other key. Only the
-    // input side applies here: a count/compaction reply is provider-shaped JSON that
-    // never becomes a canonical response, so `scan_output` guards chat responses only.
     if caller.guardrails().is_some() {
         let canonical = rrouter_translate::parse_request(kind.dialect(), &body)?;
         check_prompt(&caller, &prompt_text(&canonical))?;
@@ -830,8 +683,6 @@ async fn special_inner(
             },
         )
         .await?;
-    // Fallback only makes sense between providers that have the endpoint; asking the
-    // next candidate would answer with a NoRoute that stops the chain anyway.
     let candidates: Vec<Candidate> = plan
         .candidates
         .iter()
@@ -857,8 +708,6 @@ async fn special_inner(
         })
         .await?;
     let value = outcome.result?;
-    // These endpoints are not chat requests, so a body without usage is not a zero-cost
-    // row: it means the upstream reported nothing to account for.
     if let Some(usage) = reported_usage(&value) {
         record_once(
             state,
@@ -887,10 +736,6 @@ async fn special_inner(
     Ok(json_response(StatusCode::OK, value))
 }
 
-/// Token counts a passthrough body reports, in either protocol's naming.
-///
-/// `None` means the upstream said nothing about cost, which is the normal answer for
-/// `count_tokens`; `Some` means the call did billable work and belongs in the usage log.
 fn reported_usage(value: &Value) -> Option<Usage> {
     let usage = value.get("usage")?;
     let count = |name: &str| {
@@ -990,31 +835,19 @@ async fn send_special(
     Ok(serde_json::from_slice(&bytes)?)
 }
 
-/// Endpoints some providers implement and others do not, forwarded without translation:
-/// the body and the response are both the provider's own wire shapes.
-///
-/// Translation is impossible here (the canonical request has no image, audio or
-/// multipart representation), and an invented one would be worse than the `501` a
-/// provider without the endpoint earns.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {
-    /// `POST /v1/images/generations` — JSON in, JSON out.
     Images,
-    /// `POST /v1/audio/speech` — JSON in, audio bytes out.
     Speech,
-    /// `POST /v1/audio/transcriptions` — multipart in, JSON out.
     Transcriptions,
-    /// `GET /v1/audio/voices` — JSON out.
     Voices,
 }
 
 impl Pass {
-    /// These endpoints are OpenAI protocol, so their errors are too.
     fn dialect(self) -> Dialect {
         Dialect::OpenAiChat
     }
 
-    /// The provider's native URL, when it documents the endpoint.
     fn native(self, spec: &ProviderSpec) -> Option<&'static str> {
         match self {
             Self::Images => spec.images_url,
@@ -1024,7 +857,6 @@ impl Pass {
         }
     }
 
-    /// Client-facing path, recorded on usage rows and named in a `501`.
     fn endpoint(self) -> &'static str {
         match self {
             Self::Images => "/v1/images/generations",
@@ -1034,7 +866,6 @@ impl Pass {
         }
     }
 
-    /// `501` message prefix: names the endpoint the provider does not serve.
     fn unsupported(self) -> &'static str {
         match self {
             Self::Images => "POST /v1/images/generations for this provider",
@@ -1083,7 +914,6 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
     };
     capture_request(state, trace.request_id, &parts.headers, &raw);
     match passthrough_inner(state, &parts.headers, &raw, kind, &trace).await {
-        // Audio streams: the slot has to outlive this handler and die with the body.
         Ok(resp) => capture_response(
             state,
             trace.request_id,
@@ -1093,7 +923,6 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
     }
 }
 
-/// Keep a response's concurrency slot until its body is consumed or dropped.
 fn hold_slot(resp: Response, permit: Option<OwnedSemaphorePermit>) -> Response {
     let Some(permit) = permit else {
         return resp;
@@ -1106,7 +935,6 @@ fn hold_slot(resp: Response, permit: Option<OwnedSemaphorePermit>) -> Response {
     Response::from_parts(parts, Body::from_stream(held))
 }
 
-/// A body that holds a semaphore permit for its whole life.
 struct Held {
     inner: axum::body::BodyDataStream,
     _permit: OwnedSemaphorePermit,
@@ -1147,7 +975,6 @@ async fn passthrough_inner(
                     })
                     .await?;
                 let audio = outcome.result?;
-                // An audio body reports no token counts: the row says 0, not a guess.
                 record_passthrough(
                     state,
                     &outcome.candidate,
@@ -1184,9 +1011,6 @@ async fn passthrough_inner(
     }
 }
 
-/// Token Saver: compress noisy tool results in a canonical request. Headers may force
-/// it on or off per request (`x-rrouter-rtk: on|off`); otherwise the stored setting wins.
-/// Guardrails run before this, so a blocked phrase cannot hide inside a dropped middle.
 fn rtk_enabled(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get("x-rrouter-rtk")
@@ -1195,10 +1019,6 @@ fn rtk_enabled(headers: &axum::http::HeaderMap) -> bool {
         .unwrap_or_else(crate::settings::rtk)
 }
 
-/// Record what this request's compression removed, off the response path.
-///
-/// Called once per request and only when the body actually changed, so a row's presence
-/// is the signal. Reporting must never cost a request: a failed write is a warning.
 fn record_compression(
     state: &Arc<AppState>,
     request_id: Uuid,
@@ -1233,10 +1053,6 @@ fn record_rtk(stats: &rrouter_rtk::Stats) {
     );
 }
 
-/// Caveman: append the terse-output instruction to the canonical prompt. Headers may
-/// force it off per request (`x-rrouter-caveman: off|0|false`); otherwise the stored
-/// setting wins. Guardrails and RTK have already run, so the decision sees what the
-/// provider will.
 fn caveman_enabled(headers: &axum::http::HeaderMap) -> bool {
     headers
         .get("x-rrouter-caveman")
@@ -1245,8 +1061,6 @@ fn caveman_enabled(headers: &axum::http::HeaderMap) -> bool {
         .unwrap_or_else(crate::settings::caveman)
 }
 
-/// Plan for a JSON passthrough: the model is required, this key's mapping and limits
-/// apply, and only providers that serve the endpoint stay in the plan.
 async fn json_plan(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -1291,8 +1105,6 @@ async fn json_plan(
     Ok(supported(state, plan, kind))
 }
 
-/// Drop the candidates whose provider does not have the endpoint. `None` means nobody
-/// does, so the route answers `501` and nothing is sent.
 fn supported(state: &AppState, plan: Plan, kind: Pass) -> Option<Plan> {
     let candidates: Vec<Candidate> = plan
         .candidates
@@ -1310,13 +1122,11 @@ fn supported(state: &AppState, plan: Plan, kind: Pass) -> Option<Plan> {
     Some(Plan { candidates, ..plan })
 }
 
-/// An upstream audio body and the content type that describes it, relayed untouched.
 struct Audio {
     content_type: Option<HeaderValue>,
     bytes: ByteStream,
 }
 
-/// Relay audio bytes, never buffering the clip.
 fn audio_response(audio: Audio) -> Response {
     let mut resp = Response::new(Body::from_stream(audio.bytes));
     if let Some(ct) = audio.content_type {
@@ -1325,8 +1135,6 @@ fn audio_response(audio: Audio) -> Response {
     resp
 }
 
-/// Native URL (account override applied), outbound headers and the account's egress
-/// client for one passthrough attempt.
 async fn prepare_pass(
     state: &Arc<AppState>,
     client: &HeaderMap,
@@ -1366,7 +1174,6 @@ async fn prepare_pass(
     Ok((rrouter_auth::with_query(&url, spec), headers, http))
 }
 
-/// One JSON passthrough attempt. The model is the provider's own bare id.
 async fn send_json(
     state: &Arc<AppState>,
     client: &HeaderMap,
@@ -1389,7 +1196,6 @@ async fn send_json(
     read_json(&candidate, resp).await
 }
 
-/// One speech attempt: headers are enough to commit, the body streams to the client.
 async fn send_speech(
     state: &Arc<AppState>,
     client: &HeaderMap,
@@ -1427,8 +1233,6 @@ async fn send_speech(
     })
 }
 
-/// One transcription attempt. The client's own `content-type` (boundary included) and
-/// raw bytes are forwarded: re-encoding the form would invalidate the boundary.
 async fn send_multipart(
     state: &Arc<AppState>,
     client: &HeaderMap,
@@ -1469,8 +1273,6 @@ async fn send_voices(
     read_json(&candidate, resp).await
 }
 
-/// A passthrough reply: 4xx/5xx become the proxy's upstream error, a JSON success is
-/// relayed with the upstream status (some providers answer `202` with a handle).
 async fn read_json(candidate: &Candidate, resp: reqwest::Response) -> Result<(StatusCode, Value)> {
     let status = resp.status();
     if !status.is_success() {
@@ -1487,7 +1289,6 @@ async fn read_json(candidate: &Candidate, resp: reqwest::Response) -> Result<(St
     Ok((status, serde_json::from_slice(&bytes)?))
 }
 
-/// `POST /v1/audio/transcriptions` with the client's multipart body untouched.
 async fn transcriptions_inner(
     state: &Arc<AppState>,
     headers: &axum::http::HeaderMap,
@@ -1513,8 +1314,6 @@ async fn transcriptions_inner(
             trace.set_model(&model);
             trace.set_requested_model(&requested);
             admit_or_explain(state, caller, &model, trace).await?;
-            // A multipart body has no `provider` object; only the headers can carry
-            // routing preferences on this endpoint.
             let policy = provider_policy(&Value::Null, headers)?;
             let config = state.config.load();
             let canary_seed = canary_seed_for(trace, None);
@@ -1540,9 +1339,6 @@ async fn transcriptions_inner(
                 .await?
         }
         None => {
-            // No model in the form: the endpoint needs an account, not a model. The
-            // allowlist is checked against the empty model, so a key restricted to
-            // specific models is told to name one rather than bypassing its list.
             let Some(candidate) =
                 hint_candidate(state, Pass::Transcriptions, caller.team_id()).await?
             else {
@@ -1630,8 +1426,6 @@ async fn voices_inner(
     Ok(json_response(status, value))
 }
 
-/// First active connection whose provider serves `kind`: the account an endpoint with no
-/// model in its request has to borrow. A team key borrows only its own team's account.
 async fn hint_candidate(
     state: &Arc<AppState>,
     kind: Pass,
@@ -1657,11 +1451,6 @@ async fn hint_candidate(
         }))
 }
 
-/// One form field from a raw `multipart/form-data` body.
-///
-/// A real multipart parser exists to re-encode the form, and re-encoding would break the
-/// boundary the client signed its `content-type` with. This reads the one value the route
-/// needs and leaves the bytes alone.
 fn multipart_field(raw: &[u8], name: &str) -> Option<String> {
     let needle = format!("name=\"{name}\"");
     let needle = needle.as_bytes();
@@ -1670,7 +1459,6 @@ fn multipart_field(raw: &[u8], name: &str) -> Option<String> {
         let pos = at + rel;
         let value_start = pos + needle.len();
         at = value_start;
-        // `filename="model"` contains the needle; only a real attribute counts.
         if pos > 0 && (raw[pos - 1].is_ascii_alphanumeric() || raw[pos - 1] == b'-') {
             continue;
         }
@@ -1693,8 +1481,6 @@ fn find_bytes(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
 
-/// One usage row per delivered passthrough. Token counts are the upstream's own; a body
-/// that reports nothing records 0 instead of a guess.
 #[allow(clippy::too_many_arguments)]
 fn record_passthrough(
     state: &AppState,
@@ -1731,14 +1517,9 @@ fn record_passthrough(
     );
 }
 
-/// Fallback reason token when a paid request fails with quota/429/402 and automatic
-/// free-mode fallback is turned on. Any other error (auth, 400, 5xx, rate-limit RPM/TPM)
-/// returns `None` and is surfaced untouched to the client.
 fn free_fallback_reason(err: &Error) -> Option<&'static str> {
     match err {
         Error::Limited { code, .. } => match *code {
-            // The admission/planner codes actually emitted for durable spend exhaustion
-            // and account-quota exhaustion.
             "budget_exhausted" | "team_budget_exhausted" | "quota_exhausted" => Some("quota"),
             "all_candidates_cooling_down" => Some("rate_limit"),
             _ => None,
@@ -1761,18 +1542,12 @@ fn attach_fallback_headers(resp: &mut Response, reason: &str, candidate: &Candid
     }
 }
 
-/// Restore the paid attempt's provider/connection labels after a failed free fallback, so
-/// the usage/failure row is attributed to the provider that actually took the paid request
-/// rather than the last (failed) free candidate.
 fn restore_paid_labels(trace: &RequestTrace, paid: &(String, Option<Uuid>)) {
     let mut labels = trace.labels();
     labels.provider.clone_from(&paid.0);
     labels.connection = paid.1;
 }
 
-/// Retry a failed paid request once against the `"free"` pool when automatic fallback is
-/// opted in. Returns the original paid error unchanged if fallback is disabled, not
-/// allowed by policy, or the free pool itself fails.
 #[allow(clippy::too_many_arguments)]
 async fn try_free_fallback(
     state: &Arc<AppState>,
@@ -1794,9 +1569,6 @@ async fn try_free_fallback(
     {
         return Err(paid_err);
     }
-    // A key whose allowlist does not admit the `free` pool may never be served by it: an
-    // allowlist of `["gpt-4o"]` with an exhausted budget is still a 403, not an anonymous
-    // OpenCode send. `model_allowed` also honours `*`.
     if let Some(allowed) = caller.allowed_models() {
         if !rrouter_router::model_allowed(allowed, "free") {
             return Err(paid_err);
@@ -1809,8 +1581,6 @@ async fn try_free_fallback(
         return Err(paid_err);
     }
 
-    // Snapshot the paid attempt's labels before any free dispatch overwrites them, so a
-    // failed fallback still reports the *paid* provider/connection on the usage row.
     let paid_labels = {
         let labels = trace.labels();
         (labels.provider.clone(), labels.connection)
@@ -1819,11 +1589,6 @@ async fn try_free_fallback(
     let config = state.config.load();
     let affinity = affinity_of(canonical);
     let capacity = crate::provider_usage::cached_hints();
-    // The request's routing policy (only/ignore/zdr/data_collection/max_price) applies to
-    // the free plan too: a fallback must not silently route around an explicit
-    // `provider.only` / `data_collection: deny` / `max_price` ceiling. `only`/`ignore`
-    // will usually leave no free candidates, in which case the original paid error is
-    // returned below.
     let policy_owned = policy.cloned();
     let Ok(plan) = state
         .planner
@@ -1863,7 +1628,6 @@ async fn try_free_fallback(
     );
     trace.set_fallback_reason(Some(reason));
     trace.label_plan(&plan);
-    // Free fallback costs 0; release any paid budget hold so it does not serialize free traffic.
     let _ = trace.take_budget_hold();
 
     let client_stream = plan.stream || canonical.stream;
@@ -1995,9 +1759,6 @@ async fn try_free_fallback(
     Ok(http_resp)
 }
 
-/// `permit` is this request's concurrency slot. It is moved into the streamed response
-/// when there is one (the stream owns it), and simply dropped otherwise — after the body
-/// has been built.
 async fn handle(
     state: &Arc<AppState>,
     inbound: Dialect,
@@ -2008,27 +1769,17 @@ async fn handle(
 ) -> Result<Response> {
     let caller = trace.authenticate(state, headers).await?;
     let started = Instant::now();
-    // One snapshot for the whole request: planning, cache and usage bookkeeping below all
-    // read the same configuration even if a reload lands mid-request.
     let config = state.config.load();
 
     let mut body: Value = serde_json::from_slice(raw)?;
     let mut canonical = rrouter_translate::parse_request(inbound, &body)?;
-    // This key's model mapping is one hop that runs before alias/combo resolution.
     let model = state
         .mapped_model(caller.key_id(), &canonical.model)
         .await?;
     trace.set_model(&model);
     trace.set_requested_model(&canonical.model);
     trace.set_reasoning_effort(&body);
-    // Guardrails run on the canonical text after authentication and before any
-    // governance bookkeeping or dispatch: a refused prompt costs no provider call, no
-    // rate-limit slot and no cache entry.
     check_prompt(&caller, &prompt_text(&canonical))?;
-    // PII redaction is an explicit per-key opt-in and runs after the guardrail decision
-    // (a blocked phrase inside an email must still block) and before planning, the cache
-    // key and dispatch. The wire body is redacted, so same-dialect forwarding is covered
-    // too, then the canonical request is refreshed from it.
     let redact_pii = caller.guardrails().is_some_and(|policy| policy.redact_pii);
     if redact_pii {
         let report = crate::redaction::redact_json_body(&mut body);
@@ -2038,12 +1789,7 @@ async fn handle(
             canonical = rrouter_translate::parse_request(inbound, &body)?;
         }
     }
-    // Routing preferences are read early enough that a budget-exhausted fallback respects
-    // an explicit `allow_fallbacks: false`.
     let policy = provider_policy(&body, headers)?;
-    // Governance runs before planning: an inactive/expired key, a model outside the
-    // allowlist, or an exhausted quota must not reach a paid provider. When the key's or
-    // team's paid budget is exhausted and automatic free fallback is on, route to `free`.
     if let Err(err) = admit_or_explain(state, &caller, &model, trace).await {
         return try_free_fallback(
             state,
@@ -2062,8 +1808,6 @@ async fn handle(
         )
         .await;
     }
-    // Token Saver runs on the wire body after guardrails: same-dialect forwarding sends
-    // this body unchanged, and the canonical parse is refreshed from the compressed text.
     let mut rtk_stats: Option<rrouter_rtk::Stats> = None;
     if rtk_enabled(headers) {
         if let Some(stats) = rrouter_rtk::compress_source(&mut body, inbound) {
@@ -2072,9 +1816,6 @@ async fn handle(
             rtk_stats = Some(stats);
         }
     }
-    // Caveman runs after RTK: the style instruction is appended to the prompt that will
-    // actually be sent, and the canonical parse is refreshed from the rewritten body.
-    // Injection is fail-open, so an unrecognised body simply stays as it was.
     let mut caveman_injected = false;
     if caveman_enabled(headers) {
         let level = crate::settings::caveman_level();
@@ -2097,11 +1838,7 @@ async fn handle(
     let key_id = caller.key_id();
     let affinity = affinity_of(&canonical);
     let canary_seed = canary_seed_for(trace, Some(affinity));
-    // Combo strategy is request-scoped: round-robin advances its durable cursor and a
-    // smart decision runs exactly once here, before the plan that dispatch consumes.
     let combo_start = combo_rotation(state, &model, &canonical, key_id, trace).await?;
-    // Subscription headroom is a cached, per-account hint. Reading it never performs a
-    // provider call: the background refresh owns that traffic.
     let capacity = crate::provider_usage::cached_hints();
     let plan = match state
         .planner
@@ -2148,8 +1885,6 @@ async fn handle(
     };
     trace.label_plan(&plan);
     let client_stream = plan.stream || canonical.stream;
-    // A stream-only upstream (codex) refuses every non-streaming request, so a
-    // non-streaming client is served by streaming upstream and reassembling.
     let upstream_stream = client_stream || plan.candidates.iter().any(|c| stream_only(state, c));
 
     let attempt = Attempt {
@@ -2166,16 +1901,9 @@ async fn handle(
         resolved_dialects: Mutex::new(std::collections::HashMap::new()),
     };
 
-    // Cache eligibility is decided once, before anything is sent: a non-streaming
-    // client (a stream has no body to store), no explicit bypass, and a candidate to
-    // key the canonical upstream body against. The exact cache and its semantic
-    // fallback share this key; the semantic cache additionally needs an embedding model.
     let caching = !client_stream
         && !cache_bypassed(headers)
         && !plan.candidates.is_empty()
-        // CCA's envelope carries a per-attempt request id and a credential project, and
-        // Qoder's carries per-request ids plus a timestamp-bound signature, so neither's
-        // exact bytes are stable or cacheable across accounts.
         && !plan
             .candidates
             .iter()
@@ -2199,7 +1927,6 @@ async fn handle(
         None
     };
 
-    // Exact entries always win: a byte-identical request never pays for an embedding.
     if let Some(key) = &cache {
         match state.store.cache_get(&key.hash, crate::now_unix()).await {
             Ok(Some(body)) => {
@@ -2219,7 +1946,6 @@ async fn handle(
                 .await;
             }
             Ok(None) => crate::metrics::cache_miss(),
-            // A cache is an optimisation: a store failure must never fail the request.
             Err(e) => {
                 tracing::warn!(error = %e, "response cache read failed");
                 crate::metrics::cache_miss();
@@ -2227,9 +1953,6 @@ async fn handle(
         }
     }
 
-    // Semantic fallback, only after an exact miss. Every failure here is a miss, never a
-    // request failure: the embedding provider being down must not take the gateway down
-    // with it. The embedding is kept for the store step so a miss costs one call, not two.
     let mut semantic_embedding: Option<Vec<f32>> = None;
     if let (Some(key), Some(embedding_model), CacheMode::Sqlite) = (
         &cache_key,
@@ -2262,7 +1985,6 @@ async fn handle(
                             }
                         }
                         if let Some((_score, id, body)) = best {
-                            // Best effort: a lost hit counter must not fail the response.
                             if let Err(e) = state.store.semantic_cache_hit(id).await {
                                 tracing::warn!(error = %e, "semantic cache hit counter failed");
                             }
@@ -2287,8 +2009,6 @@ async fn handle(
                 semantic_embedding = Some(vector);
             }
             Err(e) => {
-                // The prompt is never part of this line: only the failure class, which is
-                // all an operator needs to know the cache is degraded.
                 tracing::warn!(
                     status = e.status(),
                     "semantic cache embedding failed; serving without it"
@@ -2298,8 +2018,6 @@ async fn handle(
     }
 
     if !client_stream {
-        // Two ways to get one JSON body: a plain non-streaming dispatch, or a
-        // stream-only upstream whose stream is folded back into one response.
         let (served, out) = if upstream_stream {
             let (candidate, bytes) = match state
                 .dispatcher
@@ -2351,13 +2069,9 @@ async fn handle(
                 error: None,
                 budget_hold: trace.take_budget_hold(),
             };
-            // Scan before the row is written, so a refusal is logged as one 403 row
-            // instead of a 200 that the client never received.
             if let Some(policy) = caller.output_guardrails() {
                 guard_output(state, policy, &response_text(&assembled), &recorded)?;
             }
-            // Redaction happens after the guardrail decision (which must see the original
-            // text) and before the response is built, cached or returned.
             if redact_pii {
                 let report = crate::redaction::redact_chat_response(&mut assembled);
                 if report.redacted {
@@ -2420,12 +2134,8 @@ async fn handle(
             )
         };
 
-        // Serialize once: the bytes stored are exactly the bytes the client receives,
-        // so a later hit is byte-identical to this response.
         let text = out.to_string();
         if let Some(key) = &cache {
-            // Only what this key describes may be stored: a fallback to another model,
-            // or a provider that speaks another dialect, is a different request.
             if served.model == key.model && attempt.route_dialect(&served) == key.dialect {
                 let now = crate::now_unix();
                 let expires_at = now.saturating_add(config.cache_ttl_secs as i64);
@@ -2438,10 +2148,6 @@ async fn handle(
                 }
             }
         }
-        // Semantic write: only when this request paid for an embedding (a miss), and only
-        // for the provider the scope was computed from. A fallback to another provider is
-        // not stored — a later request looks in the first provider's scope and would
-        // never find it.
         if let (Some(key), Some(vector), Some(embedding_model)) = (
             &cache_key,
             semantic_embedding.as_ref(),
@@ -2481,8 +2187,6 @@ async fn handle(
         return Ok(resp);
     }
 
-    // The dispatcher only sees `Result<ByteStream>`; which dialect that stream speaks is
-    // carried alongside by [`OpenStream`], so the wrapper never guesses.
     let (candidate, bytes) = match state
         .dispatcher
         .run_streaming(&plan, |c| attempt.open_stream(c))
@@ -2526,8 +2230,6 @@ async fn handle(
             request_id: trace.request_id,
             trace_id: trace.trace_id().to_string(),
             meta: trace.meta(),
-            // The slot belongs to the stream, not to this handler: it is released when
-            // the body ends or the client disconnects, whichever comes first.
             _permit: permit,
             budget_hold: trace.take_budget_hold(),
         },
@@ -2538,8 +2240,6 @@ async fn handle(
     ))
 }
 
-/// One non-streaming completion through the full routing path, attributed to no key.
-/// Used by the admin probe, whose traffic belongs to the operator, not to a virtual key.
 pub async fn complete(
     state: &Arc<AppState>,
     inbound: Dialect,
@@ -2548,34 +2248,18 @@ pub async fn complete(
     complete_for(state, inbound, body, None).await
 }
 
-/// [`complete`] with usage attributed to `key` (the gateway key that paid for it).
-///
-/// Shared by the proxy and the admin probe so a green "test" button means exactly what
-/// a client request would do: same planner, same fallback, same forced streaming for
-/// providers that reject non-streaming calls, same reassembly.
 pub async fn complete_for(
     state: &Arc<AppState>,
     inbound: Dialect,
     body: &Value,
     key: Option<Uuid>,
 ) -> Result<rrouter_core::ChatResponse> {
-    // A probe is still a request: it gets its own id, its attempt rows and its usage
-    // row, so nothing it does is invisible in the log. It carries no key's policy: the
-    // probe is the operator's own traffic, not a team's.
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, None);
-    // No inbound request means no client headers and no header-form policy; a `provider`
-    // object in the probe's own body is still honoured. There is no allowlist either: a
-    // probe is the operator's own traffic, not a key's, so no key's model policy applies
-    // to it (the admin gate already decided the caller may probe at all).
     let policy = ProviderPolicy::from_body(body)?;
-    // A probe runs with no key and therefore instance-wide; a keyed completion is routed
-    // inside that key's team, exactly as the proxy path is.
     let team_id = match key {
         Some(id) => state.store.key_team(id).await?,
         None => None,
     };
-    // A probe is a real request: its combo strategy resolves once here, and the same
-    // start is handed to the planner below (no second round-robin advance).
     let canonical = rrouter_translate::parse_request(inbound, body)?;
     let model = state.mapped_model(key, &canonical.model).await?;
     let combo_start = combo_rotation(state, &model, &canonical, key, &trace).await?;
@@ -2597,25 +2281,6 @@ pub async fn complete_for(
     .map(|(_, resp)| resp)
 }
 
-/// Both the candidate that answered and its canonical response. The candidate is what
-/// lets the caller decide whether the answer may be cached under the key it planned.
-///
-/// `guardrails` is the paying key's output policy: scanning happens here, before the
-/// usage row is written, so a refusal is one `403` row and never a `200` that the
-/// client did not receive. `client` is the inbound request's headers (`None` for the
-/// admin probe, which has no client), and `policy` is the routing policy the caller
-/// already parsed from the body plus `x-rrouter-*` headers — parsed once, so the
-/// non-streaming path cannot disagree with the planner's inputs.
-///
-/// `allowed_models` is the paying key's model allowlist. It is a required input here,
-/// not an optional extra: this function builds the plan that actually dispatches on the
-/// non-streaming path, so planning without it would let a provider-scoped allowlist be
-/// bypassed by exactly the requests it exists to constrain (a lower-priority or
-/// differently-spelled provider serving the same model id).
-///
-/// `redact_pii` is the key's redaction opt-in, kept separate from `guardrails`: a key can
-/// opt into redaction without opting into output scanning, and the upstream error path
-/// needs it even when no output policy exists.
 #[allow(clippy::too_many_arguments)]
 async fn complete_traced(
     state: &Arc<AppState>,
@@ -2751,10 +2416,6 @@ async fn complete_traced(
     Ok((candidate, assembled))
 }
 
-/// Fold a streamed response back into a single canonical response.
-///
-/// Used only when the upstream cannot answer non-streaming. Every event is consumed
-/// through the same decoder the streaming path uses, so the two paths cannot drift.
 async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_core::ChatResponse> {
     use futures_util::StreamExt as _;
 
@@ -2802,8 +2463,6 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
                         slot.3.push_str(&partial_json);
                     }
                 }
-                // A non-streaming client has no envelope for an opaque output item;
-                // remote compaction is streaming-only, so this path drops it.
                 StreamEvent::OpaqueItem(_) => {}
                 StreamEvent::Done { reason, usage: u } => {
                     *finish = reason;
@@ -2872,11 +2531,6 @@ async fn reassemble(open: &StreamRoute, bytes: ByteStream) -> Result<rrouter_cor
     })
 }
 
-/// Stable per-conversation key for account selection.
-///
-/// Hashing the model, the system prompt, the first turn, and an explicit
-/// `prompt_cache_key` gives every turn of one conversation the same upstream account
-/// while still spreading unrelated conversations across the pool.
 fn affinity_of(req: &ChatRequest) -> u64 {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
@@ -2895,12 +2549,7 @@ fn affinity_of(req: &ChatRequest) -> u64 {
     hasher.finish()
 }
 
-/// Codex answers through the Responses endpoint with sampling controls removed: a
-/// ChatGPT-backed account rejects `temperature`/`top_p` outright instead of ignoring
-/// them ("Unsupported parameter: temperature"), which failed every Playground turn.
 fn drop_unsupported_sampling(provider: &str, body: &mut Value) {
-    // Claude's extended thinking rejects sampling controls; any request that still
-    // carries them (an older client, or a translation path) must not fail upstream.
     let thinking = body
         .get("thinking")
         .and_then(Value::as_object)
@@ -2926,20 +2575,6 @@ fn drop_unsupported_sampling(provider: &str, body: &mut Value) {
     }
 }
 
-/// Forward a client body unchanged in its own dialect, patching only routing fields.
-///
-/// The canonical model cannot represent every protocol feature, and two of the losses
-/// are expensive: Anthropic `cache_control` (automatic and block-level breakpoints) and
-/// the OpenAI Responses caching fields (`prompt_cache_options`, `prompt_cache_key`,
-/// per-block `prompt_cache_breakpoint`). Rebuilding the body drops them, so a warm
-/// 0.1x cache read silently becomes a full-price prompt.
-///
-/// Only what the provider itself demands is changed: the resolved model id, streaming,
-/// `store:false` for Codex, and a bare-string `input` expanded into a message list.
-///
-/// `strip_provider` removes a client `provider` object the gateway already interpreted:
-/// routing preferences are RRouter's to honour, and forwarding them to a single upstream
-/// only invites a strict schema to reject the whole request.
 fn same_dialect_body(
     dialect: Dialect,
     raw: &Value,
@@ -2957,7 +2592,6 @@ fn same_dialect_body(
     obj.insert("model".into(), Value::String(model.to_string()));
     match dialect {
         Dialect::OpenAiResponses => {
-            // Codex rejects stored responses ("Store must be set to false").
             obj.insert("store".into(), Value::Bool(false));
             if let Some(Value::String(text)) = obj.get("input").cloned() {
                 obj.insert(
@@ -2971,7 +2605,6 @@ fn same_dialect_body(
         }
         Dialect::OpenAiChat => {
             if stream {
-                // Usage only arrives in the final chunk when asked for explicitly.
                 let mut opts = obj
                     .get("stream_options")
                     .and_then(Value::as_object)
@@ -2982,19 +2615,12 @@ fn same_dialect_body(
             }
         }
         Dialect::AnthropicMessages | Dialect::OpenAiEmbeddings => {}
-        // Upstream-only: the proxy never forwards an inbound CCA or Qoder body.
         Dialect::GoogleCodeAssist | Dialect::QoderAgent => {}
     }
     obj.insert("stream".into(), Value::Bool(stream));
     out
 }
 
-/// Outbound URL + dialect for a candidate's provider. Public so the admin probe uses
-/// exactly the same routing rules as the hot path.
-/// The upstream base a relay needs to rebuild this attempt's URL:
-/// `https://api.groq.com/openai/v1/chat/completions` -> `https://api.groq.com/openai/v1`.
-/// `None` when the URL does not end in a chat endpoint, in which case the send stays direct
-/// rather than asking a relay to guess.
 fn egress_target(url: &str) -> Option<String> {
     let url = url.trim_end_matches('/');
     for suffix in ["/chat/completions", "/completions"] {
@@ -3013,29 +2639,17 @@ pub fn endpoint_for(
     endpoint(spec, override_url, inbound)
 }
 
-/// Provider's native endpoint for the inbound dialect, when it has one.
 fn native_url(spec: &ProviderSpec, inbound: Dialect) -> Option<&'static str> {
     match inbound {
         Dialect::AnthropicMessages => spec.messages_url,
         Dialect::OpenAiResponses => spec.responses_url,
-        // `base_url` speaks Chat only when the provider's native dialect is Chat.
-        // Codex exposes a Responses URL as its base; claiming it speaks Chat sent a
-        // chat-completions body to the Responses endpoint.
         Dialect::OpenAiChat if spec.default_dialect == Dialect::OpenAiChat => Some(spec.base_url),
         Dialect::OpenAiChat => None,
         Dialect::OpenAiEmbeddings => None,
-        // Both are upstream-only: the provider's base is an origin, and the transport
-        // builds the real URL (project id / COSY query) per attempt.
         Dialect::GoogleCodeAssist | Dialect::QoderAgent => None,
     }
 }
 
-/// Outbound URL and the dialect that URL speaks.
-///
-/// A connection's `base_url_override` always wins: it is the deployment's statement about
-/// where this account's traffic goes (self-hosted gateway, regional endpoint, mock). The
-/// native endpoint's path is grafted onto the override's origin, so a provider that speaks
-/// the inbound dialect keeps being talked to in that dialect.
 fn endpoint(
     spec: &ProviderSpec,
     override_url: Option<&str>,
@@ -3049,13 +2663,9 @@ fn endpoint(
         Some(base) => rewrite_base(native, base),
         None => native.to_string(),
     };
-    // Manifest-declared query parameters (`api-version` and friends). A parameter the
-    // connection's own URL already sets wins, which is how a tenant pins a version.
     (rrouter_auth::with_query(&url, spec), dialect)
 }
 
-/// Keep the native endpoint's path but move it to the override's origin, so tests and
-/// self-hosted gateways can redirect a provider without lying about its dialect.
 fn rewrite_base(native: &str, override_base: &str) -> String {
     let (Ok(native_url), Ok(over)) = (
         reqwest::Url::parse(native),
@@ -3068,14 +2678,6 @@ fn rewrite_base(native: &str, override_base: &str) -> String {
     out.to_string()
 }
 
-/// Outbound headers for one upstream call: the provider's auth and static headers, plus
-/// the client's own protocol headers that this provider declares it understands.
-///
-/// `client` is the inbound request's header map. Only names in
-/// [`ProviderSpec::passthrough_headers`] are read at all (`anthropic-beta` for the
-/// Claude/Anthropic surface, `openai-beta` for OpenAI's), so a client's `authorization`,
-/// `x-api-key`, `cookie` or `host` can never reach a provider. A header the gateway
-/// already set is unioned, never replaced, so neither side's beta flags are lost.
 fn outbound_headers(
     spec: &ProviderSpec,
     creds: &Credentials,
@@ -3100,11 +2702,6 @@ fn outbound_headers(
     Ok(headers)
 }
 
-/// Stable `x-opencode-session` for one conversation.
-///
-/// OpenCode asks clients for a stable conversation id and rejects a missing header. A
-/// native client header wins when it is a sane value; otherwise the gateway hashes its
-/// conversation affinity into the `ses_<32 hex>` shape OpenCode uses.
 pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> String {
     if let Some(value) = client
         .and_then(|headers| headers.get("x-opencode-session"))
@@ -3123,17 +2720,11 @@ pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> Str
     out.push_str("ses_");
     use std::fmt::Write;
     for byte in &digest[..16] {
-        // Writing a two-digit hex byte into a String cannot fail.
         let _ = write!(out, "{byte:02x}");
     }
     out
 }
 
-/// Conversation id the client sent, when it sent one.
-///
-/// Several CLIs name the same idea differently, and the gateway records whichever
-/// header the client actually used. Nothing is invented: a client that sends no id gets
-/// `None`, so the log never shows a session for a request that had none.
 fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
     const NAMES: [&str; 4] = [
         "x-opencode-session",
@@ -3153,11 +2744,25 @@ fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
     None
 }
 
-/// Effort the client asked the model to think with, when the body names one.
-///
-/// The three shapes are OpenAI chat (`reasoning_effort`), OpenAI Responses
-/// (`reasoning.effort`) and Anthropic (`output_config.effort`). Anthropic's
-/// `thinking.budget_tokens` is a budget, not an effort, so it is not recorded here.
+fn apply_published_effort(
+    dialect: Dialect,
+    body: &mut Value,
+    reasoning: &rrouter_core::Reasoning,
+    efforts: &crate::models_registry::PublishedEfforts,
+) {
+    let slot = match dialect {
+        Dialect::OpenAiChat => body.get_mut("reasoning_effort"),
+        Dialect::OpenAiResponses => body.pointer_mut("/reasoning/effort"),
+        _ => None,
+    };
+    let Some(slot) = slot else { return };
+    if let Some(mapped) =
+        rrouter_translate::published_effort(reasoning, &efforts.supported, efforts.mandatory)
+    {
+        *slot = Value::String(mapped);
+    }
+}
+
 fn reasoning_effort_of(body: &Value) -> Option<String> {
     let effort = body
         .get("reasoning_effort")
@@ -3171,8 +2776,6 @@ fn reasoning_effort_of(body: &Value) -> Option<String> {
     (!effort.is_empty()).then(|| effort.to_string())
 }
 
-/// Provider headers with nothing of the client's added, for calls that have no inbound
-/// request (the admin probe).
 fn request_headers(spec: &ProviderSpec, creds: &Credentials) -> Result<axum::http::HeaderMap> {
     outbound_headers(spec, creds, None)
 }
@@ -3202,10 +2805,6 @@ fn upstream_error(
         text.into_owned()
     };
     let mut payload: Option<Value> = serde_json::from_slice(bytes).ok();
-    // A 429/503/413 body that states its own retry delay (Gemini `RetryInfo.retryDelay`,
-    // anchored prose "try again in Ns") is authoritative for the breaker cooldown when the
-    // header said nothing — the parity gap-4 hint, clamped to 24 h. Restricted to throttle /
-    // overload statuses so 4xx/5xx error text is never misread as a cooldown.
     let retry_after = retry_after.or_else(|| {
         matches!(status, 429 | 503 | 413)
             .then(|| crate::free_mode::retry_hint_from_body(&body))
@@ -3230,16 +2829,6 @@ fn upstream_error(
     }
 }
 
-/// The error one upstream answer becomes.
-///
-/// Almost every answer is an ordinary [`Error::Upstream`], pass-through for the client.
-/// A subscription provider can also refuse the *account* itself, which the dispatcher and
-/// the connection row must treat differently, so that class is read here — next to the
-/// body it comes from — and carried as [`Error::AccountRefused`].
-///
-/// `rate_limited` is `true` when the answer carried `anthropic-ratelimit-*` headers: a
-/// `429` with them is a real throttle and must stay an ordinary error, which is the whole
-/// reason the classifier is told about them.
 fn answered(
     candidate: &Candidate,
     status: u16,
@@ -3268,9 +2857,6 @@ fn json_response(status: StatusCode, body: Value) -> Response {
     (status, axum::Json(body)).into_response()
 }
 
-/// `true` when this candidate may be dispatched. A custom provider's address lives on
-/// its accounts, so an account with no override would silently use the compiled
-/// protocol's own host.
 fn custom_base_present(
     state: &AppState,
     provider: &str,
@@ -3279,18 +2865,12 @@ fn custom_base_present(
     !state.provider_is_custom(provider) || creds.base_url_override.is_some()
 }
 
-/// `true` when this candidate's provider cannot answer non-streaming requests.
 fn stream_only(state: &AppState, candidate: &Candidate) -> bool {
     state
         .provider_spec(&candidate.provider)
         .is_some_and(|spec| spec.stream_only)
 }
 
-/// `true` when `candidate` targets a public-catalog free model (anonymous OpenCode, keyed
-/// OpenCode public-catalog free row, or an OpenRouter `:free` model).
-///
-/// Gated cheaply first so paid candidates (including paid OpenRouter models like
-/// `anthropic/claude-sonnet-4` and every non-public provider) pay zero store reads.
 async fn is_public_free_candidate(store: &rrouter_store::Store, candidate: &Candidate) -> bool {
     if rrouter_router::free_mode::is_anonymous_connection(candidate.connection) {
         return true;
@@ -3312,31 +2892,18 @@ async fn is_public_free_candidate(store: &rrouter_store::Store, candidate: &Cand
     }
 }
 
-/// One cache lookup: the hashed key plus the exact model id and wire dialect it was
-/// built from. A response may only be stored under it when the candidate that answered
-/// matches both, so a fallback to a different model never poisons the entry.
 #[derive(Debug, Clone)]
 struct CacheKey {
     hash: String,
     model: String,
-    /// Provider the plan would call first: the semantic cache scope dimension.
     provider: String,
     dialect: Dialect,
 }
 
-/// The exact-cache scope of the caller: the key that will be billed for the answer.
-///
-/// A stored body is only ever served back to the credential that produced it. The cache
-/// key otherwise hashes the request alone, so any other key — on another team, or with
-/// another owner — sending the identical body would be served the first one's response
-/// bytes. Anonymous traffic has no key and keeps the single shared bucket it already had.
 fn cache_scope(caller: &Caller) -> String {
     caller.key_id().map(|id| id.to_string()).unwrap_or_default()
 }
 
-/// Write `value` with object keys sorted, so two spellings of the same JSON request
-/// hash to the same key. Arrays keep their order: message and tool order are part of
-/// the request. Scalars are rendered by `serde_json`, so numbers keep their value.
 fn write_canonical(value: &Value, out: &mut String) {
     match value {
         Value::Object(map) => {
@@ -3367,8 +2934,6 @@ fn write_canonical(value: &Value, out: &mut String) {
     }
 }
 
-/// `x-rrouter-cache: bypass` skips the read *and* the write: a bypassed request never
-/// observes a stored response and never extends one.
 fn cache_bypassed(headers: &HeaderMap) -> bool {
     headers
         .get(CACHE_HEADER)
@@ -3376,8 +2941,6 @@ fn cache_bypassed(headers: &HeaderMap) -> bool {
         .is_some_and(|v| v.trim().eq_ignore_ascii_case("bypass"))
 }
 
-/// A JSON body that is already serialized, so the bytes stored in the cache and the
-/// bytes the client receives are the same string.
 fn json_text_response(body: String) -> Response {
     let mut resp = Response::new(Body::from(body));
     resp.headers_mut().insert(
@@ -3392,21 +2955,12 @@ fn insert_cache_header(resp: &mut Response, state: &'static str) {
         .insert(CACHE_HEADER, HeaderValue::from_static(state));
 }
 
-/// A stored response: same JSON body the original client received, plus the header
-/// that tells this client it came from the cache (`hit` or `semantic-hit`).
 fn cached_response(body: String, label: &'static str) -> Response {
     let mut resp = json_text_response(body);
     insert_cache_header(&mut resp, label);
     resp
 }
 
-/// Serve one cache hit — exact or semantic — through the same policy path a fresh
-/// response takes.
-///
-/// A stored body is client-facing JSON, so it is still subject to this key's output
-/// guardrails (a guardrail added after the row was written must not be bypassed) and to
-/// on-the-way-out redaction. The usage row is a zero-token cache-hit row: the upstream
-/// was not called for this request.
 #[allow(clippy::too_many_arguments)]
 async fn serve_cache_hit(
     state: &Arc<AppState>,
@@ -3421,8 +2975,6 @@ async fn serve_cache_hit(
     label: &'static str,
     redact_pii: bool,
 ) -> Result<Response> {
-    // Take the hold once: a guardrail refusal and the cache-hit row share it, and the
-    // local handle keeps it alive until `record_cache_hit` moves it into the writer.
     let budget_hold = trace.take_budget_hold();
     if let Some(policy) = caller.output_guardrails() {
         let recorded = Recorded {
@@ -3459,8 +3011,6 @@ async fn serve_cache_hit(
         started,
         budget_hold,
     );
-    // A cached body may have been written by a key without redaction (or before this
-    // policy existed): re-redact on the way out. Idempotent.
     let body = if redact_pii {
         let (redacted, report) = crate::redaction::redact(&body);
         if report.redacted {
@@ -3474,10 +3024,6 @@ async fn serve_cache_hit(
     Ok(cached_response(body, label))
 }
 
-/// One usage row for a cache hit: the request happened and is joinable to the activity
-/// log by the `x-request-id` the client saw, but it cost nothing. Tokens stay zero —
-/// no prompt was sent and nothing was generated, so inventing usage here would corrupt
-/// spend, budgets and TPM accounting.
 #[allow(clippy::too_many_arguments)]
 fn record_cache_hit(
     state: &AppState,
@@ -3524,17 +3070,15 @@ fn record_cache_hit(
             route_trail: trace.route_trail(),
         },
         budget_hold,
+        None,
     );
 }
 
-/// Which dialect the opened stream speaks, and the model id to label it with.
 struct StreamRoute {
     upstream: Dialect,
     client_model: String,
 }
 
-/// An opened upstream byte stream. `Wire` re-derives the dialect from the route, so the
-/// stream itself only needs to stay Send + 'static.
 struct OpenStream {
     bytes: ByteStream,
 }
@@ -3547,14 +3091,8 @@ impl Stream for OpenStream {
     }
 }
 
-/// An attempt that produced no response, with the upstream's answer when there was one.
-///
-/// The body is kept alongside the client-facing error so the caller can repair the request
-/// it was rejected for; [`Error::Upstream`] keeps a truncated, possibly redacted copy.
 struct Failure {
     error: Error,
-    /// Status and raw body of the last upstream answer. `None` after a transport failure,
-    /// which nothing can repair.
     answer: Option<(u16, Bytes)>,
 }
 
@@ -3574,53 +3112,21 @@ impl Failure {
     }
 }
 
-/// Per-request attempt state, shared across fallback attempts.
 struct Attempt<'a> {
     state: &'a Arc<AppState>,
     inbound: Dialect,
     canonical: ChatRequest,
-    /// The client's body, untouched. Same-dialect requests are forwarded from this,
-    /// because the canonical model cannot represent every protocol feature.
     raw: &'a Value,
-    /// Body the provider can accept unmodified because it speaks the inbound dialect.
-    /// Upstream must stream even if the client asked for one JSON response.
     upstream_stream: bool,
-    /// Request id and attempt counter shared by every attempt of this request.
     trace: &'a RequestTrace,
-    /// The body carried a `provider` object that the gateway consumed as routing policy:
-    /// strip it before the body reaches an upstream, which has no use for it and may
-    /// reject the field outright.
     strip_provider: bool,
-    /// The client's inbound headers, for the protocol headers a provider opts into
-    /// forwarding (see [`outbound_headers`]). `None` for the admin probe, which has no
-    /// client.
     client_headers: Option<&'a axum::http::HeaderMap>,
-    /// The paying key opted into PII redaction: provider error text is redacted before it
-    /// is stored or returned, because an upstream error can echo the prompt.
     redact_pii: bool,
-    /// Connections whose credential this request has already refreshed after a `401`.
-    ///
-    /// One recovery per account per request, never per attempt: the dispatcher retries a
-    /// retryable failure on the same candidate, and a second forced refresh would rotate
-    /// the refresh token again — spending a single-use token twice is what takes the
-    /// connection down. A second account rejected in the same request is a different
-    /// credential and gets its own recovery.
     recovered: Mutex<Vec<Uuid>>,
-    /// Per-candidate outbound dialect overrides recorded by [`Self::prepare`] (for
-    /// chat-only free OpenCode models called via `/v1/responses`).
     resolved_dialects: Mutex<std::collections::HashMap<(Uuid, String), Dialect>>,
 }
 
 impl Attempt<'_> {
-    /// Wrap an upstream failure, redacting the text first when the key opted in: a
-    /// provider error often echoes part of the prompt, and this string is both stored on
-    /// the usage row and returned to the client.
-    ///
-    /// A subscription answer that names an *account* refusal becomes
-    /// [`Error::AccountRefused`] instead of a generic upstream error: the dispatcher then
-    /// fails over without retrying this account, and [`RequestTrace::time`] retires a
-    /// permanently refused one. `rate_limited` is the answer's own rate-limit-header hint
-    /// (see [`answered`]), captured before the body was consumed.
     fn upstream_error(
         &self,
         candidate: &Candidate,
@@ -3650,7 +3156,6 @@ impl Attempt<'_> {
             })
     }
 
-    /// Dialect the upstream speaks for this candidate and inbound path.
     fn route_dialect(&self, candidate: &Candidate) -> Dialect {
         if rrouter_router::free_mode::is_anonymous_connection(candidate.connection) {
             return Dialect::OpenAiChat;
@@ -3675,16 +3180,12 @@ impl Attempt<'_> {
         }
     }
 
-    /// Build the upstream body for one attempt: extra CCA envelope fields are dropped on
-    /// top of the ones this connection already rejected (`sessionId` is undocumented, so it
-    /// is built in by default and removed only where an upstream said it does not exist).
-    /// Never mutates the canonical request, so concurrent attempts all see the client's
-    /// original values.
     fn outbound_dropping(
         &self,
         candidate: &Candidate,
         prepared: &Prepared,
         extra: &[&'static str],
+        efforts: Option<&crate::models_registry::PublishedEfforts>,
     ) -> Result<Value> {
         self.body_for(
             candidate,
@@ -3692,12 +3193,10 @@ impl Attempt<'_> {
             prepared.project.as_deref(),
             prepared.qoder.as_ref(),
             extra,
+            efforts,
         )
     }
 
-    /// The one body builder. Only the cache key passes `qoder: None`, and it never asks for
-    /// a dialect that needs per-attempt state; `extra` (CCA envelope repairs) never applies
-    /// to Qoder, whose envelope has no repairable field.
     fn body_for(
         &self,
         candidate: &Candidate,
@@ -3705,6 +3204,7 @@ impl Attempt<'_> {
         project: Option<&str>,
         qoder: Option<&QoderPrepared>,
         extra: &[&'static str],
+        efforts: Option<&crate::models_registry::PublishedEfforts>,
     ) -> Result<Value> {
         if dialect == Dialect::QoderAgent {
             let qoder = qoder.ok_or_else(|| {
@@ -3756,32 +3256,20 @@ impl Attempt<'_> {
         } else {
             let mut request = self.canonical.clone();
             request.model = candidate.model.clone();
-            // The provider, not the canonical model, decides how the output cap is
-            // spelled (`max_tokens` vs `max_completion_tokens`) and what to send when the
-            // client named none. `cache_key` goes through this same call, so a cached
-            // entry always matches the bytes this attempt would send.
             let wire = self.provider(candidate)?.wire_profile();
             rrouter_translate::build_request_with(dialect, &request, self.upstream_stream, &wire)?
         };
         drop_unsupported_sampling(&candidate.provider, &mut body);
-        // Anthropic's subscription models are gated on the request looking like Claude
-        // Code; the fingerprint is part of the body, so it belongs here and in the key.
         if dialect == Dialect::AnthropicMessages {
             crate::claude_code::inject_identity(self.provider(candidate)?, &mut body);
         }
+        if let (Some(efforts), Some(reasoning)) = (efforts, &self.canonical.reasoning) {
+            apply_published_effort(dialect, &mut body, reasoning, efforts);
+        }
+        self.trace.fill_reasoning_effort(&body);
         Ok(body)
     }
 
-    /// Identity of the exact upstream request this attempt would send for `candidate`.
-    ///
-    /// The key covers the caller's `scope` (see [`cache_scope`]) and the canonical
-    /// request the gateway would put on the wire — the resolved model (already patched
-    /// into the body), messages, system, tools, sampling fields, and any dialect
-    /// passthrough — plus both dialects. Two requests share an entry only when the same
-    /// key sends the same request to the same API in the same shape.
-    ///
-    /// A per-key model mapping is deliberately *not* part of the key: a mapping changes
-    /// routing, and that routing is already baked into the resolved model and dialect.
     fn cache_key(&self, candidate: &Candidate, scope: &str) -> Result<CacheKey> {
         let dialect = self.route_dialect(candidate);
         if dialect == Dialect::GoogleCodeAssist || dialect == Dialect::QoderAgent {
@@ -3789,7 +3277,7 @@ impl Attempt<'_> {
                 "{dialect} envelopes are request-scoped and not cacheable"
             )));
         }
-        let body = self.body_for(candidate, dialect, None, None, &[])?;
+        let body = self.body_for(candidate, dialect, None, None, &[], None)?;
         let mut canonical = String::with_capacity(1024);
         canonical.push_str(scope);
         canonical.push('\n');
@@ -3815,9 +3303,6 @@ impl Attempt<'_> {
         if is_public_free {
             crate::free_mode::ensure_rotation_seeded(self.state.store.as_ref(), rotation).await;
 
-            // Short-circuit free-tier candidates whose `(connection, provider)` already hit
-            // a provider-wide `FreeUsageLimitError` or OpenRouter platform cap so one
-            // exhausted IP/key does not waste upstream calls across multiple free models.
             if let Some(wait) =
                 rotation.provider_limit_wait(candidate.connection, &candidate.provider)
             {
@@ -3833,8 +3318,6 @@ impl Attempt<'_> {
                 });
             }
 
-            // Proactive provider-wide daily cap (OpenRouter 1000/day): skip a drained
-            // account *before* spending an attempt, rather than after a 429.
             if let Some(cap) =
                 crate::free_mode::vendored_provider_daily_cap(&candidate.provider, false)
             {
@@ -3855,7 +3338,6 @@ impl Attempt<'_> {
                 }
             }
 
-            // Proactive per-model daily park and RPD/TPD/RPM/TPM caps (gap 2).
             let limits = crate::free_mode::effective_model_limits(
                 rotation,
                 &candidate.provider,
@@ -3871,8 +3353,6 @@ impl Attempt<'_> {
             }
         }
 
-        // Anonymous keyless free-tier send (OpenCode Zen `Bearer public`): strictly guarded
-        // to verified public-catalog free models so it can never be used for a paid model.
         if rrouter_router::free_mode::is_anonymous_connection(candidate.connection) {
             let url = crate::free_mode::anonymous_endpoint_for(
                 self.state.store.as_ref(),
@@ -3935,9 +3415,6 @@ impl Attempt<'_> {
         }
 
         let spec = self.provider(candidate)?;
-        // The refresh is an authenticated call on this account's credential, so it leaves
-        // through this account's proxy too; a token minted from another address is exactly
-        // the inconsistency that suspends accounts.
         let creds = self
             .state
             .refresher
@@ -3949,9 +3426,6 @@ impl Attempt<'_> {
             )
             .await?;
 
-        // Whole-key free-mode accounts (Groq, Cerebras, Gemini, Mistral) carry free_mode=true
-        // on the credential; a paid key on those providers (free_mode=false) is never gated
-        // by free-tier per-model RPD/TPM/TPD limits.
         let is_free_send = is_public_free || creds.free_mode;
         if is_free_send && !is_public_free {
             crate::free_mode::ensure_rotation_seeded(self.state.store.as_ref(), rotation).await;
@@ -3993,20 +3467,11 @@ impl Attempt<'_> {
                 rotation.note_provider_day(candidate.connection, &candidate.provider);
             }
             rotation.note_model_send(candidate.connection, norm_model);
-            // Egress is chosen before the send. The member's own secret authenticates the
-            // relay hop (`Authorization`), while the account's credential travels in
-            // `x-edge-key` for the relay to forward upstream. Paid sends never reach this
-            // branch.
             self.route_via_egress(candidate, &mut prepared, trace, true);
         }
         Ok(prepared)
     }
 
-    /// Rewrite a free-mode attempt to leave through a pool member, when one is eligible.
-    ///
-    /// Only OpenAI-chat attempts qualify: a CCA/Qoder envelope is provider-specific and
-    /// cannot be relayed by a generic OpenAI-compatible worker. The account's proxy client
-    /// is replaced by the direct one — egress identity is the member's, not the account's.
     fn route_via_egress(
         &self,
         candidate: &Candidate,
@@ -4017,12 +3482,7 @@ impl Attempt<'_> {
         if prepared.dialect != Dialect::OpenAiChat || prepared.egress.is_some() {
             return None;
         }
-        // The built-in relay's default chain is empty: it needs the selected upstream as
-        // `x-edge-target`, derived from the URL the account would have been sent to.
         let target = prepared.urls.first().and_then(|url| egress_target(url))?;
-        // The attempt's own upstream credential (account key, or the `Bearer public`
-        // placeholder of an anonymous free send). It travels in `x-edge-key`, never as the
-        // relay's own bearer, so the relay cannot substitute its PROXY_KEY upstream.
         let account = prepared
             .headers
             .get(header::AUTHORIZATION)
@@ -4040,8 +3500,6 @@ impl Attempt<'_> {
             credential = account.is_some(),
             "routing free-mode send through an egress"
         );
-        // Keep the account's own target: a relay that rejects our credential must not
-        // turn into an account failure, so the attempt can be replayed directly.
         prepared.direct = Some(DirectLeg {
             urls: prepared.urls.clone(),
             headers: prepared.headers.clone(),
@@ -4056,13 +3514,6 @@ impl Attempt<'_> {
         Some(lease.id)
     }
 
-    /// The rest of [`Self::prepare`], for a caller that already holds this attempt's
-    /// credentials.
-    ///
-    /// The `401` recovery path takes this entry point with the values the refresh returned
-    /// instead of re-entering [`Self::prepare`]: asking [`crate::state::AppState::refresher`]
-    /// again would consult the expiry, which a token endpoint that omits `expires_in`
-    /// leaves stale, and a second refresh there would rotate the token a second time.
     async fn prepare_with(
         &self,
         candidate: &Candidate,
@@ -4076,13 +3527,9 @@ impl Attempt<'_> {
                 candidate.provider
             )));
         }
-        // Resolved once per attempt: a proxy URL the client cannot accept fails *this*
-        // candidate, and the dispatcher moves on to an account that can leave.
         let http = self.state.http_for(creds)?;
         if is_google_cca(&candidate.provider) {
             let project = cca_project(creds)?;
-            // A credential override is a deployment/test statement about where this
-            // account goes; the env override applies only to the built-in daily host.
             let daily = match creds.base_url_override.as_deref() {
                 Some(base) => base.trim_end_matches('/').to_string(),
                 None => rrouter_translate::google_cca::daily_host(spec.base_url),
@@ -4125,8 +3572,6 @@ impl Attempt<'_> {
             )
             .await
         {
-            // Chat-only OpenCode free models do not support `/inference/openai/v1/responses`:
-            // translate to OpenAI Chat so `/v1/responses` clients still succeed.
             Dialect::OpenAiChat
         } else {
             self.inbound
@@ -4139,9 +3584,6 @@ impl Attempt<'_> {
                 .insert((candidate.connection, candidate.model.clone()), dialect);
         }
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
-        // OpenCode Go rejects requests without a session id (`MissingSessionID`). The
-        // affinity hash is stable for one conversation and unique across conversations,
-        // which is exactly the routing/prompt-cache key OpenCode asks for.
         if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
             let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
             if let Ok(value) = HeaderValue::from_str(&session) {
@@ -4161,11 +3603,6 @@ impl Attempt<'_> {
         })
     }
 
-    /// Prepare one Qoder attempt: resolve the COSY signer, fetch (or reuse) the account's
-    /// `model_config` for the model, and build the headers the envelope always carries.
-    ///
-    /// The signature itself is *not* built here: it covers the encoded body bytes, which the
-    /// repair loop can rebuild, so [`Self::post_with_fallback`] signs each send.
     async fn prepare_qoder(
         &self,
         spec: &'static ProviderSpec,
@@ -4175,29 +3612,22 @@ impl Attempt<'_> {
         http: reqwest::Client,
     ) -> Result<Prepared> {
         let signer = rrouter_auth::qoder::resolve(&http, creds).await?;
-        // An override is a deployment/test statement about where this account's traffic
-        // goes; otherwise the resolved token picks the origin: job tokens are served by
-        // api2, device tokens by api3.
         let base = creds
             .base_url_override
             .as_deref()
             .map(|base| base.trim().trim_end_matches('/').to_string())
             .unwrap_or_else(|| rrouter_translate::qoder::base_for(&signer.token).to_string());
-        // A client may write `qoder/<key>`; the envelope wants the bare catalog key.
         let model = candidate
             .model
             .strip_prefix("qoder/")
             .unwrap_or(&candidate.model)
             .to_string();
-        // A model this account's catalog does not list is a hard error here, never a
-        // request the upstream would answer with a different model.
         let model_config = rrouter_auth::qoder::model_config(&http, &signer, &base, &model).await?;
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
         headers.insert(
             header::ACCEPT,
             HeaderValue::from_static("text/event-stream"),
         );
-        // gzip makes Qoder's CDN validate the signature against the compressed body.
         headers.insert(
             header::ACCEPT_ENCODING,
             HeaderValue::from_static("identity"),
@@ -4228,9 +3658,6 @@ impl Attempt<'_> {
         })
     }
 
-    /// POST one attempt, trying the CCA production fallback after a transport failure or
-    /// a 5xx. Only safe before any successful response body was consumed: the streaming
-    /// path has committed nothing at this point, so the retry cannot duplicate output.
     async fn post_with_fallback(
         &self,
         candidate: &Candidate,
@@ -4241,10 +3668,6 @@ impl Attempt<'_> {
         let mut last_server_error: Option<(u16, Bytes, Option<u64>)> = None;
         for url in &prepared.urls {
             let sent = Instant::now();
-            // COSY signs the *obfuscated* body bytes, so the body is encoded and the
-            // signature rebuilt for every send: a fallback URL, a repaired envelope or a
-            // retry must never replay an earlier signature (the upstream answers 403 /
-            // code 103 for a reused requestId).
             let (headers, body) = match &prepared.qoder {
                 Some(qoder) => match signed_qoder_body(prepared, qoder, url, wire) {
                     Ok((headers, body)) => (headers, Some(body)),
@@ -4271,19 +3694,12 @@ impl Attempt<'_> {
                         }
                         return Ok(resp);
                     }
-                    // Read before the body is consumed: these headers are the only thing
-                    // that tells a real throttle from the subscription gate's fake 429,
-                    // and `Retry-After` drives the breaker cooldown on OpenCode 429s.
                     let rate_limited = carries_rate_limit_headers(resp.headers());
                     let retry_after = crate::free_mode::retry_after_header_secs(resp.headers());
                     let bytes = resp
                         .bytes()
                         .await
                         .map_err(|e| Box::new(Failure::transport(transport_error(e))))?;
-                    // Feed the pool's breaker. A relay refusal (`edge_relay_*`) is the
-                    // member's failure, never the account's: quarantine it and replay the
-                    // account's own target directly, so the dispatcher never sees a 401 it
-                    // would charge to a healthy account for 300 s.
                     if let Some(id) = prepared.egress.as_deref() {
                         if crate::egress::is_relay_refusal(status.as_u16(), &bytes) {
                             self.state.egress().record_refusal(id, crate::now_unix());
@@ -4313,7 +3729,6 @@ impl Attempt<'_> {
                                 .await;
                             }
                         } else {
-                            // 429/5xx/transport trips the breaker after three in a row.
                             self.state.egress().record_failure(
                                 id,
                                 Some(status.as_u16()),
@@ -4394,8 +3809,6 @@ impl Attempt<'_> {
             }
         }
         if let Some((status, bytes, retry_after)) = last_server_error {
-            // 5xx only: a `429` took the branch above, and no refusal class is ever read
-            // from a server error (see the 5xx guard in the classifiers).
             let error = self.upstream_error(candidate, status, &bytes, false, retry_after);
             return Err(Box::new(Failure::answer(error, status, bytes)));
         }
@@ -4404,29 +3817,21 @@ impl Attempt<'_> {
         ))))
     }
 
-    /// POST this attempt's envelope, repairing it when an upstream rejects an undocumented
-    /// top-level field.
-    ///
-    /// The resend belongs to the same attempt: it never spends a fallback candidate, and it
-    /// happens before a byte reaches the client on either path, so the buffered body and
-    /// the SSE stream stay consistent. Exactly one repair is allowed per request — a second
-    /// 400 is the upstream's answer, not another invitation to guess — and a repair that
-    /// works is remembered per provider+connection, so the next request omits the field
-    /// without paying for a probe.
-    ///
-    /// A failure keeps the upstream's status and body ([`Failure::answer`]) rather than only
-    /// the client-facing error: the credential-recovery step above needs the status to tell
-    /// a rejected bearer from every other refusal.
     async fn post_repairing(
         &self,
         candidate: &Candidate,
         prepared: &Prepared,
     ) -> std::result::Result<reqwest::Response, Box<Failure>> {
         let mut repair: Vec<&'static str> = Vec::new();
+        let efforts = crate::models_registry::published_efforts_for(
+            self.state.store.as_ref(),
+            &candidate.provider,
+            &candidate.model,
+        )
+        .await;
         loop {
-            // A body that cannot be built never reached the upstream, so it carries no answer.
             let wire = self
-                .outbound_dropping(candidate, prepared, &repair)
+                .outbound_dropping(candidate, prepared, &repair, efforts.as_ref())
                 .map_err(|error| Box::new(Failure::transport(error)))?;
             let failure = match self.post_with_fallback(candidate, prepared, &wire).await {
                 Ok(resp) => {
@@ -4446,11 +3851,6 @@ impl Attempt<'_> {
         }
     }
 
-    /// Fields to drop for one more try, or `None` when this answer is final.
-    ///
-    /// Only a `400` on the CCA dialect can be repaired: the upstream must name a top-level
-    /// envelope field, that field must still be in the wire, and nothing under `request`
-    /// ever qualifies (see [`rrouter_translate::google_cca::rejected_fields`]).
     fn repairable(
         &self,
         prepared: &Prepared,
@@ -4471,11 +3871,6 @@ impl Attempt<'_> {
         (!fields.is_empty()).then_some(fields)
     }
 
-    /// One candidate's upstream response, including the credential-recovery resend.
-    ///
-    /// Every byte the client may see is produced from what this returns, so this is the one
-    /// place a rejected bearer can still be replaced: [`Self::post_repairing`] has read at
-    /// most the status line and an error body, and nothing has been forwarded.
     async fn attempt_response(
         &self,
         candidate: &Candidate,
@@ -4492,25 +3887,6 @@ impl Attempt<'_> {
         }
     }
 
-    /// Turn an upstream `401` on an OAuth connection into one refresh and one resend.
-    ///
-    /// Claude Code rotates the refresh token on use, so the moment the user's own install
-    /// refreshes, the bearer this gateway holds is dead while its expiry still looks fine.
-    /// Without this step a healthy account answers `401` until an operator re-authenticates
-    /// by hand; that is the "account looks broken" loop that spends a subscription.
-    ///
-    /// The recovery is deliberately one refresh and one resend:
-    /// * one, because a second `401` is the account's answer, not an invitation to try
-    ///   again, and every resend of a *rotating* refresh token risks invalidating the
-    ///   connection for good;
-    /// * pre-stream, because the retry replaces the whole response. [`Failure`] only exists
-    ///   below `200`: once a stream has started the status is already `200` and a mid-stream
-    ///   error is forwarded to the client as the upstream sent it, never retried;
-    /// * replayable, because the attempt rebuilds its body from the canonical request
-    ///   ([`Self::body_for`]) for every send, so the resend is the same request with a new
-    ///   bearer rather than a replay of the client's bytes.
-    ///
-    /// An API-key connection has no credential to renew, so its `401` is reported as-is.
     async fn recover_rejection(
         &self,
         candidate: &Candidate,
@@ -4519,8 +3895,6 @@ impl Attempt<'_> {
         failure: Box<Failure>,
     ) -> Result<(reqwest::Response, Dialect)> {
         let Some((status, _)) = failure.answer.as_ref() else {
-            // A transport failure carries no upstream verdict, so there is no rejection to
-            // recover from.
             return Err(failure.error);
         };
         if *status != 401 {
@@ -4560,12 +3934,6 @@ impl Attempt<'_> {
         Ok((resp, dialect))
     }
 
-    /// Claim this request's one credential recovery for `connection`.
-    ///
-    /// The dispatcher retries a retryable failure on the same candidate, so without this the
-    /// same `401` would refresh twice in one request and spend the rotated refresh token —
-    /// the very way a connection is lost. Distinct accounts keep distinct entries: a second
-    /// account rejected in the same request is a different credential and is recovered.
     fn claim_recovery(&self, connection: Uuid) -> bool {
         let mut recovered = self
             .recovered
@@ -4578,7 +3946,6 @@ impl Attempt<'_> {
         true
     }
 
-    /// Non-streaming attempt.
     async fn send_once(&self, candidate: Candidate) -> Result<ChatResponse> {
         self.trace
             .time(self.state, candidate, |c, trace| {
@@ -4598,8 +3965,6 @@ impl Attempt<'_> {
         rrouter_translate::parse_response(dialect, &value)
     }
 
-    /// Streaming attempt. A non-2xx upstream fails before any byte is committed, so the
-    /// dispatcher can still fall back to the next candidate.
     async fn open_stream(&self, candidate: Candidate) -> Result<ByteStream> {
         self.trace
             .time(self.state, candidate, |c, trace| {
@@ -4623,10 +3988,6 @@ impl Attempt<'_> {
             .and_then(|v| v.to_str().ok())
             .unwrap_or_default()
             .to_string();
-        // Some OpenAI-compatible providers ignore `stream: true` and answer with one JSON
-        // body. Forwarding those bytes to the SSE decoder produces an empty, successful
-        // stream; convert the body to chat-completion chunks instead. CCA gets the same
-        // treatment by wrapping its JSON as one `data:` frame for its own decoder.
         if content_type.starts_with("application/json")
             && matches!(dialect, Dialect::OpenAiChat | Dialect::GoogleCodeAssist)
         {
@@ -4653,8 +4014,6 @@ impl Attempt<'_> {
     }
 }
 
-/// A non-streaming OpenAI chat body as the SSE frames a streaming client expects: one
-/// content chunk, one finish chunk, `[DONE]`.
 fn json_chat_as_sse(body: &Value, model: &str) -> Bytes {
     let id = body.get("id").and_then(Value::as_str).unwrap_or("");
     let text = body
@@ -4685,24 +4044,14 @@ fn json_chat_as_sse(body: &Value, model: &str) -> Bytes {
     Bytes::from(frames)
 }
 
-/// Stable canary seed for one request: the conversation's affinity when the caller has
-/// one (a chat turn keeps its side of an A/B), otherwise a hash of the request id, which
-/// is fixed for the life of the request.
 fn canary_seed_for(trace: &RequestTrace, affinity: Option<u64>) -> u64 {
     affinity.unwrap_or_else(|| rrouter_router::canary_seed(trace.request_id.as_bytes()))
 }
 
-/// Records an attempt that was cancelled before it produced a verdict.
-///
-/// Dropped when the send future is dropped — a hedged loser, or a client disconnect
-/// during the headers phase. Status `499` means "sent, no verdict"; the number and start
-/// time are the ones the attempt was dispatched with, so attempt numbering stays
-/// contiguous even though the send never finished.
 struct AttemptAbort<'a> {
     trace: &'a RequestTrace,
     state: &'a Arc<AppState>,
     candidate: Candidate,
-    /// The attempt's child context, so the aborted row names the span that was forwarded.
     child: crate::telemetry::TraceContext,
     number: u32,
     started: Instant,
@@ -4728,26 +4077,12 @@ impl Drop for AttemptAbort<'_> {
     }
 }
 
-/// Per-request bookkeeping: the id the client sees, the attempt counter that numbers
-/// the attempt log, and the labels the request-level metrics need.
-///
-/// One trace is shared by every fallback attempt of one client request, so the rows it
-/// writes can be read back in dispatch order under a single id. A final failure also
-/// writes one terminal usage row, so the dashboard can show the client-facing reason.
-/// One attempt's trace data, as forwarded upstream: the child span plus the inbound
-/// `tracestate` when (and only when) the traceparent was accepted. Owned so the send
-/// future can hold it across await points.
 #[derive(Clone)]
 struct AttemptTrace {
     context: crate::telemetry::TraceContext,
     tracestate: Option<String>,
 }
 
-/// Inject this attempt's W3C headers into provider headers.
-///
-/// `insert` semantics on purpose: a provider's static header cannot be duplicated, and an
-/// inbound client `traceparent` is never copied — the value is always our child span. The
-/// `tracestate` is forwarded only when the inbound traceparent was accepted.
 fn inject_trace_headers(headers: &mut axum::http::HeaderMap, trace: &AttemptTrace) {
     headers.remove("traceparent");
     headers.remove("tracestate");
@@ -4765,69 +4100,34 @@ fn inject_trace_headers(headers: &mut axum::http::HeaderMap, trace: &AttemptTrac
 
 struct RequestTrace {
     request_id: Uuid,
-    /// Dialect the client spoke, for the dialect-specific rate-limit header names.
     inbound: Dialect,
-    /// W3C trace context: the inbound trace continued, or a fresh one. Shared by every
-    /// attempt of this request; each attempt mints a child span.
     trace: crate::telemetry::TraceContext,
-    /// Inbound `tracestate`, kept only when the traceparent was accepted. Forwarded
-    /// verbatim with every attempt's child; absent when the context was generated.
     tracestate: Option<String>,
-    /// The request span: one per client request, the parent of every attempt span. It
-    /// exists even without the `otel` feature (an inactive span costs almost nothing),
-    /// so enabling export needs no request-path change.
     span: tracing::Span,
-    /// Next attempt number; also gives the label of the last one.
     attempts: AtomicU32,
-    /// Whether this request got past `authenticate`. A failure raised before that point
-    /// has no caller to attribute a usage row to, and is the one failure an unauthenticated
-    /// client can produce at will, so [`RequestTrace::fail_at`] writes no row for it.
     authenticated: AtomicBool,
-    /// Milliseconds from sending the upstream request to its response headers. Set by
-    /// every dispatch attempt and read once the winner is known.
     upstream_ms: AtomicU32,
-    /// Budget locks for this request. Taken by admission, moved into the response/record
-    /// path so the lock outlives the handler; a request that fails early drops it here.
     budget_hold: Mutex<Option<Arc<crate::state::BudgetHold>>>,
     inner: Mutex<TraceLabels>,
 }
 
 #[derive(Default)]
 struct TraceLabels {
-    /// Model the client asked for, empty until the body is parsed.
     model: String,
-    /// Model the client named before key mapping, alias or combo resolution.
     requested_model: Option<String>,
-    /// Effort the client asked the model to think with, when it asked.
     reasoning_effort: Option<String>,
-    /// Conversation id the client sent, when it sent one.
+    service_tier: Option<String>,
     session_id: Option<String>,
-    /// Reason this request fell back to the free pool (`"quota"`, `"rate_limit"`,
-    /// `"payment_required"`), or `None` for direct routing.
     fallback_reason: Option<String>,
-    /// The ref routing dispatched on after alias and combo resolution, once a plan was
-    /// built. `None` while the request has not planned (and forever, if it never did).
     resolved_ref: Option<String>,
-    /// Resolution steps, one line each (`combo main (fallback): …`, `alias a -> b`).
     route_trail: Vec<String>,
-    /// Provider of the most recent attempt, empty before any dispatch.
     provider: String,
-    /// Account the most recent attempt went through. A request that fails after dispatch
-    /// belongs to the account that answered it, not to an unattributed bucket.
     connection: Option<Uuid>,
-    /// Gateway key that paid for the request.
     key: Option<Uuid>,
-    /// What the key may still spend, once admission succeeded. `None` before admission
-    /// (and for anonymous traffic), so an error raised earlier carries no rate headers.
     limits: Option<RateLimits>,
 }
 
 impl RequestTrace {
-    /// Start the request's span from the client's headers.
-    ///
-    /// A valid `traceparent` continues that trace with the inbound span as parent; an
-    /// absent or invalid one starts a fresh trace (the fallback is counted in
-    /// `telemetry`). Never fails: a broken header must not fail a request.
     fn new(request_id: Uuid, inbound: Dialect, headers: Option<&HeaderMap>) -> Self {
         let traceparent = headers
             .and_then(|headers| headers.get("traceparent"))
@@ -4854,13 +4154,12 @@ impl RequestTrace {
         }
     }
 
-    /// The request-scoped labels a usage row records: what the client asked for, and
-    /// which conversation it belonged to.
     fn meta(&self) -> RequestMeta {
         let labels = self.labels();
         RequestMeta {
             requested_model: labels.requested_model.clone(),
             reasoning_effort: labels.reasoning_effort.clone(),
+            service_tier: labels.service_tier.clone(),
             session_id: labels.session_id.clone(),
             fallback_reason: labels.fallback_reason.clone(),
         }
@@ -4870,9 +4169,6 @@ impl RequestTrace {
         self.labels().fallback_reason = reason.map(str::to_string);
     }
 
-    /// Record how this request reached its targets: the steps (combo, alias) and the ref
-    /// routing dispatched on. Together with `requested_model` this is the whole answer to
-    /// "asked X, resolved through Y, tried Z" that the inspector shows.
     fn label_plan(&self, plan: &Plan) {
         let mut labels = self.labels();
         labels.resolved_ref = Some(plan.model.clone());
@@ -4883,14 +4179,11 @@ impl RequestTrace {
         self.labels().resolved_ref.clone()
     }
 
-    /// The resolution steps as one newline-separated text, or `None` when there were none
-    /// (a bare id or `provider/model` that needed no lookup).
     fn route_trail(&self) -> Option<String> {
         let trail = self.labels().route_trail.join("\n");
         (!trail.is_empty()).then_some(trail)
     }
 
-    /// The 32-hex trace id the client sees as `x-trace-id`.
     fn set_budget_hold(&self, hold: Option<Arc<crate::state::BudgetHold>>) {
         *self.budget_hold.lock().unwrap_or_else(|e| e.into_inner()) = hold;
     }
@@ -4907,7 +4200,6 @@ impl RequestTrace {
     }
 
     fn labels(&self) -> MutexGuard<'_, TraceLabels> {
-        // A poisoned lock only means another task panicked; the labels are still whole.
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
 
@@ -4915,12 +4207,6 @@ impl RequestTrace {
         self.labels().key = key;
     }
 
-    /// Authenticate the request and mark the trace as identified.
-    ///
-    /// The mark is what lets [`Self::fail_at`] tell a refusal it may record from one it
-    /// must not: a request that never authenticated has no caller to attribute a usage
-    /// row to, and a rejected attempt is the one write anyone who can reach a `/v1` route
-    /// can drive without a credential.
     async fn authenticate(&self, state: &AppState, headers: &HeaderMap) -> Result<Caller> {
         let caller = state.authenticate(headers).await?;
         self.set_key(caller.key_id());
@@ -4928,18 +4214,10 @@ impl RequestTrace {
         Ok(caller)
     }
 
-    /// Remember what the key may still spend. Called once, right after admission.
     fn set_rate_limits(&self, limits: RateLimits) {
         self.labels().limits = Some(limits);
     }
 
-    /// Attach the rate-limit headers admission produced.
-    ///
-    /// Two vocabularies, one source: OpenAI-style `x-ratelimit-*` for every inbound
-    /// dialect, and Anthropic's `anthropic-ratelimit-*` as well when the client speaks
-    /// Messages (its SDK reads only those). A limit the key does not have is omitted
-    /// rather than reported as zero. Budgets use `x-rrouter-budget-remaining-*` because
-    /// they are durable spend, not a per-minute window.
     fn apply_rate_headers(&self, headers: &mut HeaderMap) {
         let limits = self.labels().limits;
         let Some(limits) = limits else {
@@ -4995,7 +4273,6 @@ impl RequestTrace {
     }
 
     fn set_upstream_ms(&self, elapsed: std::time::Duration) {
-        // 0 means "not measured"; a sub-millisecond local answer still happened.
         self.upstream_ms.store(
             (elapsed.as_millis().min(u32::MAX as u128) as u32).max(1),
             Ordering::Relaxed,
@@ -5010,25 +4287,31 @@ impl RequestTrace {
         self.labels().model = model.to_string();
     }
 
-    /// Remember the model the client itself named, before key mapping or aliasing. The
-    /// pair `requested_model` / `model` is what lets the log say "asked X, served Y".
     fn set_requested_model(&self, model: &str) {
         self.labels().requested_model = Some(model.to_string());
     }
 
-    /// Remember the thinking effort the body asked for, when it named one.
     fn set_reasoning_effort(&self, body: &Value) {
-        self.labels().reasoning_effort = reasoning_effort_of(body);
+        let mut labels = self.labels();
+        labels.reasoning_effort = reasoning_effort_of(body);
+        labels.service_tier = body
+            .get("service_tier")
+            .and_then(Value::as_str)
+            .map(|tier| tier.trim().to_lowercase())
+            .filter(|tier| !tier.is_empty());
     }
 
-    /// Label the request with the provider that would have served it. A cache hit has
-    /// no attempt, so this is the only provider signal its counters would otherwise
-    /// lose.
+    fn fill_reasoning_effort(&self, outbound: &Value) {
+        let mut labels = self.labels();
+        if labels.reasoning_effort.is_none() {
+            labels.reasoning_effort = reasoning_effort_of(outbound);
+        }
+    }
+
     fn set_provider(&self, provider: &str) {
         self.labels().provider = provider.to_string();
     }
 
-    /// Number this attempt (1-based, dispatch order) and start its stopwatch.
     fn next_attempt(&self) -> (u32, Instant) {
         (
             self.attempts.fetch_add(1, Ordering::Relaxed) + 1,
@@ -5036,10 +4319,6 @@ impl RequestTrace {
         )
     }
 
-    /// Record one finished attempt: its row, its counter, and the last-tried provider.
-    // The identity of the attempt (target, child span, number, start) plus its outcome is
-    // deliberately one call: splitting it would let a caller log a row with a different
-    // span than the one forwarded.
     #[allow(clippy::too_many_arguments)]
     fn attempted(
         &self,
@@ -5064,8 +4343,6 @@ impl RequestTrace {
             labels.key
         };
         crate::metrics::attempt_finished(&candidate.provider, status);
-        // The ids make one request's fallbacks joinable, and they match the traceparent
-        // forwarded to the provider for this attempt.
         tracing::info!(
             trace_id = %self.trace.trace_id,
             span_id = %child.span_id,
@@ -5077,9 +4354,6 @@ impl RequestTrace {
             latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32,
             "attempt"
         );
-        // Every successful attempt feeds `least_latency`. Fire and forget: a routing
-        // hint must never delay or fail the response. Anonymous sends have no stored
-        // connection row, so skip latency recording for them.
         if status == 200 {
             if let Some(conn_id) = logged_conn {
                 spawn_latency(
@@ -5107,10 +4381,6 @@ impl RequestTrace {
         );
     }
 
-    /// Run one attempt under the trace: number it, time it, log it, hand back its result.
-    ///
-    /// The candidate is owned so the send can consume it while the row still knows
-    /// which provider and model it belonged to.
     async fn time<T, F, Fut>(
         &self,
         state: &Arc<AppState>,
@@ -5123,8 +4393,6 @@ impl RequestTrace {
     {
         let (number, started) = self.next_attempt();
         let target = candidate.clone();
-        // One child context per attempt: the header forwarded upstream and the attempt
-        // log below name the same span, and hedged/retried attempts each get a new one.
         let child = self.trace.child(&mut crate::telemetry::RandomIds);
         let attempt_trace = std::sync::Arc::new(AttemptTrace {
             context: child.clone(),
@@ -5140,15 +4408,11 @@ impl RequestTrace {
             started,
             settled: false,
         };
-        // One span per attempt, parented on the request span. The send runs inside it so
-        // the exported duration is the upstream call; the outcome is recorded before the
-        // span closes.
         let span =
             crate::telemetry::attempt_span(&self.span, &target.provider, &target.model, number);
         let result = send(candidate, std::sync::Arc::clone(&attempt_trace))
             .instrument(span.clone())
             .await;
-        // The send produced a verdict: the guard must not report a second outcome.
         abort.settled = true;
         drop(abort);
         let status = match &result {
@@ -5171,12 +4435,6 @@ impl RequestTrace {
                 Some(e.to_string()),
             ),
         });
-        // An account refusal is recorded on the connection row: a permanent one takes it out
-        // of rotation (the credential is dead at the provider, so leaving it routable pays for
-        // the same refusal on every later request and hides the cause from the operator), and
-        // a recoverable one — verification required — only records why it is cooling down, so
-        // the reason survives a restart. Fire and forget, like every other bookkeeping write
-        // on this path: neither may delay the failover that is already in progress.
         if let Err(e) = &result {
             if let Some(refusal) = e.refusal() {
                 if let Some(conn_id) =
@@ -5189,17 +4447,11 @@ impl RequestTrace {
         result
     }
 
-    /// Attach the request id to a response and count the request once.
-    ///
-    /// Every response carries the id — success, stream, or error — because it is the
-    /// only handle a client has for `GET /api/usage/{id}`.
     fn respond(&self, started: Instant, mut resp: Response) -> Response {
         self.finish(started, resp.status().as_u16());
         if let Ok(value) = HeaderValue::from_str(&self.request_id.to_string()) {
             resp.headers_mut().insert("x-request-id", value);
         }
-        // The trace id joins this response to the access line and to every consumer that
-        // continues the trace.
         if let Ok(value) = HeaderValue::from_str(self.trace_id()) {
             resp.headers_mut().insert("x-trace-id", value);
         }
@@ -5207,10 +4459,6 @@ impl RequestTrace {
         resp
     }
 
-    /// Log a failed request once, under its id, then answer with the error response.
-    ///
-    /// A failure writes one terminal usage row with zero tokens so the dashboard can
-    /// show *why* a request never arrived; per-candidate detail lives in `attempts`.
     fn fail(
         &self,
         state: &Arc<AppState>,
@@ -5221,8 +4469,6 @@ impl RequestTrace {
         self.fail_at(state, started, inbound, endpoint_of(inbound), err)
     }
 
-    /// [`Self::fail`] for endpoints that are not a canonical dialect endpoint
-    /// (`count_tokens`, `compact`, passthroughs).
     fn fail_at(
         &self,
         state: &Arc<AppState>,
@@ -5248,19 +4494,10 @@ impl RequestTrace {
             error = %err,
             "request failed"
         );
-        // A request refused before it authenticated has no caller to attribute the row to,
-        // and it is the one failure anyone who can reach a `/v1` route can produce per
-        // request without a credential. Recording it would let an anonymous client grow
-        // the usage table (and the access log) without bound, so it is answered and left
-        // out of usage accounting. Nothing is lost: the refusal is in the log line above
-        // and in `rrouter_requests_total`.
         if !self.authenticated.load(Ordering::Relaxed) {
             return self.respond(started, error_response(inbound, err));
         }
         let meta = self.meta();
-        // A request that failed before any provider was dispatched leaves `provider`
-        // empty; record the stable reason so the dashboard can bucket these instead of
-        // showing one undifferentiated "unrouted" pile.
         let unrouted_reason = provider
             .is_empty()
             .then(|| classify_unrouted(err).to_string());
@@ -5318,49 +4555,28 @@ impl RequestTrace {
     }
 }
 
-/// Upstream HTTP status of a failed attempt; `0` when nobody answered.
 fn attempt_status(e: &Error) -> u16 {
     match e {
         Error::Upstream { status, .. } => *status,
-        // A refusal carries the provider's own status (403) and the attempt row is how an
-        // operator finds which account answered it, so it must not record 0 the way a
-        // translation failure does.
         Error::AccountRefused { .. } => e.upstream_status(),
         _ => 0,
     }
 }
 
-/// Stable machine-readable reason a request failed before any provider was dispatched.
-///
-/// The codes are a contract for the dashboard's per-reason breakdown, not a translation
-/// of [`Error::code`] (which only a few variants carry). `NoRoute` has no code, so its
-/// `detail` sentence is classified here: the wording is produced by the planner and is
-/// stable enough to key on, and any unrecognized phrasing falls back to `unknown_model`
-/// rather than inventing a bucket that hides the real cause.
 fn classify_unrouted(err: &Error) -> &'static str {
     match err {
-        // A missing or invalid credential — the key is bad, not merely out of scope.
         Error::Unauthorized(_) => "auth",
         Error::Forbidden { code, .. } => match *code {
             "api_key_inactive" | "api_key_expired" => "auth",
-            // `key_scope` (admin key on /v1, playground key outside the playground) is a
-            // valid key used in the wrong place — a governance refusal, not a bad key.
             _ => "governance",
         },
         Error::Limited { code, .. } => match *code {
-            // Every candidate is cooling down in the breaker (or a free-mode cooldown):
-            // nothing was healthy, which is the no_healthy_candidate situation.
             "all_candidates_cooling_down" => "no_healthy_candidate",
-            // Per-key/team/account spend ceilings, distinct from a throttle.
             "budget_exhausted" | "team_budget_exhausted" | "quota_exhausted" => "budget",
             "rate_limited" => "rate_limited",
             _ => "governance",
         },
         Error::NoRoute { detail, .. } => {
-            // Order matters: "request policy excluded every provider" is the planner's
-            // wrapper for two different endings. With a non-empty exclusion summary it is
-            // a real policy refusal; with "(no candidate was declared)" the model simply
-            // resolved to zero targets, which is the unknown-model case.
             if detail.contains("no candidate was declared")
                 || detail.contains("no connection declares this model")
             {
@@ -5392,7 +4608,6 @@ fn classify_unrouted(err: &Error) -> &'static str {
     }
 }
 
-/// Fold one successful attempt into the connection's EWMA, off the request path.
 fn spawn_latency(state: &AppState, connection: Uuid, latency_ms: u32) {
     let store = Arc::clone(&state.store);
     tokio::spawn(async move {
@@ -5405,60 +4620,11 @@ fn spawn_latency(state: &AppState, connection: Uuid, latency_ms: u32) {
     });
 }
 
-/// Record an upstream refusal of an account on its row — the single write both refusal
-/// classes go through.
-///
-/// The classes need opposite persistence, so the branch lives here rather than at each
-/// carrier (the HTTP answer and the terminal error frame of a stream), where one of them
-/// could be forgotten:
-///
-/// * **permanent** ([`Refusal::is_permanent`]) — the credential is dead at the provider, so
-///   the row is retired: `is_active = 0` plus `connections.refusal` carrying the class
-///   token. No later request changes that verdict; an operator re-enabling the row is the
-///   only way back, which is why the token must not be inferred from `is_active` alone.
-/// * **recoverable** ([`Refusal::Verification`]) — the account is healthy and only a human
-///   can clear the provider's prompt, so routing state stays exactly as it was
-///   (`is_active = 1`, `refusal` NULL) and the breaker alone owns the cooldown. Only the
-///   *reason* is persisted, because the breaker is in memory: without the row's
-///   `last_error`/`last_error_code`/`last_error_at` a restart leaves an operator staring at
-///   a healthy-looking account with no idea it needs a browser round-trip, or at an
-///   unexplained cooldown it cannot tell from a flake.
-/// * **our defect** ([`Refusal::ClientOutdated`]) — nothing about the account is wrong, so
-///   nothing is written; blaming the row for a stale client identity would hide a build
-///   problem behind an account problem.
-///
-/// The stored status is the class's own, never the wire's (see
-/// [`Refusal::upstream_status`]).
-///
-/// # Why this runs off the request path, with retries
-///
-/// The stream carrier calls this from `Stream::poll_next` and from the body's `Drop`:
-/// neither has an async context to await a store write in, and blocking a runtime worker on
-/// SQLite to retire an account would stall every other request that worker serves. Awaiting
-/// would also change what the buffered carrier does — it calls this from inside the
-/// dispatcher's failover loop, where the next candidate is already being chosen — so the
-/// write stays off both request paths and the row means the same thing whichever carrier
-/// the refusal arrived on.
-///
-/// One best-effort attempt is not enough, though. A busy or locked store would silently
-/// leave a suspended account routable, which is precisely the state this exists to prevent,
-/// and the next request would pay for the same refusal. The task therefore retries a
-/// bounded number of times and logs at `error` with the connection and class when it gives
-/// up, so a lost retirement is visible in the log instead of being inferred from traffic
-/// the provider keeps refusing. Recording the recoverable class is idempotent in the store,
-/// so a retry costs one index probe and no write.
-///
-/// What this does *not* cover is a process death inside the retry window, which no
-/// fire-and-forget write can: closing that needs the verdict committed before the client
-/// sees the terminal frame, i.e. a durable marker the next boot replays.
 fn record_account_refusal(state: &AppState, connection: Uuid, refusal: Refusal, detail: &str) {
     let store = Arc::clone(&state.store);
     let detail = detail.to_owned();
-    // The class's own status, never the wire's (see [`Refusal::upstream_status`]).
     let code = refusal.upstream_status();
     tokio::spawn(async move {
-        /// Attempts before the write is reported as lost. A SQLite `UPDATE` either lands on
-        /// the first try or fails on a transient lock, so a short window is enough.
         const ATTEMPTS: u32 = 3;
         for attempt in 1..=ATTEMPTS {
             let outcome = if refusal.is_permanent() {
@@ -5475,7 +4641,6 @@ fn record_account_refusal(state: &AppState, connection: Uuid, refusal: Refusal, 
                     )
                     .await
             } else {
-                // Nothing about the account is wrong: this build's client identity is stale.
                 return;
             };
             match outcome {
@@ -5505,13 +4670,10 @@ fn record_account_refusal(state: &AppState, connection: Uuid, refusal: Refusal, 
 }
 
 fn spawn_attempt(state: &AppState, rec: AttemptRecord) {
-    // Attempt traces are a debugging aid with their own switch; the console line and the
-    // counters above stay, so routing stays observable while the row is off.
     if !crate::settings::record_attempts() {
         return;
     }
     let store = Arc::clone(&state.store);
-    // The audit trail must never fail a request or delay the response.
     tokio::spawn(async move {
         if let Err(e) = store.record_attempt(&rec).await {
             tracing::warn!(error = %e, "attempt record failed");
@@ -5519,10 +4681,6 @@ fn spawn_attempt(state: &AppState, rec: AttemptRecord) {
     });
 }
 
-///
-/// Polling is strictly one-chunk-at-a-time, so a client frame is produced as soon as
-/// the upstream chunk that carries it arrives. A decode error emits one terminal
-/// error frame in the inbound wire shape and ends the stream.
 struct Wire {
     incoming: ByteStream,
     decoder: rrouter_translate::StreamDecoder,
@@ -5530,32 +4688,16 @@ struct Wire {
     inbound: Dialect,
     pending: std::collections::VecDeque<StreamEvent>,
     usage: Option<Usage>,
-    /// The provider's terminal reason, from the same `Done` event as `usage`.
     finish: Option<rrouter_core::FinishReason>,
     finished: bool,
     failed: bool,
-    /// When the first model output (not the envelope) was decoded: the honest end of
-    /// "time to first token".
     first_output: Option<Instant>,
-    /// The key's output policy, when the response text must be scanned.
     guardrails: Option<Guardrails>,
-    /// The key opted into PII redaction: text deltas are transformed before encoding,
-    /// with a bounded carry so matches split across deltas are still caught.
     stream_redactor: Option<crate::redaction::StreamRedactor>,
-    /// The message the client was sent when a guardrail ended the stream. `Some` means
-    /// nothing else was forwarded and the usage row says `403`.
     blocked: Option<String>,
-    /// The terminal error sent after a decode/transport failure. Without this the usage
-    /// row would say `200` even though the client received an error frame.
     terminal_error: Option<(u16, String)>,
-    /// The refusal class behind [`Self::terminal_error`], when that failure was a refusal
-    /// of the *account*. A stream already handed to the client cannot fail over, but the
-    /// account can still leave rotation for every later request.
     terminal_refusal: Option<Refusal>,
-    /// Longest blocked term, in characters; zero when output scanning is off.
     guard_max: usize,
-    /// Trailing response text from the previous delta, per channel, so a term split
-    /// across two SSE frames is still matched.
     guard_text_tail: String,
     guard_reasoning_tail: String,
 }
@@ -5602,12 +4744,6 @@ impl Wire {
         }
     }
 
-    /// Judge one text delta against the output policy.
-    ///
-    /// The previous delta's tail is prepended to the current one, so a term split across
-    /// two SSE frames is still matched. Bytes already written cannot be recalled, but the
-    /// delta that completes the term is dropped and the stream stops before it is sent.
-    /// The tail is per channel: mixing reasoning into answer text would invent matches.
     fn blocked_by(&mut self, event: &StreamEvent) -> Option<String> {
         let policy = self.guardrails.as_ref()?;
         let (text, tail) = match event {
@@ -5620,8 +4756,6 @@ impl Wire {
         } else {
             format!("{tail}{text}")
         };
-        // Keep only the longest term minus one character: that is the largest prefix
-        // that could still become a match when the next delta arrives.
         *tail = suffix_chars(&combined, self.guard_max.saturating_sub(1));
         policy
             .hit(&combined)
@@ -5643,10 +4777,6 @@ impl Wire {
             {
                 self.first_output = Some(Instant::now());
             }
-            // Redact text before it is encoded. A delta may be entirely held (empty
-            // output) until enough following text arrives to prove no match spans the
-            // cut; tool-call arguments and other structured payloads are protocol data
-            // and are deliberately not rewritten.
             let mut ev = ev;
             if let Some(redactor) = self.stream_redactor.as_mut() {
                 match &ev {
@@ -5670,8 +4800,6 @@ impl Wire {
                 }
             }
             if let Some(message) = self.blocked_by(&ev) {
-                // A guardrail hit discards the carry on purpose: the held tail may be the
-                // beginning of the blocked term, and a policy refusal never emits it.
                 crate::metrics::guardrail_blocked(Stage::Output);
                 self.blocked = Some(message.clone());
                 self.guard_text_tail.clear();
@@ -5687,8 +4815,6 @@ impl Wire {
             }
             if let StreamEvent::Done { reason, usage } = &ev {
                 self.finish = Some(*reason);
-                // Flush the redaction carry before the terminal frame so the client gets
-                // the redacted tail in the same event order as the provider sent it.
                 match self.flush_stream_tail() {
                     Ok(Some(bytes)) => out = Some(join(out, bytes)),
                     Ok(None) => {}
@@ -5714,15 +4840,10 @@ impl Wire {
         }
         out
     }
-    /// Encode whatever the redactor still holds, as a normal text delta. Called before a
-    /// terminal `Done`, and before an error frame, so buffered text is neither leaked nor
-    /// silently dropped when a stream ends early.
     fn flush_stream_tail(&mut self) -> rrouter_core::Result<Option<Bytes>> {
         self.flush_stream_tail_mode(false)
     }
 
-    /// `interrupted` drops an unterminated PII-looking tail instead of emitting it: after
-    /// an error there is no complete match to replace, and a prefix must not leak.
     fn flush_stream_tail_mode(&mut self, interrupted: bool) -> rrouter_core::Result<Option<Bytes>> {
         let Some(redactor) = self.stream_redactor.as_mut() else {
             return Ok(None);
@@ -5740,15 +4861,6 @@ impl Wire {
         Ok((!bytes.is_empty()).then_some(bytes))
     }
 
-    /// Flush the redaction tail, then build one terminal error frame.
-    ///
-    /// The error is also kept, for two readers that only exist after the client already
-    /// has this frame: the usage row ([`Self::terminal_error`]) and the account's
-    /// lifecycle ([`Self::terminal_refusal`]). A refusal that arrives here is the
-    /// mid-stream carrier of the same verdict a `403` body carries on the buffered path —
-    /// the provider opened a `200` and reported the account's state inside the body — so
-    /// it must leave rotation through exactly the same store call, even though there is
-    /// no failover left to attempt.
     fn close_with_error(&mut self, err: Error) -> Bytes {
         self.terminal_error = Some((err.status(), err.to_string()));
         self.terminal_refusal = err.refusal();
@@ -5760,21 +4872,11 @@ impl Wire {
         tail.map_or(frame.clone(), |bytes| join(Some(bytes), frame))
     }
 
-    /// Drop the upstream body while this response is still in the gateway's hands.
-    ///
-    /// The dispatcher wraps every streamed body in its own stream, and that wrapper settles
-    /// breaker accounting when it is dropped: "dropped without an error" is a successful
-    /// call. A mid-stream refusal is exactly that shape — a `200` whose error arrived in a
-    /// frame, not as a transport failure — so the wrapper would otherwise book the refused
-    /// account as healthy *after* the refusal was recorded. Hanging up here fixes the order
-    /// rather than the accounting: the wrapper settles first, then
-    /// [`ResponseStream::commit`] records the refusal, so the refusal is the last word.
     fn hang_up(&mut self) {
         self.incoming = Box::pin(futures_util::stream::empty());
     }
 }
 
-/// Count one streaming redaction and log the class breakdown, never the text.
 fn record_stream_redaction(report: &crate::redaction::RedactionReport) {
     if report.redacted {
         crate::metrics::pii_redacted(crate::metrics::RedactStage::Stream, report);
@@ -5782,7 +4884,6 @@ fn record_stream_redaction(report: &crate::redaction::RedactionReport) {
     }
 }
 
-/// Last `n` characters of `text`, preserving UTF-8 boundaries.
 fn suffix_chars(text: &str, n: usize) -> String {
     if n == 0 {
         return String::new();
@@ -5795,7 +4896,6 @@ fn suffix_chars(text: &str, n: usize) -> String {
 fn join(acc: Option<Bytes>, next: Bytes) -> Bytes {
     match acc {
         None => next,
-        // Rare: one upstream chunk carrying several frames destined for this client.
         Some(acc) => {
             let mut joined = Vec::with_capacity(acc.len() + next.len());
             joined.extend_from_slice(&acc);
@@ -5848,71 +4948,39 @@ impl Stream for Wire {
     }
 }
 
-/// Everything the usage row for one in-flight response needs, captured before the
-/// body starts streaming.
 struct PendingRecord {
     state: Arc<AppState>,
     candidate: Candidate,
     model: String,
-    /// The ref routing dispatched on after alias/combo resolution.
     resolved_ref: Option<String>,
-    /// The resolution steps, one line each, newline-separated.
     route_trail: Option<String>,
     started: Instant,
-    /// Time to the winning attempt's response headers.
     upstream_ms: u32,
-    /// Gateway key that paid for the request; `None` for anonymous traffic.
     key: Option<Uuid>,
-    /// Id already echoed to the client, so the usage row joins the attempt log.
     request_id: Uuid,
-    /// W3C trace id, captured while the request is still in scope.
     trace_id: String,
-    /// What the client asked for, and which conversation it belonged to.
     meta: RequestMeta,
-    /// This request's concurrency slot. `ResponseStream` owns it until the body ends or
-    /// is dropped, which is the whole release protocol.
     _permit: Option<OwnedSemaphorePermit>,
-    /// Budget locks held until this stream's usage row is written.
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
 }
 
-/// The `Wire` plus the bookkeeping needed to record one usage row when it ends,
-/// whether normally or because the client disconnected.
 struct ResponseStream {
     inner: Wire,
     pending: Option<PendingRecord>,
 }
 
 impl ResponseStream {
-    /// Record the one usage row. Called exactly once: a normal end takes `pending`, and
-    /// the `Drop` that follows finds `None`.
     fn commit(&mut self, completed: bool) {
         let Some(pending) = self.pending.take() else {
             return;
         };
-        // Counts are known only once the upstream's terminal usage frame decoded. `None`
-        // means the client left (or the upstream stopped) before any cost could be
-        // attributed; `Some` is what the row must report.
         let usage = self.inner.usage;
         let tokens = usage.unwrap_or_default();
         let ttft = self
             .inner
             .first_output
             .map(|at| at.saturating_duration_since(pending.started));
-        // A refusal that arrived as an `event: error` frame cannot fail over — the stream is
-        // already the client's answer — but the account must still be recorded for every
-        // later request, exactly like one refused before the stream opened: retired when the
-        // class is permanent, its reason noted when it is a recoverable verification, and
-        // left alone when the defect is this build's client identity.
         if let Some(refusal) = self.inner.terminal_refusal {
-            // Bench first, for *every* class: the dispatcher's own bookkeeping only sees
-            // the raw upstream bytes, and for it this body ended without an error — its
-            // `Committed` wrapper settles a success when the stream is dropped. A refusal
-            // must never be booked as a success, so hang up on the upstream body (that is
-            // where the wrapper settles) and record the class, with the status the
-            // provider answered with rather than the one the client sees. This mirrors the
-            // buffered path, where the dispatcher records the same number from
-            // `status_of`.
             self.inner.hang_up();
             pending.state.dispatcher.breaker().record_failure_for(
                 pending.candidate.connection,
@@ -5932,8 +5000,6 @@ impl ResponseStream {
                 record_account_refusal(&pending.state, conn_id, refusal, detail);
             }
         }
-        // A stream a guardrail stopped is a refusal that happens to have a body: the row
-        // says 403 with the reason the client read in the terminal error frame.
         let (status, error) = match self.inner.blocked.as_deref() {
             Some(message) => (403, Some(message)),
             None => match self.inner.terminal_error.as_ref() {
@@ -5992,7 +5058,6 @@ impl Stream for ResponseStream {
 
 impl Drop for ResponseStream {
     fn drop(&mut self) {
-        // Dropping the body aborts the upstream request: reqwest drops its connection.
         self.commit(false);
     }
 }
@@ -6029,8 +5094,6 @@ fn stream_response(
     resp
 }
 
-/// The client endpoint that a dialect is served from. Usage rows record it so the
-/// request log can say which protocol a call used without guessing from the model.
 fn endpoint_of(dialect: Dialect) -> &'static str {
     match dialect {
         Dialect::AnthropicMessages => "/v1/messages",
@@ -6042,62 +5105,40 @@ fn endpoint_of(dialect: Dialect) -> &'static str {
     }
 }
 
-/// Request-scoped labels the client supplied, copied out of the trace so a record can
-/// outlive the request (the streamed path commits after the handler returned).
 #[derive(Clone, Default)]
 struct RequestMeta {
-    /// Model the client named, before key mapping, alias or combo resolution.
     requested_model: Option<String>,
-    /// Effort the client asked for, when the body carried one.
     reasoning_effort: Option<String>,
-    /// Conversation id the client sent, when it sent one.
+    service_tier: Option<String>,
     session_id: Option<String>,
-    /// Reason this request fell back to the free pool, if any.
     fallback_reason: Option<String>,
 }
 
-/// One finished request, ready to turn into a usage row.
 #[derive(Clone)]
 struct Recorded<'a> {
     candidate: &'a Candidate,
     model: &'a str,
-    /// The ref routing dispatched on after alias/combo resolution, for the usage row's
-    /// chain. Copied out of the trace because a streamed request records after the
-    /// handler returned.
     resolved_ref: Option<String>,
-    /// The resolution steps, one line each, newline-separated.
     route_trail: Option<String>,
     endpoint: &'static str,
     usage: Usage,
-    /// Gateway key that paid the request; `None` for anonymous traffic.
     key: Option<Uuid>,
-    /// Id already echoed to the client, so the row can be found from its header.
     request_id: Uuid,
-    /// W3C trace id of the request, so the access line joins the trace.
     trace_id: &'a str,
-    /// What the client asked for, and which conversation it belonged to.
     meta: RequestMeta,
-    /// Provider terminal reason; `None` for a failed or unfinished request.
     finish_reason: Option<&'static str>,
     started: Instant,
-    /// Time to the winning attempt's upstream response headers.
     upstream_ms: u32,
-    /// Time to the first model output; `None` when the client got one JSON body.
     ttft: Option<std::time::Duration>,
     streamed: bool,
-    /// `200` for a served request, `403` when a guardrail refused the response.
     status: u16,
-    /// What the client was told, when the request failed. Prompt text never goes here.
     error: Option<&'a str>,
-    /// Budget locks released after this row is durable.
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
 }
 
 fn record_once(state: &AppState, r: Recorded<'_>) {
     let candidate = r.candidate;
     let usage = r.usage;
-    // The per-minute token window is fed the same numbers the usage row stores, so
-    // `tpm` and `spent_tokens` can never disagree about what a request consumed.
     let spent = u64::from(usage.input_tokens)
         + u64::from(usage.output_tokens)
         + u64::from(usage.cache_read_tokens)
@@ -6122,7 +5163,6 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
         connection_id: rrouter_router::free_mode::logged_connection_id(candidate.connection),
         endpoint: Some(r.endpoint.to_string()),
         key_id: r.key,
-        // Priced in `spawn_record`: the registry read happens off the response path.
         cost_micros: 0,
         input_tokens: usage.input_tokens,
         output_tokens: usage.output_tokens,
@@ -6147,14 +5187,10 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
         resolved_ref: r.resolved_ref,
         route_trail: r.route_trail,
     };
-    spawn_record(state, rec, r.budget_hold);
+    let service_tier = r.meta.service_tier;
+    spawn_record(state, rec, r.budget_hold, service_tier);
 }
 
-/// Output side of a key's guardrails, for the non-streaming paths.
-///
-/// `text` is what the client would read (see [`response_text`]). On a hit the request is
-/// refused and the row says `403` with the reason; the caller returns the error before
-/// any response is built, so the offending text is never serialized nor cached.
 fn guard_output(
     state: &AppState,
     policy: &Guardrails,
@@ -6180,8 +5216,6 @@ fn guard_output(
     })
 }
 
-/// The text a client actually reads from a canonical response: every text and reasoning
-/// part. Tool calls are protocol payloads, not prose, and are never scanned.
 fn response_text(response: &ChatResponse) -> String {
     let mut segments: Vec<&str> = Vec::new();
     for part in &response.parts {
@@ -6194,24 +5228,15 @@ fn response_text(response: &ChatResponse) -> String {
     segments.join("\n")
 }
 
-/// Write one usage row off the response path, priced first.
-///
-/// The row carries its own `trace_id`, so the access line and the stored row cannot
-/// disagree about which trace the request belonged to.
 fn spawn_record(
     state: &AppState,
     mut rec: UsageRecord,
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
+    service_tier: Option<String>,
 ) {
     let store = Arc::clone(&state.store);
     let access_log = state.config.load().access_log;
-    // Usage accounting must never fail a request or delay the response — and the same
-    // applies to pricing it. The price is read here rather than on the response path,
-    // which is why no memo cache (and no invalidation hook in `routes/models.rs`) is
-    // needed: one indexed registry read per completed request, always current.
     tokio::spawn(async move {
-        // Keep the budget lock until the usage row is durable; the next request for this
-        // key/team then sees the spend it just made.
         let _budget_hold = budget_hold;
         let usage = rrouter_core::Usage {
             input_tokens: rec.input_tokens,
@@ -6220,8 +5245,14 @@ fn spawn_record(
             cache_write_tokens: rec.cache_write_tokens,
             reasoning_tokens: rec.reasoning_tokens,
         };
-        rec.cost_micros =
-            crate::models_registry::cost_micros(&store, &rec.provider, &rec.model, usage).await;
+        rec.cost_micros = crate::models_registry::cost_micros(
+            &store,
+            &rec.provider,
+            &rec.model,
+            usage,
+            service_tier.as_deref(),
+        )
+        .await;
         match store.record_usage(&rec).await {
             Err(e) => tracing::warn!(error = %e, "usage record failed"),
             Ok(()) if access_log => access_line(&rec),
@@ -6230,8 +5261,6 @@ fn spawn_record(
     });
 }
 
-/// The per-request access line, emitted by the usage writer so it joins the usage row
-/// and attempt log on `request_id`. Carries no prompt, response or token material.
 fn access_line(rec: &UsageRecord) {
     let request_id = rec.request_id.map(|id| id.to_string()).unwrap_or_default();
     let auth_mode = if rec.connection_id.is_some() {
@@ -6255,12 +5284,6 @@ fn access_line(rec: &UsageRecord) {
     );
 }
 
-/// Embed one text with the operator's configured embedding model.
-///
-/// This is an *internal* call: it goes through the planner and dispatcher directly, so it
-/// can never re-enter the response cache (no recursion), and it records no usage row or
-/// attempt row of its own — the semantic cache's embedding spend is operational, not the
-/// client's tokens. Failures go back to the caller, which treats them as a plain miss.
 async fn embed_text(
     state: &Arc<AppState>,
     team_id: Option<Uuid>,
@@ -6288,10 +5311,6 @@ async fn embed_text(
             },
         )
         .await?;
-    // Exactly one send, no retries: the cache is an optimisation, and a retry storm
-    // behind a degraded embedding provider would spend money for a request that can
-    // simply miss. The breaker is shared, so an unhealthy embedding account is still
-    // skipped for the attempts that follow.
     let dispatcher =
         rrouter_router::Dispatcher::with_shared_breaker(state.dispatcher.breaker_arc())
             .with_max_attempts(1)
@@ -6312,11 +5331,6 @@ async fn embed_text(
     outcome.result
 }
 
-/// One embeddings POST, parsed down to its vector.
-///
-/// The provider's own `/embeddings` surface is used (the manifest's chat URL rewritten),
-/// exactly as `/v1/embeddings` does; a provider without an embeddings dialect fails
-/// cleanly so the caller can fall back to a miss.
 async fn send_embedding_once(
     state: &AppState,
     candidate: Candidate,
@@ -6419,9 +5433,6 @@ async fn embeddings_inner(
 ) -> Result<Response> {
     let caller = trace.authenticate(state, headers).await?;
     let mut body: Value = serde_json::from_slice(raw)?;
-    // The dashboard's embeddings page sends only the text: fill in the operator's stored
-    // default. The body is otherwise relayed verbatim, so only a rewritten body replaces
-    // the original bytes.
     let mut rewritten = None;
     if body.get("model").is_none() {
         if let Some(default) =
@@ -6514,8 +5525,6 @@ async fn embeddings_inner(
     };
     let mut outbound = request_headers(spec, &creds)?;
     inject_trace_headers(&mut outbound, &attempt_trace);
-    // The upstream body is relayed verbatim, status included, so the attempt is logged
-    // around the send itself and its status is the upstream's own.
     let sent = state
         .http_for(&creds)?
         .post(&url)
@@ -6554,9 +5563,6 @@ async fn embeddings_inner(
     let status = resp.status();
     let content_type = resp.headers().get(header::CONTENT_TYPE).cloned();
     let bytes = resp.bytes().await.map_err(transport_error)?;
-    // One parse of the body, used only for accounting: an embeddings call otherwise
-    // leaves no usage row, so it would be invisible in Activity and free against a
-    // key's budget. A body that does not parse is still relayed byte for byte.
     if status.is_success() {
         if let Ok(value) = serde_json::from_slice::<Value>(&bytes) {
             record_once(
@@ -6592,8 +5598,6 @@ async fn embeddings_inner(
     Ok(out)
 }
 
-/// Tokens an embeddings response reports. Output is always 0: an embedding is one
-/// vector, not a completion, so there are no generated tokens to bill.
 fn embedding_usage(value: &Value) -> Usage {
     Usage {
         input_tokens: value
@@ -6611,7 +5615,6 @@ fn rewrite_embeddings(base: &str, native_chat_url: &str) -> String {
     rewrite_base(&rewritten, base)
 }
 
-/// `/v1/chat/completions` → `/v1/embeddings` for [OI]-shaped base URLs.
 fn embeddings_url(base_url: &str) -> String {
     base_url
         .strip_suffix("/chat/completions")
@@ -6623,8 +5626,32 @@ fn embeddings_url(base_url: &str) -> String {
 mod tests {
     use super::*;
 
-    /// A provider whose manifest declares a transport query parameter (`api-version`),
-    /// which the built-in registry has no instance of today.
+    #[test]
+    fn published_efforts_rewrite_the_outbound_effort_on_both_openai_wires() {
+        let efforts = crate::models_registry::PublishedEfforts {
+            supported: vec!["xhigh".into(), "high".into(), "low".into(), "none".into()],
+            mandatory: false,
+        };
+        let asked = |effort: &str| rrouter_core::Reasoning {
+            effort: Some(effort.to_string()),
+            ..Default::default()
+        };
+        let mut chat = serde_json::json!({"reasoning_effort": "high"});
+        apply_published_effort(Dialect::OpenAiChat, &mut chat, &asked("max"), &efforts);
+        assert_eq!(chat["reasoning_effort"], "xhigh");
+        let mut responses = serde_json::json!({"reasoning": {"effort": "high"}});
+        apply_published_effort(
+            Dialect::OpenAiResponses,
+            &mut responses,
+            &asked("xhigh"),
+            &efforts,
+        );
+        assert_eq!(responses["reasoning"]["effort"], "xhigh");
+        let mut bare = serde_json::json!({"model": "m"});
+        apply_published_effort(Dialect::OpenAiChat, &mut bare, &asked("max"), &efforts);
+        assert_eq!(bare, serde_json::json!({"model": "m"}));
+    }
+
     fn spec_with_api_version() -> ProviderSpec {
         ProviderSpec {
             id: "acme",
@@ -6680,8 +5707,6 @@ mod tests {
         assert!(effort.get("temperature").is_none());
     }
 
-    /// A terminal stream failure must be visible to the usage row, not recorded as a
-    /// successful `200` response.
     #[test]
     fn terminal_stream_error_is_recorded_for_usage() {
         let incoming: ByteStream = Box::pin(futures_util::stream::empty());
@@ -6700,7 +5725,6 @@ mod tests {
         assert!(message.contains("bad stream"));
     }
 
-    /// Manifest-declared query parameters are part of the transport contract.
     #[test]
     fn endpoint_appends_a_manifest_declared_query_parameter() {
         let (url, dialect) = endpoint(&spec_with_api_version(), None, Dialect::OpenAiChat);
@@ -6711,8 +5735,6 @@ mod tests {
         );
     }
 
-    /// A tenant that pins a version in its connection URL wins, and the parameter is
-    /// never sent twice.
     #[test]
     fn endpoint_keeps_a_query_the_connection_already_sets() {
         let (url, _) = endpoint(
@@ -6728,7 +5750,6 @@ mod tests {
         );
     }
 
-    /// Azure's v1 GA surface declares no `api-version`, so none may be invented.
     #[test]
     fn azure_declares_no_query_parameter() {
         let spec = rrouter_auth::get("azure").expect("azure manifest");
@@ -6760,7 +5781,6 @@ mod tests {
         );
     }
 
-    /// Captures what the subscriber writes, so the access line is checked as emitted.
     #[derive(Clone, Default)]
     struct Capture(Arc<Mutex<Vec<u8>>>);
 
@@ -6811,8 +5831,6 @@ mod tests {
         }
     }
 
-    /// The access line carries the join keys and the timings, and no token material.
-    /// With no key the `key_id` field is absent rather than failing the line.
     #[test]
     fn access_line_has_the_contract_fields_and_survives_no_key() {
         let captured = Capture::default();
@@ -6851,8 +5869,6 @@ mod tests {
         assert!(!text.contains("input_tokens"), "no token material: {text}");
     }
 
-    /// The gateway interprets `provider` itself, so the upstream body must not carry it:
-    /// a strict provider schema would reject the field, and no provider could act on it.
     #[test]
     fn a_missing_traceparent_starts_a_fresh_trace() {
         let trace = RequestTrace::new(Uuid::new_v4(), Dialect::OpenAiChat, None);
@@ -6902,8 +5918,6 @@ mod tests {
         assert_eq!(trace.trace_id().len(), 32);
     }
 
-    /// The gateway interprets `provider` itself, so the upstream body must not carry it:
-    /// a strict provider schema would reject the field, and no provider could act on it.
     #[test]
     fn provider_object_is_stripped_from_the_upstream_body() {
         let raw = serde_json::json!({
@@ -6915,15 +5929,11 @@ mod tests {
         assert!(kept.get("provider").is_some());
         let stripped = same_dialect_body(Dialect::OpenAiChat, &raw, "gpt-4.1", false, true);
         assert!(stripped.get("provider").is_none());
-        // Only the routing field is removed.
         assert_eq!(stripped["model"], "gpt-4.1");
         assert_eq!(stripped["messages"][0]["content"], "hi");
-        // The client's body is never mutated in place: attempts clone it.
         assert!(raw.get("provider").is_some());
     }
 
-    /// The passthrough allowlist is what keeps a client's credentials home: only the
-    /// names a provider declares are read, and the gateway's own flags are unioned.
     #[test]
     fn outbound_headers_forward_only_declared_client_headers() {
         let spec = rrouter_auth::get("claude").expect("claude");
@@ -7024,7 +6034,6 @@ mod tests {
         );
     }
 
-    /// A body under the cap is stored whole and reports no truncation.
     #[test]
     fn capture_text_keeps_a_short_body_whole() {
         let (text, truncated) = capture_text(b"{\"prompt\":\"hi\"}", 14);
@@ -7032,8 +6041,6 @@ mod tests {
         assert!(!truncated);
     }
 
-    /// A body over the cap is a prefix plus a marker naming both sizes, and the marker
-    /// never lands mid-character.
     #[test]
     fn capture_text_truncates_past_the_cap_with_a_marker() {
         let body = "é".repeat(CAPTURE_CAP);
@@ -7048,12 +6055,9 @@ mod tests {
             "{}",
             &text[text.len() - 80..]
         );
-        // The stored prefix is valid UTF-8 by construction.
         assert!(std::str::from_utf8(text.as_bytes()).is_ok());
     }
 
-    /// Credential-bearing headers keep their names but never their values; everything
-    /// else survives as sent.
     #[test]
     fn capture_headers_redacts_credentials() {
         let mut headers = HeaderMap::new();
@@ -7086,7 +6090,6 @@ mod tests {
         }
     }
 
-    /// A single SSE frame is stored verbatim, so the viewer can show the wire shape.
     #[test]
     fn capture_text_keeps_sse_frames_verbatim() {
         let frame = b"data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\n";
@@ -7095,7 +6098,6 @@ mod tests {
         assert!(!truncated);
     }
 
-    /// A binary upload is counted but never turned into lossy text.
     #[test]
     fn capture_text_marks_binary_bodies_instead_of_storing_them() {
         let audio = [0xff, 0xfb, 0x90, 0x00, 0x80];
@@ -7104,8 +6106,6 @@ mod tests {
         assert!(!truncated);
     }
 
-    /// Automatic fallback fires for exactly the paid failures the contract names
-    /// (budget/quota, upstream 429, upstream 402) and never for auth/400/5xx.
     #[test]
     fn fallback_reason_names_only_quota_rate_limit_and_payment() {
         let quota = |code: &'static str| Error::Limited {
@@ -7142,7 +6142,6 @@ mod tests {
             Some("payment_required")
         );
 
-        // Everything else is surfaced untouched: no fallback, no reason.
         assert_eq!(free_fallback_reason(&upstream(401)), None);
         assert_eq!(free_fallback_reason(&upstream(400)), None);
         assert_eq!(free_fallback_reason(&upstream(500)), None);
@@ -7185,7 +6184,6 @@ mod egress_refusal_tests {
         }))
     }
 
-    /// The relay rejects RRouter's own bearer, exactly like a stale PROXY_KEY does.
     async fn relay_chat(State(state): State<Mocks>) -> Response {
         state.relay_hits.fetch_add(1, Ordering::SeqCst);
         (
@@ -7240,9 +6238,6 @@ mod egress_refusal_tests {
         format!("http://{addr}")
     }
 
-    /// A relay whose `/health` is open succeeds the probe but rejects the send. The
-    /// refusal must quarantine the member and be replayed from the account's own address,
-    /// never returned as an upstream 401 the dispatcher would charge to the account.
     #[tokio::test]
     async fn relay_refusal_quarantines_the_member_and_retries_direct() {
         let dir = std::env::temp_dir().join(format!("rrouter-egress-unit-{}", Uuid::new_v4()));
@@ -7313,7 +6308,6 @@ mod egress_refusal_tests {
                 now,
             )
             .expect("member");
-        // The open /health passes: a probe says nothing about the bearer.
         let probed = state.egress().probe(&state.http, None, now).await;
         assert!(probed[0].health.keys);
         assert!(state.egress().acquire("mock", false, now).is_some());
@@ -7346,8 +6340,6 @@ mod egress_refusal_tests {
             resolved_dialects: Mutex::new(std::collections::HashMap::new()),
         };
 
-        // The account's own client (its proxy, in production) carries a marker so the
-        // replay's egress can be told apart from the gateway's direct client.
         let mut account_defaults = HeaderMap::new();
         account_defaults.insert("x-account-client", HeaderValue::from_static("proxied"));
         let account_http = reqwest::Client::builder()
@@ -7374,8 +6366,6 @@ mod egress_refusal_tests {
             egress: None,
             direct: None,
         };
-        // Go through the production rewrite so the saved DirectLeg is what a real
-        // attempt saves (urls, headers and the account's proxy client).
         let attempt_trace = AttemptTrace {
             context: trace.trace.child(&mut crate::telemetry::RandomIds),
             tracestate: None,
