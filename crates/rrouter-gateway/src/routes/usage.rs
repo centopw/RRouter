@@ -9,7 +9,10 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use bytes::Bytes;
 use rrouter_core::Error;
-use rrouter_store::{AttemptRecord, StatusFilter, UsageQuery, UsageRecord};
+use rrouter_store::{
+    AttemptRecord, StatusFilter, UsageAttributionQuery, UsageDimension, UsageQuery, UsageRecord,
+    MAX_ATTRIBUTION_ROWS,
+};
 use serde_json::{json, Value};
 use tokio_stream::wrappers::ReceiverStream;
 use uuid::Uuid;
@@ -23,7 +26,7 @@ const EXPORT_PAGE: usize = 1000;
 const CSV_HEADER: &str = "ts,iso_utc,provider,model,request_id,key_id,endpoint,\
 input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,latency_ms,ttft_ms,\
 upstream_ms,status,streamed,cost_micros,cost_usd,requested_model,finish_reason,\
-reasoning_effort,reasoning_tokens,session_id,method,protocol\n";
+reasoning_effort,reasoning_tokens,session_id,method,protocol,end_user,tag\n";
 
 fn row_json(r: &UsageRecord) -> Value {
     json!({
@@ -51,6 +54,8 @@ fn row_json(r: &UsageRecord) -> Value {
         "reasoning_effort": r.reasoning_effort,
         "reasoning_tokens": r.reasoning_tokens,
         "session_id": r.session_id,
+        "end_user": r.end_user,
+        "tag": r.tag,
         "fallback_reason": r.fallback_reason,
         "unrouted_reason": r.unrouted_reason,
         "resolved_ref": r.resolved_ref,
@@ -92,6 +97,9 @@ struct Filters {
     key_id: Option<Uuid>,
     team_id: Option<Uuid>,
     status: Option<StatusFilter>,
+    session_id: Option<String>,
+    end_user: Option<String>,
+    tag: Option<String>,
 }
 
 impl Filters {
@@ -105,9 +113,9 @@ impl Filters {
             bare_model: self.bare_model.clone(),
             key_id: self.key_id,
             status: self.status,
-            session_id: None,
-            end_user: None,
-            tag: None,
+            session_id: self.session_id.clone(),
+            end_user: self.end_user.clone(),
+            tag: self.tag.clone(),
             limit,
         }
     }
@@ -166,6 +174,9 @@ fn parse_filters(state: &AppState, query: &[(String, String)]) -> Result<Filters
         key_id,
         team_id,
         status,
+        session_id: text("session_id").map(str::to_string),
+        end_user: text("end_user").map(str::to_string),
+        tag: text("tag").map(str::to_string),
     })
 }
 
@@ -356,6 +367,10 @@ fn csv_row(out: &mut String, r: &UsageRecord) {
             .map(|dialect| dialect.as_str())
             .unwrap_or_default(),
     );
+    out.push(',');
+    push_cell(out, r.end_user.as_deref().unwrap_or_default());
+    out.push(',');
+    push_cell(out, r.tag.as_deref().unwrap_or_default());
     out.push('\n');
 }
 
@@ -630,6 +645,55 @@ pub async fn summary(
         Err(response) => return *response,
     };
     let unrouted = unrouted_json(&state, since, teams.as_deref()).await;
+    if let Some(dimension) = param(&query, "group_by").and_then(UsageDimension::parse) {
+        let filters = match parse_filters(&state, &query) {
+            Ok(filters) => filters,
+            Err(e) => return admin_error(&e),
+        };
+        let limit = param(&query, "limit")
+            .and_then(|v| v.parse::<usize>().ok())
+            .unwrap_or(MAX_ATTRIBUTION_ROWS)
+            .clamp(1, MAX_ATTRIBUTION_ROWS);
+        let attribution = UsageAttributionQuery {
+            since: filters.since,
+            until: None,
+            session_id: filters.session_id.clone(),
+            end_user: filters.end_user.clone(),
+            tag: filters.tag.clone(),
+            group_by: dimension,
+            limit,
+        };
+        return match state
+            .store
+            .usage_attribution(&attribution, teams.as_deref())
+            .await
+        {
+            Ok(rows) => {
+                let data: Vec<Value> = rows
+                    .iter()
+                    .map(|s| {
+                        json!({
+                            "value": s.value,
+                            "requests": s.requests,
+                            "errors": s.errors,
+                            "input_tokens": s.input_tokens,
+                            "output_tokens": s.output_tokens,
+                            "cache_read_tokens": s.cache_read_tokens,
+                            "cache_write_tokens": s.cache_write_tokens,
+                            "cost_micros": s.cost_micros,
+                            "avg_latency_ms": s.avg_latency_ms,
+                        })
+                    })
+                    .collect();
+                ok_json(json!({
+                    "data": data,
+                    "group_by": dimension.as_str(),
+                    "unrouted": unrouted,
+                }))
+            }
+            Err(e) => admin_error(&e),
+        };
+    }
     if param(&query, "group_by") == Some("connection") {
         return match state
             .store

@@ -5064,7 +5064,7 @@ impl Store {
             let query = &query_owned;
             let teams = teams_owned.as_deref();
 
-            let (team_sql, team_args) = team_filter(teams, 10);
+            let (team_sql, team_args) = team_filter(teams, 13);
             let key_id = query.key_id.map(|k| k.to_string());
             let status = query
                 .status
@@ -5080,6 +5080,9 @@ impl Store {
                 query.bare_model.clone().into(),
                 key_id.into(),
                 status,
+                query.session_id.clone().into(),
+                query.end_user.clone().into(),
+                query.tag.clone().into(),
             ];
             args.extend(team_args);
             let conn = s.conn();
@@ -5094,6 +5097,9 @@ impl Store {
                  AND (?9 IS NULL \
                       OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
                       OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
+                 AND (?10 IS NULL OR session_id = ?10) \
+                 AND (?11 IS NULL OR end_user = ?11) \
+                 AND (?12 IS NULL OR tag = ?12) \
                  {team_sql} \
                  ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)

@@ -34,11 +34,14 @@ pub enum EventType {
     ConnectionDeleted,
     ConnectionDegraded,
     ConnectionRecovered,
+    ProviderDown,
+    ProviderUp,
+    BudgetThreshold,
     AuditRecorded,
 }
 
 impl EventType {
-    pub const ALL: [EventType; 14] = [
+    pub const ALL: [EventType; 17] = [
         EventType::KeyCreated,
         EventType::KeyUpdated,
         EventType::KeyDeleted,
@@ -52,6 +55,9 @@ impl EventType {
         EventType::ConnectionDeleted,
         EventType::ConnectionDegraded,
         EventType::ConnectionRecovered,
+        EventType::ProviderDown,
+        EventType::ProviderUp,
+        EventType::BudgetThreshold,
         EventType::AuditRecorded,
     ];
 
@@ -70,6 +76,9 @@ impl EventType {
             Self::ConnectionDeleted => "connection.deleted",
             Self::ConnectionDegraded => "connection.degraded",
             Self::ConnectionRecovered => "connection.recovered",
+            Self::ProviderDown => "provider.down",
+            Self::ProviderUp => "provider.up",
+            Self::BudgetThreshold => "budget.threshold",
             Self::AuditRecorded => "audit.recorded",
         }
     }

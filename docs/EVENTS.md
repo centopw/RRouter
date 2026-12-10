@@ -40,6 +40,8 @@ send another.
 | `team.member.added`, `team.member.removed` | membership changes |
 | `connection.created`, `connection.updated`, `connection.deleted` | provider connection lifecycle (never its credentials) |
 | `connection.degraded`, `connection.recovered` | breaker opened / returned to service |
+| `provider.down`, `provider.up` | one connection+model candidate was benched (or its rolling error rate stayed over `health.error_rate`) and later returned to service; `data` is `{provider, connection_id, model, reason, error_rate, samples, failures, benched_secs, at}` for `down` and `{provider, connection_id, model, down_for_secs, at}` for `up` |
+| `budget.threshold` | an API key or team crossed 80% or 100% of a budget window; `data` is `{scope, id, team_id, name, window, window_start, resets_at, threshold_percent, ratio, tokens_used, tokens_limit, cost_micros_used, cost_micros_limit}`. Each threshold fires once per window period; the sweep polls every 60 s and a restart re-announces a threshold that is still crossed |
 | `audit.recorded` | one persisted audit row (sign-in, role change, key administration, …) |
 
 `credit.*` events were part of the prepaid-credits slice, which is removed

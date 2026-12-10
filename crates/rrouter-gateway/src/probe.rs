@@ -1024,6 +1024,480 @@ fn elapsed_ms(started: Instant) -> u64 {
     started.elapsed().as_millis() as u64
 }
 
+pub const LIVENESS_CONCURRENCY: usize = 4;
+
+pub const LIVENESS_MAX_TOKENS: u32 = 8;
+
+pub const LIVENESS_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(20);
+
+const LIVENESS_PING: &str = "ping";
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub struct LivenessReport {
+    pub candidates: usize,
+    pub sent: usize,
+    pub ok: usize,
+    pub failed: usize,
+    pub skipped: usize,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PingOutcome {
+    Ok,
+    Failed {
+        status: u16,
+        retry_after: Option<std::time::Duration>,
+    },
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct DownEntry {
+    since: Instant,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum HealthTransition {
+    Down {
+        connection: uuid::Uuid,
+        model: String,
+        signal: rrouter_router::health::HealthSignal,
+    },
+    Up {
+        connection: uuid::Uuid,
+        model: String,
+        down_for: std::time::Duration,
+    },
+}
+
+impl HealthTransition {
+    pub fn connection(&self) -> uuid::Uuid {
+        match self {
+            Self::Down { connection, .. } | Self::Up { connection, .. } => *connection,
+        }
+    }
+
+    pub fn model(&self) -> &str {
+        match self {
+            Self::Down { model, .. } | Self::Up { model, .. } => model,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct HealthWatch {
+    down: std::collections::HashMap<(uuid::Uuid, String), DownEntry>,
+}
+
+impl HealthWatch {
+    pub fn is_down(&self, connection: uuid::Uuid, model: &str) -> bool {
+        self.down.contains_key(&(connection, model.to_string()))
+    }
+
+    pub fn observe(
+        &mut self,
+        now: Instant,
+        rows: &[(uuid::Uuid, String, rrouter_router::health::HealthSignal)],
+        config: &rrouter_router::health::HealthConfig,
+    ) -> Vec<HealthTransition> {
+        let mut transitions = Vec::new();
+        let mut seen: std::collections::HashSet<(uuid::Uuid, String)> =
+            std::collections::HashSet::with_capacity(rows.len());
+        for (connection, model, signal) in rows {
+            let key = (*connection, model.clone());
+            seen.insert(key.clone());
+            let unhealthy = signal.is_benched() || config.is_degraded(signal);
+            match (unhealthy, self.down.get(&key).copied()) {
+                (true, None) => {
+                    self.down.insert(key, DownEntry { since: now });
+                    transitions.push(HealthTransition::Down {
+                        connection: *connection,
+                        model: model.clone(),
+                        signal: *signal,
+                    });
+                }
+                (false, Some(entry)) => {
+                    self.down.remove(&key);
+                    transitions.push(HealthTransition::Up {
+                        connection: *connection,
+                        model: model.clone(),
+                        down_for: now.saturating_duration_since(entry.since),
+                    });
+                }
+                _ => {}
+            }
+        }
+        let vanished: Vec<((uuid::Uuid, String), DownEntry)> = self
+            .down
+            .iter()
+            .filter(|(key, _)| !seen.contains(*key))
+            .map(|(key, entry)| (key.clone(), *entry))
+            .collect();
+        for (key, entry) in vanished {
+            self.down.remove(&key);
+            transitions.push(HealthTransition::Up {
+                connection: key.0,
+                model: key.1,
+                down_for: now.saturating_duration_since(entry.since),
+            });
+        }
+        transitions
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct LivenessWatch {
+    health: HealthWatch,
+}
+
+impl LivenessWatch {
+    pub fn health(&self) -> &HealthWatch {
+        &self.health
+    }
+}
+
+pub async fn liveness_round(
+    state: &std::sync::Arc<crate::state::AppState>,
+    watch: &mut LivenessWatch,
+    now: Instant,
+) -> LivenessReport {
+    let breaker = state.dispatcher.breaker();
+    let config = breaker.config();
+    let rows = breaker.health().snapshot_at(now);
+    let transitions = watch.health.observe(now, &rows, &config);
+    emit_health_transitions(state, &transitions).await;
+
+    let candidates: Vec<(uuid::Uuid, String)> = rows
+        .iter()
+        .filter(|(_, _, signal)| signal.is_benched() || config.is_degraded(signal))
+        .map(|(connection, model, _)| (*connection, model.clone()))
+        .collect();
+    let mut report = LivenessReport {
+        candidates: candidates.len(),
+        ..LivenessReport::default()
+    };
+    if candidates.is_empty() {
+        return report;
+    }
+    use futures_util::StreamExt as _;
+    let outcomes = futures_util::stream::iter(candidates)
+        .map(|(connection, model)| async move {
+            probe_candidate(state, breaker, connection, model, now).await
+        })
+        .buffer_unordered(LIVENESS_CONCURRENCY)
+        .collect::<Vec<_>>()
+        .await;
+    for outcome in outcomes {
+        match outcome {
+            PingOutcome::Ok => {
+                report.sent += 1;
+                report.ok += 1;
+            }
+            PingOutcome::Failed { .. } => {
+                report.sent += 1;
+                report.failed += 1;
+            }
+            PingOutcome::Unsupported => report.skipped += 1,
+        }
+    }
+    report
+}
+
+async fn probe_candidate(
+    state: &std::sync::Arc<crate::state::AppState>,
+    breaker: &rrouter_router::Breaker,
+    connection: uuid::Uuid,
+    model: String,
+    now: Instant,
+) -> PingOutcome {
+    let ticket = match breaker.claim_candidate_at(connection, &model, now) {
+        Ok(ticket) => ticket,
+        Err(_) => return PingOutcome::Unsupported,
+    };
+    let conn = match state.store.get_connection(connection).await {
+        Ok(Some(conn)) if conn.is_active => conn,
+        _ => {
+            breaker.release_probe(connection, ticket);
+            return PingOutcome::Unsupported;
+        }
+    };
+    let Some(spec) = state.provider_spec(&conn.provider) else {
+        breaker.release_probe(connection, ticket);
+        return PingOutcome::Unsupported;
+    };
+    let outcome = send_ping(state, spec, &conn, &model).await;
+    let finished = Instant::now();
+    match outcome {
+        PingOutcome::Ok => {
+            breaker.record_probe_ok_at(connection, &model, ticket, finished);
+            PingOutcome::Ok
+        }
+        PingOutcome::Failed {
+            status,
+            retry_after,
+        } => {
+            breaker.record_probe_fail_at(connection, &model, status, retry_after, ticket, finished);
+            PingOutcome::Failed {
+                status,
+                retry_after,
+            }
+        }
+        PingOutcome::Unsupported => {
+            breaker.release_probe(connection, ticket);
+            PingOutcome::Unsupported
+        }
+    }
+}
+
+async fn send_ping(
+    state: &std::sync::Arc<crate::state::AppState>,
+    spec: &'static rrouter_auth::ProviderSpec,
+    conn: &rrouter_store::Connection,
+    model: &str,
+) -> PingOutcome {
+    use rrouter_core::{ChatRequest, Dialect, Message, Role};
+
+    if spec.default_dialect == Dialect::QoderAgent {
+        return PingOutcome::Unsupported;
+    }
+    let creds = match state
+        .refresher
+        .fresh_via(state.store.as_ref(), spec, conn.id, |creds| {
+            state.http_for(creds)
+        })
+        .await
+    {
+        Ok(creds) => creds,
+        Err(_) => {
+            return PingOutcome::Failed {
+                status: 401,
+                retry_after: None,
+            }
+        }
+    };
+    let http = match state.http_for(&creds) {
+        Ok(http) => http,
+        Err(_) => {
+            return PingOutcome::Failed {
+                status: 0,
+                retry_after: None,
+            }
+        }
+    };
+    let mut request = ChatRequest::new(model);
+    request
+        .messages
+        .push(Message::text(Role::User, LIVENESS_PING));
+    request.max_tokens = Some(LIVENESS_MAX_TOKENS);
+    let project = if spec.default_dialect == Dialect::GoogleCodeAssist {
+        match creds
+            .extra
+            .get("project_id")
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|project| !project.is_empty())
+        {
+            Some(project) => Some(project.to_string()),
+            None => return PingOutcome::Unsupported,
+        }
+    } else {
+        None
+    };
+    let (url, dialect) = match &project {
+        Some(_) => {
+            let base = match creds.base_url_override.as_deref() {
+                Some(base) => base.trim_end_matches('/').to_string(),
+                None => rrouter_translate::google_cca::daily_host(spec.base_url),
+            };
+            (
+                rrouter_translate::google_cca::endpoint(&base, spec.stream_only),
+                Dialect::GoogleCodeAssist,
+            )
+        }
+        None => crate::proxy::endpoint_for(
+            spec,
+            creds.base_url_override.as_deref(),
+            spec.default_dialect,
+        ),
+    };
+    let mut body = match &project {
+        Some(project) => {
+            match rrouter_translate::google_cca::build_request(&request, model, project) {
+                Ok(body) => body,
+                Err(_) => return PingOutcome::Unsupported,
+            }
+        }
+        None => match rrouter_translate::build_request(dialect, &request, spec.stream_only) {
+            Ok(body) => body,
+            Err(_) => return PingOutcome::Unsupported,
+        },
+    };
+    crate::claude_code::inject_identity(spec, &mut body);
+
+    let mut headers = axum::http::HeaderMap::new();
+    match rrouter_auth::build_headers(spec, &creds) {
+        Ok(pairs) => {
+            for (name, value) in pairs {
+                if let (Ok(name), Ok(value)) = (
+                    axum::http::header::HeaderName::from_bytes(name.as_bytes()),
+                    axum::http::HeaderValue::from_str(&value),
+                ) {
+                    headers.append(name, value);
+                }
+            }
+        }
+        Err(_) => {
+            return PingOutcome::Failed {
+                status: 401,
+                retry_after: None,
+            }
+        }
+    }
+    headers.insert(
+        axum::http::header::CONTENT_TYPE,
+        axum::http::HeaderValue::from_static("application/json"),
+    );
+    if project.is_some() {
+        headers.insert(
+            axum::http::header::USER_AGENT,
+            axum::http::HeaderValue::from_static(rrouter_translate::google_cca::user_agent()),
+        );
+        headers.insert(
+            "x-goog-api-client",
+            axum::http::HeaderValue::from_static(rrouter_translate::google_cca::CLIENT_HEADER),
+        );
+    }
+    if matches!(spec.id, "opencode" | "opencode-go") {
+        let session = crate::proxy::opencode_session(None, conn.id.as_u128() as u64);
+        if let Ok(value) = axum::http::HeaderValue::from_str(&session) {
+            headers.insert("x-opencode-session", value);
+        }
+    }
+    let timeout = state.request_timeout().min(LIVENESS_TIMEOUT);
+    let response = match http
+        .post(url)
+        .headers(headers)
+        .json(&body)
+        .timeout(timeout)
+        .send()
+        .await
+    {
+        Ok(response) => response,
+        Err(_) => {
+            return PingOutcome::Failed {
+                status: 0,
+                retry_after: None,
+            }
+        }
+    };
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let retry_after = crate::free_mode::retry_after_header_secs(response.headers())
+            .map(std::time::Duration::from_secs);
+        return PingOutcome::Failed {
+            status,
+            retry_after,
+        };
+    }
+    if spec.stream_only {
+        use futures_util::StreamExt as _;
+        let mut stream = response.bytes_stream();
+        return match stream.next().await {
+            Some(Ok(chunk)) if !chunk.is_empty() => PingOutcome::Ok,
+            _ => PingOutcome::Failed {
+                status,
+                retry_after: None,
+            },
+        };
+    }
+    PingOutcome::Ok
+}
+
+async fn emit_health_transitions(
+    state: &std::sync::Arc<crate::state::AppState>,
+    transitions: &[HealthTransition],
+) {
+    for transition in transitions {
+        let Ok(Some(conn)) = state.store.get_connection(transition.connection()).await else {
+            continue;
+        };
+        let at = crate::now_unix();
+        let (kind, data) = match transition {
+            HealthTransition::Down { model, signal, .. } => {
+                let reason = if signal.is_benched() {
+                    "benched"
+                } else {
+                    "degraded"
+                };
+                (
+                    crate::events::EventType::ProviderDown,
+                    serde_json::json!({
+                        "provider": conn.provider,
+                        "connection_id": conn.id.to_string(),
+                        "model": model,
+                        "reason": reason,
+                        "error_rate": (signal.error_rate * 10_000.0).round() / 10_000.0,
+                        "samples": signal.samples,
+                        "failures": signal.failures,
+                        "benched_secs": signal.benched_for.map(|wait| wait.as_secs()),
+                        "at": at,
+                    }),
+                )
+            }
+            HealthTransition::Up {
+                model, down_for, ..
+            } => (
+                crate::events::EventType::ProviderUp,
+                serde_json::json!({
+                    "provider": conn.provider,
+                    "connection_id": conn.id.to_string(),
+                    "model": model,
+                    "down_for_secs": down_for.as_secs(),
+                    "at": at,
+                }),
+            ),
+        };
+        if let Err(e) = crate::webhooks::enqueue_event(&state.store, kind, data).await {
+            tracing::warn!(error = %e, "could not enqueue a health transition event");
+        }
+    }
+}
+
+pub fn spawn_liveness_probe(
+    state: &std::sync::Arc<crate::state::AppState>,
+    interval: impl Fn(&crate::state::AppState) -> std::time::Duration + Send + Sync + 'static,
+) -> Option<tokio::task::JoinHandle<()>> {
+    if interval(state).is_zero() {
+        return None;
+    }
+    if tokio::runtime::Handle::try_current().is_err() {
+        return None;
+    }
+    let state = std::sync::Arc::clone(state);
+    Some(tokio::spawn(async move {
+        let mut watch = LivenessWatch::default();
+        loop {
+            let period = interval(&state);
+            if period.is_zero() {
+                tracing::info!("health probe interval is 0; the liveness probe stops");
+                return;
+            }
+            let started = Instant::now();
+            let report = liveness_round(&state, &mut watch, Instant::now()).await;
+            if report.sent > 0 {
+                tracing::debug!(
+                    candidates = report.candidates,
+                    ok = report.ok,
+                    failed = report.failed,
+                    skipped = report.skipped,
+                    "paid-path liveness probe"
+                );
+            }
+            tokio::time::sleep(period.saturating_sub(started.elapsed())).await;
+        }
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;

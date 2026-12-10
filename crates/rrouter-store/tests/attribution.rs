@@ -482,3 +482,55 @@ fn budget_utilisation_stands_alone_for_an_unbudgeted_store() {
         assert!(util.is_empty());
     });
 }
+
+#[test]
+fn team_scoped_recent_usage_filters_by_each_attribution_column() {
+    let store = Store::open_in_memory().expect("mem");
+    rt().block_on(async {
+        for (ts, session, user, tag) in [
+            (1000, Some("ses-a"), Some("alice"), Some("prod")),
+            (2000, Some("ses-b"), Some("bob"), Some("prod")),
+            (3000, None, None, None),
+        ] {
+            store
+                .record_usage(&row(ts, session, user, tag))
+                .await
+                .expect("record");
+        }
+        store.drain().await.expect("drain");
+
+        let query = |session: Option<&str>, user: Option<&str>, tag: Option<&str>| UsageQuery {
+            session_id: session.map(str::to_owned),
+            end_user: user.map(str::to_owned),
+            tag: tag.map(str::to_owned),
+            limit: 10,
+            ..Default::default()
+        };
+
+        let by_session = store
+            .recent_usage_in_teams(&query(Some("ses-b"), None, None), None)
+            .await
+            .expect("by session");
+        assert_eq!(by_session.len(), 1);
+        assert_eq!(by_session[0].session_id.as_deref(), Some("ses-b"));
+
+        let by_user = store
+            .recent_usage_in_teams(&query(None, Some("alice"), None), None)
+            .await
+            .expect("by user");
+        assert_eq!(by_user.len(), 1);
+        assert_eq!(by_user[0].end_user.as_deref(), Some("alice"));
+
+        let by_tag = store
+            .recent_usage_in_teams(&query(None, None, Some("prod")), None)
+            .await
+            .expect("by tag");
+        assert_eq!(by_tag.len(), 2);
+
+        let unfiltered = store
+            .recent_usage_in_teams(&query(None, None, None), None)
+            .await
+            .expect("unfiltered");
+        assert_eq!(unfiltered.len(), 3);
+    });
+}
