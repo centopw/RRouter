@@ -2,6 +2,7 @@ pub mod auth;
 pub mod claude_code;
 pub mod combo_meta;
 pub mod config;
+pub mod edge;
 pub mod egress;
 pub mod egress_deploy;
 pub mod error;

@@ -413,6 +413,8 @@ async fn record_usage(
         unrouted_reason: None,
         resolved_ref: None,
         route_trail: None,
+        end_user: None,
+        tag: None,
     };
     if let Err(e) = state.store.record_usage(&record).await {
         tracing::warn!(error = %e, "rerank usage row failed");

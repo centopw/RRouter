@@ -218,12 +218,12 @@ shutdown path calls it and no task tracker joins spawned record tasks (F11, **op
 | F6 first-byte/idle timeout, deadline vs retry budget | **landed** (timeouts, per-attempt deadline); retry budget vs reload **open** | `stream_timeouts`, `with_idle_timeout`, `bounded` |
 | F7 signatures/opaque blocks dropped | **landed** | `StreamEvent::OpaqueItem`, `signature_delta` in `anthropic.rs` |
 | F8 disconnect writes no usage row | **open** | no `RequestGuard` |
-| F9 unbounded reads, HTML-200, empty-arg tool calls | **mostly landed** | `read_capped`/`read_truncated` on JSON bodies and error bodies, HTML 502, empty args -> `{}`; still unbounded: `resp.json()` on a JSON-typed *stream* reply in `open_stream_inner` |
+| F9 unbounded reads, HTML-200, empty-arg tool calls | **landed** | `read_capped`/`read_truncated` on every success and error body including the JSON-typed reply to a stream request (`open_stream_inner`), HTML 502, empty args -> `{}` |
 | F10 SQLite on workers, inline cache, unbounded prune | **partial** | `Writer`, `db()`/`spawn_blocking`, `prune_chunked`, read-only backup; no reader pool |
 | F11 shutdown drops usage, reload budget mismatch | **open** | no drain/tracker at shutdown |
 | F12 indexless parallel tool calls collapse | **landed** | `call_slot` allocates on id change |
-| F13 SSE framer unbounded/quadratic | **open** | `sse.rs` unchanged |
-| F14 replay of billable work, weak `Retry-After` | **open** | `RetryPolicy::delay` still clamps `Retry-After` to `retry.max` |
+| F13 SSE framer unbounded/quadratic | **open** | `sse.rs` has no frame cap; `a_single_huge_frame_is_capped` passes only because `peek_first_frame` rejects at `PEEK_LIMIT` before the framer sees it, so a huge frame *after* commit is still unbounded — do not read that pin as F13 done |
+| F14 replay of billable work, weak `Retry-After` | **open** | `RetryPolicy::delay` clamps `Retry-After` to `retry.max`; the three `retry_after_*` chaos pins are still `#[ignore]` and fail: a rate-limited caller gets no `Retry-After` at all |
 | F15 misc (rounding, indistinct 499) | **open** | — |
 
 ---
@@ -270,7 +270,7 @@ flowchart LR
 | Dense index mapping with a 128-slot cap shared by all decoders | F2, F12 | **landed** — extend to a per-response *distinct call* cap independent of index |
 | Commit gate on the first meaningful decoded event, bounded by bytes and first-byte timeout | F3 | **landed** — add the "error after 200 before first byte fails over" chaos test |
 | One stream verdict set by `Wire`, read by `Committed`; epoch-matched breaker success | F4 | **landed** — cover with the breaker proptest; route the free-mode probe success through a ticket too, so a probe cannot close an `Open` breaker unconditionally |
-| Bounded success/error reads, HTML-200 rejection, empty-argument tool calls default to `{}` | F9 | **mostly landed** — remaining unbounded read is `resp.json()` on a JSON-typed stream reply; verify a gzip bomb and a 200-HTML failover test |
+| Bounded success/error reads (including a JSON-typed reply to a stream request), HTML-200 rejection, empty-argument tool calls default to `{}` | F9 | **landed** — covered by the `gzip_bomb`, `huge_body`, `huge_error_body`, `html_ok` and `json-on-stream` chaos pins |
 | `RequestGuard` on `Drop` writes a 499 usage row for a non-streaming client disconnect; streaming disconnect records 499 plus estimated output | F8 | **open** — `AtomicBool recorded` set by `record_once`/`fail_at` |
 | Panic isolation: a `CatchPanicLayer` turns a handler panic into a 500 with a usage row instead of a killed connection with no record (no catch-panic layer exists today, `grep CatchPanicLayer` over `crates/` is empty; reqwest is built with `gzip`, so a decompression bomb is now capped by `read_capped` but still costs CPU) | F2, F9 | **open** |
 | Tracked accounting tasks drained at shutdown (`Store::drain` called after the server stops) | F11 | **open** |
@@ -281,7 +281,7 @@ flowchart LR
 | --- | --- | --- |
 | First-byte and idle timeouts wired (connect timeout already existed on the reqwest client); no whole-request timeout on a committed stream; each attempt runs inside `bounded(deadline, …)` | F6 | **landed** — the deadline is the absolute retry budget, so an attempt is cut at the remaining budget; keep a test that a `request_timeout_secs=2, max_attempts=4` stall finishes near 2 s |
 | Error-class policy per provider/combo: terminal (400 context, 422 content policy, misconfig), retry-same (429, pre-commit reset), failover-only (401/403/404, metered account), and a "replay may double-bill" class not retried after body acceptance unless allowed | F14, gap #11 | **open** — `is_retryable_upstream` is still the only decision |
-| `Retry-After` above `retry.max` opens the breaker for at least the header duration instead of retrying after 5 s; account-scoped 429 strikes the connection, not one model | F14 | **open** — `RetryPolicy::delay` clamps to `self.max` |
+| `Retry-After` reaches the client on a 429/402 answer, and one above `retry.max` opens the breaker for at least the header duration instead of retrying after 5 s; account-scoped 429 strikes the connection, not one model | F14 | **open** — `RetryPolicy::delay` clamps to `self.max`, and the three `retry_after_*` chaos pins (seconds, HTTP-date, above-a-day) still fail because no header is emitted |
 | Deterministic, seedable jitter | F14 | **open** — `clock_fraction` reads `SystemTime` |
 | Context-window pre-check and fallback to a larger-window candidate | gap #10 | **open** — planner filter + error class |
 
@@ -301,7 +301,7 @@ flowchart LR
 | --- | --- | --- |
 | Authenticate before body read and before taking the concurrency permit; small pre-auth budget; finite default concurrency | F5 | **open** |
 | Header and body read timeouts at the edge; per-route body caps (8-16 MiB default) | F5 | **open** |
-| Frame cap and scan offset in `SseCodec` | F13 | **open** |
+| Frame cap and scan offset in `SseCodec` | F13 | **open** — the huge-frame pin passes via `PEEK_LIMIT`, not a framer cap |
 | SSRF guard on `base_url_override`: https-only default, refuse loopback/link-local/private unless opted in, resolve-and-pin | SSRF item | **open** |
 | Bounded redaction carry | F15 | **open** |
 | Prompt-injection boundary: RTK/caveman rewrite content but never act on instructions found in tool results; document and test | gap #5 | **open** (ADR) |

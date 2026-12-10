@@ -235,6 +235,8 @@ impl H {
             unrouted_reason: None,
             resolved_ref: None,
             route_trail: None,
+            end_user: None,
+            tag: None,
         };
         self.state.store.record_usage(&record).await.expect("usage");
     }

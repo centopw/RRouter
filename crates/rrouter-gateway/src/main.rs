@@ -645,16 +645,39 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         async move {
             shutdown_signal().await;
             stop.notify_one();
+            stop.notify_waiters();
         }
     };
-    let server = axum::serve(
+    let header_timeout = state.header_read_timeout();
+    let server = tokio::spawn(rrouter_gateway::edge::serve_connections(
         listener,
-        app(state).into_make_service_with_connect_info::<std::net::SocketAddr>(),
-    )
-    .with_graceful_shutdown(graceful);
+        app(Arc::clone(&state)),
+        header_timeout,
+        Arc::clone(&stop),
+    ));
 
-    let result = serve_until_shutdown(server, Arc::clone(&stop), config.shutdown_grace_secs).await;
+    let watchers = tokio::spawn(graceful);
+    let result = serve_until_shutdown(
+        async move {
+            match server.await {
+                Ok(Ok(())) => Ok(()),
+                Ok(Err(e)) => Err(e.to_string()),
+                Err(e) => Err(format!("connection loop: {e}")),
+            }
+        },
+        Arc::clone(&stop),
+        config.shutdown_grace_secs,
+    )
+    .await;
     stop.notify_one();
+    watchers.abort();
+    let drain_bound = Duration::from_secs(config.shutdown_grace_secs.clamp(1, 10));
+    if !state.drain_usage(drain_bound).await {
+        tracing::warn!(
+            bound_secs = drain_bound.as_secs(),
+            "usage writer did not drain within the bound; exiting with rows still queued"
+        );
+    }
     if tokio::time::timeout(Duration::from_secs(2), &mut webhooks)
         .await
         .is_err()
