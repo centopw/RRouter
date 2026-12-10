@@ -1,0 +1,42 @@
+{
+  "provider": "Cohere",
+  "endpoint": "GET https://api.cohere.com/v1/models",
+  "source_urls": [
+    "https://docs.cohere.com/reference/list-models"
+  ],
+  "units_notes": "context_length tokens. endpoints[] (chat, embed, classify, summarize, rerank, rate, generate) = what it can do; default_endpoints; features[] strings (e.g. tools, strict_tools, json_mode, json_schema, vision-related flags as strings - exact vocabulary not enumerated in docs); sampling_defaults{temperature,k,p,frequency_penalty,presence_penalty,max_tokens_per_doc}. No pricing, no max output. supports_vision NOT documented (not included). Values illustrative.",
+  "response": {
+    "models": [
+      {
+        "name": "command-a-03-2025",
+        "is_deprecated": false,
+        "endpoints": [
+          "generate",
+          "chat",
+          "summarize"
+        ],
+        "finetuned": false,
+        "context_length": 256000,
+        "tokenizer_url": "https://storage.googleapis.com/cohere-public/tokenizers/command-a-03-2025.json",
+        "default_endpoints": [
+          "chat"
+        ],
+        "features": [
+          "tools",
+          "strict_tools",
+          "json_mode",
+          "json_schema"
+        ],
+        "sampling_defaults": {
+          "temperature": 0.3,
+          "k": 0,
+          "p": 0.75,
+          "frequency_penalty": 0,
+          "presence_penalty": 0,
+          "max_tokens_per_doc": 0
+        }
+      }
+    ],
+    "next_page_token": ""
+  }
+}

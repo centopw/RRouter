@@ -1,0 +1,31 @@
+{
+  "provider": "Groq",
+  "endpoint": "GET https://api.groq.com/openai/v1/models",
+  "source_urls": [
+    "https://console.groq.com/docs/api-reference#models-list"
+  ],
+  "units_notes": "context_window = tokens (for whisper = 448 audio-decoder tokens). Retrieve-model example additionally has max_completion_tokens (tokens); list example omits it (newer live lists may include it, not verifiable w/o key). No pricing/capabilities. active bool, public_apps null.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "llama-3.1-8b-instant",
+        "object": "model",
+        "created": 1693721698,
+        "owned_by": "Meta",
+        "active": true,
+        "context_window": 131072,
+        "public_apps": null
+      },
+      {
+        "id": "whisper-large-v3-turbo",
+        "object": "model",
+        "created": 1728413088,
+        "owned_by": "OpenAI",
+        "active": true,
+        "context_window": 448,
+        "public_apps": null
+      }
+    ]
+  }
+}

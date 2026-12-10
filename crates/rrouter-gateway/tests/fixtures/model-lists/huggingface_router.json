@@ -1,0 +1,160 @@
+{
+  "provider": "Hugging Face Inference Providers router",
+  "endpoint": "GET https://router.huggingface.co/v1/models",
+  "source_urls": [
+    "https://huggingface.co/docs/inference-providers/index",
+    "https://router.huggingface.co/v1/models (live, 2026-12-10, no auth)"
+  ],
+  "units_notes": "Live capture, 1 model, providers list trimmed to first 3. pricing.input/output = USD per 1M tokens (numbers). context_length and max_completion_tokens are PER PROVIDER (providers[]). supports_tools / supports_structured_output booleans per provider. architecture.input_modalities at model level. reasoning{mandatory,default_enabled,supported_efforts,default_effort} at model level.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "Qwen/Qwen4-35B-A3B",
+        "object": "model",
+        "created": 1796265946,
+        "owned_by": "Qwen",
+        "architecture": {
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ]
+        },
+        "reasoning": {
+          "mandatory": false,
+          "default_enabled": true,
+          "supported_efforts": [
+            "xhigh",
+            "high",
+            "low",
+            "none"
+          ],
+          "default_effort": "high"
+        },
+        "providers": [
+          {
+            "provider": "featherless-ai",
+            "status": "live",
+            "context_length": 1048576,
+            "is_free": false,
+            "supports_tools": true,
+            "supports_structured_output": false,
+            "first_token_latency_ms": 1230,
+            "throughput": 68,
+            "is_model_author": false,
+            "provider_name": "Featherless",
+            "uptime_last_day_percent": 99.86111111111111,
+            "quantization": "bf16",
+            "max_completion_tokens": 32768,
+            "supported_parameters": [
+              "reasoning",
+              "include_reasoning",
+              "max_tokens",
+              "temperature",
+              "top_p",
+              "stop",
+              "frequency_penalty",
+              "presence_penalty",
+              "repetition_penalty",
+              "top_k",
+              "min_p",
+              "seed",
+              "tools",
+              "tool_choice",
+              "reasoning_effort"
+            ],
+            "pricing": {
+              "input": 0.06,
+              "output": 0.36,
+              "input_cache_read": 0.003
+            }
+          },
+          {
+            "provider": "io-net",
+            "status": "live",
+            "context_length": 262144,
+            "is_free": false,
+            "supports_tools": true,
+            "supports_structured_output": true,
+            "first_token_latency_ms": 857,
+            "throughput": 64,
+            "is_model_author": false,
+            "provider_name": "Io Net",
+            "uptime_last_day_percent": 99.02029391182646,
+            "quantization": "fp8",
+            "max_completion_tokens": 65536,
+            "supported_parameters": [
+              "reasoning",
+              "include_reasoning",
+              "max_tokens",
+              "temperature",
+              "seed",
+              "stop",
+              "min_p",
+              "top_k",
+              "top_p",
+              "presence_penalty",
+              "frequency_penalty",
+              "repetition_penalty",
+              "response_format",
+              "structured_outputs",
+              "tools",
+              "tool_choice",
+              "reasoning_effort"
+            ],
+            "pricing": {
+              "input": 0.06,
+              "output": 0.36,
+              "input_cache_read": 0.003
+            }
+          },
+          {
+            "provider": "makora",
+            "status": "live",
+            "context_length": 1048576,
+            "is_free": false,
+            "supports_tools": true,
+            "supports_structured_output": true,
+            "first_token_latency_ms": 268.5,
+            "throughput": 137,
+            "is_model_author": false,
+            "provider_name": "Makora",
+            "uptime_last_day_percent": 100,
+            "quantization": "fp4",
+            "max_completion_tokens": 262144,
+            "supported_parameters": [
+              "reasoning",
+              "include_reasoning",
+              "temperature",
+              "top_p",
+              "top_k",
+              "frequency_penalty",
+              "presence_penalty",
+              "repetition_penalty",
+              "stop",
+              "max_tokens",
+              "seed",
+              "min_p",
+              "logit_bias",
+              "response_format",
+              "structured_outputs",
+              "tools",
+              "tool_choice",
+              "logprobs",
+              "top_logprobs",
+              "reasoning_effort"
+            ],
+            "pricing": {
+              "input": 0.06,
+              "output": 0.35,
+              "input_cache_read": 0.003
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

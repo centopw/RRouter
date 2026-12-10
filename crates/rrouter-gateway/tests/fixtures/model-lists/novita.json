@@ -1,0 +1,222 @@
+{
+  "provider": "Novita AI",
+  "endpoint": "GET https://api.novita.ai/v3/openai/models",
+  "source_urls": [
+    "https://novita.ai/docs/api-reference/model-apis-llm-list-models",
+    "https://api.novita.ai/v3/openai/models (live, 2026-12-10)"
+  ],
+  "units_notes": "Live capture. Prices are integers in units of USD/10000 per 1M tokens: price_per_m 3000 = $0.30 per 1M tokens (see price_per_m_decimal string = USD per 1M). input_token_price_per_m/output_token_price_per_m are the same integer scale. is_tiered_billing + tiered_billing_configs[] with min_tokens/max_tokens context bands, each with own pricing. context_size = context window; max_output_tokens. Capabilities in features[] (function-calling, structured-outputs, reasoning, serverless); modalities in input_modalities/output_modalities; model_type chat/embedding etc.",
+  "response": {
+    "data": [
+      {
+        "created": 1792375957,
+        "id": "deepseek/deepseek-v4.1-flash-1017",
+        "object": "model",
+        "owned_by": "novita",
+        "permission": null,
+        "root": "",
+        "parent": "",
+        "input_token_price_per_m": 3000,
+        "output_token_price_per_m": 12000,
+        "pricing": {
+          "prompt": {
+            "origin_price_per_m": 3000,
+            "price_per_m": 3000,
+            "origin_price_per_m_decimal": "0.3",
+            "price_per_m_decimal": "0.3"
+          },
+          "completion": {
+            "origin_price_per_m": 12000,
+            "price_per_m": 12000,
+            "origin_price_per_m_decimal": "1.2",
+            "price_per_m_decimal": "1.2"
+          },
+          "input_cache_read": {
+            "origin_price_per_m": 60,
+            "price_per_m": 60,
+            "origin_price_per_m_decimal": "0.006",
+            "price_per_m_decimal": "0.006"
+          }
+        },
+        "is_tiered_billing": false,
+        "title": "deepseek/deepseek-v4.1-flash-1017",
+        "description": "",
+        "tags": [],
+        "context_size": 1048576,
+        "status": 1,
+        "display_name": "DeepSeek V4.1 Flash 1017",
+        "model_type": "chat",
+        "max_output_tokens": 393216,
+        "features": [
+          "serverless",
+          "function-calling",
+          "structured-outputs",
+          "reasoning"
+        ],
+        "endpoints": [
+          "chat/completions",
+          "anthropic",
+          "responses"
+        ],
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      },
+      {
+        "created": 1794907470,
+        "id": "qwen/qwen3-vl-plus",
+        "object": "model",
+        "owned_by": "novita",
+        "permission": null,
+        "root": "",
+        "parent": "",
+        "input_token_price_per_m": 10000,
+        "output_token_price_per_m": 10000,
+        "pricing": {
+          "prompt": {
+            "origin_price_per_m": 10000,
+            "price_per_m": 10000,
+            "origin_price_per_m_decimal": "1",
+            "price_per_m_decimal": "1"
+          },
+          "completion": {
+            "origin_price_per_m": 10000,
+            "price_per_m": 10000,
+            "origin_price_per_m_decimal": "1",
+            "price_per_m_decimal": "1"
+          },
+          "input_cache_read": {
+            "origin_price_per_m": 10000,
+            "price_per_m": 10000,
+            "origin_price_per_m_decimal": "1",
+            "price_per_m_decimal": "1"
+          }
+        },
+        "is_tiered_billing": true,
+        "tiered_billing_configs": [
+          {
+            "min_tokens": 1,
+            "max_tokens": 32000,
+            "pricing": {
+              "prompt": {
+                "origin_price_per_m": 1440,
+                "price_per_m": 1440,
+                "origin_price_per_m_decimal": "0.144",
+                "price_per_m_decimal": "0.144"
+              },
+              "completion": {
+                "origin_price_per_m": 14340,
+                "price_per_m": 14340,
+                "origin_price_per_m_decimal": "1.434",
+                "price_per_m_decimal": "1.434"
+              },
+              "input_cache_read": {
+                "origin_price_per_m": 140,
+                "price_per_m": 140,
+                "origin_price_per_m_decimal": "0.014",
+                "price_per_m_decimal": "0.014"
+              },
+              "input_cache_write": {
+                "origin_price_per_m": 1800,
+                "price_per_m": 1800,
+                "origin_price_per_m_decimal": "0.18",
+                "price_per_m_decimal": "0.18"
+              }
+            }
+          },
+          {
+            "min_tokens": 32000,
+            "max_tokens": 128000,
+            "pricing": {
+              "prompt": {
+                "origin_price_per_m": 2160,
+                "price_per_m": 2160,
+                "origin_price_per_m_decimal": "0.216",
+                "price_per_m_decimal": "0.216"
+              },
+              "completion": {
+                "origin_price_per_m": 21510,
+                "price_per_m": 21510,
+                "origin_price_per_m_decimal": "2.151",
+                "price_per_m_decimal": "2.151"
+              },
+              "input_cache_read": {
+                "origin_price_per_m": 220,
+                "price_per_m": 220,
+                "origin_price_per_m_decimal": "0.022",
+                "price_per_m_decimal": "0.022"
+              },
+              "input_cache_write": {
+                "origin_price_per_m": 2700,
+                "price_per_m": 2700,
+                "origin_price_per_m_decimal": "0.27",
+                "price_per_m_decimal": "0.27"
+              }
+            }
+          },
+          {
+            "min_tokens": 128000,
+            "max_tokens": 256000,
+            "pricing": {
+              "prompt": {
+                "origin_price_per_m": 4310,
+                "price_per_m": 4310,
+                "origin_price_per_m_decimal": "0.431",
+                "price_per_m_decimal": "0.431"
+              },
+              "completion": {
+                "origin_price_per_m": 43010,
+                "price_per_m": 43010,
+                "origin_price_per_m_decimal": "4.301",
+                "price_per_m_decimal": "4.301"
+              },
+              "input_cache_read": {
+                "origin_price_per_m": 430,
+                "price_per_m": 430,
+                "origin_price_per_m_decimal": "0.043",
+                "price_per_m_decimal": "0.043"
+              },
+              "input_cache_write": {
+                "origin_price_per_m": 5390,
+                "price_per_m": 5390,
+                "origin_price_per_m_decimal": "0.539",
+                "price_per_m_decimal": "0.539"
+              }
+            }
+          }
+        ],
+        "title": "qwen/qwen3-vl-plus",
+        "description": "The Qwen3 series VL models effectively integrates thinking and non-thinking modes, achieving world-leading performance in visual agent capabilities on public benchmark datasets such as OS World. This version features comprehensive upgrades in areas like visual coding, spatial perception, and multimodal reasoning, significantly enhancing visual perception and recognition abilities, and supporting the understanding of ultra-long videos.",
+        "tags": [],
+        "context_size": 262000,
+        "status": 1,
+        "display_name": "Qwen3 VL Plus",
+        "model_type": "chat",
+        "max_output_tokens": 32000,
+        "features": [
+          "serverless",
+          "reasoning",
+          "structured-outputs",
+          "function-calling"
+        ],
+        "endpoints": [
+          "chat/completions",
+          "anthropic",
+          "responses"
+        ],
+        "input_modalities": [
+          "text",
+          "image",
+          "video"
+        ],
+        "output_modalities": [
+          "text"
+        ]
+      }
+    ]
+  }
+}

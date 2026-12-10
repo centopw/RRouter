@@ -1,0 +1,31 @@
+{
+  "provider": "Azure OpenAI / Azure AI Foundry",
+  "endpoint": "GET {endpoint}/openai/models?api-version=2024-10-21",
+  "source_urls": [
+    "https://learn.microsoft.com/en-us/rest/api/azureopenai/models/list"
+  ],
+  "units_notes": "Documented example (curie) shape. Only capability booleans (fine_tune, inference, completion, chat_completion, embeddings), lifecycle_status (preview|generally-available), deprecation.{inference,fine_tune} unix seconds, created_at unix. NO context window, max output, pricing, vision or tool info. Foundry 'models sold directly by Azure' limits/pricing live only in docs pages; no verified Foundry catalog list API shape.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "gpt-4o",
+        "object": "model",
+        "status": "succeeded",
+        "lifecycle_status": "generally-available",
+        "created_at": 1646126127,
+        "capabilities": {
+          "fine_tune": true,
+          "inference": true,
+          "completion": false,
+          "chat_completion": true,
+          "embeddings": false
+        },
+        "deprecation": {
+          "fine_tune": 1677662127,
+          "inference": 1709284527
+        }
+      }
+    ]
+  }
+}

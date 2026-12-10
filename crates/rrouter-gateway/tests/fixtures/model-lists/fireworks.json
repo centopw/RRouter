@@ -1,0 +1,27 @@
+{
+  "provider": "Fireworks AI",
+  "endpoint": "GET https://api.fireworks.ai/inference/v1/models  (OpenAI-compat)  and GET https://api.fireworks.ai/v1/accounts/{account_id}/models (control plane)",
+  "source_urls": [
+    "https://docs.fireworks.ai/api-reference/list-models"
+  ],
+  "units_notes": "Control-plane list (documented, camelCase): models[] with name 'accounts/<acct>/models/<id>', kind, state, contextLength (tokens), supportsImageInput, supportsTools (bool), supportsServerless, conversationConfig (present => chat enabled), nextPageToken, totalSize. No pricing, no max output. /inference/v1/models OpenAI-compatible shape is NOT documented (docs say nothing; needs key, could not capture) - reportedly adds context_length, supports_chat, supports_image_input, supports_tools (snake_case) but UNVERIFIED so not included.",
+  "response": {
+    "models": [
+      {
+        "name": "accounts/fireworks/models/llama-v3p1-8b-instruct",
+        "displayName": "Llama 3.1 8B Instruct",
+        "state": "READY",
+        "kind": "HF_BASE_MODEL",
+        "contextLength": 131072,
+        "supportsImageInput": false,
+        "supportsTools": true,
+        "supportsServerless": true,
+        "conversationConfig": {
+          "style": "llama"
+        }
+      }
+    ],
+    "nextPageToken": "",
+    "totalSize": 1
+  }
+}

@@ -1,0 +1,248 @@
+{
+  "provider": "OpenRouter",
+  "endpoint": "GET https://openrouter.ai/api/v1/models",
+  "source_urls": [
+    "https://openrouter.ai/docs/api-reference/models/get-models",
+    "https://openrouter.ai/api/v1/models (live, captured 2026-12-10, no auth needed)"
+  ],
+  "units_notes": "Captured from the live public endpoint, entries unmodified. pricing.* are STRINGS, USD per single token (prompt 0.000008 = $8/1M); web_search is USD per call/request-unit (0.01 = $0.01 per search); image_output USD per output image token/unit. pricing.overrides[] = tier: applies when prompt tokens >= min_prompt_tokens (replaces listed rates). Context = context_length (top level) and top_provider.context_length; max output = top_provider.max_completion_tokens (nullable). Vision = architecture.input_modalities contains 'image'. Tools/structured output/reasoning = supported_parameters entries (tools, tool_choice, response_format, structured_outputs, reasoning, include_reasoning, reasoning_effort, verbosity). Reasoning detail = top-level reasoning{mandatory,default_enabled,supported_efforts[],default_effort} (present on ~370 models). per_request_limits is null or object (not seen populated). alias_target on '~' alias ids.",
+  "response": {
+    "data": [
+      {
+        "id": "openai/gpt-6.2-astra-pro",
+        "canonical_slug": "openai/gpt-6.2-astra-pro-20261117",
+        "hugging_face_id": null,
+        "is_open_weight": false,
+        "name": "OpenAI: GPT-6.2 Astra Pro",
+        "created": 1794938432,
+        "description": "GPT-6.2 Astra Pro is the same underlying model as [GPT-6.2 Astra](https://openrouter.ai/openai/gpt-6.2-astra), served with `reasoning.mode` set to `pro` for higher-quality responses on complex tasks. **Cost note:** pro mode spends far more...",
+        "context_length": 1050000,
+        "architecture": {
+          "modality": "text+image+file->text",
+          "input_modalities": [
+            "file",
+            "image",
+            "text"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "GPT",
+          "instruct_type": null
+        },
+        "pricing": {
+          "prompt": "0.000008",
+          "completion": "0.00004",
+          "web_search": "0.01",
+          "input_cache_read": "0.0000004",
+          "input_cache_write": "0.00001",
+          "overrides": [
+            {
+              "min_prompt_tokens": 272000,
+              "prompt": "0.000016",
+              "completion": "0.00006",
+              "input_cache_read": "0.0000008",
+              "input_cache_write": "0.00002"
+            }
+          ]
+        },
+        "top_provider": {
+          "context_length": 1050000,
+          "max_completion_tokens": 128000,
+          "is_moderated": true
+        },
+        "per_request_limits": null,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_completion_tokens",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "seed",
+          "structured_outputs",
+          "tool_choice",
+          "tools",
+          "verbosity"
+        ],
+        "default_parameters": {},
+        "supported_voices": null,
+        "knowledge_cutoff": null,
+        "expiration_date": null,
+        "links": {
+          "details": "/api/v1/models/openai/gpt-6.2-astra-pro-20261117/endpoints"
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses"
+        ],
+        "reasoning": {
+          "mandatory": true,
+          "default_enabled": true,
+          "supported_efforts": [
+            "max",
+            "xhigh",
+            "high",
+            "medium",
+            "low"
+          ],
+          "default_effort": "medium"
+        }
+      },
+      {
+        "id": "inclusionai/lingsante-3.1-air-vl",
+        "canonical_slug": "inclusionai/lingsante-3.1-air-vl-20261126",
+        "hugging_face_id": "inclusionAI/LingSante-3.1-air-VL",
+        "is_open_weight": true,
+        "name": "inclusionAI: LingSante 3.1 Air VL",
+        "created": 1795705284,
+        "description": "LingSante 3.1 Air VL is inclusionAI's medical vision-language model, a 124B total / 5.5B active MoE. It takes text and up to 16 images (scans, skin and meal photos, lab...",
+        "context_length": 131072,
+        "architecture": {
+          "modality": "text+image->text",
+          "input_modalities": [
+            "text",
+            "image"
+          ],
+          "output_modalities": [
+            "text"
+          ],
+          "tokenizer": "Other",
+          "instruct_type": null
+        },
+        "pricing": {
+          "prompt": "0.00000012",
+          "completion": "0.00000036",
+          "input_cache_read": "0.000000024"
+        },
+        "top_provider": {
+          "context_length": 131072,
+          "max_completion_tokens": 32768,
+          "is_moderated": false
+        },
+        "per_request_limits": null,
+        "supported_parameters": [
+          "frequency_penalty",
+          "include_reasoning",
+          "logit_bias",
+          "max_tokens",
+          "min_p",
+          "presence_penalty",
+          "reasoning",
+          "repetition_penalty",
+          "response_format",
+          "seed",
+          "stop",
+          "structured_outputs",
+          "temperature",
+          "tool_choice",
+          "tools",
+          "top_k",
+          "top_p"
+        ],
+        "default_parameters": {},
+        "supported_voices": null,
+        "knowledge_cutoff": null,
+        "expiration_date": null,
+        "links": {
+          "details": "/api/v1/models/inclusionai/lingsante-3.1-air-vl-20261126/endpoints"
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses"
+        ],
+        "reasoning": {
+          "mandatory": false,
+          "default_enabled": true
+        }
+      },
+      {
+        "id": "google/gemini-nano-banana-3",
+        "canonical_slug": "google/gemini-nano-banana-3-20261208",
+        "hugging_face_id": null,
+        "is_open_weight": false,
+        "name": "Google: Nano Banana 3",
+        "created": 1796749366,
+        "description": "Nano Banana 3 (Gemini Nano Banana 3) is Google's image generation and editing model, succeeding Nano Banana 2.1. It accepts text and image inputs and returns images with optional text....",
+        "context_length": 131072,
+        "architecture": {
+          "modality": "text+image->text+image",
+          "input_modalities": [
+            "image",
+            "text"
+          ],
+          "output_modalities": [
+            "image",
+            "text"
+          ],
+          "tokenizer": "Gemini",
+          "instruct_type": null
+        },
+        "pricing": {
+          "prompt": "0.0000015",
+          "completion": "0.0000075",
+          "image_output": "0.00003",
+          "web_search": "0.014"
+        },
+        "top_provider": {
+          "context_length": 131072,
+          "max_completion_tokens": 65536,
+          "is_moderated": false
+        },
+        "per_request_limits": null,
+        "supported_parameters": [
+          "include_reasoning",
+          "max_tokens",
+          "reasoning",
+          "reasoning_effort",
+          "response_format",
+          "seed",
+          "structured_outputs",
+          "temperature",
+          "tool_choice",
+          "tools",
+          "top_p"
+        ],
+        "default_parameters": {},
+        "supported_voices": null,
+        "knowledge_cutoff": null,
+        "expiration_date": null,
+        "links": {
+          "details": "/api/v1/models/google/gemini-nano-banana-3-20261208/endpoints"
+        },
+        "endpoints": [
+          "/api/v1/chat/completions",
+          "/api/v1/completions",
+          "/api/v1/messages",
+          "/api/v1/responses",
+          "/api/v1/images"
+        ],
+        "benchmarks": {
+          "design_arena": [
+            {
+              "arena": "models",
+              "category": "image",
+              "elo": 1394,
+              "win_rate": 64.7,
+              "rank": 3
+            }
+          ]
+        },
+        "reasoning": {
+          "mandatory": false,
+          "default_enabled": true,
+          "supported_efforts": [
+            "high",
+            "minimal",
+            "none"
+          ],
+          "default_effort": "minimal"
+        }
+      }
+    ]
+  }
+}

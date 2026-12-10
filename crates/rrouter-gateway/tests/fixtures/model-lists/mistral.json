@@ -1,0 +1,42 @@
+{
+  "provider": "Mistral AI",
+  "endpoint": "GET https://api.mistral.ai/v1/models",
+  "source_urls": [
+    "https://docs.mistral.ai/api/endpoint/models"
+  ],
+  "units_notes": "max_context_length = tokens (default 32768). capabilities = booleans: completion_chat, completion_fim, function_calling, vision, reasoning, ocr, audio, audio_transcription, embedding, classification, moderation, fine_tuning, audio_speech, unified_resources. No max output, no pricing. aliases[] alt ids; deprecation date-time + deprecation_replacement_model. Values illustrative.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "mistral-large-latest",
+        "object": "model",
+        "created": 1756746619,
+        "owned_by": "mistralai",
+        "type": "base",
+        "name": "mistral-large-2512",
+        "description": "Top-tier reasoning model",
+        "max_context_length": 262144,
+        "aliases": [
+          "mistral-large-2512"
+        ],
+        "default_model_temperature": 0.7,
+        "deprecation": null,
+        "deprecation_replacement_model": null,
+        "capabilities": {
+          "completion_chat": true,
+          "completion_fim": false,
+          "function_calling": true,
+          "fine_tuning": false,
+          "vision": true,
+          "classification": false,
+          "reasoning": false,
+          "ocr": false,
+          "audio": false,
+          "embedding": false,
+          "moderation": false
+        }
+      }
+    ]
+  }
+}

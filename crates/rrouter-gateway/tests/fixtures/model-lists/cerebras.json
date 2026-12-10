@@ -1,0 +1,25 @@
+{
+  "provider": "Cerebras",
+  "endpoint": "GET https://api.cerebras.ai/v1/models",
+  "source_urls": [
+    "https://inference-docs.cerebras.ai/api-reference/models"
+  ],
+  "units_notes": "Docs example shows ids only (id, object, created=0, owned_by). Limits/pricing are on docs pages, not in the API.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "gpt-oss-120b",
+        "object": "model",
+        "created": 0,
+        "owned_by": "Cerebras"
+      },
+      {
+        "id": "qwen-3.8-27b",
+        "object": "model",
+        "created": 0,
+        "owned_by": "Cerebras"
+      }
+    ]
+  }
+}

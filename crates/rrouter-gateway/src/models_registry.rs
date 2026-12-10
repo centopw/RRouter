@@ -1,14 +1,3 @@
-//! The model registry: the merged, deduplicated view behind `GET /api/models`.
-//!
-//! One row per `(provider, model)`. Sources stack in a fixed order —
-//! `catalog` (compiled-in), `synced` (models.dev), `upstream` (the provider's own
-//! `/v1/models`), `custom` (operator-defined) — and a later source wins on a collision.
-//! Capabilities merge per field, so a partial capability object never erases what the
-//! row underneath already knew.
-//!
-//! Nothing here performs I/O beyond the `Store` reads handed in, except
-//! [`download_models_dev`], which owns the models.dev fetch.
-
 use std::collections::{BTreeMap, BTreeSet};
 
 use rrouter_core::{Error, Result};
@@ -20,22 +9,15 @@ use serde_json::{Map, Value};
 
 use crate::state::AppState;
 
-/// Compiled-in catalog [`Catalog::all`].
 pub const SOURCE_CATALOG: &str = "catalog";
-/// models.dev download.
 pub const SOURCE_SYNCED: &str = "synced";
-/// The provider's own model list endpoint.
 pub const SOURCE_UPSTREAM: &str = "upstream";
-/// Operator-defined row.
 pub const SOURCE_CUSTOM: &str = "custom";
 
-/// URL of the models.dev catalog.
 pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 
-/// A provider's model list is capped here so one bad download cannot fill the database.
 pub const MAX_FETCHED_IDS: usize = 5000;
 
-/// The nine capability flags every model object carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Capabilities {
     pub vision: bool,
@@ -49,9 +31,6 @@ pub struct Capabilities {
     pub search: bool,
 }
 
-/// Catalog defaults: a curated chat model is assumed to support tools and nothing else
-/// the catalog cannot know. `search` is never derived from models.dev — it has no such
-/// field — so it is only ever set by an operator.
 impl Default for Capabilities {
     fn default() -> Self {
         Self {
@@ -69,8 +48,6 @@ impl Default for Capabilities {
 }
 
 impl Capabilities {
-    /// Layer a stored capability object over these values. Only keys present as booleans
-    /// change; everything else falls through to the row underneath.
     pub fn overlay(&mut self, caps: &Value) {
         let Some(object) = caps.as_object() else {
             return;
@@ -95,7 +72,6 @@ impl Capabilities {
             }
         }
     }
-    /// A capability some combo candidate has. Display only: never a promise.
     pub fn union(self, other: Self) -> Self {
         Self {
             vision: self.vision || other.vision,
@@ -110,7 +86,6 @@ impl Capabilities {
         }
     }
 
-    /// A capability a fallback combo can rely on when every member has it.
     pub fn intersect(self, other: Self) -> Self {
         Self {
             vision: self.vision && other.vision,
@@ -126,10 +101,8 @@ impl Capabilities {
     }
 }
 
-/// Published price per million tokens, in USD, from models.dev or a provider's own
-/// `/models` catalog (such as OpenCode or OpenRouter).
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct Cost {
+pub struct TierRates {
     pub input: f64,
     pub output: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -138,55 +111,58 @@ pub struct Cost {
     pub cache_write: Option<f64>,
 }
 
-/// One item's reasoning options, in the OpenRouter `/models` shape. Absent on models
-/// that do not reason.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cost {
+    pub input: f64,
+    pub output: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_request: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<BTreeMap<String, TierRates>>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct ReasoningSupport {
-    /// Accepted effort values, highest first. Omitted when the provider does not
-    /// publish a range; clients then offer an on/off control only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub supported_efforts: Option<Vec<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub default_effort: Option<String>,
     pub default_enabled: bool,
-    /// The model accepts a token budget (`reasoning.max_tokens`).
     pub supports_max_tokens: bool,
-    /// Reasoning cannot be disabled.
     pub mandatory: bool,
 }
 
-/// One item of the `GET /api/models` payload.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ModelItem {
     #[serde(rename = "ref")]
     pub reference: String,
     pub provider: String,
-    /// Provider shorthand used in client-facing refs (`group/code/model`).
     pub code: String,
     pub id: String,
     pub display: Option<String>,
     pub context: Option<u32>,
     pub max_output: Option<u32>,
     pub capabilities: Capabilities,
-    /// Provider-native capability keys that the nine flags do not cover, such as
-    /// `thinkingFormat`. Echoed verbatim in `/v1/models`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub capabilities_extra: Option<Map<String, Value>>,
-    /// Provider-native reasoning levels, when the provider publishes them.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub effort: Option<Value>,
-    /// Provider-native API quirks (for example Anthropic message rules).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub api_capabilities: Option<Value>,
-    /// Normalized reasoning options for `/v1/models`; derived after every overlay.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning: Option<ReasoningSupport>,
     pub cost: Option<Cost>,
     pub source: String,
     pub enabled: bool,
     pub available: bool,
-    /// A family its provider has retired (or models.dev marks deprecated). Still
-    /// routable when a client names it explicitly, but never offered first.
     pub deprecated: bool,
 }
 
@@ -214,7 +190,6 @@ impl ModelItem {
     }
 }
 
-/// Precedence of a stored source. Higher wins; unknown values rank lowest.
 fn source_rank(source: &str) -> u8 {
     match source {
         SOURCE_CUSTOM => 3,
@@ -224,8 +199,6 @@ fn source_rank(source: &str) -> u8 {
     }
 }
 
-/// Merge catalog rows and stored rows into the contract's item list, sorted by
-/// `provider`, then `id`.
 pub fn merge(
     catalog_rows: Vec<ModelInfo>,
     rows: &[ModelRow],
@@ -234,10 +207,6 @@ pub fn merge(
 ) -> Vec<ModelItem> {
     let mut items: BTreeMap<(String, String), ModelItem> = BTreeMap::new();
 
-    // models.dev describes a model under its vendor (`openai`), while a registry
-    // provider may be a different product line serving the same model id (`codex`).
-    // Those rows carry the limits and capabilities; the catalog carries the fact that
-    // the product line serves it.
     let donors: BTreeMap<(&str, &str), &ModelRow> = rows
         .iter()
         .filter(|row| row.source == SOURCE_SYNCED)
@@ -246,7 +215,6 @@ pub fn merge(
 
     for info in catalog_rows {
         let mut item = ModelItem::new(&info.provider, &info.id, SOURCE_CATALOG);
-        // The catalog records an output cap, not a context window.
         item.max_output = info.max_tokens;
         let vendor = rrouter_router::catalog::models_dev_provider(&info.provider);
         if let Some(donor) = donors.get(&(vendor, info.id.as_str())) {
@@ -255,15 +223,10 @@ pub fn merge(
         items.insert((info.provider, info.id), item);
     }
 
-    // Later sources win. Sorting by rank (stable) makes the store's own ordering
-    // irrelevant: rows of one source keep their `(provider, model)` order.
     let mut ordered: Vec<&ModelRow> = rows.iter().collect();
     ordered.sort_by_key(|row| source_rank(&row.source));
 
     for row in ordered {
-        // models.dev describes models; it does not prove a provider serves one. Its rows
-        // are merged into an existing item and never create one, so the list stays
-        // "models this gateway can actually call".
         if row.source == SOURCE_SYNCED {
             if let Some(item) = items.get_mut(&(row.provider.clone(), row.model.clone())) {
                 overlay(item, row);
@@ -278,9 +241,6 @@ pub fn merge(
                 .or_insert_with(|| ModelItem::new(&row.provider, &row.model, &row.source)),
         };
         overlay(item, row);
-        // Source answers "why does this model exist here", not "who wrote last".
-        // models.dev enriching a shipped catalog entry must not relabel it as a
-        // discovery; only the operator's own row overrides a catalog entry.
         let keep = matches!(item.source.as_str(), SOURCE_CATALOG | SOURCE_CUSTOM);
         if !keep || row.source == SOURCE_CUSTOM {
             item.source = row.source.clone();
@@ -289,16 +249,12 @@ pub fn merge(
 
     let mut out: Vec<ModelItem> = items
         .into_values()
-        // A model is listed only when its provider is connected right now. This is the
-        // whole point of the registry: what the gateway can route, not what exists.
         .filter(|item| active_providers.contains(&item.provider))
         .map(|mut item| {
             item.enabled = !disabled.contains(&item.id);
             item.available = true;
             item.deprecated =
                 item.deprecated || rrouter_router::catalog::is_retired(&item.provider, &item.id);
-            // Claude 4/5 account rows can omit the whole capability object. Mark only that
-            // inferred case; an explicit `reasoning:false` from any other row stays false.
             if matches!(item.provider.as_str(), "anthropic" | "claude")
                 && !item.deprecated
                 && claude_reasoning_family(&item.id)
@@ -309,7 +265,6 @@ pub fn merge(
             item
         })
         .collect();
-    // Newest first inside each provider; retired families after everything current.
     out.sort_by(|a, b| {
         a.provider
             .cmp(&b.provider)
@@ -319,8 +274,6 @@ pub fn merge(
     out
 }
 
-/// Apply one row's stated facts to an item. Absent fields never erase present ones,
-/// so a vendor row enriching a catalog entry cannot blank its output cap.
 fn overlay(item: &mut ModelItem, row: &ModelRow) {
     if row.display.is_some() {
         item.display = row.display.clone();
@@ -355,9 +308,6 @@ fn overlay(item: &mut ModelItem, row: &ModelRow) {
     }
 }
 
-/// Default effort ranges for providers whose `/models` does not publish one. These are
-/// the levels their reasoning APIs accept, highest first; a provider-native `effort`
-/// block always wins.
 fn default_efforts(provider: &str) -> &'static [&'static str] {
     match provider {
         "openai" | "codex" | "github" => &["high", "medium", "low", "minimal"],
@@ -381,8 +331,6 @@ fn efforts_for_format(format: &str) -> &'static [&'static str] {
     }
 }
 
-/// Claude 4/5 (and 3.7) families reason even when an OAuth account's model list omits
-/// capabilities. Older 3.x families do not get an invented control.
 fn claude_reasoning_family(id: &str) -> bool {
     let Some(rest) = id.strip_prefix("claude-") else {
         return false;
@@ -413,6 +361,10 @@ fn reasoning_support(item: &ModelItem) -> Option<ReasoningSupport> {
     let inferred_claude = matches!(item.provider.as_str(), "anthropic" | "claude")
         && !item.deprecated
         && claude_reasoning_family(&item.id);
+    let none_only = !native_levels.is_empty() && native_levels.iter().all(|level| level == "none");
+    if none_only && !inferred_claude {
+        return None;
+    }
     if !item.capabilities.reasoning && native_levels.is_empty() && !inferred_claude {
         return None;
     }
@@ -461,7 +413,12 @@ fn reasoning_support(item: &ModelItem) -> Option<ReasoningSupport> {
     Some(ReasoningSupport {
         supported_efforts: (!levels.is_empty()).then_some(levels),
         default_effort,
-        default_enabled: true,
+        default_enabled: item
+            .capabilities_extra
+            .as_ref()
+            .and_then(|extra| extra.get("reasoningDefaultEnabled"))
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
         supports_max_tokens: matches!(
             item.provider.as_str(),
             "anthropic" | "claude" | "gemini" | "google" | "qwen" | "alibaba"
@@ -470,21 +427,12 @@ fn reasoning_support(item: &ModelItem) -> Option<ReasoningSupport> {
     })
 }
 
-/// `cost: {input, output, cache_read, cache_write}` in USD per million tokens.
 fn parse_cost(value: &Value) -> Option<Cost> {
     let input = value.get("input").and_then(Value::as_f64)?;
     let output = value.get("output").and_then(Value::as_f64)?;
-    Some(Cost {
-        input,
-        output,
-        cache_read: value.get("cache_read").and_then(Value::as_f64),
-        cache_write: value.get("cache_write").and_then(Value::as_f64),
-    })
+    Some(cost_from(value, input, output))
 }
 
-/// Rates for accounting, in USD per million tokens: every field the row does not
-/// publish prices 0, which is the contract's rule for a partial price. A blob with no
-/// numeric rate at all is not a price, so it can never shadow a vendor row that has one.
 fn rates(value: &Value) -> Option<Cost> {
     if !value.is_object() {
         return None;
@@ -495,56 +443,98 @@ fn rates(value: &Value) -> Option<Cost> {
         && output.is_none()
         && rate("cache_read").is_none()
         && rate("cache_write").is_none()
+        && rate("request").is_none()
     {
         return None;
     }
-    Some(Cost {
-        input: input.unwrap_or(0.0),
-        output: output.unwrap_or(0.0),
+    Some(cost_from(
+        value,
+        input.unwrap_or(0.0),
+        output.unwrap_or(0.0),
+    ))
+}
+
+fn cost_from(value: &Value, input: f64, output: f64) -> Cost {
+    let rate = |key: &str| value.get(key).and_then(Value::as_f64);
+    let tiers: BTreeMap<String, TierRates> = value
+        .get("tiers")
+        .and_then(Value::as_object)
+        .map(|tiers| {
+            tiers
+                .iter()
+                .filter_map(|(name, tier)| {
+                    let tier_rate = |key: &str| tier.get(key).and_then(Value::as_f64);
+                    Some((
+                        name.clone(),
+                        TierRates {
+                            input: tier_rate("input")?,
+                            output: tier_rate("output")?,
+                            cache_read: tier_rate("cache_read"),
+                            cache_write: tier_rate("cache_write"),
+                        },
+                    ))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    Cost {
+        input,
+        output,
         cache_read: rate("cache_read"),
         cache_write: rate("cache_write"),
-    })
+        request: rate("request"),
+        min_request: rate("min_request"),
+        default_tier: value
+            .get("default_tier")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+        tiers: (!tiers.is_empty()).then_some(tiers),
+    }
 }
 
 impl Cost {
-    /// Micro-USD for one request. A per-million-token rate times a token count is
-    /// already micro-dollars (`tokens × USD/Mtok = tokens × µUSD/token`), so this is a
-    /// sum and a round — no division, no float drift from scaling. A rate the catalog
-    /// does not publish prices its tokens at 0 rather than at a guess.
-    pub fn micros(&self, usage: rrouter_core::Usage) -> u64 {
-        let total = f64::from(usage.input_tokens) * self.input
-            + f64::from(usage.output_tokens) * self.output
-            + f64::from(usage.cache_read_tokens) * self.cache_read.unwrap_or(0.0)
-            + f64::from(usage.cache_write_tokens) * self.cache_write.unwrap_or(0.0);
+    pub fn micros(&self, usage: rrouter_core::Usage, tier: Option<&str>) -> u64 {
+        let billable = usage.input_tokens
+            | usage.output_tokens
+            | usage.cache_read_tokens
+            | usage.cache_write_tokens
+            != 0;
+        if !billable {
+            return 0;
+        }
+        let picked = self.tiers.as_ref().and_then(|tiers| {
+            tier.and_then(|name| tiers.get(name)).or_else(|| {
+                self.default_tier
+                    .as_deref()
+                    .and_then(|name| tiers.get(name))
+            })
+        });
+        let (input, output, cache_read, cache_write) = match picked {
+            Some(t) => (t.input, t.output, t.cache_read, t.cache_write),
+            None => (self.input, self.output, self.cache_read, self.cache_write),
+        };
+        let tokens = f64::from(usage.input_tokens) * input
+            + f64::from(usage.output_tokens) * output
+            + f64::from(usage.cache_read_tokens) * cache_read.unwrap_or(0.0)
+            + f64::from(usage.cache_write_tokens) * cache_write.unwrap_or(0.0);
+        let flat = self.request.unwrap_or(0.0) * 1_000_000.0;
+        let floor = self.min_request.unwrap_or(0.0) * 1_000_000.0;
+        let total = (tokens + flat).max(floor);
         if !total.is_finite() || total <= 0.0 {
             return 0;
         }
-        // Half away from zero; a single request cannot approach u64::MAX micro-USD, but
-        // a hand-edited price could, and saturating beats wrapping.
         total.round().min(u64::MAX as f64) as u64
     }
 }
 
-/// What one request cost, in micro-USD, from the registry rows that publish a price.
-///
-/// Precedence matches the registry merge — `custom` > `upstream` > `synced` — and the
-/// provider's own row wins over the models.dev vendor row it mirrors, so a `codex`
-/// request is priced from `openai`'s catalog when codex has no synced rows of its own.
-/// A model with no published price costs 0: the gateway never guesses a rate.
-///
-/// Deliberately unmemoized. The caller runs this inside the spawned usage writer, so
-/// the indexed read never touches the response path, and a price the operator just
-/// edited applies to the next request instead of waiting for a cache to expire.
 pub async fn cost_micros(
     store: &Store,
     provider: &str,
     model: &str,
     usage: rrouter_core::Usage,
+    tier: Option<&str>,
 ) -> u64 {
     let vendor = rrouter_router::catalog::models_dev_provider(provider);
-    // Usage rows record the resolved ref (`provider/id`), while the registry keys models
-    // by bare id. Strip our own provider prefix; ids that legitimately contain a slash
-    // (meta-llama/...) only lose the prefix that matches this provider.
     let bare = model
         .strip_prefix(provider)
         .and_then(|rest| rest.strip_prefix('/'))
@@ -556,7 +546,6 @@ pub async fn cost_micros(
             .unwrap_or_default(),
         Ok(rows) => rows,
         Err(e) => {
-            // Accounting must never fail a request; an unknown price is 0, not a panic.
             tracing::warn!(error = %e, provider, model, "price lookup failed; cost recorded as 0");
             return 0;
         }
@@ -566,7 +555,6 @@ pub async fn cost_micros(
         let Some(cost) = rates(&row.cost) else {
             continue;
         };
-        // The provider's own row first, then the registry's source precedence.
         let key = (u8::from(row.provider == provider), source_rank(&row.source));
         let better = match best.as_ref() {
             Some((best_key, _)) => key > *best_key,
@@ -576,17 +564,52 @@ pub async fn cost_micros(
             best = Some((key, cost));
         }
     }
-    best.map_or(0, |(_, cost)| cost.micros(usage))
+    best.map_or(0, |(_, cost)| cost.micros(usage, tier))
 }
 
-/// Live `GET /api/models` payload.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PublishedEfforts {
+    pub supported: Vec<String>,
+    pub mandatory: bool,
+}
+
+pub fn published_efforts(caps: &Value) -> Option<PublishedEfforts> {
+    let supported: Vec<String> = caps
+        .pointer("/effort/supported_levels")?
+        .as_array()?
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|level| level.trim().to_lowercase())
+        .filter(|level| !level.is_empty())
+        .collect();
+    if supported.is_empty() {
+        return None;
+    }
+    let mandatory = caps
+        .pointer("/native/thinkingCanDisable")
+        .and_then(Value::as_bool)
+        == Some(false);
+    Some(PublishedEfforts {
+        supported,
+        mandatory,
+    })
+}
+
+pub async fn published_efforts_for(
+    store: &Store,
+    provider: &str,
+    model: &str,
+) -> Option<PublishedEfforts> {
+    let bare = model
+        .strip_prefix(provider)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(model);
+    let caps = store.model_caps(provider, bare).await.ok().flatten()?;
+    published_efforts(&caps)
+}
+
 pub async fn list(state: &AppState) -> Result<Vec<ModelItem>> {
     let store = state.store.as_ref();
-    // Custom rows are the operator's own statement, so they survive a provider this
-    // binary cannot route; synced and upstream rows do not, which keeps a stale sync
-    // from flooding the UI after a provider is removed. Every item still needs an active
-    // connection for its provider (see `merge`), so a custom model under a disconnected
-    // provider stays hidden until an account is added.
     let rows: Vec<ModelRow> = store
         .list_models()
         .await?
@@ -608,11 +631,7 @@ pub async fn list(state: &AppState) -> Result<Vec<ModelItem>> {
     Ok(items)
 }
 
-/// One merged item, for the `POST /api/models/custom` echo.
 pub async fn item(state: &AppState, provider: &str, id: &str) -> Result<Option<ModelItem>> {
-    // Built from storage rather than from `list`: a row the operator just defined must be
-    // echoed even while its provider is disconnected, which is exactly when a custom model
-    // is most useful — it documents what will be callable once the account is added.
     let rows = state.store.list_models().await?;
     let Some(row) = rows
         .iter()
@@ -642,13 +661,6 @@ pub async fn item(state: &AppState, provider: &str, id: &str) -> Result<Option<M
     Ok(Some(item))
 }
 
-/// Reject a models.dev document the registry cannot use.
-///
-/// A truncated or rearranged catalog still parses as JSON, and [`parse_models_dev`] would
-/// answer an empty row list — which [`sync`] would then store, wiping every `synced` row.
-/// This gate runs before the parse so an unusable document is a failed refresh
-/// ([`Error::Transport`], rendered as `502`), not a silent wipe. Pure: the tests feed
-/// fixtures here and [`download_models_dev`] checks the live body.
 pub fn validate_models_dev(document: &Value) -> Result<(), String> {
     let Some(providers) = document.as_object() else {
         return Err("document is not a JSON object".to_string());
@@ -682,8 +694,6 @@ pub fn validate_models_dev(document: &Value) -> Result<(), String> {
     Ok(())
 }
 
-/// Download models.dev and return the parsed rows. Network failures are
-/// [`Error::Transport`] so the route answers `502` and no row is touched.
 pub async fn download_models_dev(state: &AppState) -> Result<Vec<ModelRow>> {
     let response = state
         .http
@@ -691,8 +701,6 @@ pub async fn download_models_dev(state: &AppState) -> Result<Vec<ModelRow>> {
         .timeout(std::time::Duration::from_secs(60))
         .send()
         .await
-        // Every download failure is a `Transport` error, which the admin envelope renders
-        // as 502 — the contract's status for a failed refresh.
         .map_err(|e| Error::Transport(format!("models.dev: {e}")))?;
     let status = response.status();
     if !status.is_success() {
@@ -704,8 +712,6 @@ pub async fn download_models_dev(state: &AppState) -> Result<Vec<ModelRow>> {
         .map_err(|e| Error::Transport(format!("models.dev body: {e}")))?;
     validate_models_dev(&value).map_err(|e| Error::Transport(format!("models.dev: {e}")))?;
     let rows = parse_models_dev(&value);
-    // The document can be well-formed but name only providers this build cannot route;
-    // storing that empty set would wipe the last good catalog. Treat it as a failed refresh.
     if rows.is_empty() {
         return Err(Error::Transport(
             "models.dev: document has no model rows this build can route".to_string(),
@@ -714,12 +720,6 @@ pub async fn download_models_dev(state: &AppState) -> Result<Vec<ModelRow>> {
     Ok(rows)
 }
 
-/// Parse a models.dev document into `synced` rows.
-///
-/// Every models.dev provider is mirrored under its own id, and additionally under each
-/// registry provider that aliases to it (`openai` → `codex` as well as `openai`), so a
-/// codex account and an OpenAI API key both see the vendor's models. Pure: the tests
-/// feed a fixture here instead of the network.
 pub fn parse_models_dev(document: &Value) -> Vec<ModelRow> {
     let Some(providers) = document.as_object() else {
         return Vec::new();
@@ -729,8 +729,6 @@ pub fn parse_models_dev(document: &Value) -> Vec<ModelRow> {
         let Some(models) = provider.get("models").and_then(Value::as_object) else {
             continue;
         };
-        // Only providers this gateway can route are worth storing: models.dev lists
-        // 240+, and a row nobody can call is noise in every list and select.
         let mut targets: Vec<&str> = ingest_providers(models_dev_id)
             .into_iter()
             .filter(|id| rrouter_auth::get(id).is_some())
@@ -746,7 +744,10 @@ pub fn parse_models_dev(document: &Value) -> Vec<ModelRow> {
             if model_id.is_empty() || !entry.is_object() {
                 continue;
             }
+            let object = entry.as_object().cloned().unwrap_or_default();
             for target in &targets {
+                let facts = crate::model_shapes::normalize(&object);
+                let (context, max_output) = (facts.context, facts.max_output);
                 rows.push(ModelRow {
                     provider: (*target).to_string(),
                     model: model_id.clone(),
@@ -755,9 +756,9 @@ pub fn parse_models_dev(document: &Value) -> Vec<ModelRow> {
                         .and_then(Value::as_str)
                         .map(str::to_string)
                         .filter(|name| !name.is_empty()),
-                    context: limit(entry, "context"),
-                    max_output: limit(entry, "output"),
-                    caps: caps_from_models_dev(entry),
+                    context,
+                    max_output,
+                    caps: caps_from_models_dev(entry, facts),
                     cost: entry.get("cost").cloned().filter(|c| c.is_object()),
                     source: SOURCE_SYNCED.to_string(),
                     updated_at: 0,
@@ -768,69 +769,14 @@ pub fn parse_models_dev(document: &Value) -> Vec<ModelRow> {
     rows
 }
 
-/// `limit.<key>` as a token count. models.dev writes `0` for "unpublished", which
-/// must read as unknown rather than as a zero-token window.
-fn limit(entry: &Value, key: &str) -> Option<u32> {
-    entry
-        .get("limit")
-        .and_then(|limit| limit.get(key))
-        .and_then(Value::as_u64)
-        .filter(|value| *value > 0)
-        .and_then(|value| u32::try_from(value).ok())
-}
-
-/// Capability overrides derived from one models.dev entry.
-///
-/// Only what models.dev states is stored. `tools`/`reasoning` appear when the entry has
-/// `tool_call`/`reasoning`; the modality lists are authoritative only when present.
-/// `search` is never derived.
-fn caps_from_models_dev(entry: &Value) -> Value {
-    let mut caps = Map::new();
-    if let Some(flag) = entry.get("tool_call").and_then(Value::as_bool) {
-        caps.insert("tools".into(), Value::Bool(flag));
-    }
-    if let Some(flag) = entry.get("reasoning").and_then(Value::as_bool) {
-        caps.insert("reasoning".into(), Value::Bool(flag));
-    }
-    // models.dev occasionally flags retired ids; keep the flag with the row so the
-    // registry can sort and label them without another column.
+fn caps_from_models_dev(entry: &Value, facts: crate::model_shapes::Facts) -> Value {
+    let mut caps = facts.caps;
     if let Some(flag) = entry.get("deprecated").and_then(Value::as_bool) {
         caps.insert("deprecated".into(), Value::Bool(flag));
-    }
-    let modalities = entry.get("modalities");
-    let input = modalities
-        .and_then(|m| m.get("input"))
-        .and_then(Value::as_array);
-    if let Some(input) = input {
-        let listed = |name: &str| input.iter().any(|value| value.as_str() == Some(name));
-        for (key, name) in [
-            ("vision", "image"),
-            ("pdf", "pdf"),
-            ("audio_input", "audio"),
-            ("video_input", "video"),
-        ] {
-            caps.insert(key.into(), Value::Bool(listed(name)));
-        }
-    }
-    let output = modalities
-        .and_then(|m| m.get("output"))
-        .and_then(Value::as_array);
-    if let Some(output) = output {
-        let listed = |name: &str| output.iter().any(|value| value.as_str() == Some(name));
-        for (key, name) in [("image_output", "image"), ("audio_output", "audio")] {
-            caps.insert(key.into(), Value::Bool(listed(name)));
-        }
     }
     Value::Object(caps)
 }
 
-/// The provider's model-list URL.
-///
-/// Rule: take the provider's chat endpoint (or the connection's `base_url_override`),
-/// drop the trailing operation path, then append `/v1/models` — except when the
-/// remainder already ends in `/v1`, in which case only `/models` is appended. That
-/// keeps `https://api.openai.com/v1/chat/completions` from becoming
-/// `…/v1/v1/models` while a bare override origin still gets `/v1/models`.
 pub fn models_url(base: &str) -> String {
     let trimmed = base.trim_end_matches('/');
     let root = ["/chat/completions", "/v1/messages", "/messages"]
@@ -844,38 +790,27 @@ pub fn models_url(base: &str) -> String {
     }
 }
 
-/// One model from a provider's own `/models` response.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FetchedModel {
     pub id: String,
     pub display: Option<String>,
     pub context: Option<u32>,
     pub max_output: Option<u32>,
-    /// Normalized capability flags plus the provider-native keys `/v1/models` echoes.
     pub caps: Value,
-    /// Published per-million-token pricing (`{input, output, cache_read?, cache_write?}`),
-    /// when the provider's catalog carries it (e.g. OpenCode, OpenRouter).
     pub cost: Option<Value>,
-    /// Provider-declared model type (e.g. OpenCode `"decision"`), when published.
     pub model_type: Option<String>,
-    /// Provider-declared recommended API (e.g. `"chat-completions"`, `"systemone"`).
     pub recommended_api: Option<String>,
-    /// API dialect keys declared under `api` (e.g. `["chat-completions"]`, `["systemone"]`).
     pub apis: Vec<String>,
-    /// `false` when the catalog explicitly declares a non-chat type or an unsupported API
-    /// dialect such as OpenCode `systemone`.
     pub chat_usable: bool,
 }
 
-/// Extract models from a provider's model-list response, dropping empty ids and
-/// duplicates. Also accepts a bare array of strings. Metadata is optional: OpenAI's
-/// list carries only ids, while DeepSeek, OpenCode, OpenRouter and 9router-style
-/// gateways publish limits, modalities, pricing, API dialects, reasoning effort and
-/// Anthropic API quirks.
 pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
     let entries = match body {
         Value::Array(entries) => entries,
-        Value::Object(object) => match object.get("data").and_then(Value::as_array) {
+        Value::Object(object) => match ["data", "models"]
+            .iter()
+            .find_map(|key| object.get(*key).and_then(Value::as_array))
+        {
             Some(entries) => entries,
             None => return Vec::new(),
         },
@@ -916,18 +851,8 @@ fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
             .filter(|value| !value.is_empty())
             .map(str::to_string)
     };
-    let native_caps = object.get("capabilities").and_then(Value::as_object);
-    // DeepSeek publishes limits at the top level and inside `capabilities`; 9router
-    // publishes both too. Prefer the top level, then fall back to the nested copy.
-    let limit = |keys: &[&str], nested: &str| {
-        keys.iter()
-            .find_map(|key| object.get(*key).and_then(token_limit))
-            .or_else(|| {
-                native_caps
-                    .and_then(|caps| caps.get(nested))
-                    .and_then(token_limit)
-            })
-    };
+    let facts = crate::model_shapes::normalize(object);
+    let first_text = |keys: &[&str]| keys.iter().find_map(|key| text(key));
     let model_type = text("type");
     let recommended_api = text("recommended_api");
     let apis: Vec<String> = object
@@ -942,7 +867,7 @@ fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
         })
         .unwrap_or_default();
     let chat_usable = is_chat_usable(model_type.as_deref(), recommended_api.as_deref(), &apis);
-    let mut caps = upstream_caps(object);
+    let mut caps = upstream_caps(object, facts.caps);
     if let Some(map) = caps.as_object_mut() {
         if let Some(kind) = &model_type {
             map.insert("model_type".to_string(), Value::String(kind.clone()));
@@ -961,23 +886,23 @@ fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
         }
     }
     FetchedModel {
-        id: text("id").unwrap_or_default(),
-        display: text("name"),
-        context: limit(
-            &["context_window", "context_length", "max_context", "context"],
-            "contextWindow",
-        ),
-        max_output: limit(
-            &[
-                "max_output_tokens",
-                "max_completion_tokens",
-                "max_output",
-                "max_tokens",
-            ],
-            "maxOutput",
-        ),
+        id: text("id")
+            .or_else(|| first_text(&["model_name", "key", "model"]))
+            .or_else(|| {
+                text("name").map(|name| {
+                    name.strip_prefix("models/")
+                        .map(str::to_string)
+                        .unwrap_or(name)
+                })
+            })
+            .unwrap_or_default(),
+        display: text("display_name")
+            .or_else(|| text("displayName"))
+            .or_else(|| text("name")),
+        context: facts.context,
+        max_output: facts.max_output,
         caps,
-        cost: upstream_cost(object),
+        cost: facts.cost,
         model_type,
         recommended_api,
         apis,
@@ -985,7 +910,6 @@ fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
     }
 }
 
-/// Whether a provider's declared API dialect name is a chat/inference surface RRouter speaks.
 fn is_supported_api_name(name: &str) -> bool {
     matches!(
         name.trim().to_ascii_lowercase().as_str(),
@@ -999,12 +923,6 @@ fn is_supported_api_name(name: &str) -> bool {
     )
 }
 
-/// Whether a catalog model entry is usable on RRouter's chat/inference dialects.
-///
-/// Providers that omit `type`/`api`/`recommended_api` stay `true` (default chat assumption).
-/// Models that declare a non-chat `type` (e.g. OpenCode `"decision"`), an `api` map with no
-/// supported dialect (e.g. only `"systemone"`), or an unsupported `recommended_api` when no
-/// supported `api` entry exists are flagged `false`.
 pub fn is_chat_usable(
     model_type: Option<&str>,
     recommended_api: Option<&str>,
@@ -1015,7 +933,17 @@ pub fn is_chat_usable(
         if !lower.is_empty()
             && !matches!(
                 lower.as_str(),
-                "chat" | "text" | "llm" | "model" | "completion" | "completions" | "language"
+                "chat"
+                    | "text"
+                    | "llm"
+                    | "vlm"
+                    | "model"
+                    | "completion"
+                    | "completions"
+                    | "language"
+                    | "text-generation"
+                    | "base"
+                    | "fine-tuned"
             )
         {
             return false;
@@ -1030,11 +958,6 @@ pub fn is_chat_usable(
     true
 }
 
-/// Whether a stored registry row is usable for a connectivity probe speaking `dialect`.
-///
-/// Rejects rows flagged `chat_usable: false` / `usable: false`, non-chat `model_type`,
-/// unsupported `recommended_api` (such as `systemone`), or an `apis` list that does not
-/// include the probe's wire dialect.
 pub fn is_probe_usable_row(row: &ModelRow, dialect: rrouter_core::Dialect) -> bool {
     let Some(caps) = row.caps.as_object() else {
         return true;
@@ -1084,140 +1007,42 @@ pub fn is_probe_usable_row(row: &ModelRow, dialect: rrouter_core::Dialect) -> bo
     true
 }
 
-/// Extract normalized per-million-token pricing (`{input, output, cache_read?, cache_write?}`)
-/// from a live provider model object.
-///
-/// Supports:
-/// - OpenCode's nested `cost.text.{input,output}.price` (USD per million tokens, numeric).
-/// - Flat `cost.{input,output}` (USD per million tokens, numeric).
-/// - OpenRouter's `pricing.{prompt,completion}` (USD per single token, string or numeric),
-///   converted to USD per million tokens. Negative sentinels (e.g. `"-1"`) are ignored.
-fn upstream_cost(entry: &Map<String, Value>) -> Option<Value> {
-    if let Some(cost) = entry.get("cost").and_then(Value::as_object) {
-        // OpenCode shape: cost.text.{input,output,cache_read?,cache_write?}.price
-        if let Some(text) = cost.get("text").and_then(Value::as_object) {
-            let nested_price = |key: &str| {
-                text.get(key).and_then(|v| {
-                    v.get("price")
-                        .and_then(non_negative_f64)
-                        .or_else(|| non_negative_f64(v))
-                })
-            };
-            if let (Some(input), Some(output)) = (nested_price("input"), nested_price("output")) {
-                return Some(cost_json(
-                    input,
-                    output,
-                    nested_price("cache_read").or_else(|| nested_price("cached_input")),
-                    nested_price("cache_write"),
-                ));
-            }
-        }
-        // Flat USD/Mtok shape: cost.{input,output}
-        if let (Some(input), Some(output)) = (
-            cost.get("input").and_then(non_negative_f64),
-            cost.get("output").and_then(non_negative_f64),
-        ) {
-            return Some(cost_json(
-                input,
-                output,
-                cost.get("cache_read").and_then(non_negative_f64),
-                cost.get("cache_write").and_then(non_negative_f64),
-            ));
+pub fn cost_to_usd(cost: &Value, usd_per_unit: f64) -> Value {
+    fn scale(value: &Value, factor: f64) -> Value {
+        match value {
+            Value::Number(n) => n
+                .as_f64()
+                .map_or_else(|| value.clone(), |v| Value::from(v * factor)),
+            Value::Object(map) => Value::Object(
+                map.iter()
+                    .map(|(key, inner)| {
+                        let keep = matches!(key.as_str(), "default_tier");
+                        (
+                            key.clone(),
+                            if keep {
+                                inner.clone()
+                            } else {
+                                scale(inner, factor)
+                            },
+                        )
+                    })
+                    .collect(),
+            ),
+            other => other.clone(),
         }
     }
-    // OpenRouter shape: pricing.{prompt,completion} as USD/token strings (or numbers).
-    if let Some(pricing) = entry.get("pricing").and_then(Value::as_object) {
-        let per_million = |key: &str| {
-            pricing
-                .get(key)
-                .and_then(non_negative_f64_or_str)
-                .map(per_token_to_per_million)
-        };
-        if let (Some(input), Some(output)) = (per_million("prompt"), per_million("completion")) {
-            return Some(cost_json(
-                input,
-                output,
-                per_million("input_cache_read"),
-                per_million("input_cache_write"),
-            ));
-        }
+    if usd_per_unit == 1.0 {
+        return cost.clone();
     }
-    None
+    scale(cost, usd_per_unit)
 }
 
-fn cost_json(input: f64, output: f64, cache_read: Option<f64>, cache_write: Option<f64>) -> Value {
-    let mut map = Map::new();
-    map.insert("input".to_string(), Value::from(input));
-    map.insert("output".to_string(), Value::from(output));
-    if let Some(v) = cache_read {
-        map.insert("cache_read".to_string(), Value::from(v));
-    }
-    if let Some(v) = cache_write {
-        map.insert("cache_write".to_string(), Value::from(v));
-    }
-    Value::Object(map)
-}
-
-fn non_negative_f64(value: &Value) -> Option<f64> {
-    value.as_f64().filter(|v| v.is_finite() && *v >= 0.0)
-}
-
-fn non_negative_f64_or_str(value: &Value) -> Option<f64> {
-    match value {
-        Value::Number(n) => n.as_f64().filter(|v| v.is_finite() && *v >= 0.0),
-        Value::String(s) => s
-            .trim()
-            .parse::<f64>()
-            .ok()
-            .filter(|v| v.is_finite() && *v >= 0.0),
-        _ => None,
-    }
-}
-
-/// Convert a USD-per-token rate to USD-per-million-tokens without binary-float dust
-/// (e.g. `0.00000015 * 1e6` becomes `0.15`, and `0.0` stays `0.0`).
-fn per_token_to_per_million(per_token: f64) -> f64 {
-    let per_million = per_token * 1_000_000.0;
-    if per_million == 0.0 {
-        0.0
-    } else {
-        (per_million * 1_000_000.0).round() / 1_000_000.0
-    }
-}
-
-/// Token counts below one are "unpublished", not a zero-token window.
-fn token_limit(value: &Value) -> Option<u32> {
-    value
-        .as_u64()
-        .filter(|value| *value > 0)
-        .and_then(|value| u32::try_from(value).ok())
-}
-
-/// Normalize a provider's own capability vocabulary into the registry's flags, while
-/// keeping the extra reasoning keys the OpenAI shape cannot express.
-fn upstream_caps(entry: &Map<String, Value>) -> Value {
-    let mut caps = Map::new();
+fn upstream_caps(entry: &Map<String, Value>, mut caps: Map<String, Value>) -> Value {
     if let Some(native) = entry.get("capabilities").and_then(Value::as_object) {
-        for (source, target) in [
-            ("vision", "vision"),
-            ("pdf", "pdf"),
-            ("audioInput", "audio_input"),
-            ("audio_input", "audio_input"),
-            ("videoInput", "video_input"),
-            ("video_input", "video_input"),
-            ("imageOutput", "image_output"),
-            ("image_output", "image_output"),
-            ("audioOutput", "audio_output"),
-            ("audio_output", "audio_output"),
-            ("tools", "tools"),
-            ("reasoning", "reasoning"),
-            ("search", "search"),
-        ] {
-            if let Some(flag) = native.get(source).and_then(Value::as_bool) {
-                caps.insert(target.to_string(), Value::Bool(flag));
-            }
-        }
-        let mut extra = Map::new();
+        let mut extra = match caps.remove("native") {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
         for key in [
             "thinkingFormat",
             "thinkingCanDisable",
@@ -1245,37 +1070,6 @@ fn upstream_caps(entry: &Map<String, Value>) -> Value {
             caps.insert("native".to_string(), Value::Object(extra));
         }
     }
-    // Modality arrays are authoritative when present, the same rule models.dev follows.
-    for (key, target) in [
-        ("input_modalities", "vision"),
-        ("input_modalities", "pdf"),
-        ("input_modalities", "audio_input"),
-        ("input_modalities", "video_input"),
-    ] {
-        if let Some(list) = entry.get(key).and_then(Value::as_array) {
-            let modality = match target {
-                "vision" => "image",
-                "pdf" => "pdf",
-                "audio_input" => "audio",
-                _ => "video",
-            };
-            caps.insert(
-                target.to_string(),
-                Value::Bool(list.iter().any(|value| value.as_str() == Some(modality))),
-            );
-        }
-    }
-    for (target, modality) in [("image_output", "image"), ("audio_output", "audio")] {
-        if let Some(list) = entry.get("output_modalities").and_then(Value::as_array) {
-            caps.insert(
-                target.to_string(),
-                Value::Bool(list.iter().any(|value| value.as_str() == Some(modality))),
-            );
-        }
-    }
-    if let Some(effort) = entry.get("effort").and_then(valid_effort) {
-        caps.insert("effort".to_string(), effort);
-    }
     if let Some(api) = entry
         .get("api_capabilities")
         .filter(|value| value.is_object() && bounded(value, 4096))
@@ -1285,49 +1079,14 @@ fn upstream_caps(entry: &Map<String, Value>) -> Value {
     Value::Object(caps)
 }
 
-/// Reasoning levels are the one part of a native `effort` block a client can rely on.
-fn valid_effort(value: &Value) -> Option<Value> {
-    let object = value.as_object()?;
-    let levels = object.get("supported_levels")?.as_array()?;
-    if levels.is_empty() || !levels.iter().all(Value::is_string) {
-        return None;
-    }
-    let mut out = Map::new();
-    out.insert("supported_levels".to_string(), Value::Array(levels.clone()));
-    if let Some(default) = object.get("default_level").and_then(Value::as_str) {
-        out.insert(
-            "default_level".to_string(),
-            Value::String(default.to_string()),
-        );
-    }
-    Some(Value::Object(out))
-}
-
-/// Bound an untrusted provider blob before it reaches SQLite.
 fn bounded(value: &Value, max_bytes: usize) -> bool {
     serde_json::to_string(value).is_ok_and(|encoded| encoded.len() <= max_bytes)
 }
 
-/// Whether a provider can enumerate its models over HTTP.
-///
-/// Codex has no catalog behind its Responses backend and Azure exposes deployments per
-/// resource rather than models, so both are hidden from the fetch button and skipped by
-/// the connection-added background fetch. Google Antigravity enumerates through
-/// `POST /v1internal:fetchAvailableModels` (project-scoped) rather than `GET /models`, so
-/// it is listable: `routes::models` recognizes the provider and posts the catalogue.
 pub fn can_list(provider: &str) -> bool {
     !matches!(provider, "codex" | "azure")
 }
 
-/// Replace every `synced` row with a fresh models.dev download. Returns
-/// `(rows stored, distinct providers, unix seconds)`.
-///
-/// The download and parse happen before the delete, so a failed refresh leaves the
-/// existing rows untouched.
-///
-/// Every attempt — the daily loop and `POST /api/models/sync` — passes through here, so
-/// the `rrouter_model_sync_*` metrics are recorded exactly once per attempt: a success
-/// moves the timestamp and gauges, a failure only the counter.
 pub async fn sync(state: &AppState) -> Result<(usize, usize, i64)> {
     match replace_synced_rows(state).await {
         Ok((models, providers, at)) => {
@@ -1341,8 +1100,6 @@ pub async fn sync(state: &AppState) -> Result<(usize, usize, i64)> {
     }
 }
 
-/// The refresh without its observability, split so success and failure are recorded in
-/// one place and a failed attempt can never also bump the success gauges.
 async fn replace_synced_rows(state: &AppState) -> Result<(usize, usize, i64)> {
     let rows = download_models_dev(state).await?;
     let store: &Store = state.store.as_ref();
@@ -1350,8 +1107,6 @@ async fn replace_synced_rows(state: &AppState) -> Result<(usize, usize, i64)> {
     for row in &rows {
         store.upsert_model(row).await?;
     }
-    // Count what is actually stored: an `upstream` or `custom` row keeps its source, so
-    // the download's row count can be larger than the number of `synced` rows written.
     let stored = store.list_models().await?;
     let synced: Vec<&ModelRow> = stored
         .iter()
@@ -1365,8 +1120,6 @@ async fn replace_synced_rows(state: &AppState) -> Result<(usize, usize, i64)> {
     Ok((synced.len(), providers, crate::now_unix()))
 }
 
-/// Keep the registry fresh without an operator: first run after a minute (so a restart
-/// is never slowed by the download), then daily. Failures are logged, never fatal.
 pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(60)).await;
@@ -1387,22 +1140,16 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A provider with no plain model list must not offer a fetch button: Codex speaks a
-    /// Responses backend, Azure exposes per-resource deployments (registered as custom
-    /// models), so a "fetch" would promise rows the API never returns.
     #[test]
     fn providers_without_a_plain_model_list_cannot_be_fetched() {
         assert!(!can_list("codex"));
         assert!(!can_list("azure"));
-        // Enumerated through a project-scoped POST, not GET /models.
         assert!(can_list("google-antigravity"));
         assert!(can_list("openai"));
         assert!(can_list("mistral"));
         assert!(can_list("claude"));
     }
 
-    /// The registry lists current models newest-first and retired/synced-deprecated
-    /// rows last, whatever order the store returned.
     #[test]
     fn merge_orders_newest_first_and_deprecated_last() {
         let catalog = rrouter_router::Catalog::builtin();
@@ -1449,7 +1196,6 @@ mod tests {
         assert_eq!(support.default_effort.as_deref(), Some("medium"));
         assert!(support.supports_max_tokens);
 
-        // A pre-thinking family keeps its honest "no reasoning" answer.
         let old = ModelItem::new("claude", "claude-3-5-sonnet", SOURCE_UPSTREAM);
         assert!(reasoning_support(&old).is_none());
     }
@@ -1478,8 +1224,6 @@ mod tests {
         );
     }
 
-    /// A truncated or rearranged models.dev body must fail the refresh instead of
-    /// validating as "no models" and wiping every `synced` row.
     #[test]
     fn models_dev_document_must_carry_models() {
         let empty = json!({});
@@ -1506,8 +1250,6 @@ mod tests {
         assert!(validate_models_dev(&not_a_document).is_err());
     }
 
-    /// The shape a real sync consumes, including providers the gateway does not route:
-    /// the validator only checks the document, leaving the routing filter to the parse.
     #[test]
     fn models_dev_document_with_providers_and_models_validates() {
         let document = json!({
@@ -1642,12 +1384,10 @@ mod tests {
 
     #[test]
     fn cost_in_micro_usd_is_exact_for_mixed_cache_tokens() {
-        // USD per million tokens: 3 input, 12 output, 0.30 cache read, 3.75 cache write.
         let cost = parse_cost(&json!({
             "input": 3.0, "output": 12.0, "cache_read": 0.3, "cache_write": 3.75
         }))
         .expect("published price");
-        // 1000×3 + 500×12 + 2000×0.3 + 300×3.75 = 3000 + 6000 + 600 + 1125.
         let usage = rrouter_core::Usage {
             input_tokens: 1_000,
             output_tokens: 500,
@@ -1655,31 +1395,38 @@ mod tests {
             cache_write_tokens: 300,
             reasoning_tokens: 0,
         };
-        assert_eq!(cost.micros(usage), 10_725, "micro-USD, no rounding loss");
+        assert_eq!(
+            cost.micros(usage, None),
+            10_725,
+            "micro-USD, no rounding loss"
+        );
 
-        // A rate the catalog leaves out prices its own tokens at 0, not at input's rate.
         let partial = rates(&json!({"input": 2.0, "output": 4.0})).expect("price");
         assert_eq!(
-            partial.micros(rrouter_core::Usage {
-                input_tokens: 10,
-                output_tokens: 10,
-                cache_read_tokens: 1_000,
-                cache_write_tokens: 1_000,
-                reasoning_tokens: 0,
-            }),
+            partial.micros(
+                rrouter_core::Usage {
+                    input_tokens: 10,
+                    output_tokens: 10,
+                    cache_read_tokens: 1_000,
+                    cache_write_tokens: 1_000,
+                    reasoning_tokens: 0,
+                },
+                None
+            ),
             60
         );
-        // Only output published: input is priced 0, per the contract.
         let output_only = rates(&json!({"output": 10.0})).expect("partial price");
         assert_eq!(
-            output_only.micros(rrouter_core::Usage {
-                input_tokens: 1_000,
-                output_tokens: 2,
-                ..Default::default()
-            }),
+            output_only.micros(
+                rrouter_core::Usage {
+                    input_tokens: 1_000,
+                    output_tokens: 2,
+                    ..Default::default()
+                },
+                None
+            ),
             20
         );
-        // No numeric rate at all: not a price, so it cannot shadow another row.
         assert!(rates(&json!({})).is_none());
         assert!(rates(&Value::Null).is_none());
     }
@@ -1687,22 +1434,19 @@ mod tests {
     #[test]
     fn cost_rounds_to_the_nearest_micro_usd() {
         let cost = rates(&json!({"input": 2.5, "output": 0.0})).expect("price");
-        // 7 × 2.5 = 17.5 micro-USD; half a micro-dollar rounds away from zero.
         assert_eq!(
-            cost.micros(rrouter_core::Usage {
-                input_tokens: 7,
-                ..Default::default()
-            }),
+            cost.micros(
+                rrouter_core::Usage {
+                    input_tokens: 7,
+                    ..Default::default()
+                },
+                None
+            ),
             18
         );
-        // Nothing priced is nothing spent, never a negative row.
-        assert_eq!(cost.micros(rrouter_core::Usage::default()), 0);
+        assert_eq!(cost.micros(rrouter_core::Usage::default(), None), 0);
     }
 
-    /// The registry row that prices a model is chosen exactly the way the merge chooses
-    /// it: the provider's own row first, then `custom` > `upstream` > `synced`. A model
-    /// with no published price is 0, and a product line without its own row (`codex`)
-    /// prices from the vendor catalog it mirrors (`openai`).
     #[tokio::test]
     async fn price_lookup_prefers_the_provider_row_then_the_best_source() {
         let store = Store::open_in_memory().expect("store");
@@ -1731,16 +1475,15 @@ mod tests {
             .await
             .expect("synced row");
         assert_eq!(
-            cost_micros(&store, "openai", "gpt-priced", usage).await,
+            cost_micros(&store, "openai", "gpt-priced", usage, None).await,
             1_000
         );
         assert_eq!(
-            cost_micros(&store, "codex", "gpt-priced", usage).await,
+            cost_micros(&store, "codex", "gpt-priced", usage, None).await,
             1_000,
             "codex prices from the openai catalog row it mirrors"
         );
 
-        // The operator's own rate beats the synced one for this provider.
         store
             .upsert_model(&row(
                 "openai",
@@ -1751,16 +1494,16 @@ mod tests {
             .await
             .expect("custom row");
         assert_eq!(
-            cost_micros(&store, "openai", "gpt-priced", usage).await,
+            cost_micros(&store, "openai", "gpt-priced", usage, None).await,
             4_000
         );
 
-        // No row at all: 0, never a guessed rate.
-        assert_eq!(cost_micros(&store, "openai", "unpriced", usage).await, 0);
+        assert_eq!(
+            cost_micros(&store, "openai", "unpriced", usage, None).await,
+            0
+        );
     }
 
-    /// Usage records the resolved ref (`provider/id`); the registry keys bare ids. A ref
-    /// must price exactly like its bare id, or every real request would cost 0.
     #[tokio::test]
     async fn a_ref_prices_like_its_bare_id() {
         let store = Store::open_in_memory().expect("store");
@@ -1784,19 +1527,16 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            cost_micros(&store, "claude", "claude/claude-haiku-4-5", usage).await,
+            cost_micros(&store, "claude", "claude/claude-haiku-4-5", usage, None).await,
             28,
             "8 in at $1/M + 4 out at $5/M"
         );
         assert_eq!(
-            cost_micros(&store, "claude", "claude-haiku-4-5", usage).await,
+            cost_micros(&store, "claude", "claude-haiku-4-5", usage, None).await,
             28
         );
     }
 
-    /// OpenCode's live `/inference/v1/models` publishes nested `cost.text.{input,output}.price`
-    /// plus `api` / `recommended_api` / `type`. `big-pickle` must parse as zero-cost chat;
-    /// `jev-1.13-free` (type=decision, api.systemone) must be flagged non-chat.
     #[test]
     fn parse_models_reads_opencode_cost_and_flags_non_chat_systemone() {
         let body = json!({
@@ -1886,9 +1626,6 @@ mod tests {
         assert_eq!(sonnet_cost.cache_read, Some(0.3));
     }
 
-    /// OpenRouter's `/api/v1/models` publishes string USD-per-token rates under `pricing`.
-    /// Free models (`"0"` / `"0"`) become zero USD/Mtok, paid models scale by 1e6, and
-    /// negative sentinels (`"-1"`) stay unknown (`None`).
     #[test]
     fn parse_models_reads_openrouter_string_pricing() {
         let body = json!({
@@ -1933,5 +1670,236 @@ mod tests {
 
         assert_eq!(parsed[2].cost, None, "negative sentinel is unknown price");
         assert_eq!(parsed[3].cost, None, "provider without pricing stays None");
+    }
+
+    const VND_PER_USD: f64 = 26000.0;
+
+    fn vilao_models() -> Vec<FetchedModel> {
+        parse_models(&json!({"data": [
+            {
+                "id": "deepseek-ai/deepseek-v4.1-flash-1017",
+                "model_options": {"supports_reasoning": true, "supports_tools": true, "supports_vision": true},
+                "model_type": "text",
+                "price_per_input_token": 0, "price_per_output_token": 0,
+                "cached_input_price": 0, "cache_creation_price": 0,
+                "price_per_request": 7, "min_price_per_request": 0,
+                "pricing_mode": "request"
+            },
+            {
+                "id": "deepseek-v4.1-flash",
+                "model_options": {"supports_reasoning": false, "supports_tools": true, "supports_vision": false},
+                "cached_input_price": 121.5, "cache_creation_price": 0,
+                "price_per_input_token": 303.75, "price_per_output_token": 1215,
+                "price_per_request": 0, "min_price_per_request": 3,
+                "pricing_mode": "token"
+            }
+        ]}))
+    }
+
+    #[test]
+    fn vilao_request_mode_entry_reads_caps_and_a_flat_usd_price() {
+        let models = vilao_models();
+        let model = &models[0];
+        assert_eq!(model.caps["vision"], true);
+        assert_eq!(model.caps["tools"], true);
+        assert_eq!(model.caps["reasoning"], true);
+        let usd = cost_to_usd(model.cost.as_ref().expect("cost"), 1.0 / VND_PER_USD);
+        let cost = parse_cost(&usd).expect("cost shape");
+        assert_eq!(cost.input, 0.0);
+        let request = cost.request.expect("request price");
+        assert!((request - 7.0 / VND_PER_USD).abs() < 1e-12, "{request}");
+        assert_eq!(cost.min_request, None);
+    }
+
+    #[test]
+    fn vilao_token_mode_entry_reads_caps_and_usd_per_million() {
+        let models = vilao_models();
+        let model = &models[1];
+        assert_eq!(model.caps["vision"], false);
+        assert_eq!(model.caps["reasoning"], false);
+        let usd = cost_to_usd(model.cost.as_ref().expect("cost"), 1.0 / VND_PER_USD);
+        let cost = parse_cost(&usd).expect("cost shape");
+        assert!((cost.input - 303.75 / VND_PER_USD).abs() < 1e-9);
+        assert!((cost.output - 1215.0 / VND_PER_USD).abs() < 1e-9);
+        assert!((cost.cache_read.expect("cache read") - 121.5 / VND_PER_USD).abs() < 1e-9);
+        assert!((cost.min_request.expect("floor") - 3.0 / VND_PER_USD).abs() < 1e-12);
+        assert_eq!(cost.request, None);
+    }
+
+    #[test]
+    fn cost_to_usd_at_rate_one_is_the_identity() {
+        let cost = json!({"input": 3.0, "output": 15.0, "default_tier": "flex"});
+        assert_eq!(cost_to_usd(&cost, 1.0), cost);
+        let scaled = cost_to_usd(&cost, 0.5);
+        assert_eq!(scaled["input"], 1.5);
+        assert_eq!(scaled["default_tier"], "flex");
+    }
+
+    #[test]
+    fn request_mode_charges_the_flat_price_once_per_call() {
+        let cost =
+            parse_cost(&json!({"input": 0.0, "output": 0.0, "request": 0.00027})).expect("cost");
+        let usage = rrouter_core::Usage {
+            input_tokens: 5_000,
+            output_tokens: 300,
+            ..Default::default()
+        };
+        assert_eq!(cost.micros(usage, None), 270);
+        assert_eq!(cost.micros(rrouter_core::Usage::default(), None), 0);
+    }
+
+    #[test]
+    fn token_mode_floor_lifts_a_cheap_call_and_leaves_a_dear_one() {
+        let cost =
+            parse_cost(&json!({"input": 1.0, "output": 2.0, "min_request": 0.0001})).expect("cost");
+        let cheap = rrouter_core::Usage {
+            input_tokens: 10,
+            output_tokens: 10,
+            ..Default::default()
+        };
+        assert_eq!(cost.micros(cheap, None), 100, "floor of $0.0001");
+        let dear = rrouter_core::Usage {
+            input_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert_eq!(cost.micros(dear, None), 1_000_000);
+    }
+
+    fn sail(tiers: serde_json::Value, listed: serde_json::Value) -> FetchedModel {
+        parse_models(&json!([{
+            "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
+            "input_modalities": ["text", "image"],
+            "pricing_usd_per_million_tokens": tiers,
+            "service_tiers": listed,
+            "context_length": 1048576,
+            "max_completion_tokens": 384000,
+            "supports_tools": true,
+            "reasoning": {
+                "supported_efforts": ["xhigh", "high", "low", "none"],
+                "default_effort": "high",
+                "default_enabled": true,
+                "mandatory": false
+            }
+        }]))
+        .remove(0)
+    }
+
+    #[test]
+    fn sail_tiered_entry_keeps_every_tier_and_defaults_to_the_first_listed() {
+        let model = sail(
+            json!({
+                "asap": {"input": 0.09, "cached_input": 0.006, "output": 0.3},
+                "balanced": {"input": 0.07, "cached_input": 0.005, "output": 0.22},
+                "flex": {"input": 0.05, "cached_input": 0.004, "output": 0.15}
+            }),
+            json!(["asap", "balanced", "flex"]),
+        );
+        assert_eq!(model.max_output, Some(384_000));
+        assert_eq!(model.context, Some(1_048_576));
+        assert_eq!(model.caps["vision"], true);
+        assert_eq!(model.caps["tools"], true);
+        assert_eq!(model.caps["reasoning"], true);
+        let cost = parse_cost(model.cost.as_ref().expect("cost")).expect("shape");
+        assert_eq!(cost.default_tier.as_deref(), Some("asap"));
+        assert_eq!(
+            (cost.input, cost.output, cost.cache_read),
+            (0.09, 0.3, Some(0.006))
+        );
+        let tiers = cost.tiers.as_ref().expect("tiers");
+        assert_eq!(tiers.len(), 3);
+        assert_eq!(tiers["flex"].output, 0.15);
+
+        let usage = rrouter_core::Usage {
+            input_tokens: 1_000_000,
+            output_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert_eq!(cost.micros(usage, None), 390_000, "default tier asap");
+        assert_eq!(cost.micros(usage, Some("flex")), 200_000);
+        assert_eq!(cost.micros(usage, Some("nonsense")), 390_000);
+    }
+
+    #[test]
+    fn sail_flex_only_entry_is_priced_on_its_only_tier() {
+        let model = sail(
+            json!({"flex": {"input": 0.05, "cached_input": 0.004, "output": 0.15}}),
+            json!(["flex"]),
+        );
+        let cost = parse_cost(model.cost.as_ref().expect("cost")).expect("shape");
+        assert_eq!(cost.default_tier.as_deref(), Some("flex"));
+        assert_eq!(cost.tiers.as_ref().expect("tiers").len(), 1);
+        let usage = rrouter_core::Usage {
+            input_tokens: 1_000_000,
+            ..Default::default()
+        };
+        assert_eq!(cost.micros(usage, Some("asap")), 50_000);
+    }
+
+    fn reasoning_entry(reasoning: serde_json::Value) -> ModelItem {
+        let fetched = parse_models(&json!([{"id": "m", "reasoning": reasoning}])).remove(0);
+        let mut item = ModelItem::new("sail", "m", SOURCE_UPSTREAM);
+        overlay(
+            &mut item,
+            &ModelRow {
+                provider: "sail".into(),
+                model: "m".into(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: fetched.caps,
+                cost: None,
+                source: SOURCE_UPSTREAM.into(),
+                updated_at: 0,
+            },
+        );
+        item
+    }
+
+    #[test]
+    fn mandatory_reasoning_keeps_its_published_efforts() {
+        let item = reasoning_entry(json!({
+            "supported_efforts": ["max", "high", "low"],
+            "default_effort": "high",
+            "default_enabled": true,
+            "mandatory": true
+        }));
+        let support = reasoning_support(&item).expect("reasoning");
+        assert!(support.mandatory);
+        assert_eq!(
+            support.supported_efforts,
+            Some(vec!["max".into(), "high".into(), "low".into()])
+        );
+        assert_eq!(support.default_effort.as_deref(), Some("high"));
+        assert!(support.default_enabled);
+    }
+
+    #[test]
+    fn a_default_off_model_and_a_none_only_model_read_honestly() {
+        let gemma = reasoning_entry(json!({
+            "supported_efforts": ["xhigh", "none"],
+            "default_effort": "none",
+            "default_enabled": false,
+            "mandatory": false
+        }));
+        let support = reasoning_support(&gemma).expect("reasoning");
+        assert!(!support.default_enabled);
+        assert_eq!(support.default_effort.as_deref(), Some("none"));
+        assert!(!support.mandatory);
+
+        let off = reasoning_entry(json!({"supported_efforts": ["none"]}));
+        assert!(!off.capabilities.reasoning);
+        assert!(reasoning_support(&off).is_none());
+    }
+
+    #[test]
+    fn published_efforts_come_from_the_stored_caps() {
+        let model = sail(json!({"flex": {"input": 1, "output": 2}}), json!(["flex"]));
+        let efforts = published_efforts(&model.caps).expect("efforts");
+        assert_eq!(efforts.supported, ["xhigh", "high", "low", "none"]);
+        assert!(!efforts.mandatory);
+        let glm = parse_models(&json!([{"id": "glm", "reasoning": {
+            "supported_efforts": ["max", "high", "low"], "mandatory": true}}]));
+        assert!(published_efforts(&glm[0].caps).expect("efforts").mandatory);
+        assert_eq!(published_efforts(&json!({})), None);
     }
 }

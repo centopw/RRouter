@@ -1,0 +1,58 @@
+{
+  "provider": "LM Studio",
+  "endpoint": "GET http://localhost:1234/api/v0/models (legacy, rich)  and GET http://localhost:1234/api/v1/models (new)",
+  "source_urls": [
+    "https://lmstudio.ai/docs/developer/rest/endpoints",
+    "https://lmstudio.ai/docs/developer/rest/list"
+  ],
+  "units_notes": "v0 (docs example): data[] with id, object, type (llm|vlm|embeddings), publisher, arch, compatibility_type (gguf|mlx), quantization (string), state (loaded|not-loaded), max_context_length (tokens). Newer v0 builds also report loaded_context_length and capabilities[] but docs example does not show them (not included). v1: top-level 'models'; key, display_name, type (llm|embedding|decision), architecture, quantization{name,bits_per_weight}, size_bytes, params_string, loaded_instances[{id,config{context_length}}], max_context_length, format, capabilities{vision,trained_for_tool_use}. v1 example in docs page is illustrative (fetch tool paraphrased it), values illustrative.",
+  "response": {
+    "v0_response": {
+      "object": "list",
+      "data": [
+        {
+          "id": "qwen2-vl-7b-instruct",
+          "object": "model",
+          "type": "vlm",
+          "publisher": "mlx-community",
+          "arch": "qwen2_vl",
+          "compatibility_type": "mlx",
+          "quantization": "4bit",
+          "state": "not-loaded",
+          "max_context_length": 32768
+        }
+      ]
+    },
+    "v1_response": {
+      "models": [
+        {
+          "type": "llm",
+          "publisher": "qwen",
+          "key": "qwen/qwen3-4b",
+          "display_name": "Qwen3 4B",
+          "architecture": "qwen3",
+          "quantization": {
+            "name": "Q4_K_M",
+            "bits_per_weight": 4
+          },
+          "size_bytes": 2497281120,
+          "params_string": "4B",
+          "loaded_instances": [
+            {
+              "id": "qwen/qwen3-4b",
+              "config": {
+                "context_length": 4096
+              }
+            }
+          ],
+          "max_context_length": 262144,
+          "format": "gguf",
+          "capabilities": {
+            "vision": false,
+            "trained_for_tool_use": true
+          }
+        }
+      ]
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "provider": "llama.cpp server",
+  "endpoint": "GET http://localhost:8080/v1/models  (+ GET /props)",
+  "source_urls": [
+    "https://raw.githubusercontent.com/ggml-org/llama.cpp/master/tools/server/README.md"
+  ],
+  "units_notes": "data[].meta (nullable while loading): n_ctx_train = TRAINED context (tokens; the runtime context is /props default_generation_settings.n_ctx), n_vocab, n_embd, n_params (count), size (bytes), vocab_type. data[].architecture.{input_modalities,output_modalities}: text always + image/audio when mmproj loaded. Docs list the fields without a verbatim example; the legacy top-level 'models' array (name/model/capabilities) is not documented here and omitted. /props: modalities{vision,audio}, chat_template_caps. No pricing, tool-calling flag only via chat_template_caps. Values illustrative.",
+  "response": {
+    "v1_models": {
+      "object": "list",
+      "data": [
+        {
+          "id": "gemma-3-4b-it-Q4_K_M.gguf",
+          "object": "model",
+          "created": 1765000000,
+          "owned_by": "llamacpp",
+          "architecture": {
+            "input_modalities": [
+              "text",
+              "image"
+            ],
+            "output_modalities": [
+              "text"
+            ]
+          },
+          "meta": {
+            "vocab_type": 1,
+            "n_vocab": 262144,
+            "n_ctx_train": 131072,
+            "n_embd": 2560,
+            "n_params": 3880000000,
+            "size": 2489000000
+          }
+        }
+      ]
+    },
+    "props_excerpt": {
+      "default_generation_settings": {
+        "n_ctx": 4096
+      },
+      "total_slots": 1,
+      "modalities": {
+        "vision": true,
+        "audio": false
+      }
+    }
+  }
+}

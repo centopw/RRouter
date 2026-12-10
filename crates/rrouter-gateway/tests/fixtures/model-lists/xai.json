@@ -1,0 +1,72 @@
+{
+  "provider": "xAI",
+  "endpoint": "GET https://api.x.ai/v1/language-models  (also /v1/models = OpenAI-style ids)",
+  "source_urls": [
+    "https://docs.grok.com/developers/rest-api-reference/inference/models"
+  ],
+  "units_notes": "Top-level key is 'models' (not data). Prices are integers in USD cents per 100 million tokens (12500 = $1.25/1M; /1e4 => USD per 1M). search_price: USD cents per 100M searches. *_long_context prices apply above long_context_threshold (tokens); 0 = no tier. input_modalities/output_modalities arrays; aliases[]; capabilities{reasoning_effort[],default_reasoning_effort} only on some. No explicit context window/max output field documented in this example.",
+  "response": {
+    "models": [
+      {
+        "id": "latest",
+        "fingerprint": "fp_777a9f8466",
+        "created": 1776556800,
+        "object": "model",
+        "owned_by": "xai",
+        "version": "1.0",
+        "input_modalities": [
+          "text",
+          "image"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "prompt_text_token_price": 12500,
+        "cached_prompt_text_token_price": 2000,
+        "prompt_image_token_price": 12500,
+        "completion_text_token_price": 25000,
+        "search_price": 0,
+        "prompt_text_token_price_long_context": 0,
+        "cached_prompt_text_token_price_long_context": 0,
+        "completion_text_token_price_long_context": 0,
+        "long_context_threshold": 0,
+        "aliases": [
+          "grok-4.3-latest"
+        ]
+      },
+      {
+        "id": "grok-420-reasoning",
+        "fingerprint": "fp_5319828d69",
+        "created": 1768003200,
+        "object": "model",
+        "owned_by": "xai",
+        "version": "1.0",
+        "input_modalities": [
+          "text"
+        ],
+        "output_modalities": [
+          "text"
+        ],
+        "prompt_text_token_price": 20000,
+        "cached_prompt_text_token_price": 2000,
+        "prompt_image_token_price": 0,
+        "completion_text_token_price": 80000,
+        "search_price": 0,
+        "prompt_text_token_price_long_context": 40000,
+        "cached_prompt_text_token_price_long_context": 0,
+        "completion_text_token_price_long_context": 160000,
+        "long_context_threshold": 128000,
+        "aliases": [],
+        "capabilities": {
+          "reasoning_effort": [
+            "low",
+            "medium",
+            "high",
+            "xhigh"
+          ],
+          "default_reasoning_effort": "high"
+        }
+      }
+    ]
+  }
+}
