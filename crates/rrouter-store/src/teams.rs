@@ -435,6 +435,47 @@ impl Store {
         .await
     }
 
+    pub async fn team_spend_all(
+        &self,
+        since: Option<i64>,
+    ) -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
+        crate::store::db(
+            self,
+            move |s| -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
+                let conn = s.conn();
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT team_id, count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
+                            COALESCE(SUM(cost_micros), 0) \
+                     FROM usage WHERE team_id IS NOT NULL \
+                     AND ts >= coalesce(?1, -9223372036854775808) GROUP BY team_id",
+                    )
+                    .map_err(migrations::db_err)?;
+                let rows = stmt
+                    .query_map(params![since], |r| {
+                        Ok((
+                            r.get::<_, String>(0)?,
+                            TeamSpend {
+                                requests: r.get_u64(1)?,
+                                tokens: r.get_u64(2)?,
+                                cost_micros: r.get_u64(3)?,
+                            },
+                        ))
+                    })
+                    .map_err(migrations::db_err)?;
+                let mut out = std::collections::HashMap::new();
+                for row in rows {
+                    let (raw, spend) = row.map_err(migrations::db_err)?;
+                    if let Ok(id) = Uuid::parse_str(&raw) {
+                        out.insert(id, spend);
+                    }
+                }
+                Ok(out)
+            },
+        )
+        .await
+    }
+
     pub async fn usage_team(&self, request_id: Uuid) -> Result<Option<Uuid>> {
         crate::store::db(self, move |s| -> Result<Option<Uuid>> {
             let raw: Option<Option<String>> = s

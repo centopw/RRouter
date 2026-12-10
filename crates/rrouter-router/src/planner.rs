@@ -1948,6 +1948,8 @@ mod tests {
                     reasoning_effort: None,
                     reasoning_tokens: 0,
                     session_id: None,
+                    end_user: None,
+                    tag: None,
                     fallback_reason: None,
                     unrouted_reason: None,
                     resolved_ref: None,

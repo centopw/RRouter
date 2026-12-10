@@ -819,6 +819,8 @@ fn v29_database_upgrades_to_v30_and_seeds_the_default() {
              DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE api_keys DROP COLUMN last_used_at; ALTER TABLE api_keys DROP COLUMN default_group; \
              ALTER TABLE usage DROP COLUMN requested_model; ALTER TABLE usage DROP COLUMN finish_reason; \
              ALTER TABLE usage DROP COLUMN reasoning_effort; ALTER TABLE usage DROP COLUMN reasoning_tokens; \
+             DROP INDEX IF EXISTS idx_usage_session_ts; DROP INDEX IF EXISTS idx_usage_end_user_ts; DROP INDEX IF EXISTS idx_usage_tag_ts; \
+             ALTER TABLE usage DROP COLUMN end_user; ALTER TABLE usage DROP COLUMN tag; \
              ALTER TABLE usage DROP COLUMN session_id; \
              ALTER TABLE usage DROP COLUMN fallback_reason; \
              ALTER TABLE usage DROP COLUMN unrouted_reason; \
