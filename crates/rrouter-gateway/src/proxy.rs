@@ -31,7 +31,12 @@ use crate::state::{
     check_prompt, dialect_of, prompt_text, AppState, Caller, RateLimits, Slot, WindowUsage,
 };
 
-const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+pub(crate) fn max_body_bytes() -> usize {
+    MAX_BODY_BYTES
+}
+const MAX_UPLOAD_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: usize = 4096;
 
 const SEMANTIC_SCAN_LIMIT: usize = 512;
@@ -479,6 +484,16 @@ pub(crate) fn provider_policy(body: &Value, headers: &HeaderMap) -> Result<Optio
     })
 }
 
+async fn admit_model_or_explain(
+    state: &crate::state::AppState,
+    caller: &Caller,
+    model: &str,
+    trace: &RequestTrace,
+) -> Result<()> {
+    let _ = trace;
+    state.admit_model(caller, model).await
+}
+
 async fn admit_or_explain(
     state: &crate::state::AppState,
     caller: &Caller,
@@ -503,28 +518,93 @@ async fn admit_or_explain(
     }
 }
 
+const CLIENT_CLOSED: u16 = 499;
+
+async fn authenticate_headers(
+    state: &Arc<AppState>,
+    trace: &RequestTrace,
+    headers: &HeaderMap,
+) -> Result<Caller> {
+    let caller = trace.authenticate(state, headers).await?;
+    let hold = match state.budget_hold(&caller).await {
+        Ok(hold) => hold,
+        Err(err) => return Err(err),
+    };
+    match state.admit_key(&caller).await {
+        Ok(limits) => {
+            trace.set_budget_hold(hold);
+            if let Some(limits) = limits {
+                trace.set_rate_limits(limits);
+            }
+            Ok(caller)
+        }
+        Err(err) => {
+            if let Some(limits) = state.refused_limits(&caller) {
+                trace.set_rate_limits(limits);
+            }
+            Err(err)
+        }
+    }
+}
+
+async fn read_body(state: &Arc<AppState>, body: axum::body::Body, limit: usize) -> Result<Bytes> {
+    let timeout = state.body_read_timeout();
+    let read = axum::body::to_bytes(body, limit);
+    let read = match timeout {
+        Some(budget) => match tokio::time::timeout(budget, read).await {
+            Ok(result) => result,
+            Err(_) => {
+                return Err(Error::Timeout(format!(
+                    "request body not fully received within {}s; send it faster or check the connection",
+                    budget.as_secs()
+                )))
+            }
+        },
+        None => read.await,
+    };
+    read.map_err(|e| Error::BadRequest(format!("request body could not be read: {e}")))
+}
+
+async fn take_slot(
+    state: &Arc<AppState>,
+) -> std::result::Result<Option<OwnedSemaphorePermit>, Slot> {
+    match state.try_slot() {
+        Slot::Granted(permit) => Ok(permit),
+        Slot::Full => Err(Slot::Full),
+    }
+}
+
 pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let inbound = dialect_of(req.uri());
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, Some(&parts.headers));
+    trace.attach(&state);
     let started = Instant::now();
-    let permit = match state.try_slot() {
-        Slot::Granted(permit) => permit,
-        Slot::Full => return trace.respond(started, overloaded_response(inbound)),
+    let caller = match authenticate_headers(&state, &trace, &parts.headers).await {
+        Ok(caller) => caller,
+        Err(err) => return trace.fail(&state, started, inbound, &err),
     };
-    let raw = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(b) => b,
-        Err(e) => {
-            return trace.fail(
-                &state,
-                started,
-                inbound,
-                &Error::BadRequest(format!("request body could not be read: {e}")),
-            );
-        }
+    let raw = match read_body(&state, body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(err) => return trace.fail(&state, started, inbound, &err),
     };
+    let permit = match take_slot(&state).await {
+        Ok(permit) => permit,
+        Err(_) => return trace.respond(started, overloaded_response(inbound)),
+    };
+    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
     capture_request(&state, trace.request_id, &parts.headers, &raw);
-    match handle(&state, inbound, &parts.headers, &raw, &trace, permit).await {
+    match handle(
+        &state,
+        inbound,
+        &parts.headers,
+        &raw,
+        &trace,
+        permit,
+        caller,
+    )
+    .await
+    {
         Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail(&state, started, inbound, &e),
     }
@@ -534,26 +614,23 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
     let inbound = dialect_of(req.uri());
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, Some(&parts.headers));
+    trace.attach(&state);
     let started = Instant::now();
-    let _permit = match state.try_slot() {
-        Slot::Granted(permit) => permit,
-        Slot::Full => {
-            return trace.respond(started, overloaded_response(Dialect::OpenAiEmbeddings))
-        }
+    let caller = match authenticate_headers(&state, &trace, &parts.headers).await {
+        Ok(caller) => caller,
+        Err(err) => return trace.fail(&state, started, Dialect::OpenAiEmbeddings, &err),
     };
-    let raw = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(b) => b,
-        Err(e) => {
-            return trace.fail(
-                &state,
-                started,
-                Dialect::OpenAiEmbeddings,
-                &Error::BadRequest(format!("request body could not be read: {e}")),
-            );
-        }
+    let raw = match read_body(&state, body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(err) => return trace.fail(&state, started, Dialect::OpenAiEmbeddings, &err),
     };
+    let _permit = match take_slot(&state).await {
+        Ok(permit) => permit,
+        Err(_) => return trace.respond(started, overloaded_response(Dialect::OpenAiEmbeddings)),
+    };
+    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
     capture_request(&state, trace.request_id, &parts.headers, &raw);
-    match embeddings_inner(&state, &parts.headers, &raw, &trace).await {
+    match embeddings_inner(&state, &parts.headers, &raw, &trace, caller).await {
         Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail(&state, started, Dialect::OpenAiEmbeddings, &e),
     }
@@ -614,25 +691,23 @@ pub async fn compact(State(state): State<Arc<AppState>>, req: Request) -> Respon
 async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response {
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), kind.dialect(), Some(&parts.headers));
+    trace.attach(state);
     let started = Instant::now();
-    let _permit = match state.try_slot() {
-        Slot::Granted(permit) => permit,
-        Slot::Full => return trace.respond(started, overloaded_response(kind.dialect())),
+    let caller = match authenticate_headers(state, &trace, &parts.headers).await {
+        Ok(caller) => caller,
+        Err(err) => return trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &err),
     };
-    let raw = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(b) => b,
-        Err(e) => {
-            return trace.fail_at(
-                state,
-                started,
-                kind.dialect(),
-                kind.endpoint(),
-                &Error::BadRequest(format!("request body could not be read: {e}")),
-            );
-        }
+    let raw = match read_body(state, body, MAX_BODY_BYTES).await {
+        Ok(bytes) => bytes,
+        Err(err) => return trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &err),
     };
+    let _permit = match take_slot(state).await {
+        Ok(permit) => permit,
+        Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
+    };
+    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
     capture_request(state, trace.request_id, &parts.headers, &raw);
-    match special_inner(state, &parts.headers, &raw, kind, &trace).await {
+    match special_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
     }
@@ -644,8 +719,8 @@ async fn special_inner(
     raw: &[u8],
     kind: Special,
     trace: &RequestTrace,
+    caller: Caller,
 ) -> Result<Response> {
-    let caller = trace.authenticate(state, headers).await?;
     let body: Value = serde_json::from_slice(raw)?;
     let requested = body
         .get("model")
@@ -895,25 +970,27 @@ pub async fn voices(State(state): State<Arc<AppState>>, req: Request) -> Respons
 async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Response {
     let (parts, body) = req.into_parts();
     let trace = RequestTrace::new(Uuid::new_v4(), kind.dialect(), Some(&parts.headers));
+    trace.attach(state);
     let started = Instant::now();
-    let permit = match state.try_slot() {
-        Slot::Granted(permit) => permit,
-        Slot::Full => return trace.respond(started, overloaded_response(kind.dialect())),
+    let caller = match authenticate_headers(state, &trace, &parts.headers).await {
+        Ok(caller) => caller,
+        Err(err) => return trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &err),
     };
-    let raw = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
-        Ok(b) => b,
-        Err(e) => {
-            return trace.fail_at(
-                state,
-                started,
-                kind.dialect(),
-                kind.endpoint(),
-                &Error::BadRequest(format!("request body could not be read: {e}")),
-            );
-        }
+    let limit = match kind {
+        Pass::Transcriptions => MAX_UPLOAD_BODY_BYTES,
+        _ => MAX_BODY_BYTES,
     };
+    let raw = match read_body(state, body, limit).await {
+        Ok(bytes) => bytes,
+        Err(err) => return trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &err),
+    };
+    let permit = match take_slot(state).await {
+        Ok(permit) => permit,
+        Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
+    };
+    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
     capture_request(state, trace.request_id, &parts.headers, &raw);
-    match passthrough_inner(state, &parts.headers, &raw, kind, &trace).await {
+    match passthrough_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(
             state,
             trace.request_id,
@@ -954,8 +1031,8 @@ async fn passthrough_inner(
     raw: &[u8],
     kind: Pass,
     trace: &RequestTrace,
+    caller: Caller,
 ) -> Result<Response> {
-    let caller = trace.authenticate(state, headers).await?;
     match kind {
         Pass::Voices => voices_inner(state, headers, trace, &caller).await,
         Pass::Transcriptions => transcriptions_inner(state, headers, raw, trace, &caller).await,
@@ -1740,6 +1817,7 @@ async fn try_free_fallback(
     let mut http_resp = stream_response(
         inbound,
         PendingRecord {
+            recorded: trace.recorded_flag(),
             state: Arc::clone(state),
             candidate: candidate.clone(),
             model: served_model,
@@ -1761,6 +1839,7 @@ async fn try_free_fallback(
         redact_pii,
     );
     attach_fallback_headers(&mut http_resp, reason, &candidate);
+    trace.mark_recorded();
     Ok(http_resp)
 }
 
@@ -1771,8 +1850,8 @@ async fn handle(
     raw: &[u8],
     trace: &RequestTrace,
     permit: Option<OwnedSemaphorePermit>,
+    caller: Caller,
 ) -> Result<Response> {
-    let caller = trace.authenticate(state, headers).await?;
     let started = Instant::now();
     let config = state.config.load();
 
@@ -1795,7 +1874,7 @@ async fn handle(
         }
     }
     let policy = provider_policy(&body, headers)?;
-    if let Err(err) = admit_or_explain(state, &caller, &model, trace).await {
+    if let Err(err) = admit_model_or_explain(state, &caller, &model, trace).await {
         return try_free_fallback(
             state,
             inbound,
@@ -2085,6 +2164,7 @@ async fn handle(
                 }
             }
             record_once(state, recorded);
+            trace.mark_recorded();
             (
                 candidate,
                 rrouter_translate::build_response(inbound, &assembled)?,
@@ -2224,6 +2304,7 @@ async fn handle(
     Ok(stream_response(
         inbound,
         PendingRecord {
+            recorded: trace.recorded_flag(),
             state: Arc::clone(state),
             candidate,
             model: plan.model.clone(),
@@ -2383,6 +2464,7 @@ async fn complete_traced(
             guard_output(state, policy, &response_text(&resp), &recorded)?;
         }
         record_once(state, recorded);
+        trace.mark_recorded();
         return Ok((candidate, resp));
     }
 
@@ -2419,7 +2501,18 @@ async fn complete_traced(
         guard_output(state, policy, &response_text(&assembled), &recorded)?;
     }
     record_once(state, recorded);
+    trace.mark_recorded();
     Ok((candidate, assembled))
+}
+
+fn carried_block(upstream: Dialect, item: &Value) -> Option<Value> {
+    if upstream != Dialect::AnthropicMessages {
+        return None;
+    }
+    match item.get("op").and_then(Value::as_str) {
+        Some("start") => item.get("block").cloned(),
+        _ => None,
+    }
 }
 
 async fn reassemble(
@@ -2442,6 +2535,7 @@ async fn reassemble_stream(
     let mut text = String::new();
     let mut reasoning = String::new();
     let mut tools: Vec<(u32, String, String, String)> = Vec::new();
+    let mut opaque: Vec<Value> = Vec::new();
     let mut usage = Usage::default();
     let mut finish = rrouter_core::FinishReason::Stop;
     let mut id = String::new();
@@ -2453,6 +2547,7 @@ async fn reassemble_stream(
                   text: &mut String,
                   reasoning: &mut String,
                   tools: &mut Vec<(u32, String, String, String)>,
+                  opaque: &mut Vec<Value>,
                   usage: &mut Usage,
                   finish: &mut rrouter_core::FinishReason,
                   id: &mut String,
@@ -2490,6 +2585,8 @@ async fn reassemble_stream(
                             .get("signature")
                             .and_then(Value::as_str)
                             .map(str::to_string);
+                    } else if let Some(block) = carried_block(open.upstream, &item) {
+                        opaque.push(block);
                     }
                 }
                 StreamEvent::Done { reason, usage: u } => {
@@ -2510,6 +2607,7 @@ async fn reassemble_stream(
             &mut text,
             &mut reasoning,
             &mut tools,
+            &mut opaque,
             &mut usage,
             &mut finish,
             &mut id,
@@ -2523,6 +2621,7 @@ async fn reassemble_stream(
         &mut text,
         &mut reasoning,
         &mut tools,
+        &mut opaque,
         &mut usage,
         &mut finish,
         &mut id,
@@ -2539,6 +2638,9 @@ async fn reassemble_stream(
     }
     if !text.is_empty() {
         parts.push(rrouter_core::Part::Text(text));
+    }
+    for block in opaque {
+        parts.push(Part::Opaque(block));
     }
     for (_, tid, name, args) in tools {
         let input = if args.trim().is_empty() {
@@ -3184,6 +3286,8 @@ fn record_cache_hit(
             unrouted_reason: None,
             resolved_ref: trace.resolved_ref(),
             route_trail: trace.route_trail(),
+            end_user: None,
+            tag: None,
         },
         budget_hold,
         None,
@@ -4249,9 +4353,13 @@ struct RequestTrace {
     span: tracing::Span,
     attempts: AtomicU32,
     authenticated: AtomicBool,
+    recorded: Arc<AtomicBool>,
+    input_tokens_est: AtomicU32,
     upstream_ms: AtomicU32,
     budget_hold: Mutex<Option<Arc<crate::state::BudgetHold>>>,
     inner: Mutex<TraceLabels>,
+    state: Mutex<Option<Arc<AppState>>>,
+    started: Instant,
 }
 
 #[derive(Default)]
@@ -4291,10 +4399,30 @@ impl RequestTrace {
             tracestate: started.tracestate,
             attempts: AtomicU32::new(0),
             authenticated: AtomicBool::new(false),
+            recorded: Arc::new(AtomicBool::new(false)),
+            input_tokens_est: AtomicU32::new(0),
             upstream_ms: AtomicU32::new(0),
             budget_hold: Mutex::new(None),
             inner: Mutex::new(labels),
+            state: Mutex::new(None),
+            started: Instant::now(),
         }
+    }
+
+    fn attach(&self, state: &Arc<AppState>) {
+        *self.state.lock().unwrap_or_else(|e| e.into_inner()) = Some(Arc::clone(state));
+    }
+
+    fn mark_recorded(&self) {
+        self.recorded.store(true, Ordering::Release);
+    }
+
+    fn recorded_flag(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.recorded)
+    }
+
+    fn set_input_estimate(&self, tokens: u32) {
+        self.input_tokens_est.store(tokens, Ordering::Relaxed);
     }
 
     fn meta(&self) -> RequestMeta {
@@ -4674,6 +4802,8 @@ impl RequestTrace {
             unrouted_reason,
             resolved_ref: self.resolved_ref(),
             route_trail: self.route_trail(),
+            end_user: None,
+            tag: None,
         };
         let store = Arc::clone(&state.store);
         let access_log = state.config.load().access_log;
@@ -4690,11 +4820,95 @@ impl RequestTrace {
     }
 
     fn finish(&self, started: Instant, status: u16) {
+        self.mark_recorded();
         let (provider, model) = {
             let labels = self.labels();
             (labels.provider.clone(), labels.model.clone())
         };
         crate::metrics::request_finished(&provider, &model, status, started.elapsed());
+    }
+}
+
+impl Drop for RequestTrace {
+    fn drop(&mut self) {
+        if !self.recorded.load(Ordering::Acquire) && self.authenticated.load(Ordering::Relaxed) {
+            self.record_client_closed();
+        }
+    }
+}
+
+impl RequestTrace {
+    fn record_client_closed(&self) {
+        let state = self.state.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let Some(state) = state else {
+            return;
+        };
+        let labels = self.labels();
+        let input = self.input_tokens_est.load(Ordering::Relaxed);
+        let rec = UsageRecord {
+            id: None,
+            ts: crate::now_unix(),
+            request_id: Some(self.request_id),
+            trace_id: Some(self.trace_id().to_string()),
+            provider: labels.provider.clone(),
+            model: labels.model.clone(),
+            connection_id: labels.connection,
+            endpoint: Some(endpoint_of(self.inbound).to_string()),
+            key_id: labels.key,
+            cost_micros: 0,
+            input_tokens: input,
+            output_tokens: 0,
+            cache_read_tokens: 0,
+            cache_write_tokens: 0,
+            latency_ms: self.started.elapsed().as_millis().min(u32::MAX as u128) as u32,
+            ttft_ms: 0,
+            upstream_ms: self.upstream_ms(),
+            status: CLIENT_CLOSED,
+            streamed: false,
+            error: Some("client closed the connection before the response was sent".to_string()),
+            requested_model: labels.requested_model.clone(),
+            finish_reason: None,
+            reasoning_effort: labels.reasoning_effort.clone(),
+            reasoning_tokens: 0,
+            session_id: labels.session_id.clone(),
+            fallback_reason: labels.fallback_reason.clone(),
+            unrouted_reason: None,
+            resolved_ref: labels.resolved_ref.clone(),
+            route_trail: {
+                let trail = labels.route_trail.join("\n");
+                (!trail.is_empty()).then_some(trail)
+            },
+            end_user: None,
+            tag: None,
+        };
+        drop(labels);
+        self.mark_recorded();
+        let hold = self
+            .budget_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        state.record_tokens(
+            rec.key_id,
+            u64::from(rec.input_tokens) + u64::from(rec.output_tokens),
+        );
+        if !state.store.try_queue_usage(&rec) {
+            tracing::warn!(
+                request_id = %rec.request_id.map(|id| id.to_string()).unwrap_or_default(),
+                "client-closed usage row rejected: the writer queue is full"
+            );
+        }
+        if let Some(hold) = hold {
+            match tokio::runtime::Handle::try_current() {
+                Ok(runtime) => {
+                    runtime.spawn(async move {
+                        let _held = hold;
+                        let _ = tokio::task::yield_now().await;
+                    });
+                }
+                Err(_) => drop(hold),
+            }
+        }
     }
 }
 
@@ -5105,6 +5319,7 @@ impl Stream for Wire {
 }
 
 struct PendingRecord {
+    recorded: Arc<AtomicBool>,
     state: Arc<AppState>,
     candidate: Candidate,
     model: String,
@@ -5123,6 +5338,7 @@ struct PendingRecord {
 struct ResponseStream {
     inner: Wire,
     pending: Option<PendingRecord>,
+    bytes_out: u64,
 }
 
 impl ResponseStream {
@@ -5130,8 +5346,12 @@ impl ResponseStream {
         let Some(pending) = self.pending.take() else {
             return;
         };
+        pending.recorded.store(true, Ordering::Release);
         let usage = self.inner.usage;
-        let tokens = usage.unwrap_or_default();
+        let mut tokens = usage.unwrap_or_default();
+        if usage.is_none() && !completed {
+            tokens.output_tokens = (self.bytes_out / 4).min(u64::from(u32::MAX)) as u32;
+        }
         let ttft = self
             .inner
             .first_output
@@ -5154,6 +5374,10 @@ impl ResponseStream {
             Some(message) => (403, Some(message)),
             None => match self.inner.terminal_error.as_ref() {
                 Some((status, message)) => (*status, Some(message.as_str())),
+                None if !completed => (
+                    CLIENT_CLOSED,
+                    Some("client closed the connection before the stream completed"),
+                ),
                 None => (200, None),
             },
         };
@@ -5195,7 +5419,10 @@ impl Stream for ResponseStream {
 
     fn poll_next(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Self::Item>> {
         let polled = match Pin::new(&mut self.inner).poll_next(cx) {
-            Poll::Ready(Some(bytes)) => Poll::Ready(Some(Ok(bytes))),
+            Poll::Ready(Some(bytes)) => {
+                self.bytes_out = self.bytes_out.saturating_add(bytes.len() as u64);
+                Poll::Ready(Some(Ok(bytes)))
+            }
             Poll::Ready(None) => Poll::Ready(None),
             Poll::Pending => Poll::Pending,
         };
@@ -5233,6 +5460,7 @@ fn stream_response(
     let stream = ResponseStream {
         inner: wire,
         pending: Some(pending),
+        bytes_out: 0,
     };
     let mut resp = Response::new(Body::from_stream(stream));
     let headers = resp.headers_mut();
@@ -5338,6 +5566,8 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
         unrouted_reason: None,
         resolved_ref: r.resolved_ref,
         route_trail: r.route_trail,
+        end_user: None,
+        tag: None,
     };
     let service_tier = r.meta.service_tier;
     spawn_record(state, rec, r.budget_hold, service_tier);
@@ -5582,8 +5812,8 @@ async fn embeddings_inner(
     headers: &axum::http::HeaderMap,
     raw: &[u8],
     trace: &RequestTrace,
+    caller: Caller,
 ) -> Result<Response> {
-    let caller = trace.authenticate(state, headers).await?;
     let mut body: Value = serde_json::from_slice(raw)?;
     let mut rewritten = None;
     if body.get("model").is_none() {
@@ -5950,6 +6180,62 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn reassemble_keeps_a_thinking_signature_and_opaque_blocks() {
+        let body = concat!(
+            "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"m1\",\"model\":\"claude-sonnet-4-5\",\"usage\":{\"input_tokens\":3}}}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step one\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig-abc\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"server_tool_use\",\"id\":\"srv1\",\"name\":\"web_search\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"q\\\":\\\"x\\\"}\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+            "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+            "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"text_delta\",\"text\":\"done\"}}\n\n",
+            "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+            "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}\n\n",
+            "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+        );
+        let open = StreamRoute {
+            upstream: Dialect::AnthropicMessages,
+            client_model: "claude-sonnet-4-5".to_string(),
+        };
+        let verdict = rrouter_router::StreamVerdict::default();
+        let mut bytes: ByteStream = Box::pin(futures_util::stream::once(async move {
+            Ok(bytes::Bytes::from_static(body.as_bytes()))
+        }));
+
+        let assembled = reassemble(&open, &mut bytes, &verdict)
+            .await
+            .expect("reassembly");
+
+        let reasoning = assembled
+            .parts
+            .iter()
+            .find_map(|part| match part {
+                Part::Reasoning { signature, .. } => Some(signature.clone()),
+                _ => None,
+            })
+            .expect("a reasoning part");
+        assert_eq!(reasoning.as_deref(), Some("sig-abc"));
+
+        let opaque = assembled
+            .parts
+            .iter()
+            .filter_map(|part| match part {
+                Part::Opaque(block) => Some(block.clone()),
+                _ => None,
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(
+            opaque.len(),
+            1,
+            "the server_tool_use block must survive: {opaque:?}"
+        );
+        assert_eq!(opaque[0]["type"], "server_tool_use");
+    }
+
     fn sample_row(request_id: Option<Uuid>, key_id: Option<Uuid>) -> UsageRecord {
         UsageRecord {
             id: None,
@@ -5981,6 +6267,8 @@ mod tests {
             unrouted_reason: None,
             resolved_ref: None,
             route_trail: None,
+            end_user: None,
+            tag: None,
         }
     }
 

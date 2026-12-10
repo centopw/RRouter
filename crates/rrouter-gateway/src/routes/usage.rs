@@ -105,6 +105,9 @@ impl Filters {
             bare_model: self.bare_model.clone(),
             key_id: self.key_id,
             status: self.status,
+            session_id: None,
+            end_user: None,
+            tag: None,
             limit,
         }
     }
@@ -748,6 +751,8 @@ mod tests {
             route_trail: Some(
                 "combo main-combo (fallback): openai/gpt-4.1, opencode/big-pickle".to_string(),
             ),
+            end_user: None,
+            tag: None,
         }
     }
 

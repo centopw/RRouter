@@ -19,6 +19,10 @@ pub const PLAYGROUND_HEADER: &str = "x-rrouter-playground";
 
 const FIRST_SWEEP_DELAY: Duration = Duration::from_secs(10);
 
+const BODY_READ_CEILING_SECS: u64 = 120;
+
+const HEADER_READ_CEILING_SECS: u64 = 30;
+
 const EGRESS_PROBE_INTERVAL: Duration = Duration::from_secs(300);
 
 const SWEEP_INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
@@ -304,6 +308,24 @@ impl AppState {
         std::time::Duration::from_secs(self.config.load().request_timeout_secs)
     }
 
+    pub fn max_request_bytes(&self) -> usize {
+        crate::proxy::max_body_bytes()
+    }
+
+    pub fn body_read_timeout(&self) -> Option<std::time::Duration> {
+        let secs = self.config.load().request_timeout_secs;
+        (secs > 0).then(|| std::time::Duration::from_secs(secs.min(BODY_READ_CEILING_SECS)))
+    }
+
+    pub fn header_read_timeout(&self) -> Option<std::time::Duration> {
+        Some(std::time::Duration::from_secs(
+            self.config
+                .load()
+                .request_timeout_secs
+                .min(HEADER_READ_CEILING_SECS),
+        ))
+    }
+
     pub fn uptime_secs(&self) -> u64 {
         self.started.elapsed().as_secs()
     }
@@ -381,6 +403,15 @@ impl AppState {
             .concurrency
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = next;
+        self.dispatcher
+            .set_retry_budget(Some(Duration::from_secs(config.request_timeout_secs)));
+    }
+
+    pub async fn drain_usage(&self, bound: Duration) -> bool {
+        matches!(
+            tokio::time::timeout(bound, self.store.drain()).await,
+            Ok(Ok(()))
+        )
     }
 
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller> {
@@ -547,96 +578,10 @@ impl AppState {
         Ok(Some(Arc::new(BudgetHold { _guards: guards })))
     }
 
-    pub async fn admit(&self, caller: &Caller, model: &str) -> Result<Option<RateLimits>> {
-        let resolved = self.resolve_alias(model).await?;
-        let mut explicit_group_provider_ref: Option<String> = None;
-        let mut explicit_group_checked = false;
-        if let Some((head, rest)) = resolved.split_once('/') {
-            if self.provider_by_ref(head).is_none() {
-                if let Some(preset) = self.store.default_model_preset().await? {
-                    if let Some((group, matched_by_name)) = preset.layout.resolve_group_prefix(head)
-                    {
-                        explicit_group_checked = true;
-                        let slug = group.effective_slug().unwrap_or(&group.name);
-                        if matched_by_name {
-                            log_legacy_group_prefix_once(head, slug);
-                        }
-                        if !rrouter_store::LayoutDocument::allows(
-                            group,
-                            caller.key_id(),
-                            caller.team_id(),
-                            caller.owner_user_id(),
-                        ) {
-                            return Err(Error::Forbidden {
-                                code: "model_not_allowed",
-                                message: format!(
-                                    "this caller is not allowed to use model group {}",
-                                    group.name
-                                ),
-                            });
-                        }
-                        if let Some((segment, id)) = rest.split_once('/') {
-                            if !id.is_empty() {
-                                if let Some(provider) = self.provider_by_ref(segment) {
-                                    explicit_group_provider_ref = Some(format!("{provider}/{id}"));
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        if !explicit_group_checked {
-            if let Some(default_group_ref) = caller.default_group() {
-                let is_free = resolved == "free"
-                    || resolved.starts_with("free:")
-                    || resolved.starts_with("free/");
-                if !resolved.is_empty() && !is_free && !resolved.starts_with("combo:") {
-                    let is_combo = self.store.get_combo(&resolved).await?.is_some();
-                    if !is_combo {
-                        if let Some(preset) = self.store.default_model_preset().await? {
-                            if let Some((group, matched_by_name)) =
-                                preset.layout.resolve_group_prefix(default_group_ref)
-                            {
-                                let slug = group.effective_slug().unwrap_or(&group.name);
-                                if matched_by_name {
-                                    log_legacy_group_prefix_once(default_group_ref, slug);
-                                }
-                                if !rrouter_store::LayoutDocument::allows(
-                                    group,
-                                    caller.key_id(),
-                                    caller.team_id(),
-                                    caller.owner_user_id(),
-                                ) {
-                                    return Err(Error::Forbidden {
-                                        code: "model_not_allowed",
-                                        message: format!(
-                                            "this caller is not allowed to use model group {}",
-                                            group.name
-                                        ),
-                                    });
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    pub async fn admit_key(&self, caller: &Caller) -> Result<Option<RateLimits>> {
         let Caller::Key(key) = caller else {
             return Ok(None);
         };
-        if let Some(allowed) = &key.allowed_models {
-            let matched = model_allowed(allowed, &resolved)
-                || explicit_group_provider_ref
-                    .as_deref()
-                    .is_some_and(|canonical| model_allowed(allowed, canonical));
-            if !matched {
-                return Err(Error::Forbidden {
-                    code: "model_not_allowed",
-                    message: format!("api key {} is not allowed to use model {model}", key.id),
-                });
-            }
-        }
         let since = rrouter_store::window_start(key.budget_window, crate::now_unix());
         let mut budget_tokens_remaining = None;
         if key.budget_tokens > 0 {
@@ -731,6 +676,105 @@ impl AppState {
                 retry_after_secs: 1,
             }),
         }
+    }
+
+    pub async fn admit(&self, caller: &Caller, model: &str) -> Result<Option<RateLimits>> {
+        let limits = self.admit_key(caller).await?;
+        self.admit_model(caller, model).await?;
+        Ok(limits)
+    }
+
+    pub async fn admit_model(&self, caller: &Caller, model: &str) -> Result<()> {
+        let resolved = self.resolve_alias(model).await?;
+        let mut explicit_group_provider_ref: Option<String> = None;
+        let mut explicit_group_checked = false;
+        if let Some((head, rest)) = resolved.split_once('/') {
+            if self.provider_by_ref(head).is_none() {
+                if let Some(preset) = self.store.default_model_preset().await? {
+                    if let Some((group, matched_by_name)) = preset.layout.resolve_group_prefix(head)
+                    {
+                        explicit_group_checked = true;
+                        let slug = group.effective_slug().unwrap_or(&group.name);
+                        if matched_by_name {
+                            log_legacy_group_prefix_once(head, slug);
+                        }
+                        if !rrouter_store::LayoutDocument::allows(
+                            group,
+                            caller.key_id(),
+                            caller.team_id(),
+                            caller.owner_user_id(),
+                        ) {
+                            return Err(Error::Forbidden {
+                                code: "model_not_allowed",
+                                message: format!(
+                                    "this caller is not allowed to use model group {}",
+                                    group.name
+                                ),
+                            });
+                        }
+                        if let Some((segment, id)) = rest.split_once('/') {
+                            if !id.is_empty() {
+                                if let Some(provider) = self.provider_by_ref(segment) {
+                                    explicit_group_provider_ref = Some(format!("{provider}/{id}"));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if !explicit_group_checked {
+            if let Some(default_group_ref) = caller.default_group() {
+                let is_free = resolved == "free"
+                    || resolved.starts_with("free:")
+                    || resolved.starts_with("free/");
+                if !resolved.is_empty() && !is_free && !resolved.starts_with("combo:") {
+                    let is_combo = self.store.get_combo(&resolved).await?.is_some();
+                    if !is_combo {
+                        if let Some(preset) = self.store.default_model_preset().await? {
+                            if let Some((group, matched_by_name)) =
+                                preset.layout.resolve_group_prefix(default_group_ref)
+                            {
+                                let slug = group.effective_slug().unwrap_or(&group.name);
+                                if matched_by_name {
+                                    log_legacy_group_prefix_once(default_group_ref, slug);
+                                }
+                                if !rrouter_store::LayoutDocument::allows(
+                                    group,
+                                    caller.key_id(),
+                                    caller.team_id(),
+                                    caller.owner_user_id(),
+                                ) {
+                                    return Err(Error::Forbidden {
+                                        code: "model_not_allowed",
+                                        message: format!(
+                                            "this caller is not allowed to use model group {}",
+                                            group.name
+                                        ),
+                                    });
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let Caller::Key(key) = caller else {
+            return Ok(());
+        };
+        if let Some(allowed) = &key.allowed_models {
+            let matched = model_allowed(allowed, &resolved)
+                || explicit_group_provider_ref
+                    .as_deref()
+                    .is_some_and(|canonical| model_allowed(allowed, canonical));
+            if !matched {
+                return Err(Error::Forbidden {
+                    code: "model_not_allowed",
+                    message: format!("api key {} is not allowed to use model {model}", key.id),
+                });
+            }
+        }
+        Ok(())
     }
 
     pub(crate) fn refused_limits(&self, caller: &Caller) -> Option<RateLimits> {

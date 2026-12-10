@@ -2542,10 +2542,26 @@ async fn run_single_probe(
             let norm_model =
                 rrouter_router::free_mode::normalize_model_key(&target.provider, &target.model);
             if resp.status().is_success() {
-                state
-                    .dispatcher
-                    .breaker()
-                    .record_success_for(conn_id_for_breaker, &target.model);
+                let breaker = state.dispatcher.breaker();
+                let ticket = match breaker.claim_candidate(conn_id_for_breaker, &target.model) {
+                    Ok(ticket) => ticket,
+                    Err(_) => {
+                        return SingleProbeResponse {
+                            provider: target.provider.clone(),
+                            model: target.model.clone(),
+                            endpoint: url,
+                            probe: ProbeResult {
+                                ok: true,
+                                status,
+                                latency_ms,
+                                message: None,
+                                needs_key: false,
+                                at,
+                            },
+                        }
+                    }
+                };
+                breaker.record_success_for_ticket(conn_id_for_breaker, &target.model, ticket);
                 state
                     .planner
                     .free_rotation()

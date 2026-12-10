@@ -20,6 +20,7 @@ const DEFAULT_STREAM_IDLE_TIMEOUT_SECS: u64 = 120;
 const DEFAULT_MAX_RESPONSE_BYTES: usize = 32 * 1024 * 1024;
 const DEFAULT_MAX_ERROR_BODY_BYTES: usize = 64 * 1024;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 15;
+const DEFAULT_MAX_CONCURRENCY: usize = 512;
 const DEFAULT_LOG: &str = "rrouter=info";
 const DEFAULT_HEDGE_MS: usize = 0;
 const MAX_HEDGE_MS: usize = 60_000;
@@ -979,7 +980,7 @@ impl Config {
             .map(|raw| raw.value);
         let max_concurrency = usize_var(
             source.raw("max_concurrency", "RROUTER_MAX_CONCURRENCY"),
-            0,
+            DEFAULT_MAX_CONCURRENCY,
             &mut problems,
         );
         let max_attempts = clamp_attempts(usize_var(
@@ -1504,7 +1505,7 @@ mod tests {
             cors_origins: vec![],
             allow_remote_admin: false,
             admin_token: None,
-            max_concurrency: 0,
+            max_concurrency: DEFAULT_MAX_CONCURRENCY,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
             retry_attempts: DEFAULT_RETRY_ATTEMPTS,
             retry_base_ms: DEFAULT_RETRY_BASE_MS as u64,
