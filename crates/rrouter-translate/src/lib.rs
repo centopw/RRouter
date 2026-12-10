@@ -1,4 +1,5 @@
 pub mod anthropic;
+pub mod cache;
 pub mod error;
 pub mod google_cca;
 mod openai_chat;

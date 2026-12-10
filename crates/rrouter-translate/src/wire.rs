@@ -16,10 +16,17 @@ impl MaxTokensKey {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WireProfile {
     pub max_tokens_key: MaxTokensKey,
     pub default_max_tokens: Option<u32>,
+    pub auto_cache: bool,
+}
+
+impl Default for WireProfile {
+    fn default() -> Self {
+        Self::new(MaxTokensKey::default(), None)
+    }
 }
 
 impl WireProfile {
@@ -27,7 +34,13 @@ impl WireProfile {
         Self {
             max_tokens_key,
             default_max_tokens,
+            auto_cache: true,
         }
+    }
+
+    pub const fn with_auto_cache(mut self, auto_cache: bool) -> Self {
+        self.auto_cache = auto_cache;
+        self
     }
 
     pub fn max_tokens(&self, requested: Option<u32>) -> u32 {
