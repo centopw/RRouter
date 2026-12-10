@@ -21,30 +21,54 @@ graph LR
   e__api_aliases["/api/aliases"]
   e__api_capabilities["/api/capabilities"]
   e__api_combos["/api/combos"]
+  e__api_compression_stats["/api/compression/stats"]
   e__api_connections["/api/connections"]
   e__api_evals_runs["/api/evals/runs"]
+  e__api_evals_runs__["/api/evals/runs/*"]
   e__api_evals_suites["/api/evals/suites"]
+  e__api_evals_suites__["/api/evals/suites/*"]
+  e__api_evals_suites___cases["/api/evals/suites/*/cases"]
+  e__api_evals_suites___cases__["/api/evals/suites/*/cases/*"]
   e__api_free_mode["/api/free-mode"]
   e__api_keys["/api/keys"]
   e__api_keys__["/api/keys/*"]
   e__api_keys___models["/api/keys/*/models"]
   e__api_model_presets["/api/model-presets"]
+  e__api_model_presets__["/api/model-presets/*"]
+  e__api_model_presets___activate["/api/model-presets/*/activate"]
+  e__api_model_presets___default["/api/model-presets/*/default"]
+  e__api_model_presets___duplicate["/api/model-presets/*/duplicate"]
+  e__api_model_presets___layout["/api/model-presets/*/layout"]
+  e__api_models["/api/models"]
   e__api_models_fetch["/api/models/fetch"]
   e__api_models_providers["/api/models/providers"]
   e__api_models_sync["/api/models/sync"]
   e__api_oauth___status__["/api/oauth/*/status/*"]
   e__api_oauth_providers["/api/oauth/providers"]
+  e__api_probes_latest["/api/probes/latest"]
   e__api_settings["/api/settings"]
   e__api_settings_retention_sweep["/api/settings/retention/sweep"]
   e__api_system["/api/system"]
   e__api_system_logs["/api/system/logs"]
   e__api_system_logs__["/api/system/logs/*"]
   e__api_teams["/api/teams"]
+  e__api_teams__["/api/teams/*"]
+  e__api_teams___keys["/api/teams/*/keys"]
+  e__api_teams___members["/api/teams/*/members"]
+  e__api_teams___members__["/api/teams/*/members/*"]
   e__api_templates["/api/templates"]
+  e__api_templates__["/api/templates/*"]
+  e__api_templates___versions["/api/templates/*/versions"]
+  e__api_usage["/api/usage"]
+  e__api_usage__["/api/usage/*"]
+  e__api_usage_series["/api/usage/series"]
+  e__api_usage_summary["/api/usage/summary"]
   e__api_webhooks["/api/webhooks"]
+  e__api_webhooks__["/api/webhooks/*"]
   e__api_webhooks_status["/api/webhooks/status"]
   h_capabilities_rs["capabilities.rs"]
   h_combos_rs["combos.rs"]
+  h_compression_rs["compression.rs"]
   h_connections_rs["connections.rs"]
   h_evals_rs["evals.rs"]
   h_free_mode_rs["free_mode.rs"]
@@ -52,12 +76,13 @@ graph LR
   h_model_presets_rs["model_presets.rs"]
   h_models_rs["models.rs"]
   h_oauth_rs["oauth.rs"]
-  h_providers_rs["providers.rs"]
+  h_probes_rs["probes.rs"]
   h_settings_rs["settings.rs"]
   h_system_logs_rs["system_logs.rs"]
   h_system_rs["system.rs"]
   h_teams_rs["teams.rs"]
   h_templates_rs["templates.rs"]
+  h_usage_rs["usage.rs"]
   h_webhooks_rs["webhooks.rs"]
   p_aliases["aliases"]
   p_appearance["appearance"]
@@ -135,76 +160,131 @@ graph LR
   e__api_aliases --> h_models_rs
   e__api_capabilities --> h_capabilities_rs
   e__api_combos --> h_combos_rs
+  e__api_compression_stats --> h_compression_rs
   e__api_connections --> h_connections_rs
   e__api_evals_runs --> h_evals_rs
+  e__api_evals_runs__ --> h_evals_rs
   e__api_evals_suites --> h_evals_rs
+  e__api_evals_suites__ --> h_evals_rs
+  e__api_evals_suites___cases --> h_evals_rs
+  e__api_evals_suites___cases__ --> h_evals_rs
   e__api_free_mode --> h_free_mode_rs
   e__api_keys --> h_keys_rs
   e__api_keys__ --> h_keys_rs
   e__api_keys___models --> h_keys_rs
   e__api_model_presets --> h_model_presets_rs
+  e__api_model_presets__ --> h_model_presets_rs
+  e__api_model_presets___activate --> h_model_presets_rs
+  e__api_model_presets___default --> h_model_presets_rs
+  e__api_model_presets___duplicate --> h_model_presets_rs
+  e__api_model_presets___layout --> h_model_presets_rs
+  e__api_models --> h_models_rs
   e__api_models_fetch --> h_models_rs
-  e__api_models_providers --> h_providers_rs
+  e__api_models_providers --> h_models_rs
   e__api_models_sync --> h_models_rs
   e__api_oauth___status__ --> h_oauth_rs
   e__api_oauth_providers --> h_oauth_rs
+  e__api_probes_latest --> h_probes_rs
   e__api_settings --> h_settings_rs
   e__api_settings_retention_sweep --> h_settings_rs
   e__api_system --> h_system_rs
   e__api_system_logs --> h_system_logs_rs
   e__api_system_logs__ --> h_system_logs_rs
   e__api_teams --> h_teams_rs
+  e__api_teams__ --> h_teams_rs
+  e__api_teams___keys --> h_teams_rs
+  e__api_teams___members --> h_teams_rs
+  e__api_teams___members__ --> h_teams_rs
   e__api_templates --> h_templates_rs
+  e__api_templates__ --> h_templates_rs
+  e__api_templates___versions --> h_templates_rs
+  e__api_usage --> h_usage_rs
+  e__api_usage__ --> h_usage_rs
+  e__api_usage_series --> h_usage_rs
+  e__api_usage_summary --> h_usage_rs
   e__api_webhooks --> h_webhooks_rs
+  e__api_webhooks__ --> h_webhooks_rs
   e__api_webhooks_status --> h_webhooks_rs
   p_aliases --> e__api_aliases
+  p_aliases --> e__api_models
   p_aliases --> e__api_models_providers
   p_combos --> e__api_combos
+  p_combos --> e__api_models
   p_combos --> e__api_models_providers
+  p_compression --> e__api_compression_stats
   p_compression --> e__api_settings
   p_embeddings --> e__api_capabilities
   p_embeddings --> e__api_connections
+  p_embeddings --> e__api_models
   p_evals --> e__api_evals_runs
+  p_evals --> e__api_evals_runs__
   p_evals --> e__api_evals_suites
+  p_evals --> e__api_evals_suites__
+  p_evals --> e__api_evals_suites___cases
+  p_evals --> e__api_evals_suites___cases__
+  p_evals --> e__api_models
   p_free_mode --> e__api_models_providers
   p_general --> e__api_settings
   p_health --> e__api_connections
   p_health --> e__api_system
   p_health --> e__api_system_logs
+  p_index --> e__api_compression_stats
   p_index --> e__api_connections
   p_index --> e__api_keys
+  p_index --> e__api_models
   p_index --> e__api_models_providers
   p_index --> e__api_oauth___status__
   p_index --> e__api_oauth_providers
   p_index --> e__api_teams
+  p_index --> e__api_usage
   p_keys --> e__api_keys
   p_keys --> e__api_keys__
   p_keys --> e__api_keys___models
+  p_keys --> e__api_models
   p_keys --> e__api_models_providers
   p_keys --> e__api_system
   p_keys --> e__api_teams
   p_live_routing --> e__api_connections
+  p_live_routing --> e__api_usage
   p_models --> e__api_aliases
   p_models --> e__api_combos
   p_models --> e__api_free_mode
   p_models --> e__api_keys
   p_models --> e__api_model_presets
+  p_models --> e__api_model_presets__
+  p_models --> e__api_model_presets___activate
+  p_models --> e__api_model_presets___default
+  p_models --> e__api_model_presets___duplicate
+  p_models --> e__api_model_presets___layout
+  p_models --> e__api_models
   p_models --> e__api_models_providers
+  p_models --> e__api_probes_latest
   p_models --> e__api_teams
+  p_playground --> e__api_models
   p_playground --> e__api_models_providers
   p_playground --> e__api_system
   p_playground --> e__api_templates
+  p_playground --> e__api_templates___versions
+  p_playground --> e__api_usage__
   p_presets --> e__api_model_presets
+  p_presets --> e__api_model_presets__
+  p_presets --> e__api_model_presets___default
+  p_presets --> e__api_model_presets___duplicate
+  p_presets --> e__api_models
   p_presets --> e__api_models_providers
   p_providers --> e__api_connections
+  p_providers --> e__api_models
   p_providers --> e__api_models_providers
   p_providers --> e__api_oauth___status__
   p_providers --> e__api_oauth_providers
   p_providers --> e__api_teams
+  p_providers --> e__api_usage_summary
+  p_quickstart --> e__api_models
   p_quickstart --> e__api_models_providers
   p_quickstart --> e__api_teams
   p_rerank --> e__api_capabilities
   p_rerank --> e__api_connections
+  p_rerank --> e__api_models
   p_runtime --> e__api_connections
   p_runtime --> e__api_models_fetch
   p_runtime --> e__api_models_sync
@@ -213,14 +293,24 @@ graph LR
   p_runtime --> e__api_system
   p_search --> e__api_capabilities
   p_search --> e__api_connections
+  p_search --> e__api_models
   p_system_logs --> e__api_system_logs
   p_system_logs --> e__api_system_logs__
   p_teams --> e__api_connections
   p_teams --> e__api_teams
+  p_teams --> e__api_teams__
+  p_teams --> e__api_teams___keys
+  p_teams --> e__api_teams___members
+  p_teams --> e__api_teams___members__
   p_templates --> e__api_templates
+  p_templates --> e__api_templates__
+  p_templates --> e__api_templates___versions
   p_usage --> e__api_connections
   p_usage --> e__api_models_providers
+  p_usage --> e__api_usage
+  p_usage --> e__api_usage_series
   p_webhooks --> e__api_webhooks
+  p_webhooks --> e__api_webhooks__
   p_webhooks --> e__api_webhooks_status
   r_access_audit --> p_audit
   r_access_keys --> p_keys
@@ -269,7 +359,7 @@ Page: `ui/src/pages/audit.tsx`
 - Query hooks: —
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-store/tests/store.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/recovery.spec.ts`
+- Tests: `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/recovery.spec.ts`
 - Screenshots: —
 
 ### `access/keys` — sidebar **API keys**
@@ -278,9 +368,9 @@ Page: `ui/src/pages/keys.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/connection-card.tsx` (1), `ui/src/components/create-key-modal.tsx` (1), `ui/src/components/model-picker.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/models.ts` (3), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/keys/key-settings-drawer.tsx` (1), `ui/src/pages/keys/spend-cell.tsx` (1), `ui/src/pages/models/price.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useKeyModels` → `ui/src/pages/keys/key-settings-drawer.tsx`, `useKeys` → `ui/src/pages/keys.tsx`, `useModelProviders` → `ui/src/components/model-picker.tsx`, `useModels` → `ui/src/pages/keys/key-settings-drawer.tsx`, `usePlaygroundKey` → `ui/src/pages/keys/key-settings-drawer.tsx`, `useSystem` → `ui/src/pages/keys.tsx`, `useTeams` → `ui/src/pages/keys.tsx`, `useUpdateKey` → `ui/src/pages/keys/key-settings-drawer.tsx`, `useUpdateKeyModels` → `ui/src/pages/keys/key-settings-drawer.tsx`
-- Endpoints: `/api/keys`, `/api/keys/*`, `/api/keys/*/models`, `/api/models/providers`, `/api/system`, `/api/teams`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/GUARDRAILS.md`, `docs/ROADMAP.md`
-- Tests: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/usage-board.test.ts`
+- Endpoints: `/api/keys`, `/api/keys/*`, `/api/keys/*/models`, `/api/models`, `/api/models/providers`, `/api/system`, `/api/teams`
+- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/GUARDRAILS.md`, `docs/MODEL_PRESETS.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: `docs/screenshots/keys.png`
 
 ### `access/teams` — sidebar **Teams**
@@ -289,9 +379,9 @@ Page: `ui/src/pages/teams.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useAddTeamMember` → `ui/src/pages/teams.tsx`, `useAuthState` → `ui/src/pages/teams.tsx`, `useConnections` → `ui/src/pages/teams.tsx`, `useCreateTeam` → `ui/src/pages/teams.tsx`, `useDeleteTeam` → `ui/src/pages/teams.tsx`, `useIsAdmin` → `ui/src/pages/teams.tsx`, `useRemoveTeamMember` → `ui/src/pages/teams.tsx`, `useTeamKeys` → `ui/src/pages/teams.tsx`, `useTeamMembers` → `ui/src/pages/teams.tsx`, `useTeams` → `ui/src/pages/teams.tsx`, `useUpdateTeam` → `ui/src/pages/teams.tsx`
-- Endpoints: `/api/connections`, `/api/teams`
+- Endpoints: `/api/connections`, `/api/teams`, `/api/teams/*`, `/api/teams/*/keys`, `/api/teams/*/members`, `/api/teams/*/members/*`
 - Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: `docs/screenshots/teams.png`
 
 ### `access/users` — sidebar **Users**
@@ -302,7 +392,7 @@ Page: `ui/src/pages/users.tsx`
 - Query hooks: `useAuthState` → `ui/src/pages/users.tsx`, `useCreateInvite` → `ui/src/pages/users.tsx`, `useInvites` → `ui/src/pages/users.tsx`, `useRemoveUser` → `ui/src/pages/users.tsx`, `useRevokeInvite` → `ui/src/pages/users.tsx`, `useUpdateUser` → `ui/src/pages/users.tsx`, `useUsers` → `ui/src/pages/users.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`
+- Tests: `ui/tests/browser/dashboard.spec.ts`
 - Screenshots: —
 
 ### `activity` — sidebar **Activity**
@@ -311,9 +401,9 @@ Page: `ui/src/pages/activity/index.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/brand-mark.tsx` (2), `ui/src/components/capture-viewer.tsx` (3), `ui/src/components/live-routing.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/HealthBadge.tsx` (3), `ui/src/components/molecules/KpiTile.tsx` (2), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/request-inspector-drawer.tsx` (2), `ui/src/components/table.tsx` (2), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/activity.ts` (1), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (2), `ui/src/lib/model-ref.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/lib/refusal.ts` (3), `ui/src/pages/activity/onboarding.tsx` (1), `ui/src/pages/activity/quota-total.tsx` (1), `ui/src/pages/activity/request-log.tsx` (1), `ui/src/pages/activity/summary.tsx` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/providers/types.ts` (2), `ui/src/pages/usage/quota.tsx` (2)
 - Query hooks: `useAccountQuotas` → `ui/src/pages/activity/index.tsx`, `useCompressionStats` → `ui/src/pages/activity/index.tsx`, `useConnections` → `ui/src/pages/activity/index.tsx`, `useIsAdmin` → `ui/src/pages/activity/index.tsx`, `useKeys` → `ui/src/pages/activity/index.tsx`, `useLiveUsage` → `ui/src/pages/activity/index.tsx`, `useModels` → `ui/src/pages/activity/index.tsx`, `useReducedMotion` → `ui/src/components/live-routing.tsx`, `useTeams` → `ui/src/pages/activity/index.tsx`, `useUsage` → `ui/src/pages/activity/index.tsx`, `useUsageSummary` → `ui/src/pages/activity/index.tsx`
-- Endpoints: `/api/connections`, `/api/keys`, `/api/teams`
-- Docs: `docs/API.md`, `docs/DEPLOY.md`, `docs/ROADMAP.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/evals.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/usage-board.test.ts`
+- Endpoints: `/api/compression/stats`, `/api/connections`, `/api/keys`, `/api/models`, `/api/teams`, `/api/usage`
+- Docs: `docs/API.md`, `docs/DEPLOY.md`, `docs/MODEL_PRESETS.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/redesign/DESIGN.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: `docs/screenshots/activity.png`
 
 ### `capability/embeddings` — sidebar **Embeddings**
@@ -322,9 +412,9 @@ Page: `ui/src/pages/capability/embeddings.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/query-content.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (2), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (3), `ui/src/lib/auth.ts` (3), `ui/src/lib/cx.ts` (4), `ui/src/lib/free-mode.ts` (3), `ui/src/lib/http.ts` (4), `ui/src/lib/queries.ts` (2), `ui/src/pages/capability/default-editor.tsx` (2), `ui/src/pages/capability/shared.tsx` (1), `ui/src/pages/capability/tryout.tsx` (2), `ui/src/pages/free-mode/model.ts` (4), `ui/src/pages/settings/gateway-settings.ts` (3)
 - Query hooks: `useCapabilities` → `ui/src/pages/capability/shared.tsx`, `useConnections` → `ui/src/pages/capability/shared.tsx`, `useModels` → `ui/src/pages/capability/shared.tsx`
-- Endpoints: `/api/capabilities`, `/api/connections`
-- Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
+- Endpoints: `/api/capabilities`, `/api/connections`, `/api/models`
+- Docs: `docs/API.md`, `docs/DEPLOY.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `capability/rerank` — sidebar **Rerank**
@@ -333,9 +423,9 @@ Page: `ui/src/pages/capability/rerank.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/query-content.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (2), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (3), `ui/src/lib/auth.ts` (3), `ui/src/lib/cx.ts` (4), `ui/src/lib/free-mode.ts` (3), `ui/src/lib/http.ts` (4), `ui/src/lib/queries.ts` (2), `ui/src/pages/capability/default-editor.tsx` (2), `ui/src/pages/capability/shared.tsx` (1), `ui/src/pages/capability/tryout.tsx` (2), `ui/src/pages/free-mode/model.ts` (4), `ui/src/pages/settings/gateway-settings.ts` (3)
 - Query hooks: `useCapabilities` → `ui/src/pages/capability/shared.tsx`, `useConnections` → `ui/src/pages/capability/shared.tsx`, `useModels` → `ui/src/pages/capability/shared.tsx`
-- Endpoints: `/api/capabilities`, `/api/connections`
-- Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
+- Endpoints: `/api/capabilities`, `/api/connections`, `/api/models`
+- Docs: `docs/API.md`, `docs/DEPLOY.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `capability/search` — sidebar **Search**
@@ -344,9 +434,9 @@ Page: `ui/src/pages/capability/search.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/query-content.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (2), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (3), `ui/src/lib/auth.ts` (3), `ui/src/lib/cx.ts` (4), `ui/src/lib/free-mode.ts` (3), `ui/src/lib/http.ts` (4), `ui/src/lib/queries.ts` (2), `ui/src/pages/capability/default-editor.tsx` (2), `ui/src/pages/capability/shared.tsx` (1), `ui/src/pages/capability/tryout.tsx` (2), `ui/src/pages/free-mode/model.ts` (4), `ui/src/pages/settings/gateway-settings.ts` (3)
 - Query hooks: `useCapabilities` → `ui/src/pages/capability/shared.tsx`, `useConnections` → `ui/src/pages/capability/shared.tsx`, `useModels` → `ui/src/pages/capability/shared.tsx`
-- Endpoints: `/api/capabilities`, `/api/connections`
-- Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/model-ref.test.ts`, `ui/tests/navigation.test.ts`
+- Endpoints: `/api/capabilities`, `/api/connections`, `/api/models`
+- Docs: `docs/API.md`, `docs/DEPLOY.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/model-probe.test.ts`, `ui/tests/model-ref.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `compression` — sidebar **Compression**
@@ -355,9 +445,9 @@ Page: `ui/src/pages/compression.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/settings/gateway-settings.ts` (1)
 - Query hooks: `useCompressionStats` → `ui/src/pages/compression.tsx`
-- Endpoints: `/api/settings`
+- Endpoints: `/api/compression/stats`, `/api/settings`
 - Docs: `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/COMPRESSION.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `forgot`
@@ -379,7 +469,7 @@ Page: `ui/src/pages/free-mode.tsx`
 - Query hooks: `useDiscoverFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useFreeMode` → `ui/src/pages/free-mode.tsx`, `useImportFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useIsAdmin` → `ui/src/pages/free-mode/egress-section.tsx`, `useModelProviders` → `ui/src/pages/free-mode/models-section.tsx`, `useTeardownFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`
 - Endpoints: `/api/models/providers`
 - Docs: `docs/API.md`, `docs/CONFIG.md`, `docs/FREE_MODE.md`, `docs/ROUTING.md`, `docs/deploy/EGRESS.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-router/tests/free_mode.rs`, `scripts/free_mode_smoke.py`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `ui/src/pages/free-mode/egress.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`
 - Screenshots: —
 
 ### `invite/:token`
@@ -390,18 +480,18 @@ Page: `ui/src/pages/auth/invite.tsx`
 - Query hooks: `useReducedMotion` → `ui/src/components/brand-mark.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/antigravity_smoke.py`, `ui/tests/http.test.ts`
+- Tests: —
 - Screenshots: —
 
 ### `models` — sidebar **Models**
 
 Page: `ui/src/pages/models.tsx`
 
-- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/capability-chips.tsx` (2), `ui/src/components/model-select.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/HealthBadge.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (1), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/sortable-list.tsx` (2), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/flags.ts` (1), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/layout-draft.ts` (1), `ui/src/lib/media.ts` (1), `ui/src/lib/model-name.ts` (2), `ui/src/lib/model-ref.ts` (2), `ui/src/lib/models.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/lib/url-state.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/actions.ts` (1), `ui/src/pages/models/columns-unified.tsx` (1), `ui/src/pages/models/columns.tsx` (1), `ui/src/pages/models/custom-model.tsx` (1), `ui/src/pages/models/filters.tsx` (1), `ui/src/pages/models/groups.tsx` (1), `ui/src/pages/models/params.ts` (1), `ui/src/pages/models/preset-header.tsx` (1), `ui/src/pages/models/price.ts` (2), `ui/src/pages/models/provider-context.tsx` (2), `ui/src/pages/models/provider-labels.ts` (1), `ui/src/pages/models/rows.tsx` (1), `ui/src/pages/models/table-unified.tsx` (1), `ui/src/pages/models/unified-rows.ts` (1)
-- Query hooks: `useActivatePreset` → `ui/src/pages/models.tsx`, `useAliases` → `ui/src/pages/models.tsx`, `useCombos` → `ui/src/pages/models.tsx`, `useCreatePreset` → `ui/src/pages/models.tsx`, `useDeletePreset` → `ui/src/pages/models/preset-header.tsx`, `useDuplicatePreset` → `ui/src/pages/models/preset-header.tsx`, `useFeatureFlag` → `ui/src/pages/models.tsx`, `useIsAdmin` → `ui/src/pages/models.tsx`, `useKeys` → `ui/src/pages/models/groups.tsx`, `useLayoutDraft` → `ui/src/pages/models.tsx`, `useMakeDefaultPreset` → `ui/src/pages/models/preset-header.tsx`, `useModelProviders` → `ui/src/pages/models.tsx`, `useModels` → `ui/src/pages/models.tsx`, `usePatchPreset` → `ui/src/pages/models/preset-header.tsx`, `usePhone` → `ui/src/pages/models.tsx`, `usePresetIndex` → `ui/src/pages/models.tsx`, `usePresetLayout` → `ui/src/pages/models.tsx`, `useReducedMotion` → `ui/src/pages/models.tsx`, `useTeams` → `ui/src/pages/models/groups.tsx`, `useUrlFilterState` → `ui/src/pages/models.tsx`, `useUsers` → `ui/src/pages/models/groups.tsx`
-- Endpoints: `/api/aliases`, `/api/combos`, `/api/free-mode`, `/api/keys`, `/api/model-presets`, `/api/models/providers`, `/api/teams`
+- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/capability-chips.tsx` (2), `ui/src/components/model-probe/ProbeDialog.tsx` (2), `ui/src/components/model-probe/ProbeSummary.tsx` (2), `ui/src/components/model-probe/helpers.ts` (2), `ui/src/components/model-probe/index.ts` (1), `ui/src/components/model-select.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/HealthBadge.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (1), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/sortable-list.tsx` (2), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/flags.ts` (1), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/layout-draft.ts` (1), `ui/src/lib/media.ts` (1), `ui/src/lib/model-name.ts` (2), `ui/src/lib/model-ref.ts` (2), `ui/src/lib/models.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/lib/url-state.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/actions.ts` (1), `ui/src/pages/models/columns-unified.tsx` (1), `ui/src/pages/models/columns.tsx` (1), `ui/src/pages/models/custom-model.tsx` (1), `ui/src/pages/models/filters.tsx` (1), `ui/src/pages/models/groups.tsx` (1), `ui/src/pages/models/params.ts` (1), `ui/src/pages/models/preset-header.tsx` (1), `ui/src/pages/models/price.ts` (2), `ui/src/pages/models/provider-context.tsx` (2), `ui/src/pages/models/provider-labels.ts` (1), `ui/src/pages/models/rows.tsx` (1), `ui/src/pages/models/table-unified.tsx` (1), `ui/src/pages/models/unified-rows.ts` (1)
+- Query hooks: `useActivatePreset` → `ui/src/pages/models.tsx`, `useAliases` → `ui/src/pages/models.tsx`, `useCombos` → `ui/src/pages/models.tsx`, `useCreatePreset` → `ui/src/pages/models.tsx`, `useDeletePreset` → `ui/src/pages/models/preset-header.tsx`, `useDuplicatePreset` → `ui/src/pages/models/preset-header.tsx`, `useFeatureFlag` → `ui/src/pages/models.tsx`, `useIsAdmin` → `ui/src/pages/models.tsx`, `useKeys` → `ui/src/pages/models/groups.tsx`, `useLatestProbes` → `ui/src/pages/models.tsx`, `useLayoutDraft` → `ui/src/pages/models.tsx`, `useMakeDefaultPreset` → `ui/src/pages/models/preset-header.tsx`, `useModelProviders` → `ui/src/pages/models.tsx`, `useModels` → `ui/src/pages/models.tsx`, `usePatchPreset` → `ui/src/pages/models/preset-header.tsx`, `usePhone` → `ui/src/pages/models.tsx`, `usePresetIndex` → `ui/src/pages/models.tsx`, `usePresetLayout` → `ui/src/pages/models.tsx`, `useReducedMotion` → `ui/src/pages/models.tsx`, `useTeams` → `ui/src/pages/models/groups.tsx`, `useUrlFilterState` → `ui/src/pages/models.tsx`, `useUsers` → `ui/src/pages/models/groups.tsx`
+- Endpoints: `/api/aliases`, `/api/combos`, `/api/free-mode`, `/api/keys`, `/api/model-presets`, `/api/model-presets/*`, `/api/model-presets/*/activate`, `/api/model-presets/*/default`, `/api/model-presets/*/duplicate`, `/api/model-presets/*/layout`, `/api/models`, `/api/models/providers`, `/api/probes/latest`, `/api/teams`
 - Docs: `README.md`, `docs/API.md`, `docs/COMBOS.md`, `docs/DEPLOY.md`, `docs/FREE_MODE.md`, `docs/KEYS.md`, `docs/MODELS.md`, `docs/MODEL_PRESETS.md`, `docs/OBSERVABILITY.md`, `docs/PROVIDERS.md`, `docs/README.md`, `docs/REASONING.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/deploy/EGRESS.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/antigravity_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/oauth_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/model-ref.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/onboarding.test.ts`, `ui/tests/usage-board.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/probes.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `scripts/antigravity_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/onboarding.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: `docs/screenshots/models-mobile.png`, `docs/screenshots/models.png`
 
 ### `playground/chat` — sidebar **Chat**
@@ -410,9 +500,9 @@ Page: `ui/src/pages/playground.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/effort-picker.tsx` (2), `ui/src/components/model-select.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (2), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (3), `ui/src/lib/media.ts` (3), `ui/src/lib/model-ref.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/price.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/playground/composer.tsx` (1), `ui/src/pages/playground/turn-card.tsx` (1)
 - Query hooks: `useCreateTemplate` → `ui/src/pages/playground/composer.tsx`, `useModelProviders` → `ui/src/components/model-select.tsx`, `useModels` → `ui/src/pages/playground.tsx`, `usePlaygroundKey` → `ui/src/pages/playground.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`, `useSystem` → `ui/src/pages/playground.tsx`, `useTemplateVersions` → `ui/src/pages/playground/composer.tsx`, `useTemplates` → `ui/src/pages/playground.tsx`, `useUsageDetail` → `ui/src/pages/playground/turn-card.tsx`
-- Endpoints: `/api/models/providers`, `/api/system`, `/api/templates`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/store.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/usage-board.test.ts`
+- Endpoints: `/api/models`, `/api/models/providers`, `/api/system`, `/api/templates`, `/api/templates/*/versions`, `/api/usage/*`
+- Docs: `docs/API.md`, `docs/COMPRESSION.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/OBSERVABILITY.md`, `docs/ROUTING.md`, `docs/redesign/DESIGN.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/model_presets_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: —
 
 ### `playground/evals` — sidebar **Evals**
@@ -421,9 +511,9 @@ Page: `ui/src/pages/evals.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useCreateEvalCase` → `ui/src/pages/evals.tsx`, `useCreateEvalSuite` → `ui/src/pages/evals.tsx`, `useDeleteEvalCase` → `ui/src/pages/evals.tsx`, `useDeleteEvalSuite` → `ui/src/pages/evals.tsx`, `useEvalRun` → `ui/src/pages/evals.tsx`, `useEvalSuite` → `ui/src/pages/evals.tsx`, `useEvalSuites` → `ui/src/pages/evals.tsx`, `useIsAdmin` → `ui/src/pages/evals.tsx`, `useModels` → `ui/src/pages/evals.tsx`, `useStartEvalRun` → `ui/src/pages/evals.tsx`, `useUpdateEvalSuite` → `ui/src/pages/evals.tsx`
-- Endpoints: `/api/evals/runs`, `/api/evals/suites`
-- Docs: —
-- Tests: `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-store/tests/evals.rs`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/navigation.test.ts`
+- Endpoints: `/api/evals/runs`, `/api/evals/runs/*`, `/api/evals/suites`, `/api/evals/suites/*`, `/api/evals/suites/*/cases`, `/api/evals/suites/*/cases/*`, `/api/models`
+- Docs: `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: `docs/screenshots/evals.png`
 
 ### `playground/templates` — sidebar **Templates**
@@ -432,20 +522,20 @@ Page: `ui/src/pages/templates.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useCreateTemplate` → `ui/src/pages/templates.tsx`, `useDeleteTemplate` → `ui/src/pages/templates.tsx`, `useIsAdmin` → `ui/src/pages/templates.tsx`, `useTemplateVersions` → `ui/src/pages/templates.tsx`, `useTemplates` → `ui/src/pages/templates.tsx`, `useUpdateTemplate` → `ui/src/pages/templates.tsx`
-- Endpoints: `/api/templates`
+- Endpoints: `/api/templates`, `/api/templates/*`, `/api/templates/*/versions`
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-store/tests/store.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `providers` — sidebar **Providers**
 
 Page: `ui/src/pages/providers.tsx`
 
-- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/hover-preview.tsx` (3), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/HealthBadge.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (2), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/oauth-dialog.tsx` (1), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/table.tsx` (2), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (1), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/oauth.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/lib/refusal.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/providers/account-preview.tsx` (2), `ui/src/pages/providers/account-row.tsx` (1), `ui/src/pages/providers/add-provider-flow.tsx` (1), `ui/src/pages/providers/connection-drawer.tsx` (1), `ui/src/pages/providers/types.ts` (1), `ui/src/pages/usage/headline.tsx` (2), `ui/src/pages/usage/pace.ts` (2), `ui/src/pages/usage/quota.tsx` (2)
-- Query hooks: `useAccountQuotas` → `ui/src/pages/providers.tsx`, `useAccountSubscriptions` → `ui/src/pages/providers.tsx`, `useConnections` → `ui/src/pages/providers.tsx`, `useIsAdmin` → `ui/src/pages/providers.tsx`, `useModelProviders` → `ui/src/pages/providers.tsx`, `useOAuthFlow` → `ui/src/components/oauth-dialog.tsx`, `useOAuthProviders` → `ui/src/pages/providers.tsx`, `useOAuthStatus` → `ui/src/lib/oauth.ts`, `useTeams` → `ui/src/pages/providers.tsx`, `useUsageSummaryByConnection` → `ui/src/pages/providers.tsx`
-- Endpoints: `/api/connections`, `/api/models/providers`, `/api/oauth/*/status/*`, `/api/oauth/providers`, `/api/teams`
-- Docs: `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/DEPLOY.md`, `docs/FREE_MODE.md`, `docs/MODELS.md`, `docs/PROVIDERS.md`, `docs/REASONING.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/decisions/0001-no-prepaid-credits.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/files_batches.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/reload.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/updates.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/pace.test.ts`, `ui/tests/usage-board.test.ts`
+- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/hover-preview.tsx` (3), `ui/src/components/model-probe/ProbeDialog.tsx` (3), `ui/src/components/model-probe/ProbeSummary.tsx` (3), `ui/src/components/model-probe/helpers.ts` (3), `ui/src/components/model-probe/index.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/HealthBadge.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (2), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/oauth-dialog.tsx` (1), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/table.tsx` (2), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (1), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/oauth.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/lib/refusal.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/providers/account-preview.tsx` (2), `ui/src/pages/providers/account-row.tsx` (1), `ui/src/pages/providers/add-provider-flow.tsx` (1), `ui/src/pages/providers/connection-drawer.tsx` (1), `ui/src/pages/providers/types.ts` (1), `ui/src/pages/usage/headline.tsx` (2), `ui/src/pages/usage/pace.ts` (2), `ui/src/pages/usage/quota.tsx` (2)
+- Query hooks: `useAccountQuotas` → `ui/src/pages/providers.tsx`, `useAccountSubscriptions` → `ui/src/pages/providers.tsx`, `useConnections` → `ui/src/pages/providers.tsx`, `useIsAdmin` → `ui/src/pages/providers.tsx`, `useModelProviders` → `ui/src/pages/providers.tsx`, `useModels` → `ui/src/pages/providers/add-provider-flow.tsx`, `useOAuthFlow` → `ui/src/components/oauth-dialog.tsx`, `useOAuthProviders` → `ui/src/pages/providers.tsx`, `useOAuthStatus` → `ui/src/lib/oauth.ts`, `useTeams` → `ui/src/pages/providers.tsx`, `useUsageSummaryByConnection` → `ui/src/pages/providers.tsx`
+- Endpoints: `/api/connections`, `/api/models`, `/api/models/providers`, `/api/oauth/*/status/*`, `/api/oauth/providers`, `/api/teams`, `/api/usage/summary`
+- Docs: `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/COMPRESSION.md`, `docs/DEPLOY.md`, `docs/FREE_MODE.md`, `docs/MODELS.md`, `docs/MODEL_PRESETS.md`, `docs/PROVIDERS.md`, `docs/REASONING.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/decisions/0001-no-prepaid-credits.md`, `docs/redesign/DESIGN.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: `docs/screenshots/providers.png`
 
 ### `quickstart` — sidebar **Quick start**
@@ -454,9 +544,9 @@ Page: `ui/src/pages/quickstart.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (3), `ui/src/components/atoms/Button.tsx` (3), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (3), `ui/src/components/atoms/CopyChip.tsx` (3), `ui/src/components/atoms/CopyIconButton.tsx` (3), `ui/src/components/atoms/Divider.tsx` (3), `ui/src/components/atoms/Dot.tsx` (3), `ui/src/components/atoms/FilterChip.tsx` (3), `ui/src/components/atoms/Grid.tsx` (3), `ui/src/components/atoms/Heading.tsx` (3), `ui/src/components/atoms/IconButton.tsx` (3), `ui/src/components/atoms/Inline.tsx` (3), `ui/src/components/atoms/Input.tsx` (3), `ui/src/components/atoms/Meter.tsx` (3), `ui/src/components/atoms/SectionLabel.tsx` (3), `ui/src/components/atoms/Segmented.tsx` (3), `ui/src/components/atoms/Select.tsx` (3), `ui/src/components/atoms/Stack.tsx` (3), `ui/src/components/atoms/StatusPill.tsx` (3), `ui/src/components/atoms/TabStrip.tsx` (3), `ui/src/components/atoms/Text.tsx` (3), `ui/src/components/atoms/Textarea.tsx` (3), `ui/src/components/atoms/Toggle.tsx` (3), `ui/src/components/atoms/index.ts` (2), `ui/src/components/atoms/layout.ts` (3), `ui/src/components/atoms/typography.ts` (3), `ui/src/components/atoms/useCopy.ts` (3), `ui/src/components/connection-card.tsx` (1), `ui/src/components/create-key-modal.tsx` (1), `ui/src/components/model-picker.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (3), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (3), `ui/src/components/molecules/CardHeader.tsx` (3), `ui/src/components/molecules/ConfirmDialog.tsx` (3), `ui/src/components/molecules/Disclosure.tsx` (3), `ui/src/components/molecules/EmptyState.tsx` (3), `ui/src/components/molecules/ErrorNote.tsx` (3), `ui/src/components/molecules/Field.tsx` (3), `ui/src/components/molecules/Modal.tsx` (3), `ui/src/components/molecules/PageHeader.tsx` (3), `ui/src/components/molecules/PageLayout.tsx` (3), `ui/src/components/toast.tsx` (4), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (4), `ui/src/lib/api.ts` (2), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (3), `ui/src/lib/models.ts` (3), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/price.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/quickstart/recipes.ts` (1)
 - Query hooks: `useIsAdmin` → `ui/src/pages/quickstart.tsx`, `useModelProviders` → `ui/src/components/model-picker.tsx`, `useModels` → `ui/src/pages/quickstart.tsx`, `useTeams` → `ui/src/components/create-key-modal.tsx`
-- Endpoints: `/api/models/providers`, `/api/teams`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/store.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/onboarding.test.ts`
+- Endpoints: `/api/models`, `/api/models/providers`, `/api/teams`
+- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/model_presets_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/onboarding.test.ts`
 - Screenshots: —
 
 ### `register`
@@ -467,7 +557,7 @@ Page: `ui/src/pages/auth/register.tsx`
 - Query hooks: `useReducedMotion` → `ui/src/components/brand-mark.tsx`
 - Endpoints: —
 - Docs: `docs/PROVIDERS.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/antigravity_smoke.py`, `scripts/e2e_smoke.py`, `ui/tests/http.test.ts`
+- Tests: —
 - Screenshots: —
 
 ### `routing/aliases` — sidebar **Aliases**
@@ -476,9 +566,9 @@ Page: `ui/src/pages/aliases.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/model-select.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/price.ts` (2), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useAliases` → `ui/src/pages/aliases.tsx`, `useModelProviders` → `ui/src/components/model-select.tsx`, `useModels` → `ui/src/components/model-select.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`
-- Endpoints: `/api/aliases`, `/api/models/providers`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/store.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`
+- Endpoints: `/api/aliases`, `/api/models`, `/api/models/providers`
+- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `routing/combos` — sidebar **Combos**
@@ -487,9 +577,9 @@ Page: `ui/src/pages/combos.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/model-select.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/price.ts` (2), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useCombos` → `ui/src/pages/combos.tsx`, `useModelProviders` → `ui/src/components/model-select.tsx`, `useModels` → `ui/src/pages/combos.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`
-- Endpoints: `/api/combos`, `/api/models/providers`
-- Docs: `docs/API.md`, `docs/COMBOS.md`, `docs/FREE_MODE.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/combo_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/navigation.test.ts`
+- Endpoints: `/api/combos`, `/api/models`, `/api/models/providers`
+- Docs: `docs/API.md`, `docs/COMBOS.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/combo_smoke.py`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `routing/presets` — sidebar **Presets**
@@ -498,9 +588,9 @@ Page: `ui/src/pages/presets.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/model-select.tsx` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (2), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/layout-draft.ts` (1), `ui/src/lib/media.ts` (3), `ui/src/lib/model-name.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/params.ts` (2), `ui/src/pages/models/preset-header.tsx` (1), `ui/src/pages/models/price.ts` (4), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/models/unified-rows.ts` (3)
 - Query hooks: `useCreatePreset` → `ui/src/pages/models/preset-header.tsx`, `useDeletePreset` → `ui/src/pages/models/preset-header.tsx`, `useDuplicatePreset` → `ui/src/pages/models/preset-header.tsx`, `useMakeDefaultPreset` → `ui/src/pages/models/preset-header.tsx`, `useModelProviders` → `ui/src/pages/presets.tsx`, `useModels` → `ui/src/components/model-select.tsx`, `usePatchPreset` → `ui/src/pages/models/preset-header.tsx`, `usePresetIndex` → `ui/src/pages/presets.tsx`, `usePresetLayout` → `ui/src/pages/presets.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`
-- Endpoints: `/api/model-presets`, `/api/models/providers`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`
+- Endpoints: `/api/model-presets`, `/api/model-presets/*`, `/api/model-presets/*/default`, `/api/model-presets/*/duplicate`, `/api/models`, `/api/models/providers`
+- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `routing/topology` — sidebar **Topology**
@@ -509,9 +599,9 @@ Page: `ui/src/components/live-routing.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/brand-mark.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/provider-icon.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useConnections` → `ui/src/components/live-routing.tsx`, `useIsAdmin` → `ui/src/components/live-routing.tsx`, `useLiveUsage` → `ui/src/components/live-routing.tsx`, `useReducedMotion` → `ui/src/components/live-routing.tsx`
-- Endpoints: `/api/connections`
+- Endpoints: `/api/connections`, `/api/usage`
 - Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/files_batches.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/updates.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/components/provider-icon.test.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `settings/appearance` — sidebar **Appearance**
@@ -544,7 +634,7 @@ Page: `ui/src/pages/settings/profile.tsx`
 - Query hooks: `useMe` → `ui/src/pages/settings/profile.tsx`, `useUpdateMe` → `ui/src/pages/settings/profile.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-auth/tests/wire_profile.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
+- Tests: `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `settings/runtime` — sidebar **Runtime**
@@ -555,7 +645,7 @@ Page: `ui/src/pages/settings/runtime.tsx`
 - Query hooks: `useConnections` → `ui/src/pages/settings/runtime.tsx`, `useSystem` → `ui/src/pages/settings/runtime.tsx`
 - Endpoints: `/api/connections`, `/api/models/fetch`, `/api/models/sync`, `/api/settings`, `/api/settings/retention/sweep`, `/api/system`
 - Docs: `docs/API.md`, `docs/COMPRESSION.md`, `docs/DEPLOY.md`, `docs/PROVIDERS.md`
-- Tests: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-store/tests/evals.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `settings/security` — sidebar **Security**
@@ -566,7 +656,7 @@ Page: `ui/src/pages/settings/security.tsx`
 - Query hooks: `useUpdateMe` → `ui/src/pages/settings/security.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/proxy.rs`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
+- Tests: `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `settings/sessions` — sidebar **Sessions**
@@ -577,7 +667,7 @@ Page: `ui/src/pages/settings/sessions.tsx`
 - Query hooks: `useMe` → `ui/src/pages/settings/sessions.tsx`, `usePhone` → `ui/src/pages/settings/sessions.tsx`, `useRevokeOtherSessions` → `ui/src/pages/settings/sessions.tsx`, `useRevokeSession` → `ui/src/pages/settings/sessions.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-store/tests/store.rs`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
+- Tests: `ui/tests/browser/dashboard.spec.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `setup`
@@ -586,9 +676,9 @@ Page: `ui/src/pages/setup/index.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/brand-mark.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/oauth-dialog.tsx` (1), `ui/src/components/provider-icon.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (2), `ui/src/lib/oauth.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/setup/first-request.ts` (2), `ui/src/pages/setup/key.tsx` (1), `ui/src/pages/setup/request.tsx` (1), `ui/src/pages/setup/signin.tsx` (1), `ui/src/pages/setup/snippets.ts` (2)
 - Query hooks: `useConnections` → `ui/src/pages/setup/index.tsx`, `useModelProviders` → `ui/src/pages/setup/index.tsx`, `useModels` → `ui/src/pages/setup/request.tsx`, `useOAuthFlow` → `ui/src/components/oauth-dialog.tsx`, `useOAuthProviders` → `ui/src/pages/setup/index.tsx`, `useOAuthStatus` → `ui/src/lib/oauth.ts`, `useReducedMotion` → `ui/src/components/brand-mark.tsx`
-- Endpoints: `/api/connections`, `/api/models/providers`, `/api/oauth/*/status/*`, `/api/oauth/providers`
-- Docs: `README.md`, `docs/API.md`, `docs/DEPLOY.md`, `docs/DEVELOPMENT.md`, `docs/FREE_MODE.md`, `docs/KEYS.md`, `docs/PROVIDERS.md`, `docs/ROADMAP.md`, `docs/SECURITY.md`, `docs/deploy/docker.md`, `docs/deploy/helm.md`, `docs/deploy/systemd.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-auth/tests/qoder_pat.rs`, `crates/rrouter-auth/tests/wire_profile.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/files_batches.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/otel.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/updates.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/oauth_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/onboarding.test.ts`, `ui/tests/usage-board.test.ts`
+- Endpoints: `/api/connections`, `/api/models`, `/api/models/providers`, `/api/oauth/*/status/*`, `/api/oauth/providers`
+- Docs: `README.md`, `docs/API.md`, `docs/DEPLOY.md`, `docs/DEVELOPMENT.md`, `docs/FREE_MODE.md`, `docs/KEYS.md`, `docs/MODEL_PRESETS.md`, `docs/PROVIDERS.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/SECURITY.md`, `docs/deploy/docker.md`, `docs/deploy/helm.md`, `docs/deploy/systemd.md`, `docs/redesign/DESIGN.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/onboarding.test.ts`
 - Screenshots: —
 
 ### `setup/admin`
@@ -610,7 +700,7 @@ Page: `ui/src/pages/auth/sign-in.tsx`
 - Query hooks: `useReducedMotion` → `ui/src/components/brand-mark.tsx`
 - Endpoints: —
 - Docs: `docs/DEPLOY.md`, `docs/EVENTS.md`, `docs/PROVIDERS.md`, `docs/SECURITY.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/antigravity_smoke.py`, `ui/tests/http.test.ts`
+- Tests: `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `sign-in/token`
@@ -621,7 +711,7 @@ Page: `ui/src/pages/auth/token-signin.tsx`
 - Query hooks: `useReducedMotion` → `ui/src/components/brand-mark.tsx`
 - Endpoints: —
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/antigravity_smoke.py`, `ui/tests/http.test.ts`
+- Tests: —
 - Screenshots: —
 
 ### `system/health` — sidebar **Health**
@@ -632,7 +722,7 @@ Page: `ui/src/pages/health.tsx`
 - Query hooks: `useConnections` → `ui/src/pages/health.tsx`, `useReady` → `ui/src/pages/health.tsx`, `useSystem` → `ui/src/pages/health.tsx`
 - Endpoints: `/api/connections`, `/api/system`, `/api/system/logs`
 - Docs: `docs/API.md`, `docs/DEPLOY.md`
-- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/oauth_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `system/logs` — sidebar **Logs**
@@ -643,7 +733,7 @@ Page: `ui/src/pages/system-logs.tsx`
 - Query hooks: —
 - Endpoints: `/api/system/logs`, `/api/system/logs/*`
 - Docs: —
-- Tests: `crates/rrouter-gateway/tests/capture.rs`
+- Tests: `crates/rrouter-gateway/tests/capture.rs`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `system/webhooks` — sidebar **Webhooks**
@@ -652,9 +742,9 @@ Page: `ui/src/pages/webhooks.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/format.ts` (1), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
 - Query hooks: `useCreateWebhook` → `ui/src/pages/webhooks.tsx`, `useDeleteWebhook` → `ui/src/pages/webhooks.tsx`, `useIsAdmin` → `ui/src/pages/webhooks.tsx`, `useUpdateWebhook` → `ui/src/pages/webhooks.tsx`, `useWebhookStatus` → `ui/src/pages/webhooks.tsx`, `useWebhooks` → `ui/src/pages/webhooks.tsx`
-- Endpoints: `/api/webhooks`, `/api/webhooks/status`
+- Endpoints: `/api/webhooks`, `/api/webhooks/*`, `/api/webhooks/status`
 - Docs: `docs/EVENTS.md`, `docs/ROADMAP.md`
-- Tests: `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-store/tests/webhooks.rs`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`
+- Tests: `crates/rrouter-gateway/tests/webhooks.rs`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/operations.spec.ts`
 - Screenshots: `docs/screenshots/webhooks-mobile.png`, `docs/screenshots/webhooks.png`
 
 ### `usage` — sidebar **Usage**
@@ -663,9 +753,9 @@ Page: `ui/src/pages/usage.tsx`
 
 - Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (4), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (4), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/hover-preview.tsx` (3), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (3), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/HealthBadge.tsx` (3), `ui/src/components/molecules/KpiTile.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/provider-icon.tsx` (3), `ui/src/components/query-content.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/activity.ts` (1), `ui/src/lib/api.ts` (2), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (4), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (3), `ui/src/lib/queries.ts` (1), `ui/src/lib/refusal.ts` (3), `ui/src/lib/url-state.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4), `ui/src/pages/providers/types.ts` (2), `ui/src/pages/usage/aggregate.ts` (1), `ui/src/pages/usage/board-model.ts` (1), `ui/src/pages/usage/chart-geometry.ts` (4), `ui/src/pages/usage/limit-chart.tsx` (3), `ui/src/pages/usage/limits.tsx` (2), `ui/src/pages/usage/overview-charts.tsx` (1), `ui/src/pages/usage/overview-model.ts` (1), `ui/src/pages/usage/overview-panels.tsx` (1), `ui/src/pages/usage/pace.ts` (3), `ui/src/pages/usage/provider-badge.tsx` (2), `ui/src/pages/usage/quota.tsx` (1), `ui/src/pages/usage/summary-query.ts` (1), `ui/src/pages/usage/table.tsx` (1), `ui/src/pages/usage/unrouted-model.ts` (1), `ui/src/pages/usage/unrouted.tsx` (1)
 - Query hooks: `useAccountQuotas` → `ui/src/pages/usage.tsx`, `useAccountSubscriptions` → `ui/src/pages/usage.tsx`, `useAccountUsageHistory` → `ui/src/pages/usage/limits.tsx`, `useConnections` → `ui/src/pages/usage.tsx`, `useIsAdmin` → `ui/src/pages/usage.tsx`, `useModelProviders` → `ui/src/pages/usage.tsx`, `useUrlFilterState` → `ui/src/pages/usage.tsx`, `useUsage` → `ui/src/pages/usage.tsx`, `useUsageByModel` → `ui/src/pages/usage.tsx`
-- Endpoints: `/api/connections`, `/api/models/providers`
-- Docs: `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/CACHING.md`, `docs/COMBOS.md`, `docs/COMPRESSION.md`, `docs/CONFIG.md`, `docs/DEPLOY.md`, `docs/EVENTS.md`, `docs/FREE_MODE.md`, `docs/GUARDRAILS.md`, `docs/KEYS.md`, `docs/OBSERVABILITY.md`, `docs/PROVIDERS.md`, `docs/README.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/TELEMETRY.md`, `docs/decisions/0001-no-prepaid-credits.md`, `docs/redesign/DESIGN.md`
-- Tests: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/chart-geometry.test.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/pace.test.ts`, `ui/tests/usage-board.test.ts`
+- Endpoints: `/api/connections`, `/api/models/providers`, `/api/usage`, `/api/usage/series`
+- Docs: `README.md`, `docs/API.md`, `docs/ARCHITECTURE.md`, `docs/CACHING.md`, `docs/COMBOS.md`, `docs/COMPRESSION.md`, `docs/CONFIG.md`, `docs/DEPLOY.md`, `docs/EVENTS.md`, `docs/FREE_MODE.md`, `docs/GUARDRAILS.md`, `docs/KEYS.md`, `docs/OBSERVABILITY.md`, `docs/PROVIDERS.md`, `docs/README.md`, `docs/REASONING.md`, `docs/ROADMAP.md`, `docs/ROUTING.md`, `docs/TELEMETRY.md`, `docs/decisions/0001-no-prepaid-credits.md`, `docs/redesign/DESIGN.md`
+- Tests: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/teams.rs`, `scripts/backup_restore_smoke.py`, `scripts/e2e_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/chart-geometry.test.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/pace.test.ts`, `ui/tests/usage-board.test.ts`
 - Screenshots: —
 
 ## Backend endpoints
@@ -678,50 +768,70 @@ Page: `ui/src/pages/usage.tsx`
 | `/api/accounts/usage/*/history` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
 | `/api/aliases` | DELETE GET POST PUT | `crates/rrouter-gateway/src/routes/models.rs` | `models`, `routing/aliases` |
 | `/api/audit` | GET | `crates/rrouter-gateway/src/routes/audit.rs` | — |
+| `/api/auth/invites/*` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/login` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/logout` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/me` | GET PUT | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/me/sessions/*` | DELETE | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/me/sessions/revoke-others` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/recover` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/refresh` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/setup` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/signup` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
+| `/api/auth/state` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/capabilities` | GET | `crates/rrouter-gateway/src/routes/capabilities.rs` | `capability/embeddings`, `capability/rerank`, `capability/search` |
 | `/api/combos` | DELETE GET POST | `crates/rrouter-gateway/src/routes/combos.rs` | `models`, `routing/combos` |
-| `/api/connections` | POST | `crates/rrouter-gateway/src/routes/connections.rs` | `access/teams`, `activity`, `capability/embeddings`, `capability/rerank`, `capability/search`, `providers`, `routing/topology`, `settings/runtime`, `setup`, `system/health`, `usage` |
-| `/api/connections/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/connections.rs` | — |
-| `/api/connections/*/test` | POST | `crates/rrouter-gateway/src/routes/connections.rs` | — |
+| `/api/compression/stats` | GET | `crates/rrouter-gateway/src/routes/compression.rs` | `activity`, `compression` |
+| `/api/connections` | GET POST | `crates/rrouter-gateway/src/routes/connections.rs` | `access/teams`, `activity`, `capability/embeddings`, `capability/rerank`, `capability/search`, `providers`, `routing/topology`, `settings/runtime`, `setup`, `system/health`, `usage` |
+| `/api/connections/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
+| `/api/connections/*/test` | POST | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
 | `/api/disabled/*` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
 | `/api/disabled/*/enable` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
-| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/egress.rs` | — |
-| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/egress.rs` | — |
-| `/api/egress/deploy` | POST | `crates/rrouter-gateway/src/egress_deploy.rs` | — |
-| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | — |
-| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | — |
+| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
+| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
+| `/api/egress/deploy` | POST | `crates/rrouter-gateway/src/egress_deploy.rs` | `free-mode` |
+| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
+| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
 | `/api/egress/pool` | GET | `crates/rrouter-gateway/src/routes/egress.rs` | — |
-| `/api/evals/runs` | POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites` | POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/evals.rs` | — |
-| `/api/evals/suites/*/cases` | POST | `crates/rrouter-gateway/src/routes/evals.rs` | — |
-| `/api/evals/suites/*/cases/*` | DELETE | `crates/rrouter-gateway/src/routes/evals.rs` | — |
-| `/api/free-mode` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/free_mode.rs` | `models` |
+| `/api/evals/runs` | GET POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/evals/runs/*` | GET | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/evals/suites` | GET POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*/cases` | POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*/cases/*` | DELETE | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
+| `/api/free-mode` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/free_mode.rs` | `models`, `providers` |
 | `/api/free-mode/discover` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
 | `/api/free-mode/import` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
 | `/api/free-mode/models` | PATCH | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
 | `/api/free-mode/probe` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
-| `/api/keys` | GET POST | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys`, `activity`, `models` |
+| `/api/keys` | GET POST | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys`, `activity`, `models`, `setup` |
 | `/api/keys/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
 | `/api/keys/*/models` | GET PUT | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
 | `/api/model-groups/*/access` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
-| `/api/model-presets/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets/*/default` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets/*/duplicate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/models.rs` | — |
+| `/api/model-presets` | GET POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*/activate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
+| `/api/model-presets/*/default` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*/duplicate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
+| `/api/model-presets/active` | GET | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
+| `/api/models` | GET | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `activity`, `capability/embeddings`, `capability/rerank`, `capability/search`, `free-mode`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/presets`, `setup`, `usage` |
+| `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/models/fetch` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `settings/runtime` |
-| `/api/models/providers` | POST | `crates/rrouter-gateway/src/routes/providers.rs` | `access/keys`, `free-mode`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/presets`, `setup`, `usage` |
-| `/api/models/providers/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/providers.rs` | — |
-| `/api/models/sync` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `settings/runtime` |
-| `/api/models/test` | POST | `crates/rrouter-gateway/src/routes/models.rs` | — |
+| `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `free-mode`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/presets`, `setup`, `usage` |
+| `/api/models/providers/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/providers.rs` | `providers` |
+| `/api/models/sync` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models`, `settings/runtime` |
+| `/api/models/test` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/oauth/*/*` | DELETE | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
 | `/api/oauth/*/complete` | POST | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
 | `/api/oauth/*/start` | POST | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
 | `/api/oauth/*/status/*` | GET | `crates/rrouter-gateway/src/routes/oauth.rs` | `providers`, `setup` |
 | `/api/oauth/providers` | GET | `crates/rrouter-gateway/src/routes/oauth.rs` | `providers`, `setup` |
 | `/api/playground/key` | POST | `crates/rrouter-gateway/src/routes/keys.rs` | — |
+| `/api/probes` | POST | `crates/rrouter-gateway/src/routes/probes.rs` | — |
+| `/api/probes/latest` | GET | `crates/rrouter-gateway/src/routes/probes.rs` | `models` |
+| `/api/probes/runs/*` | GET | `crates/rrouter-gateway/src/routes/probes.rs` | — |
+| `/api/probes/runs/*/apply` | POST | `crates/rrouter-gateway/src/routes/probes.rs` | — |
 | `/api/quota-pings` | GET | `crates/rrouter-gateway/src/routes/quota_pings.rs` | — |
 | `/api/quota-pings/*` | PUT | `crates/rrouter-gateway/src/routes/quota_pings.rs` | — |
 | `/api/route/explain` | POST | `crates/rrouter-gateway/src/routes/explain.rs` | — |
@@ -730,27 +840,35 @@ Page: `ui/src/pages/usage.tsx`
 | `/api/system` | GET | `crates/rrouter-gateway/src/routes/system.rs` | `access/keys`, `playground/chat`, `settings/runtime`, `system/health` |
 | `/api/system/logs` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/system_logs.rs` | `system/health`, `system/logs` |
 | `/api/system/logs/*` | DELETE | `crates/rrouter-gateway/src/routes/system_logs.rs` | `system/logs` |
-| `/api/teams` | POST | `crates/rrouter-gateway/src/routes/teams.rs` | `access/keys`, `access/teams`, `activity`, `models`, `providers`, `quickstart` |
-| `/api/teams/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/teams.rs` | — |
-| `/api/templates` | POST | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/chat`, `playground/templates` |
-| `/api/templates/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/templates.rs` | — |
+| `/api/teams` | GET POST | `crates/rrouter-gateway/src/routes/teams.rs` | `access/keys`, `access/teams`, `activity`, `models`, `providers`, `quickstart` |
+| `/api/teams/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
+| `/api/teams/*/keys` | GET | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
+| `/api/teams/*/members` | GET POST | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
+| `/api/teams/*/members/*` | DELETE | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
+| `/api/templates` | GET POST | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/chat`, `playground/templates` |
+| `/api/templates/*` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/templates` |
+| `/api/templates/*/versions` | GET | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/chat`, `playground/templates` |
 | `/api/ui/panels` | GET | `crates/rrouter-gateway/src/ui.rs` | — |
 | `/api/update` | GET | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/update/apply` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/update/check` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/update/download` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/update/settings` | PUT | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/usage/*` | DELETE | `crates/rrouter-gateway/src/routes/usage.rs` | — |
-| `/api/usage/*/capture` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | — |
+| `/api/update/apply` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
+| `/api/update/check` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
+| `/api/update/download` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
+| `/api/update/settings` | PUT | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
+| `/api/usage` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `activity`, `providers`, `routing/topology`, `setup`, `usage` |
+| `/api/usage/*` | DELETE GET | `crates/rrouter-gateway/src/routes/usage.rs` | `activity`, `playground/chat` |
+| `/api/usage/*/capture` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `activity` |
+| `/api/usage/export.csv` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | — |
+| `/api/usage/series` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `usage` |
+| `/api/usage/summary` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `providers`, `usage` |
 | `/api/users` | GET | `crates/rrouter-gateway/src/routes/users.rs` | — |
 | `/api/users/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/users.rs` | — |
 | `/api/users/invites` | GET POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/users/invites/*` | DELETE | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/webhooks` | GET POST | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
-| `/api/webhooks/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/webhooks.rs` | — |
+| `/api/webhooks/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
 | `/api/webhooks/status` | GET | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
 
-Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quotas/*`, `/api/accounts/usage`, `/api/accounts/usage/*/history`, `/api/audit`, `/api/connections/*`, `/api/connections/*/test`, `/api/disabled/*`, `/api/disabled/*/enable`, `/api/egress`, `/api/egress/*`, `/api/egress/deploy`, `/api/egress/health`, `/api/egress/onboard`, `/api/egress/pool`, `/api/evals/suites/*`, `/api/evals/suites/*/cases`, `/api/evals/suites/*/cases/*`, `/api/free-mode/discover`, `/api/free-mode/import`, `/api/free-mode/models`, `/api/free-mode/probe`, `/api/model-groups/*/access`, `/api/model-presets/*`, `/api/model-presets/*/default`, `/api/model-presets/*/duplicate`, `/api/model-presets/*/layout`, `/api/models/custom`, `/api/models/providers/*`, `/api/models/test`, `/api/oauth/*/*`, `/api/oauth/*/complete`, `/api/oauth/*/start`, `/api/playground/key`, `/api/quota-pings`, `/api/quota-pings/*`, `/api/route/explain`, `/api/teams/*`, `/api/templates/*`, `/api/ui/panels`, `/api/update`, `/api/update/apply`, `/api/update/check`, `/api/update/download`, `/api/update/settings`, `/api/usage/*`, `/api/usage/*/capture`, `/api/users`, `/api/users/*`, `/api/users/invites`, `/api/users/invites/*`, `/api/webhooks/*`
+Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quotas/*`, `/api/accounts/usage`, `/api/accounts/usage/*/history`, `/api/audit`, `/api/auth/invites/*`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/me/sessions/*`, `/api/auth/me/sessions/revoke-others`, `/api/auth/recover`, `/api/auth/refresh`, `/api/auth/setup`, `/api/auth/signup`, `/api/auth/state`, `/api/disabled/*`, `/api/disabled/*/enable`, `/api/egress/pool`, `/api/free-mode/discover`, `/api/free-mode/import`, `/api/free-mode/models`, `/api/free-mode/probe`, `/api/model-groups/*/access`, `/api/model-presets/active`, `/api/oauth/*/*`, `/api/oauth/*/complete`, `/api/oauth/*/start`, `/api/playground/key`, `/api/probes`, `/api/probes/runs/*`, `/api/probes/runs/*/apply`, `/api/quota-pings`, `/api/quota-pings/*`, `/api/route/explain`, `/api/ui/panels`, `/api/update`, `/api/usage/export.csv`, `/api/users`, `/api/users/*`, `/api/users/invites`, `/api/users/invites/*`
 
 ## Settings keys
 
@@ -774,9 +892,9 @@ Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quot
 
 ## Tests
 
-Reachable from a page: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-auth/tests/qoder_pat.rs`, `crates/rrouter-auth/tests/wire_profile.rs`, `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/files_batches.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/otel.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/reload.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/updates.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/evals.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/oauth_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/components/provider-icon.test.ts`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/chart-geometry.test.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/model-ref.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/onboarding.test.ts`, `ui/tests/pace.test.ts`, `ui/tests/usage-board.test.ts`
+Reachable from a page: `crates/rrouter-gateway/tests/auth.rs`, `crates/rrouter-gateway/tests/capture.rs`, `crates/rrouter-gateway/tests/combos.rs`, `crates/rrouter-gateway/tests/compression.rs`, `crates/rrouter-gateway/tests/connection_scope.rs`, `crates/rrouter-gateway/tests/egress.rs`, `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/egress_proxy.rs`, `crates/rrouter-gateway/tests/evals.rs`, `crates/rrouter-gateway/tests/free_mode.rs`, `crates/rrouter-gateway/tests/google_cca.rs`, `crates/rrouter-gateway/tests/keys.rs`, `crates/rrouter-gateway/tests/model_presets.rs`, `crates/rrouter-gateway/tests/models.rs`, `crates/rrouter-gateway/tests/oauth_flow.rs`, `crates/rrouter-gateway/tests/oauth_providers.rs`, `crates/rrouter-gateway/tests/probes.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `crates/rrouter-gateway/tests/qoder.rs`, `crates/rrouter-gateway/tests/search.rs`, `crates/rrouter-gateway/tests/teams.rs`, `crates/rrouter-gateway/tests/webhooks.rs`, `scripts/antigravity_smoke.py`, `scripts/backup_restore_smoke.py`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/free_mode_smoke.py`, `scripts/model_presets_smoke.py`, `scripts/test-surface-map.sh`, `ui/src/pages/free-mode/egress.test.ts`, `ui/src/pages/models/models.test.ts`, `ui/src/pages/providers/providers.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/browser/onboarding.spec.ts`, `ui/tests/browser/operations.spec.ts`, `ui/tests/browser/recovery.spec.ts`, `ui/tests/chart-geometry.test.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/http.test.ts`, `ui/tests/model-probe.test.ts`, `ui/tests/model-ref.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/onboarding.test.ts`, `ui/tests/pace.test.ts`, `ui/tests/usage-board.test.ts`
 
-Map-wide, no page: `crates/rrouter-gateway/tests/config_file.rs`, `scripts/test-release-tools.sh`, `ui/tests/model-name.test.ts`, `ui/tests/refusal.test.ts`
+Map-wide, no page: `crates/rrouter-auth/tests/manifests.rs`, `crates/rrouter-auth/tests/qoder_cosy.rs`, `crates/rrouter-auth/tests/qoder_pat.rs`, `crates/rrouter-auth/tests/wire_profile.rs`, `crates/rrouter-gateway/tests/combo_affinity.rs`, `crates/rrouter-gateway/tests/config_file.rs`, `crates/rrouter-gateway/tests/files_batches.rs`, `crates/rrouter-gateway/tests/model_lists.rs`, `crates/rrouter-gateway/tests/otel.rs`, `crates/rrouter-gateway/tests/quota_history.rs`, `crates/rrouter-gateway/tests/reload.rs`, `crates/rrouter-gateway/tests/rerank.rs`, `crates/rrouter-gateway/tests/updates.rs`, `crates/rrouter-router/tests/free_mode.rs`, `crates/rrouter-router/tests/routing.rs`, `crates/rrouter-store/tests/evals.rs`, `crates/rrouter-store/tests/free_mode.rs`, `crates/rrouter-store/tests/presets.rs`, `crates/rrouter-store/tests/store.rs`, `crates/rrouter-store/tests/webhooks.rs`, `crates/rrouter-translate/tests/conformance.rs`, `scripts/oauth_smoke.py`, `scripts/test-release-tools.sh`, `ui/src/components/provider-icon.test.ts`, `ui/tests/model-name.test.ts`, `ui/tests/refusal.test.ts`, `ui/tests/request-inspector.test.ts`
 
 
 ## Warnings

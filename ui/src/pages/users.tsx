@@ -33,7 +33,6 @@ const ROLES: Array<{ id: UserRole; label: string }> = [
   { id: "viewer", label: "Viewer" },
 ];
 
-/** Who can sign in to this RRouter, and the invitation links that let them. */
 export default function Users() {
   const me = useAuthState();
   const users = useUsers(true);
@@ -46,8 +45,6 @@ export default function Users() {
   const [disabling, setDisabling] = useState<AuthUser | null>(null);
   const [revoking, setRevoking] = useState<Invitation | null>(null);
 
-  // One update mutation serves the role select, Enable and this confirm: only a failure of
-  // *this* account's disable belongs in the dialog, everything else reads above the table.
   const patched = update.variables;
   const disableError =
     update.isError &&
@@ -317,11 +314,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
       { email: email.trim(), role },
       {
         onSuccess: (result) => {
-          // The dashboard is mounted under the Vite base ("/app/"); the API returns a
-          // route-relative path, so the app base is added here.
           const base = import.meta.env.BASE_URL.replace(/\/$/, "");
-          // Stay open: this URL is the only copy of a single-use credential, and it is
-          // shown in a CopyChip the operator can copy whole. Done dismisses the panel.
           setLink(`${window.location.origin}${base}${result.path}`);
         },
         onError: setFailure,
@@ -334,8 +327,6 @@ function InviteModal({ onClose }: { onClose: () => void }) {
       title={created ? "Invitation created" : "Invite someone"}
       open
       onClose={onClose}
-      // The link is the only copy of a single-use credential, so Escape, the X and the scrim
-      // ask before discarding it; Done below clears it and closes without the prompt.
       dirty={created}
       footer={
         created ? (

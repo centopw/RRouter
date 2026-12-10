@@ -1,7 +1,6 @@
 import { Card, Field, PageHeader, Segmented } from "../../components/ui";
 import { useAppearance, type Density, type Theme } from "../../lib/appearance";
 
-/** Per-browser display preferences; every signed-in account can change them. */
 export default function AppearanceSettings() {
   const { theme, density, setTheme, setDensity } = useAppearance();
 

@@ -1,22 +1,3 @@
-//! `RROUTER_CONFIG` — declarative configuration file, v1.
-//!
-//! JSON, not YAML: the gateway already depends on `serde_json`, and one format is one
-//! grammar to keep honest. The schema is deliberately flat and each key maps to exactly
-//! one environment variable, so [`super::Config::resolve`] validates both sources through
-//! the same code path instead of forking a second schema with its own defaults.
-//!
-//! Rules that make the file safe to keep in version control:
-//!
-//! - **no secrets, only references** — `{"key_env": "NAME"}` or `{"key_file": "PATH"}`;
-//!   an inline string is rejected at parse time;
-//! - **unknown keys are errors** (`deny_unknown_fields`) so a typo cannot silently keep
-//!   the default;
-//! - **duplicate keys are errors** — JSON parsers keep the last one, which turns a typo
-//!   into a surprise;
-//! - **bind address stays in the environment** — `host`/`port` are recognised keys with a
-//!   targeted refusal, because a reload can never apply them (v1 file is the reloadable
-//!   surface).
-
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -24,11 +5,8 @@ use std::path::{Path, PathBuf};
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde::Deserialize;
 
-/// Environment lookup, threaded in so tests never touch the process environment.
 pub type EnvLookup<'a> = &'a dyn Fn(&str) -> Option<String>;
 
-/// Where a secret comes from. Inline values are rejected: a file in git must not be able
-/// to hold a token, and an error is better than an operator believing it worked.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecretRef {
     pub key_env: Option<String>,
@@ -89,8 +67,6 @@ impl<'de> Deserialize<'de> for SecretRef {
     }
 }
 
-/// The file's keys. Every field is optional: absent means "no opinion", which is what
-/// lets the environment and the defaults fill the gap.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FileConfig {
@@ -127,15 +103,10 @@ struct FileConfig {
     semantic_embedding_model: Option<String>,
     semantic_cache_ttl_secs: Option<u64>,
     semantic_cache_max_entries: Option<usize>,
-    /// `{"pool": [ … ]}`: the egress pool's declarative seed. Validated here so a bad
-    /// member stops startup; the live pool re-reads it at construction.
     #[serde(default)]
     egress: Option<serde_json::Value>,
 }
 
-/// A parsed, secrets-resolved file, addressable by the same field names the resolver
-/// uses. Values are kept in their textual form so the environment's parsers (which
-/// already produce precise errors) are the only parsers.
 #[derive(Debug)]
 pub struct FileLayer {
     pub path: PathBuf,
@@ -143,20 +114,15 @@ pub struct FileLayer {
 }
 
 impl FileLayer {
-    /// Read and validate a file. The returned error is already operator-facing and
-    /// names the file; the caller only prefixes its own context.
     pub fn load(path: &Path, env: EnvLookup<'_>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
             .map_err(|e| format!("config file {}: cannot read: {e}", path.display()))?;
         Self::parse(path, &text, env)
     }
 
-    /// Parse text as if it lived at `path` (tests use this; the path only labels errors).
     pub(crate) fn parse(path: &Path, text: &str, env: EnvLookup<'_>) -> Result<Self, String> {
         let label = |message: String| format!("config file {}: {message}", path.display());
 
-        // Pass 1: syntax and duplicate keys. serde_json keeps the last duplicate
-        // silently, so a config typo would otherwise change behaviour without a word.
         if let Err(error) = serde_json::from_str::<StrictValue>(text) {
             let message = error.to_string();
             if let Some(key) = duplicate_key(&message) {
@@ -167,12 +133,8 @@ impl FileLayer {
             return Err(label(message));
         }
 
-        // Pass 2: the typed schema. Unknown keys, wrong types and out-of-range numbers
-        // all come back with a line and column from serde.
         let file: FileConfig = serde_json::from_str(text).map_err(|e| label(e.to_string()))?;
 
-        // Bind settings are recognised so the refusal is specific instead of "unknown
-        // field", but they are environment-only: a reload cannot rebind a listener.
         let mut problems: Vec<String> = Vec::new();
         if file.host.is_some() {
             problems.push(
@@ -192,8 +154,6 @@ impl FileLayer {
             return Err(label(problems.join("; ")));
         }
 
-        // The egress pool is a nested document rather than a scalar setting, so it is
-        // validated as a whole here instead of through the flat env/file value map.
         if let Some(egress) = &file.egress {
             crate::egress::parse_pool(egress).map_err(|error| label(format!("egress: {error}")))?;
         }
@@ -260,8 +220,6 @@ impl FileLayer {
             file.usage_retention_days,
         );
         if let Some(origins) = file.cors_origins {
-            // The environment parses a comma-separated list; joining keeps one parser
-            // and one wildcard check for both sources.
             values.insert("cors_origins", origins.join(","));
         }
 
@@ -281,12 +239,10 @@ impl FileLayer {
         })
     }
 
-    /// The file's value for one config field, already validated for presence.
     pub fn get(&self, field: &str) -> Option<&str> {
         self.values.get(field).map(String::as_str)
     }
 
-    /// How many settings the file actually sets (for `--check-config`).
     pub fn len(&self) -> usize {
         self.values.len()
     }
@@ -312,8 +268,6 @@ fn insert_num<T: ToString>(
     }
 }
 
-/// Turn a reference into its value. The value is only ever held in memory; the error
-/// names the reference, never the material.
 fn resolve_secret(
     path: &Path,
     field: &str,
@@ -337,10 +291,6 @@ fn resolve_secret(
         (None, Some(source)) => {
             let raw = std::fs::read_to_string(source)
                 .map_err(|e| label(format!("key_file {source:?} cannot be read: {e}")))?;
-            // Surrounding whitespace and a trailing newline are normal for a secret file
-            // (`echo … > key`); an *embedded* newline is not a secret, it is the wrong
-            // file — a JSON/YAML blob or a multi-key dump — and silently using its first
-            // line would authenticate with something the operator never intended.
             let raw = raw.trim().to_string();
             if raw.is_empty() {
                 return Err(label(format!("key_file {source:?} is empty")));
@@ -362,10 +312,6 @@ fn resolve_secret(
     }
 }
 
-/// The duplicate key a strict parse reported, if it was that kind of error.
-///
-/// The marker is internal: serde's error type cannot carry structured data, so the key
-/// travels in the message and this strips it back out.
 fn duplicate_key(message: &str) -> Option<String> {
     let rest = message.split(StrictValue::DUP_MARKER).nth(1)?;
     let key = rest.trim().trim_end_matches('"').trim_start_matches('"');
@@ -373,7 +319,6 @@ fn duplicate_key(message: &str) -> Option<String> {
     (!key.is_empty()).then(|| key.to_string())
 }
 
-/// Line of the last occurrence of `"key"`, used to point at the duplicate.
 fn last_line_containing(text: &str, key: &str) -> Option<usize> {
     let needle = format!("\"{key}\"");
     text.lines()
@@ -383,11 +328,6 @@ fn last_line_containing(text: &str, key: &str) -> Option<usize> {
         .last()
 }
 
-/// A JSON value parsed only to reject duplicate object keys at any depth.
-///
-/// Scalar values are accepted and discarded; maps carry the duplicate check. This runs
-/// before the typed parse so the message can say "duplicate key" instead of letting the
-/// last occurrence win.
 struct StrictValue;
 
 impl StrictValue {

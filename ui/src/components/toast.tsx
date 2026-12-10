@@ -11,12 +11,6 @@ type Api = {
   info: (title: string, detail?: string) => void;
 };
 
-/**
- * Toasts are ambient feedback, so the context defaults to a no-op API: a page must never
- * fail because the provider is missing. That happens for real under HMR and when a build
- * splits `toast.tsx` into two chunks — the page then resolves a different context instance
- * than the provider populated, and a throwing hook would take the whole route down.
- */
 const noopToast: Api = {
   success: () => {},
   error: () => {},
@@ -25,7 +19,6 @@ const noopToast: Api = {
 
 const ToastContext = createContext<Api>(noopToast);
 
-/** Transient feedback built on Radix Toast; announcements and dismissal are Radix's. */
 export function ToastProvider({ children }: { children: ReactNode }) {
   const [items, setItems] = useState<Toast[]>([]);
   const next = useRef(1);
@@ -98,7 +91,6 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 let warnedMissingProvider = false;
 
-/** Never throws: without a provider the returned API does nothing. */
 export function useToast(): Api {
   const api = useContext(ToastContext);
   if (import.meta.env.DEV && api === noopToast && !warnedMissingProvider) {

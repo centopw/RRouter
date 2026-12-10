@@ -1,11 +1,3 @@
-//! `/v1/files` and `/v1/batches` end to end: a real app over `oneshot`, a real mock
-//! upstream reached through `base_url_override`.
-//!
-//! These routes are transparent, so the assertions are about bytes: the multipart boundary
-//! the client signed, a batch body's exact spelling, a downloaded file's bytes, and the
-//! provider's error payload. A `501` is asserted just as firmly: nothing is stored or queued
-//! locally when the provider does not serve the API.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -26,9 +18,6 @@ use tower::ServiceExt;
 
 mod support;
 
-// ------------------------------------------------------------------------- mock upstream
-
-/// One request as the provider saw it.
 #[derive(Clone, Debug)]
 struct Seen {
     method: String,
@@ -39,7 +28,6 @@ struct Seen {
     headers: Vec<(String, String)>,
 }
 
-/// One scripted answer.
 #[derive(Clone)]
 struct Reply {
     status: u16,
@@ -169,8 +157,6 @@ async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
         .body(Body::from(reply.body))
         .expect("reply")
 }
-
-// ----------------------------------------------------------------------------- harness
 
 struct H {
     state: Arc<AppState>,
@@ -316,7 +302,6 @@ fn json_of(bytes: &[u8]) -> Value {
     serde_json::from_slice(bytes).unwrap_or(Value::Null)
 }
 
-/// A minimal multipart body with a boundary the client signed.
 fn multipart() -> (String, Vec<u8>) {
     const BOUNDARY: &str = "----rrouter9b";
     let body = format!(
@@ -346,8 +331,6 @@ fn file_reply() -> Value {
         "status": "processed",
     })
 }
-
-// ------------------------------------------------------------------------------- tests
 
 #[tokio::test]
 async fn an_upload_is_relayed_with_its_own_boundary_and_bytes() {
@@ -430,7 +413,6 @@ async fn a_file_download_preserves_bytes_and_content_type() {
 
 #[tokio::test]
 async fn a_batch_body_is_relayed_byte_for_byte() {
-    // Deliberate spacing and ordering: a re-serialization would change both.
     let body = br#"{"input_file_id" : "file-abc123",  "endpoint":"/v1/chat/completions", "completion_window":"24h"}"#;
     let mock = Mock::start(vec![Reply::json(
         200,
@@ -620,7 +602,6 @@ async fn no_credential_appears_in_a_response() {
         let text = String::from_utf8_lossy(&out);
         assert!(!text.contains(API_KEY), "a response leaked the key: {text}");
     }
-    // The key travels in the header, which is the only place it belongs.
     assert_eq!(
         mock.header(0, "authorization").as_deref(),
         Some("Bearer sk-secret-files-9b")

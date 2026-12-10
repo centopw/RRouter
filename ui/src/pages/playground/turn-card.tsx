@@ -15,20 +15,14 @@ export type ToolCallPart = {
 export type Turn = {
   id: number;
   role: "user" | "assistant";
-  /** The model that produced an assistant turn, frozen so later selects do not rewrite it. */
   model: string | null;
   text: string;
-  /** Thinking / reasoning trace streamed by reasoning-capable models. */
   reasoning: string;
-  /** Function / tool calls accumulated during the turn. */
   toolCalls: ToolCallPart[];
   status: TurnStatus;
   error: string | null;
-  /** Gateway `x-request-id` header for attempt waterfall inspection. */
   requestId: string | null;
-  /** Gateway HTTP status code before SSE frame parsing. */
   httpStatus: number | null;
-  /** Verbatim bytes from the response, shown behind the Raw toggle. */
   raw: string;
   ttft: number | null;
   latency: number | null;
@@ -492,7 +486,6 @@ function formatToolArguments(raw: string): string {
   }
 }
 
-/** The calm first screen: say what this place does, then offer real starting prompts. */
 export function EmptyPlayground({
   model,
   onPick,

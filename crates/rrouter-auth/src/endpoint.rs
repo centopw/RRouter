@@ -1,16 +1,6 @@
-//! Endpoint resolution for provider-native capabilities.
-//!
-//! A capability endpoint (rerank, files, batches …) is a full URL reviewed in the
-//! provider's manifest or the core table. A connection may redirect it to its own origin —
-//! a self-hosted gateway, a mock, a regional deployment — but the reviewed **path** is
-//! kept, because the path is what identifies the capability, and a manifest-declared query
-//! parameter is applied on top (a parameter the connection's own URL already carries wins).
-
 use crate::query::with_query;
 use crate::registry::ProviderSpec;
 
-/// The reviewed endpoint, moved to the connection's own origin when it overrides one, with
-/// the provider's static query parameters applied.
 pub fn capability_endpoint(
     native: &str,
     override_url: Option<&str>,
@@ -23,8 +13,6 @@ pub fn capability_endpoint(
                 out.set_path(native.path());
                 out.to_string()
             }
-            // An override that is not a URL is the operator's value; send it rather than
-            // silently keeping the reviewed host.
             _ => base.to_string(),
         },
     };
@@ -78,7 +66,6 @@ mod tests {
             "https://tenant.example/v1/files?trace=1&api-version=2024-10-21"
         );
 
-        // A parameter the connection already set wins over the manifest's default.
         let url = capability_endpoint(
             "https://api.openai.com/v1/files",
             Some("https://tenant.example?api-version=preview"),

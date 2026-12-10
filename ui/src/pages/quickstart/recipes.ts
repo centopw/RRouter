@@ -15,10 +15,8 @@ type Ctx = { origin: string; openai: string; key: string; model: string };
 
 type RecipeContent = {
   file?: Record<OS, string>;
-  /** Shown when the tool has no file to edit. */
   steps: string[];
   code: Partial<Record<Protocol, string>>;
-  /** A shell/powershell step when the config references an environment variable. */
   env?: Record<OS, string>;
   lang: string;
   note?: string;
@@ -45,7 +43,6 @@ export const PROTOCOL_LABELS: Record<Protocol, string> = {
 
 const lines = (...v: string[]) => v.join("\n");
 
-/** The path a tool reads on each desktop OS. `undefined` means it is edited in the app. */
 const OMP_FILE: Record<OS, string> = {
   macos: "~/.omp/agent/models.yml",
   linux: "~/.omp/agent/models.yml",
@@ -67,7 +64,6 @@ const OPENCODE_FILE: Record<OS, string> = {
   windows: "%USERPROFILE%\\.config\\opencode\\opencode.json",
 };
 
-/** OpenCode's provider map uses the model ref as its wire ID and reads secrets from env. */
 function openCodeConfig(model: string, baseURL: string, npm: string): string {
   return JSON.stringify(
     {

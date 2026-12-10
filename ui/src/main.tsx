@@ -32,6 +32,4 @@ createRoot(document.getElementById("root")!).render(
   </StrictMode>,
 );
 
-// A successful load means the tab is on current assets again; allow the next deploy to
-// trigger its own one-shot reload.
 setTimeout(clearChunkReload, 5_000);

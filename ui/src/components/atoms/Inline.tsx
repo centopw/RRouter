@@ -2,7 +2,6 @@ import { cx } from "../../lib/cx";
 import { ALIGN, GAP, JUSTIFY } from "./layout";
 import type { StackProps } from "./Stack";
 
-/** Horizontal flow primitive; `wrap` is the common toolbar behaviour. */
 export function Inline({
   as: Tag = "div",
   wrap = false,

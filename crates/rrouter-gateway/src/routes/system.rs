@@ -1,8 +1,3 @@
-//! `GET /api/system` — deployment facts without secrets.
-//!
-//! Counters and booleans only: no paths, no keys, no tokens, no host addresses. An
-//! enterprise operator needs to know *whether* something is configured, not what it is.
-
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -13,7 +8,6 @@ use super::{admin_error, ok_json};
 use crate::state::AppState;
 
 pub async fn system(State(state): State<Arc<AppState>>) -> Response {
-    // Restart-only fields dominate this view, but read one snapshot for consistency.
     let config = state.config.load();
     let connections = match state.store.list_connections(None).await {
         Ok(rows) => rows,

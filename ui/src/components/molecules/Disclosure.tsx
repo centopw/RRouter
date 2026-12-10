@@ -3,7 +3,6 @@ import * as Accordion from "@radix-ui/react-accordion";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx";
 
-/** One collapsible section on Radix Accordion; the trigger and animation are shared. */
 export function Disclosure({
   title,
   children,

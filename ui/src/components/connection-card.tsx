@@ -1,10 +1,6 @@
 import { Link } from "react-router-dom";
 import { Card, CopyChip } from "./ui";
 
-/**
- * The two base URLs every client needs. Shown on the models and keys pages so an
- * operator never has to derive the Anthropic/OpenAI split from the endpoint list.
- */
 export function ConnectionCard({ showQuickStartLink = true }: { showQuickStartLink?: boolean }) {
   const origin = window.location.origin;
   const openai = `${origin}/v1`;

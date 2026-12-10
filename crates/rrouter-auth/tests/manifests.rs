@@ -1,10 +1,3 @@
-//! Round-trip from a reviewed manifest to the compiled provider table.
-//!
-//! `build.rs` compiles `providers/community/*.json` into `COMMUNITY_PROVIDERS` using the
-//! validator in `rrouter_auth::manifest`. These tests close the loop: they parse the same
-//! files and require the compiled `ProviderSpec` to carry exactly what the manifest says —
-//! so a field the compiler silently drops fails here instead of at a provider's 400.
-
 use std::path::{Path, PathBuf};
 
 use rrouter_auth::manifest::{self, Auth, DialectName, Manifest, MaxTokensName};
@@ -16,7 +9,6 @@ fn community_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/community")
 }
 
-/// Every reviewed manifest on disk, newest content included.
 fn manifests() -> Vec<(PathBuf, Manifest)> {
     let mut paths: Vec<PathBuf> = std::fs::read_dir(community_dir())
         .expect("providers/community exists")
@@ -72,7 +64,6 @@ fn pairs(values: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// Every field `build.rs` writes must equal what the manifest declares.
 fn assert_compiled(manifest: &Manifest, spec: &ProviderSpec) {
     let at = |field: &str| format!("{}: {field}", manifest.id);
     assert_eq!(spec.display, manifest.display, "{}", at("display"));
@@ -197,9 +188,6 @@ fn every_manifest_compiles_field_for_field() {
 
 #[test]
 fn the_core_table_is_unchanged_and_community_providers_are_added() {
-    // Wave 1 shipped 15; Wave 15B added the Antigravity OAuth row, the OpenCode Go plan is
-    // its own transport, and Qoder's COSY-signed agent endpoint is its own dialect. A
-    // manifest may add providers but never rewrite one.
     assert_eq!(registry::PROVIDERS.len(), 18, "core provider count");
     let community = registry::all().count() - registry::PROVIDERS.len();
     assert_eq!(
@@ -225,7 +213,6 @@ fn azure_is_a_first_class_api_key_provider() {
     let spec = registry::get("azure").expect("azure is compiled");
     assert_eq!(spec.auth, AuthStyle::ApiKeyHeader);
 
-    // The key rides in `api-key`, never in Authorization.
     let creds = rrouter_auth::Credentials {
         api_key: Some("azure-key".into()),
         base_url_override: Some("https://contoso.openai.azure.com".into()),
@@ -241,17 +228,13 @@ fn azure_is_a_first_class_api_key_provider() {
     assert_eq!(header("api-key"), Some("azure-key"));
     assert_eq!(header("authorization"), None);
 
-    // OpenAI's own surface, so the modern cap spelling; the deployment is the model id.
     assert_eq!(spec.max_tokens_key, MaxTokensKey::MaxCompletionTokens);
     assert_eq!(
         spec.wire_profile(),
         WireProfile::new(MaxTokensKey::MaxCompletionTokens, None)
     );
     assert_eq!(spec.default_dialect, Dialect::OpenAiChat);
-    // v1 GA: no api-version is required, so none is declared.
     assert!(spec.query.is_empty());
-    // A tenant placeholder, not a tenant: the operator supplies the resource, and the spec
-    // says so instead of relying on the operator reading the notes.
     assert!(spec
         .base_url
         .starts_with("https://RESOURCE.openai.azure.com/openai/v1/"));
@@ -259,8 +242,6 @@ fn azure_is_a_first_class_api_key_provider() {
     assert!(rrouter_auth::manifest::is_placeholder_host(spec.base_url));
 }
 
-/// The review finding this flag exists for: an Azure connection created without a resource
-/// URL must fail loudly, before any DNS lookup, and must not be savable unnoticed.
 #[test]
 fn azure_is_unusable_until_the_connection_supplies_its_resource() {
     let spec = registry::get("azure").expect("azure is compiled");
@@ -276,7 +257,6 @@ fn azure_is_unusable_until_the_connection_supplies_its_resource() {
         "{err}"
     );
 
-    // The save-time validator the connection route must call.
     assert!(rrouter_auth::validate_base_url_override(spec, None).is_err());
     assert!(
         rrouter_auth::validate_base_url_override(spec, Some("https://RESOURCE.openai.azure.com"))
@@ -319,14 +299,11 @@ fn an_openai_compatible_provider_compiles_with_its_documented_wire_shape() {
         "https://api.fireworks.ai/inference/v1/chat/completions"
     );
     assert_eq!(spec.default_dialect, Dialect::OpenAiChat);
-    // Fireworks documents `max_tokens`, not `max_completion_tokens`.
     assert_eq!(spec.max_tokens_key, MaxTokensKey::MaxTokens);
     assert_eq!(spec.max_tokens_key.as_str(), "max_tokens");
     assert!(spec.query.is_empty());
 }
 
-/// The two rerank providers exist for `/v1/rerank`; their endpoints are the documented
-/// ones, not invented, and no core provider gained one.
 #[test]
 fn cohere_and_jina_ship_their_rerank_endpoints() {
     for (id, url) in [
@@ -343,7 +320,6 @@ fn cohere_and_jina_ship_their_rerank_endpoints() {
         assert!(!rerank.contains('?'), "{id}");
     }
 
-    // Chat keeps working where the vendor documents an OpenAI-compatible surface.
     assert_eq!(
         registry::get("cohere").expect("cohere").base_url,
         "https://api.cohere.ai/compatibility/v1/chat/completions"
@@ -367,8 +343,6 @@ fn a_rerank_endpoint_is_optional_for_every_other_provider() {
         );
         assert_eq!(registry::rerank_endpoint(id), None, "{id}");
     }
-    // The generated table names only registered providers, exactly once, and matches the
-    // manifests one for one (an entry that drifted from its manifest fails here).
     let files = manifests();
     let mut declared: Vec<&str> = files
         .iter()
@@ -402,8 +376,6 @@ fn a_rerank_endpoint_is_optional_for_every_other_provider() {
         );
         assert!(url.starts_with("https://"), "{id}");
     }
-    // The manifest contract accepts it, rejects a non-https or trailing-slash form, and the
-    // build refuses an unknown key beside it.
     let mut value: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(community_dir().join("jina.json")).expect("jina manifest"),
     )
@@ -449,15 +421,10 @@ fn a_manifest_cannot_ship_a_credential() {
 
 #[test]
 fn an_unreviewed_id_is_still_unknown() {
-    // Nothing is registered at runtime: only the compiled table resolves.
     assert!(registry::get("azure").is_some());
     assert!(registry::get("not-a-provider").is_none());
 }
 
-/// No JSON-Schema validator ships with this repo, so the build's validator *is* the
-/// enforcement. This test keeps it honest against the published schema: the two must name
-/// the same keys and the same closed enums, or a manifest that validates by hand fails the
-/// build (and vice versa).
 #[test]
 fn the_published_schema_matches_the_build_validator() {
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../providers/schema.json");

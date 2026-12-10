@@ -1,34 +1,12 @@
-//! The Claude Code fingerprint Anthropic's subscription gate checks.
-//!
-//! An OAuth ("Claude subscription") credential is authorized to drive Sonnet and Opus
-//! only when the request looks like it came from Claude Code. The check is the first
-//! system block: without it the provider answers `429` with
-//! `{"type":"error","error":{"type":"rate_limit_error","message":"Error"}}` — an
-//! entitlement refusal wearing a rate limit's status. Haiku is not gated, which is why
-//! the same account answers cheap models and fails the ones that matter, and why the
-//! failure looks like a throttle that is not real.
-//!
-//! The line below is Anthropic's own, verbatim. It is prepended, never merged: the gate
-//! reads the first block's text.
-
 use rrouter_auth::{AuthStyle, ProviderKind, ProviderSpec};
 use serde_json::{json, Value};
 
 pub const IDENTITY: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
-/// True for the Anthropic subscription connection (OAuth bearer, provider `claude`).
-/// An API-key connection to the same host is a different credential and takes no
-/// fingerprint.
 pub fn is_subscription(spec: &ProviderSpec) -> bool {
     spec.id == "claude" && spec.kind == ProviderKind::OAuth && spec.auth == AuthStyle::Bearer
 }
 
-/// Ensure `body["system"]` opens with the identity block, in place.
-///
-/// A body that already carries the line (a Claude Code client speaking to us directly)
-/// is left byte-for-byte alone. `system` may arrive absent, as a string, or as blocks;
-/// Anthropic accepts both shapes, so a string is widened to blocks rather than
-/// rejected.
 pub fn inject_identity(spec: &ProviderSpec, body: &mut Value) {
     if !is_subscription(spec) {
         return;

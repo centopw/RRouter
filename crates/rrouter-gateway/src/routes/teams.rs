@@ -1,18 +1,3 @@
-//! `/api/teams` — the tenancy unit above a gateway key.
-//!
-//! Reads are open to every signed-in account but scoped: an admin sees every team, a
-//! member or viewer sees only the teams they belong to, and an account with no team sees
-//! nothing.
-//!
-//! Two mutations are delegated. A `team_admin` may manage membership of their own team
-//! (never their own row) and read that team's key rows; everything else — creating,
-//! renaming or deleting a team, changing a budget, touching another team, and the whole
-//! admin surface — stays global-admin. The gate lives in `lib::require_team_admin`; the
-//! handlers below add the "not yourself" rule and the per-team read check.
-//!
-//! The scoping helpers here (`reader_teams`, `scoped_teams`) are shared with
-//! `/api/usage*`: tenancy means the same thing on every read.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -28,7 +13,6 @@ use super::auth::current_user;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// A team as the API returns it: budget, roster size and spend.
 fn team_json(team: &Team, members: usize, spend: rrouter_store::TeamSpend) -> Value {
     json!({
         "id": team.id.to_string(),
@@ -46,7 +30,6 @@ fn team_json(team: &Team, members: usize, spend: rrouter_store::TeamSpend) -> Va
     })
 }
 
-/// Build the row for one team, reading its roster size and spend.
 async fn view(state: &AppState, team: &Team) -> Result<Value, Error> {
     let members = state.store.team_members(team.id).await?;
     let since = rrouter_store::window_start(team.budget_window, crate::now_unix());
@@ -54,15 +37,11 @@ async fn view(state: &AppState, team: &Team) -> Result<Value, Error> {
     Ok(team_json(team, members.len(), spend))
 }
 
-/// The teams a caller may read. `None` = admin authority (every team); `Some(ids)` = the
-/// caller's own memberships, possibly empty.
 pub(crate) async fn reader_teams(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<Vec<Uuid>>, Box<Response>> {
     let Some(user) = current_user(state, headers).await else {
-        // No dashboard session: the request came through the admin token, an admin key or
-        // loopback, all of which are admin authority by definition.
         return Ok(None);
     };
     if user.is_admin() {
@@ -76,11 +55,6 @@ pub(crate) async fn reader_teams(
     Ok(Some(teams.into_iter().map(|team| team.id).collect()))
 }
 
-/// Narrow the reader's scope by an explicit `?team_id=`.
-///
-/// An admin asking for one team gets exactly that team. A reader asking for a team they do
-/// not belong to is refused — the alternative (silently returning their own teams) would
-/// make a typo look like a permissions bug.
 pub(crate) async fn scoped_teams(
     state: &AppState,
     headers: &HeaderMap,
@@ -104,25 +78,18 @@ pub(crate) async fn scoped_teams(
     }
 }
 
-/// How much authority the caller has over one team.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TeamAuthority {
-    /// Gateway admin: every team, member or not.
     Admin,
-    /// `team_admin` on this team: roster and key visibility, nothing else.
     TeamAdmin,
 }
 
-/// The caller on a team-scoped request: what they may do, and who they are.
 pub(crate) struct TeamCaller {
     pub authority: TeamAuthority,
-    /// The signed-in account, `None` for the admin token, an admin key or loopback.
     pub user: Option<Uuid>,
 }
 
 impl TeamCaller {
-    /// A team admin cannot change their own membership: with no gateway admin on the team
-    /// that is how a roster locks itself out. A global admin is unaffected.
     pub fn may_manage(&self, member: Uuid) -> bool {
         match self.authority {
             TeamAuthority::Admin => true,
@@ -138,12 +105,6 @@ impl TeamCaller {
     }
 }
 
-/// Resolve the caller's authority over `team_id`.
-///
-/// `Admin` for a request with no dashboard session (the admin token, an admin key or
-/// loopback all reach here as admin) and for a session whose account has the `admin` role.
-/// Otherwise the membership decides: `team_admin` passes, every other answer is a `403`
-/// that does not distinguish "not a member" from "no such team".
 pub(crate) async fn team_authority(
     state: &AppState,
     headers: &HeaderMap,
@@ -174,10 +135,6 @@ pub(crate) async fn team_authority(
     }
 }
 
-/// `GET /api/teams/{id}/keys` — one team's key rows.
-///
-/// An admin, or that team's admin. Never the plaintext or the hash: the rows come from
-/// [`super::keys::rows_for_team`], the same projection `GET /api/keys` uses.
 pub async fn keys(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -195,7 +152,6 @@ pub async fn keys(
     }
 }
 
-/// `GET /api/teams` — every team for an admin, the caller's teams otherwise.
 pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let rows = match reader_teams(&state, &headers).await {
         Ok(scope) => match scope {
@@ -228,7 +184,6 @@ pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
     ok_json(json!({ "data": data }))
 }
 
-/// `POST /api/teams` — `{name, budget_tokens?, budget_micros?, budget_window?}`.
 pub async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -274,7 +229,6 @@ pub async fn create(
     }
 }
 
-/// Read the three budget fields out of a create/patch body.
 fn merge_budget(
     value: &Value,
     tokens: &mut u64,
@@ -306,7 +260,6 @@ fn merge_budget(
     Ok(())
 }
 
-/// `GET /api/teams/{id}` — the team, its members and its spend.
 pub async fn get(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -341,7 +294,6 @@ pub async fn get(
     }
 }
 
-/// `PATCH /api/teams/{id}` — any subset of the budget fields and `name`.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -405,7 +357,6 @@ pub async fn update(
     }
 }
 
-/// `DELETE /api/teams/{id}` — memberships go, keys are released, usage history stays.
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -433,7 +384,6 @@ pub async fn remove(
     }
 }
 
-/// `GET /api/teams/{id}/members`
 pub async fn members(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -460,7 +410,6 @@ pub async fn members(
     }
 }
 
-/// Roster rows, resolved against `users` so the dashboard never needs a second call.
 async fn members_json(state: &AppState, team_id: Uuid) -> Result<Vec<Value>, Error> {
     let members = state.store.team_members(team_id).await?;
     let users = state.store.users().await?;
@@ -480,8 +429,6 @@ async fn members_json(state: &AppState, team_id: Uuid) -> Result<Vec<Value>, Err
         .collect())
 }
 
-/// `POST /api/teams/{id}/members` — `{user_id | email, role}`. Adding an existing member
-/// changes their role, so the same call is add and edit.
 pub async fn add_member(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -522,7 +469,6 @@ pub async fn add_member(
     let Some(user_id) = user_id else {
         return admin_error(&Error::BadRequest("user_id or email is required".into()));
     };
-    // The gate proved the caller may manage this team; this is the one personal rule.
     let caller = match team_authority(&state, &headers, team_id).await {
         Ok(caller) => caller,
         Err(response) => return *response,
@@ -561,7 +507,6 @@ pub async fn add_member(
     }
 }
 
-/// `DELETE /api/teams/{id}/members/{user_id}`
 pub async fn remove_member(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

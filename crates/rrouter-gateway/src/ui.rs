@@ -1,11 +1,3 @@
-//! Embedded dashboard. Zero build step, zero CDN: three `include_str!` assets.
-//!
-//! The page is a shell. Panels are data: `GET /api/ui/panels` returns the built-ins plus
-//! whatever an enterprise registered under the `panels` key of `/api/settings`, and
-//! `kind: "extension"` panels load their `url` in a sandboxed iframe that receives the
-//! panel token via `postMessage`. Serving `/ext/*` from `RROUTER_STATIC_DIR` is how a
-//! deployment ships those extension bundles without forking this crate.
-
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
@@ -21,7 +13,6 @@ const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_JS: &str = include_str!("../assets/app.js");
 const STYLE_CSS: &str = include_str!("../assets/style.css");
 
-/// Built-in panels, in display order.
 pub fn builtin_panels() -> serde_json::Value {
     json!([
         { "id": "connections", "title": "Providers", "icon": "\u{1f517}", "order": 10, "kind": "builtin" },
@@ -34,7 +25,6 @@ pub fn builtin_panels() -> serde_json::Value {
     ])
 }
 
-/// `GET /api/ui/panels`: built-ins plus stored extensions, ordered, deduplicated by id.
 pub async fn panels(State(state): State<Arc<AppState>>) -> Response {
     let mut list = match builtin_panels() {
         serde_json::Value::Array(items) => items,
@@ -68,8 +58,6 @@ pub async fn panels(State(state): State<Arc<AppState>>) -> Response {
         .into_response()
 }
 
-/// `/` goes straight to the built dashboard when one is embedded; otherwise the
-/// dependency-free built-in shell keeps the binary usable without a node toolchain.
 pub async fn index() -> Response {
     if rrouter_ui::is_built() {
         return axum::response::Redirect::temporary("/app/").into_response();
@@ -77,7 +65,6 @@ pub async fn index() -> Response {
     asset_response("text/html; charset=utf-8", INDEX_HTML, "no-store")
 }
 
-/// `/app` and `/app/` — the dashboard entry point.
 pub async fn app_index() -> Response {
     match rrouter_ui::index() {
         Some(asset) => embedded(asset),
@@ -85,12 +72,10 @@ pub async fn app_index() -> Response {
     }
 }
 
-/// `/app/{*path}` — an emitted file, or the entry point for a client-side route.
 pub async fn app_asset(UrlPath(path): UrlPath<String>) -> Response {
     if let Some(asset) = rrouter_ui::get(&path) {
         return embedded(asset);
     }
-    // A missing *file* is a 404; a missing *route* is the SPA taking over.
     if path
         .rsplit('/')
         .next()
@@ -105,8 +90,6 @@ fn embedded(asset: &'static rrouter_ui::Asset) -> Response {
     let cache = if asset.hashed {
         "public, max-age=31536000, immutable"
     } else {
-        // A document must never be reused across a deploy: its hashed asset references
-        // change, and a cached copy points at chunks the new binary no longer serves.
         "no-store"
     };
     (
@@ -119,8 +102,6 @@ fn embedded(asset: &'static rrouter_ui::Asset) -> Response {
         .into_response()
 }
 
-/// The dashboard was requested from a build without `ui/dist`. Say so instead of
-/// pretending the page exists.
 fn builtin_missing() -> Response {
     (
         StatusCode::NOT_FOUND,
@@ -130,8 +111,6 @@ fn builtin_missing() -> Response {
         .into_response()
 }
 
-/// `/{*path}` for the three embedded assets, `/ext/*` for deployment-supplied files,
-/// and redirects for dashboard bookmarks that predate the `/app` prefix.
 pub async fn asset(
     State(state): State<Arc<AppState>>,
     UrlPath(path): UrlPath<String>,
@@ -167,8 +146,6 @@ pub async fn asset(
         return StatusCode::NOT_FOUND.into_response();
     }
     if rrouter_ui::is_built() {
-        // Keep the original escaping and query. React Router owns the destination
-        // and handles retired dashboard paths using its own redirects.
         let target = format!(
             "/app{}",
             uri.path_and_query().map_or("/", |value| value.as_str())
@@ -189,11 +166,6 @@ fn asset_response(content_type: &str, body: &'static str, cache: &'static str) -
         .into_response()
 }
 
-/// Serve `<static_dir>/<rest>` with traversal protection.
-///
-/// The request path is decoded by axum, so `%2e%2e` is already `..` here. Anything that
-/// is not a plain relative path of normal components is a `404`, and so is a file whose
-/// canonical path escapes the canonical root (symlinks included).
 async fn ext_file(state: &AppState, rest: &str) -> Response {
     let Some(root) = state.config.load().static_dir.clone() else {
         return StatusCode::NOT_FOUND.into_response();
@@ -221,8 +193,6 @@ async fn ext_file(state: &AppState, rest: &str) -> Response {
     }
 }
 
-/// `None` for anything that is not a plain relative path (no `..`, no absolute, no
-/// drive/root prefixes, no empty components).
 fn sanitize(rest: &str) -> Option<PathBuf> {
     if rest.is_empty() || rest.contains('\0') || rest.contains('\\') {
         return None;

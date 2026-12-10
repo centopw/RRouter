@@ -17,12 +17,10 @@ import { useMe, useRevokeOtherSessions, useRevokeSession } from "../../lib/queri
 import { usePhone } from "../../lib/media";
 import { when } from "../../lib/format";
 
-/** Sessions are identified by a hash prefix; the full token never leaves the gateway. */
 function shortRef(id: string): string {
   return `session ${id.slice(0, 12)}`;
 }
 
-/** Every device currently signed in to this account, with one revoke per row. */
 export default function SessionsSettings() {
   const me = useMe();
   const revoke = useRevokeSession();
@@ -52,8 +50,6 @@ export default function SessionsSettings() {
       render: (row) => (
         <div className="flex flex-col">
           <span className="whitespace-nowrap text-muted tnum">{when(row.created_at)}</span>
-          {/* Below md the expiry column is hidden and folds in here, so a phone keeps
-              both timestamps without a second column pushing the device off-screen. */}
           <span className="whitespace-nowrap text-caption text-faint tnum md:hidden">
             expires {when(row.expires_at)}
           </span>
@@ -201,8 +197,6 @@ export default function SessionsSettings() {
   );
 }
 
-/** One session's identity. Shared by the table cell and the phone card so both read the
- *  same fields in the same order, with the same honest placeholders. */
 function SessionDevice({ session, clamped = false }: { session: SessionRow; clamped?: boolean }) {
   return (
     <div className={cx("flex min-w-0 flex-col gap-0.5", clamped && "max-w-[34ch]")}>
@@ -242,7 +236,6 @@ function SessionDevice({ session, clamped = false }: { session: SessionRow; clam
   );
 }
 
-/** The one revoke control; the accessible name carries the session so every row differs. */
 function SessionRevoke({
   session,
   onConfirm,
@@ -261,8 +254,6 @@ function SessionRevoke({
   );
 }
 
-/** Below `sm` a session is a card: four table columns would scroll sideways to reach
- *  revoke, which is the one thing a phone user comes here to do. */
 function SessionCards({
   sessions,
   onConfirm,

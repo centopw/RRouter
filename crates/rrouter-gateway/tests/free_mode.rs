@@ -1,8 +1,3 @@
-//! Free-mode import, discovery and teardown, against a mock OpenAI-compatible upstream.
-//!
-//! Same harness style as `tests/models.rs`: the real router over `oneshot`, plus a real
-//! local upstream so discovery goes through the HTTP path rather than a stub.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -20,16 +15,12 @@ use rrouter_store::{ModelRow, Store};
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-// ---------------------------------------------------------------- mock upstream
-
 #[derive(Clone)]
 struct Mock {
     models: Value,
     hits: Arc<AtomicUsize>,
 }
 
-/// A model list that only the working account may read. The 401 body echoes the presented
-/// credential on purpose: the discovery answer must scrub it.
 async fn mock_models(State(mock): State<Mock>, headers: HeaderMap) -> Response {
     mock.hits.fetch_add(1, Ordering::SeqCst);
     let presented = headers
@@ -48,12 +39,6 @@ async fn mock_models(State(mock): State<Mock>, headers: HeaderMap) -> Response {
     axum::Json(mock.models.clone()).into_response()
 }
 
-/// A proxy URL that refuses connections immediately.
-///
-/// Discovery must leave through the account's own proxy, so an account with a proxy cannot
-/// reach the mock upstream at all — which is the point of the proxy. A port bound and then
-/// released refuses instantly (`ECONNREFUSED`), so the "one broken account does not fail
-/// the run" case costs no wall clock, unlike a black-holed address behind a connect timeout.
 fn refusing_proxy() -> String {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind proxy port");
     let port = listener.local_addr().expect("proxy addr").port();
@@ -79,16 +64,11 @@ async fn start_mock(models: Value) -> (String, Arc<AtomicUsize>) {
     (format!("http://{addr}"), hits)
 }
 
-// ----------------------------------------------------------------------- harness
-
 struct Harness {
     state: Arc<AppState>,
     router: Router,
-    /// The mock upstream's origin, used as a custom provider's base URL.
     upstream: String,
     hits: Arc<AtomicUsize>,
-    /// The egress proxy this harness's document assigns to `acc-1`. One port per harness, so
-    /// building the document twice (a re-import) sends the same URL.
     proxy: String,
 }
 
@@ -177,8 +157,6 @@ async fn harness() -> Harness {
 }
 
 impl Harness {
-    /// A document with one custom free-tier provider and two accounts: the first through a
-    /// named proxy with its own rpm, the second direct and falling back to the routing knob.
     fn document(&self) -> Value {
         json!({
             "version": 1,
@@ -267,10 +245,6 @@ impl Harness {
     }
 }
 
-// ------------------------------------------------------------------------- tests
-
-/// An import creates the accounts the document describes: the proxy each one leaves
-/// through, the rpm (own or inherited), the routing knobs and the provider itself.
 #[tokio::test]
 async fn import_creates_accounts_with_their_proxy_and_rpm() {
     let h = harness().await;
@@ -304,14 +278,12 @@ async fn import_creates_accounts_with_their_proxy_and_rpm() {
         "a custom provider pins its accounts to its base URL"
     );
 
-    // No `rpm` falls back to `routing.per_account_rpm`; no `proxy` means direct.
     let second = h.account("acc-2").await;
     assert_eq!(second.credentials.free_rpm, Some(7));
     assert_eq!(second.credentials.proxy_url, None);
     assert_eq!(second.priority, 0);
     assert_eq!(second.weight, 100);
 
-    // The provider was created through the same path `POST /api/models/providers` uses.
     let profile = h
         .state
         .store
@@ -327,7 +299,6 @@ async fn import_creates_accounts_with_their_proxy_and_rpm() {
         Some(rrouter_core::Dialect::OpenAiChat)
     );
 
-    // The document is stored, and its declared model is seeded as a free row.
     let config = h
         .state
         .store
@@ -344,12 +315,6 @@ async fn import_creates_accounts_with_their_proxy_and_rpm() {
     assert_eq!(rows[0].source, "document");
 }
 
-/// Enabling the pool on a fresh instance answers at once and probes in the background.
-///
-/// The probe is a live send per enabled model, so awaiting it inside the PATCH held the
-/// toggle open for the whole pool (the release gate's smoke harness timed out on it). The
-/// seeded model here points at a closed port, so its probe would stall until the connect
-/// timeout; the answer must still be immediate, and discovery must not have run.
 #[tokio::test]
 async fn enabling_the_pool_answers_without_waiting_for_probes() {
     let h = harness().await;
@@ -384,8 +349,6 @@ async fn enabling_the_pool_answers_without_waiting_for_probes() {
     assert_eq!(config.routing["enabled"], true);
 }
 
-/// Re-importing the same document updates the accounts instead of duplicating them, and a
-/// changed proxy or rpm lands on the existing row.
 #[tokio::test]
 async fn re_import_is_idempotent() {
     let h = harness().await;
@@ -397,7 +360,6 @@ async fn re_import_is_idempotent() {
     assert_eq!(body["accounts"]["updated"], 2);
     assert_eq!(h.connections().await.len(), 2, "no duplicate connections");
 
-    // A document that drops the proxy and the rpm clears both on the existing account.
     let mut document = h.document();
     document["providers"][0]["accounts"][0]
         .as_object_mut()
@@ -419,7 +381,6 @@ async fn re_import_is_idempotent() {
     assert_eq!(h.connections().await.len(), 2);
 }
 
-/// A bad document is refused as a whole and every problem is named.
 #[tokio::test]
 async fn an_invalid_document_writes_nothing_and_names_every_problem() {
     let h = harness().await;
@@ -480,7 +441,6 @@ async fn an_invalid_document_writes_nothing_and_names_every_problem() {
         "{details:?}"
     );
 
-    // Nothing was written, not even the valid half.
     assert!(h.connections().await.is_empty());
     assert!(h
         .state
@@ -505,13 +465,11 @@ async fn an_invalid_document_writes_nothing_and_names_every_problem() {
         .is_none());
 }
 
-/// `routing.models` names the models the bare `free` ref may use, and it round-trips.
 #[tokio::test]
 async fn routing_models_is_stored_and_echoed() {
     let h = harness().await;
     let mut document = h.document();
     document["routing"]["models"] = json!(["mock-alpha:free", "mock-beta"]);
-    // The `{"document": {...}}` wrapper the dashboard posts is accepted too.
     let (status, body) = h
         .post("/api/free-mode/import", json!({ "document": document }))
         .await;
@@ -531,7 +489,6 @@ async fn routing_models_is_stored_and_echoed() {
     assert_eq!(body["routing"]["max_attempts"], 3);
     assert_eq!(body["routing"]["per_account_rpm"], 7);
 
-    // The provider seed list is routable before any discovery ran.
     let seeded = body["models"]
         .as_array()
         .expect("models")
@@ -542,7 +499,6 @@ async fn routing_models_is_stored_and_echoed() {
     assert_eq!(seeded["source"], "document");
 }
 
-/// A blank, duplicated, whitespace-carrying or over-long selection entry names its index.
 #[tokio::test]
 async fn a_bad_routing_models_entry_is_refused_by_index() {
     let h = harness().await;
@@ -598,12 +554,9 @@ async fn a_bad_routing_models_entry_is_refused_by_index() {
     assert!(h.connections().await.is_empty(), "nothing was applied");
 }
 
-/// Discovery asks each account for its own list, classifies every id and stores the row
-/// with the signal that decided it. One broken account does not fail the run.
 #[tokio::test]
 async fn discovery_stores_rows_with_their_source_and_survives_one_bad_account() {
     let h = harness().await;
-    // Prices for the mock ids: `beta` is free by price, `gamma` is not, `delta` has none.
     for (model, cost) in [
         ("mock-beta", json!({ "input": 0.0, "output": 0.0 })),
         ("mock-gamma", json!({ "input": 6.0, "output": 6.0 })),
@@ -626,7 +579,6 @@ async fn discovery_stores_rows_with_their_source_and_survives_one_bad_account() 
     }
 
     let mut document = h.document();
-    // A second account whose key the upstream rejects: its own row reports the failure.
     document["providers"][0]["accounts"]
         .as_array_mut()
         .expect("accounts")
@@ -654,8 +606,6 @@ async fn discovery_stores_rows_with_their_source_and_survives_one_bad_account() 
         !error.contains("bad-key"),
         "the echoed key was scrubbed: {error}"
     );
-    // `acc-1` left through its own (refusing) proxy, so only the other two accounts reached
-    // the upstream: an account with a proxy never connects directly, even for discovery.
     assert_eq!(
         h.hits.load(Ordering::SeqCst),
         2,
@@ -691,22 +641,13 @@ async fn discovery_stores_rows_with_their_source_and_survives_one_bad_account() 
     assert!(!row("mock-gamma").free);
     assert_eq!(row("mock-gamma").price, Some(12.0));
     assert!(!row("mock-delta").free, "an unknown price is not free");
-    // The document's own seed survived the run: a model the provider does not list is
-    // still routable.
     assert!(row("mock-seed").free);
     assert_eq!(row("mock-seed").source, "document");
 }
 
-/// A whole-key free tier (Groq) prices nothing at zero and carries no `:free` marker, so
-/// `classify_free` alone refuses every listed model. The vendored `all-models-on-free-key`
-/// rule marks only the models the vendored catalog names as free — a billed key flagged
-/// `free_mode` must never leak a paid model (gemini-2.5-pro, imagen/veo/tts) into the pool.
 #[tokio::test]
 async fn a_whole_key_free_tier_widens_only_vendored_models() {
     let h = harness().await;
-    // Point a Groq free-mode account at the mock upstream. Groq's compiled base_url has no
-    // models_url, so `base_url_override` drives `models_url(base)` → `/v1/models`, the path
-    // the mock already serves.
     h.state
         .store
         .create_connection(
@@ -723,14 +664,10 @@ async fn a_whole_key_free_tier_widens_only_vendored_models() {
         .await
         .expect("groq connection");
 
-    // The mock's own list already carries `mock-alpha:free` (a real marker) but none of its
-    // ids are vendored Groq models, so only the marker model is free.
     let (status, body) = h
         .post("/api/free-mode/discover", json!({ "providers": ["groq"] }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // `mock-alpha:free` (marker) only; `mock-gamma`/`mock-delta`/`mock-beta` are NOT in the
-    // vendored Groq rows, so a billed key's paid models stay out of the pool.
     assert_eq!(body["providers"][0]["free"], 1, "{body}");
 
     let rows = h.state.store.list_free_models().await.expect("rows");
@@ -750,8 +687,6 @@ async fn a_whole_key_free_tier_widens_only_vendored_models() {
     );
 }
 
-/// A paid (non-free-mode) account on a whole-key provider is never consulted by free-mode
-/// discovery, so the rule cannot widen it into the free pool.
 #[tokio::test]
 async fn a_paid_account_on_a_whole_key_provider_is_never_widened() {
     let h = harness().await;
@@ -775,7 +710,6 @@ async fn a_paid_account_on_a_whole_key_provider_is_never_widened() {
         .post("/api/free-mode/discover", json!({ "providers": ["groq"] }))
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // No free-mode account existed, so no account rows and no provider summary.
     assert!(
         body["providers"].as_array().is_none_or(|p| p.is_empty()),
         "{body}"
@@ -787,7 +721,6 @@ async fn a_paid_account_on_a_whole_key_provider_is_never_widened() {
     );
 }
 
-/// Nothing a read path returns may contain credential material.
 #[tokio::test]
 async fn no_api_key_or_proxy_userinfo_is_ever_echoed() {
     let h = harness().await;
@@ -803,9 +736,6 @@ async fn no_api_key_or_proxy_userinfo_is_ever_echoed() {
         assert!(!encoded.contains("good-key"), "{encoded}");
         assert!(!encoded.contains("user:pass"), "{encoded}");
     }
-    // The proxy is masked, not dropped: an operator still has to tell two apart. The host
-    // is read back from the document this test sent, so the assertion does not depend on a
-    // fixed port.
     let masked = h.proxy.replace("user:pass@", "***@");
     let proxied = shown["accounts"]
         .as_array()
@@ -827,8 +757,6 @@ async fn no_api_key_or_proxy_userinfo_is_ever_echoed() {
     );
 }
 
-/// Teardown forgets the document and the discovery rows, disables the accounts when asked,
-/// and never touches the credentials.
 #[tokio::test]
 async fn teardown_clears_both_tables_and_keeps_credentials() {
     let h = harness().await;
@@ -879,13 +807,11 @@ async fn teardown_clears_both_tables_and_keeps_credentials() {
         );
     }
 
-    // Meanwhile the read path answers an empty, well-formed document.
     let (status, body) = h.get("/api/free-mode").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(body["document"].is_null());
     assert!(body["models"].as_array().expect("models").is_empty());
     assert_eq!(body["accounts"][0]["is_active"], false);
-    // Reading is not a request to discover: the torn-down rows stay gone.
     assert!(h
         .state
         .store
@@ -895,9 +821,6 @@ async fn teardown_clears_both_tables_and_keeps_credentials() {
         .is_empty());
 }
 
-/// Gemini's OpenAI-compatible `/models` endpoint prefixes ids with `models/`. Discovery
-/// strips that prefix when consulting the vendored free-tier list so `models/gemini-2.5-flash`
-/// is marked free while paid/non-chat models (`models/gemini-2.5-pro`, embeddings) stay out.
 #[tokio::test]
 async fn gemini_models_prefix_discovery_widens_only_vendored_free_rows() {
     let (gemini_upstream, _hits) = start_mock(json!({
@@ -946,9 +869,6 @@ async fn gemini_models_prefix_discovery_widens_only_vendored_free_rows() {
     assert!(!row("models/text-embedding-004").free);
 }
 
-/// A daily exhaustion 429 parks that `(connection, model)` until UTC midnight, learns any
-/// stated limit from the error body, skips subsequent attempts without hitting upstream,
-/// and lets `free:<provider>` fall back cleanly to the next healthy free model.
 #[tokio::test]
 async fn per_model_daily_park_skips_exhausted_model_and_learns_limit() {
     use axum::routing::post;
@@ -1040,7 +960,6 @@ async fn per_model_daily_park_skips_exhausted_model_and_learns_limit() {
         .await
         .expect("enable");
 
-    // 1. Pinned call to llama-3.3-70b-versatile hits daily 429, parks it, and learns TPD.
     let (status, _) = h
         .post(
             "/v1/chat/completions",
@@ -1066,7 +985,6 @@ async fn per_model_daily_park_skips_exhausted_model_and_learns_limit() {
         Some(100_000)
     );
 
-    // 2. Even if the transient breaker is cleared, the daily park skips llama locally (0 new hits).
     h.state
         .dispatcher
         .breaker()
@@ -1084,7 +1002,6 @@ async fn per_model_daily_park_skips_exhausted_model_and_learns_limit() {
         "daily-parked model must not spend another upstream attempt"
     );
 
-    // 3. Requesting the Groq free pool (`free:groq`) falls back to llama-4-scout and succeeds.
     let (status, body) = h
         .post(
             "/v1/chat/completions",
@@ -1096,9 +1013,6 @@ async fn per_model_daily_park_skips_exhausted_model_and_learns_limit() {
     assert_eq!(llama_hits.load(Ordering::SeqCst), 1);
 }
 
-/// On boot (fresh `FreeRotation`), today's `usage` rows rebuild per-model RPD counts so an
-/// already-exhausted Gemini free-mode key (20 RPD) is parked before spending an upstream
-/// attempt — while a *paid* Gemini key (`free_mode = false`) is never gated by free limits.
 #[tokio::test]
 async fn boot_usage_seed_enforces_gemini_rpd_and_never_gates_paid_account() {
     use axum::routing::post;
@@ -1132,7 +1046,6 @@ async fn boot_usage_seed_enforces_gemini_rpd_and_never_gates_paid_account() {
         let _ = axum::serve(listener, mock).await;
     });
 
-    // Harness 1: free-mode Gemini account with 20 usage rows already logged today.
     let h_free = harness().await;
     let free_conn = h_free
         .state
@@ -1171,9 +1084,6 @@ async fn boot_usage_seed_enforces_gemini_rpd_and_never_gates_paid_account() {
         .save_free_mode_config(&json!({}), &json!({ "enabled": true }))
         .await
         .expect("enable");
-    // Record in the real `usage.model` shape (`"{provider}/{model}"`) that `record_once`
-    // writes in production — mixing `gemini/gemini-2.5-flash` and `gemini/models/gemini-2.5-flash`
-    // to prove both strip cleanly to the live bare key `gemini-2.5-flash`.
     for i in 0..20 {
         let recorded_model = if i == 0 {
             "gemini/models/gemini-2.5-flash"
@@ -1238,7 +1148,6 @@ async fn boot_usage_seed_enforces_gemini_rpd_and_never_gates_paid_account() {
         .model_daily_park_wait(free_conn.id, "gemini-2.5-flash")
         .is_some());
 
-    // Harness 2: paid Gemini account (free_mode=false) with 20 usage rows today is NOT gated.
     let h_paid = harness().await;
     let paid_conn = h_paid
         .state
@@ -1309,9 +1218,6 @@ async fn boot_usage_seed_enforces_gemini_rpd_and_never_gates_paid_account() {
     );
 }
 
-/// A 413/429 error body naming a tighter TPM limit (Groq's real prose shape) tightens the
-/// effective per-model TPM cap in `FreeRotation`, and completion token recording feeds the
-/// 60 s TPM window so the next request is gated locally without hitting upstream.
 #[tokio::test]
 async fn learned_limit_from_413_tightens_tpm_and_gates_next_send() {
     use axum::routing::post;
@@ -1405,7 +1311,6 @@ async fn learned_limit_from_413_tightens_tpm_and_gates_next_send() {
         .await
         .expect("enable");
 
-    // 1. First request succeeds and records 7,000 tokens (under vendored 12,000 TPM).
     let (status, body) = h
         .post(
             "/v1/chat/completions",
@@ -1415,7 +1320,6 @@ async fn learned_limit_from_413_tightens_tpm_and_gates_next_send() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 
-    // 2. Second request returns Groq 413 naming Limit 6000 TPM -> tightens effective TPM to 6,000.
     let (status, _) = h
         .post(
             "/v1/chat/completions",
@@ -1434,7 +1338,6 @@ async fn learned_limit_from_413_tightens_tpm_and_gates_next_send() {
         "413 error body must tighten the learned TPM limit"
     );
 
-    // 3. Clear any breaker state and retry: proactive TPM gate (7,000 >= 6,000) skips locally.
     h.state
         .dispatcher
         .breaker()

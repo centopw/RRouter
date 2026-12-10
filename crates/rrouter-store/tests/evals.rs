@@ -1,9 +1,3 @@
-//! Eval suites, cases, runs and results at the store layer: bounds, ordering, the
-//! transactional completion, and the cascade.
-//!
-//! The HTTP surface and the background runner live in `rrouter-gateway/tests/evals.rs`;
-//! this file is about the invariants the runner depends on.
-
 use rrouter_store::{
     eval_passes, EvalRunStatus, EvalSummary, Store, MAX_EVAL_CASES, MAX_EVAL_MODEL,
     MAX_EVAL_SYSTEM_PROMPT, MAX_EVAL_TEXT,
@@ -90,7 +84,6 @@ fn a_suite_round_trips_and_its_name_is_unique() {
             .expect("exists");
         assert_eq!(contextual.system_prompt.as_deref(), Some("policy v2"));
 
-        // A duplicate rename is refused, and renaming onto itself is fine.
         assert!(store
             .update_eval_suite(second.id, Some("renamed"), None, None)
             .await
@@ -150,7 +143,6 @@ fn cases_are_validated_bounded_and_ordered() {
         );
         assert_eq!(store.eval_case_count(suite.id).await.expect("count"), 2);
 
-        // The cap is a store invariant, not only an API one.
         let room = MAX_EVAL_CASES - 2;
         for index in 0..room {
             store
@@ -234,7 +226,6 @@ fn a_run_starts_once_and_completes_once() {
             "a run starts once"
         );
 
-        // Results are written in completion order but read in case order.
         store
             .insert_eval_result(
                 run.id,
@@ -392,7 +383,6 @@ fn a_restart_fails_the_runs_it_left_active() {
             .expect("start")
             .expect("running");
 
-        // A run created at the cutoff instant is live work, not an orphan.
         assert_eq!(
             store
                 .fail_orphan_eval_runs(pending.created_at, "too early")
@@ -422,7 +412,6 @@ fn a_restart_fails_the_runs_it_left_active() {
                 "a swept run cannot be picked up again"
             );
         }
-        // A second sweep finds nothing.
         assert_eq!(
             store
                 .fail_orphan_eval_runs(running.created_at + 60, "again")

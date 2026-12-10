@@ -1,10 +1,3 @@
-//! The one call the proxy makes before it serializes a translated request:
-//! `provider.wire_profile()` handed to `rrouter_translate::build_request_with`.
-//!
-//! This lives in `rrouter-auth` because it is the seam between the provider registry and
-//! the translator; a registry entry that does not produce a usable profile is a routing
-//! bug that only shows up as a provider-side `422`/`400` otherwise.
-
 use rrouter_auth::registry;
 use rrouter_core::Dialect;
 use rrouter_translate::{build_request_with, parse_request, MaxTokensKey};
@@ -83,7 +76,6 @@ fn a_translated_request_to_claude_carries_the_registry_default_cap() {
     )
     .unwrap();
 
-    // The registry's 32k, not the translator's historical 4096 fallback.
     assert_eq!(body["max_tokens"], json!(32_000));
 }
 

@@ -1,7 +1,6 @@
 import * as Separator from "@radix-ui/react-separator";
 import { cx } from "../../lib/cx";
 
-/** Radix Separator with the dashboard's hairline. */
 export function Divider({
   vertical = false,
   className,

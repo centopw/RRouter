@@ -1,12 +1,3 @@
-//! Plumbing for provider-native endpoints the gateway forwards verbatim.
-//!
-//! Some capabilities are the provider's own wire format — `/v1/files`, `/v1/batches`,
-//! `/v1/rerank` — and translating them would mean inventing a second canonical model for
-//! no gain. This module owns the parts every such route repeats: resolving the account that
-//! serves a capability, building its headers, joining the reviewed endpoint with a
-//! sub-path and query, and turning an upstream failure into the shared `Error::Upstream`
-//! (which keeps the provider's payload for the client-facing envelope).
-
 use axum::http::header::CONTENT_TYPE;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
@@ -16,10 +7,8 @@ use rrouter_store::ConnectionScope;
 
 use crate::state::{AppState, Caller};
 
-/// Upstream error bodies are truncated to this many bytes before they are stored or echoed.
 const MAX_ERROR_BODY: usize = 4096;
 
-/// A provider capability that is forwarded rather than translated.
 #[derive(Clone, Copy)]
 pub(crate) enum Capability {
     Files,
@@ -27,7 +16,6 @@ pub(crate) enum Capability {
 }
 
 impl Capability {
-    /// The provider's reviewed endpoint, when it declares one.
     pub(crate) fn endpoint(self, spec: &ProviderSpec) -> Option<&'static str> {
         match self {
             Self::Files => spec.files_url(),
@@ -35,7 +23,6 @@ impl Capability {
         }
     }
 
-    /// What a `501` says the provider does not serve.
     pub(crate) fn unsupported(self) -> &'static str {
         match self {
             Self::Files => "file uploads for this provider",
@@ -44,20 +31,12 @@ impl Capability {
     }
 }
 
-/// One resolved upstream account for a capability.
 pub(crate) struct Target {
     pub spec: &'static ProviderSpec,
     pub credentials: Credentials,
-    /// Reviewed endpoint, moved to the connection's origin and carrying its query.
     pub base: String,
 }
 
-/// The account that will serve `capability`, or `None` when nobody can.
-///
-/// Resolution follows the routing rules: only connections this caller may use (a team key
-/// sees that team's accounts, never the instance's shared rows) and only providers that
-/// declare the endpoint. `requested` pins a provider by id and is validated first, so a
-/// typo is a `400` rather than a silent fallback to some other account.
 pub(crate) async fn resolve_target(
     state: &AppState,
     caller: &Caller,
@@ -103,7 +82,6 @@ pub(crate) async fn resolve_target(
     }))
 }
 
-/// Provider headers (auth, mandatory headers, the client's allowlisted betas).
 pub(crate) fn outbound_headers(
     spec: &ProviderSpec,
     creds: &Credentials,
@@ -123,10 +101,6 @@ pub(crate) fn outbound_headers(
     Ok(headers)
 }
 
-/// The reviewed endpoint plus a sub-path and the client's own query.
-///
-/// The query is appended verbatim (`&` vs `?` chosen by what the endpoint already has), so
-/// a provider's pagination or filter parameters reach it byte for byte.
 pub(crate) fn sub_url(base: &str, suffix: &str, query: Option<&str>) -> String {
     let mut url = format!("{base}{suffix}");
     if let Some(query) = query.filter(|query| !query.is_empty()) {
@@ -136,10 +110,6 @@ pub(crate) fn sub_url(base: &str, suffix: &str, query: Option<&str>) -> String {
     url
 }
 
-/// The client's query with this gateway's own `provider` pin removed.
-///
-/// Everything else is kept byte for byte: a provider's filter, cursor and order parameters
-/// are part of its API and re-encoding them would change the request.
 pub(crate) fn client_query(raw: Option<&str>) -> Option<String> {
     let raw = raw?;
     let kept: Vec<&str> = raw
@@ -152,12 +122,6 @@ pub(crate) fn client_query(raw: Option<&str>) -> Option<String> {
     (!kept.is_empty()).then(|| kept.join("&"))
 }
 
-/// Forward one request and relay the provider's answer as bytes.
-///
-/// A non-2xx answer becomes [`Error::Upstream`] with the parsed payload intact, so the
-/// client-facing envelope keeps the provider's `type`/`code`/`message` instead of a
-/// formatted summary. A success relays the status, the content type and the exact bytes —
-/// no re-serialization, which is what keeps a batch file or a file download byte-safe.
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn relay(
     state: &AppState,
@@ -196,10 +160,6 @@ pub(crate) async fn relay(
     Ok(out)
 }
 
-/// Forward one request, checking the status now and streaming the body to the client.
-///
-/// Used for a file's content, where the body is the provider's file and buffering it would
-/// put an arbitrary file in gateway memory.
 pub(crate) async fn relay_stream(
     state: &AppState,
     target: &Target,
@@ -230,7 +190,6 @@ pub(crate) async fn relay_stream(
     Ok(out)
 }
 
-/// An upstream failure with its body and parsed payload intact.
 pub(crate) fn upstream_error(provider: &str, status: u16, bytes: &[u8]) -> Error {
     let text = String::from_utf8_lossy(bytes);
     let body = if text.len() > MAX_ERROR_BODY {
@@ -258,7 +217,6 @@ pub(crate) fn transport_error(e: reqwest::Error) -> Error {
     }
 }
 
-/// `?provider=` from a raw query, for pinning the account that serves the call.
 pub(crate) fn query_provider(raw: Option<&str>) -> Option<String> {
     raw?.split('&')
         .find_map(|pair| pair.strip_prefix("provider="))
@@ -266,11 +224,6 @@ pub(crate) fn query_provider(raw: Option<&str>) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// One provider-assigned id from a path segment.
-///
-/// Provider ids are opaque tokens (`file-abc123`, `batch_xyz`). Anything that is not a
-/// bounded token — a slash from a decoded `%2F`, a traversal segment, an oversized value —
-/// is refused before a URL is built, so the forwarded path cannot escape the endpoint.
 pub(crate) fn resource_id<'a>(kind: &str, raw: &'a str) -> Result<&'a str, Error> {
     let valid = !raw.is_empty()
         && raw.len() <= 128
@@ -338,7 +291,6 @@ mod tests {
             sub_url("https://api.openai.com/v1/files", "", Some("limit=2")),
             "https://api.openai.com/v1/files?limit=2"
         );
-        // A connection-level query (api-version) already opened the query string.
         assert_eq!(
             sub_url(
                 "https://tenant.example/v1/files?api-version=1",

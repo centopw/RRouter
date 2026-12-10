@@ -41,6 +41,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
       - run: cargo fmt --all --check
       # One version source: Cargo.toml. Fails a PR that lets a derived carrier drift or
       # cuts a version without a CHANGELOG section.
@@ -50,6 +53,13 @@ jobs:
       # and the tool itself has to keep working: `test-surface-map.sh` runs both.
       - name: Check the surface map
         run: ./scripts/test-surface-map.sh
+      # No comments in Rust or dashboard TypeScript. Its own edge cases run first, then
+      # the tree is checked, so a broken lexer fails the gate rather than passing silently.
+      - name: Check for comments
+        run: |
+          python3 scripts/no-comments.py --self-test
+          node ui/scripts/no-comments.mjs --self-test
+          python3 scripts/no-comments.py --check
       # Static validation of the workflows themselves (pinned upstream image).
       - name: Lint GitHub Actions workflows
         uses: docker://rhysd/actionlint:1.7.12

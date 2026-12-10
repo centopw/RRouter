@@ -1,4 +1,3 @@
-/** Dashboard identity: the signed-out auth surface and user administration. */
 import { api } from "./api";
 
 export type UserRole = "admin" | "member" | "viewer";
@@ -116,7 +115,6 @@ export function revokeInvite(id: string): Promise<void> {
   return api.del<void>(`/api/users/invites/${encodeURIComponent(id)}`);
 }
 
-/** Password rules shared by every set-password screen. */
 export const MIN_PASSWORD = 12;
 
 export function passwordStrength(value: string): { filled: number; label: string } {
@@ -126,7 +124,6 @@ export function passwordStrength(value: string): { filled: number; label: string
   return { filled, label };
 }
 
-/** The machine-readable `error.code` of an admin API failure, or "". */
 export function apiCode(error: unknown): string {
   const body = (error as { body?: unknown })?.body;
   if (typeof body === "object" && body !== null && "error" in body) {
@@ -145,14 +142,8 @@ export type AuditEvent = {
   detail: string | null;
 };
 
-/** Events per `/api/audit` request. The server clamps `limit` to 1–500. */
 export const AUDIT_PAGE_SIZE = 100;
 
-/**
- * Newest first, optionally narrowed to one exact `kind`. `before` is the **row id** to page
- * below (the store keyset-pages on `id`, not on `ts`), so a caller walks the whole log by
- * passing the oldest loaded event's id back in.
- */
 export async function listAudit(
   kind?: string,
   before?: number,
@@ -170,14 +161,8 @@ export type SessionRow = {
   created_at: number;
   expires_at: number;
   current: boolean;
-  /**
-   * Address that created the session, as the gateway received it. `null` for rows written
-   * before schema v28, which stored no session metadata.
-   */
   ip: string | null;
-  /** Raw `User-Agent`, bounded by the gateway. `null` for legacy rows. */
   user_agent: string | null;
-  /** A short label the gateway derives from the user agent, e.g. "Chrome on macOS". */
   device_label: string | null;
 };
 

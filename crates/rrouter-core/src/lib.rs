@@ -1,6 +1,3 @@
-//! Shared types for RRouter: protocol dialects, errors, and the canonical
-//! request/response model that translators normalize to.
-
 pub mod dialect;
 pub mod error;
 pub mod sse;

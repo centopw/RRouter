@@ -1,5 +1,3 @@
-/** Display helpers. Numbers are compact, times are local, nothing is faked. */
-
 export function compact(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   const abs = Math.abs(n);
@@ -9,7 +7,6 @@ export function compact(n: number | null | undefined): string {
   return String(n);
 }
 
-/** Two significant decimals, trailing zeros dropped: 1.20 -> "1.2", 12.0 -> "12". */
 function scaled(n: number): string {
   const fixed = n >= 100 ? n.toFixed(0) : n >= 10 ? n.toFixed(1) : n.toFixed(2);
   return fixed.replace(/\.0+$/, "").replace(/(\.\d)0$/, "$1");
@@ -24,14 +21,8 @@ export function pct(n: number): string {
   return `${n.toFixed(1)}%`;
 }
 
-/** One USD is 1,000,000 micros: the smallest unit any provider charges. */
 const MICROS = 1_000_000;
 
-/**
- * Money from micros. Two decimals minimum so a zero reads as money; four decimals from a cent
- * up, up to six below it so a fraction of a cent stays visible instead of rounding to nothing.
- * `dash` shows absent spend (or zero) as an em dash.
- */
 export function usd(micros: number | null | undefined, opts?: { dash?: boolean }): string {
   if (micros === null || micros === undefined || !Number.isFinite(micros)) {
     return opts?.dash ? "—" : "$0.00";
@@ -39,17 +30,11 @@ export function usd(micros: number | null | undefined, opts?: { dash?: boolean }
   if (micros === 0 && opts?.dash) return "—";
   const dollars = micros / MICROS;
   if (Math.abs(dollars) < 0.01) {
-    // Fractional digits beyond two are kept only while they carry information.
     return `$${dollars.toFixed(6).replace(/(\.\d{2}\d*?)0+$/, "$1")}`;
   }
   return `$${dollars.toFixed(4)}`;
 }
 
-/**
- * Display money from micros for caps, KPIs, and totals: two decimals from a cent ($0.01) up
- * (`$0.50`, `$24.10`, `$42.17`), keeping `usd()` precision below a cent so fractional-cent
- * totals stay visible. Keep `usd()` for per-request costs where four decimals carry meaning.
- */
 export function usdDisplay(micros: number | null | undefined, opts?: { dash?: boolean }): string {
   if (micros === null || micros === undefined || !Number.isFinite(micros)) {
     return opts?.dash ? "—" : "$0.00";
@@ -62,7 +47,6 @@ export function usdDisplay(micros: number | null | undefined, opts?: { dash?: bo
   return usd(micros, opts);
 }
 
-/** Micros as an editable dollar string: `2500000` -> "2.5", `1` -> "0.000001". */
 export function usdInput(micros: number): string {
   if (!(micros > 0)) return "";
   return (micros / MICROS)
@@ -71,10 +55,6 @@ export function usdInput(micros: number): string {
     .replace(/\.$/, "");
 }
 
-/**
- * A dollar field's value in micros, or why it is not one: non-negative, at most
- * six decimals (one micro is the smallest unit), empty or zero meaning unlimited.
- */
 export function parseUsd(value: string): { micros: number } | { problem: string } {
   const text = value.trim();
   if (text === "") return { micros: 0 };
@@ -106,10 +86,6 @@ export function ago(ts: number): string {
   return `${Math.floor(secs / 86400)}d ago`;
 }
 
-/**
- * Floor-based human duration (`"11d 23h"`, `"2h 59m"`, `"45m"`), never rounding a remainder
- * up into `"2h 60m"` or `"11d 24h"`.
- */
 export function duration(secs: number): string {
   const s = Number.isFinite(secs) && secs > 0 ? Math.floor(secs) : 0;
   const d = Math.floor(s / 86_400);
@@ -124,7 +100,6 @@ export function uptime(secs: number): string {
   return duration(secs);
 }
 
-/** Split a model reference into provider and id; both halves may be absent. */
 export function splitRef(ref: string): { provider: string | null; id: string } {
   const slash = ref.indexOf("/");
   return slash === -1

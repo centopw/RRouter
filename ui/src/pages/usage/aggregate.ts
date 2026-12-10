@@ -1,18 +1,9 @@
-/**
- * Pure rollups behind the Usage page. One source feeds everything:
- * `/api/usage/summary?group_by=connection`. Account rows group it by connection, and
- * provider/model rows fold the same rows by (provider, model), which is exactly what
- * the ungrouped summary would return, so the two can never disagree.
- */
-
 import type { UsageSummaryByConnection as ConnectionRow, UsageSummaryRow } from "../../lib/api";
 
 export type Totals = {
   requests: number;
   errors: number;
-  /** Input + output tokens, matching the Activity page. Cache tokens are excluded. */
   tokens: number;
-  /** USD in micros, priced from catalog prices. */
   costMicros: number;
 };
 
@@ -21,11 +12,9 @@ export type ModelNode = { model: string; totals: Totals };
 export type ProviderNode = { provider: string; totals: Totals; models: ModelNode[] };
 
 export type AccountNode = {
-  /** `null` is the "Unattributed" bucket for requests no account was recorded for. */
   connectionId: string | null;
   totals: Totals;
   models: ModelNode[];
-  /** False for a known connection the range has no requests for. */
   observed: boolean;
 };
 
@@ -50,7 +39,6 @@ function addSummaryRow(totals: Totals, row: UsageSummaryRow): void {
   totals.costMicros += row.cost_micros;
 }
 
-/** Error rate as a percentage, 0 when nothing was served. */
 export function errorRateOf(totals: Totals): number {
   return totals.requests > 0 ? (totals.errors / totals.requests) * 100 : 0;
 }
@@ -63,11 +51,6 @@ function byTokens(a: ModelNode, b: ModelNode): number {
   return b.totals.tokens - a.totals.tokens || a.model.localeCompare(b.model);
 }
 
-/**
- * Summary rows → providers, ranked by spend then tokens, each with ranked models.
- * Connection-grouped rows fold to the same result: rows for one (provider, model)
- * across several accounts are summed into one model node.
- */
 export function buildProviderNodes(rows: UsageSummaryRow[]): ProviderNode[] {
   const providers = new Map<string, Map<string, Totals>>();
   for (const row of rows) {
@@ -98,7 +81,6 @@ export function buildProviderNodes(rows: UsageSummaryRow[]): ProviderNode[] {
   return nodes;
 }
 
-/** Connection-grouped summary rows → per-provider account rows with their models. */
 export function buildAccountNodes(rows: ConnectionRow[]): Map<string, AccountNode[]> {
   const byProvider = new Map<string, Map<string, AccountNode>>();
   for (const row of rows) {
@@ -136,10 +118,6 @@ export function buildAccountNodes(rows: ConnectionRow[]): Map<string, AccountNod
   return out;
 }
 
-/**
- * Add every known connection as an account row, even when the range has no requests
- * for it, so a configured-but-idle account still shows its quota.
- */
 export function mergeKnownAccounts(
   observed: Map<string, AccountNode[]>,
   known: AccountRef[],
@@ -168,11 +146,6 @@ export function mergeKnownAccounts(
   return out;
 }
 
-/**
- * Append an empty provider row for each provider in `withQuota` that has no traffic
- * in the range. Quota is current-window, not range-gated, so a provider idle in the
- * last hour must not take its 95%-used plan out of the table with it.
- */
 export function withQuotaShells(nodes: ProviderNode[], withQuota: Iterable<string>): ProviderNode[] {
   const present = new Set(nodes.map((node) => node.provider));
   const shells: ProviderNode[] = [];

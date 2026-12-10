@@ -1,13 +1,5 @@
-//! Incremental SSE framing, shared by every upstream reader and downstream writer.
-//!
-//! Upstreams emit either OpenAI-style `data: {json}\n\n` frames or Anthropic-style
-//! `event: name\ndata: {json}\n\n` frames. The decoder is byte-oriented and handles
-//! frames split across arbitrary chunk boundaries — the failure mode that desyncs
-//! line-buffered Node parsers under 100k+ token payloads.
-
 use bytes::{Buf, BytesMut};
 
-/// One decoded SSE frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SseFrame {
     pub event: Option<String>,
@@ -20,7 +12,6 @@ impl SseFrame {
     }
 }
 
-/// Byte-level SSE decoder. Feed raw chunks; drain frames.
 #[derive(Debug, Default)]
 pub struct SseCodec {
     buf: BytesMut,
@@ -41,23 +32,18 @@ impl SseCodec {
         self.buf.len()
     }
 
-    /// Pull the next complete frame. Returns `None` when more bytes are needed.
     pub fn next_frame(&mut self) -> Option<SseFrame> {
         loop {
             let end = find_frame_end(&self.buf)?;
             let raw = self.buf.split_to(end);
-            // Drop the blank-line separator that terminated the frame.
             let sep = frame_separator_len(&self.buf);
             self.buf.advance(sep);
             if let Some(frame) = parse_frame(&raw) {
                 return Some(frame);
             }
-            // Pure-comment or empty frame (e.g. Anthropic `ping`): keep scanning.
         }
     }
 
-    /// Flush a trailing frame that never got its blank-line terminator
-    /// (some upstreams close the connection right after the last `data:`).
     pub fn finish(&mut self) -> Option<SseFrame> {
         if self.buf.is_empty() {
             return None;
@@ -110,7 +96,6 @@ fn parse_frame(raw: &[u8]) -> Option<SseFrame> {
     has_data.then_some(SseFrame { event, data })
 }
 
-/// Render one frame in OpenAI wire shape.
 pub fn render_openai(data: &str, event: Option<&str>) -> String {
     let mut s = String::with_capacity(data.len() + 16);
     if let Some(ev) = event {
@@ -124,7 +109,6 @@ pub fn render_openai(data: &str, event: Option<&str>) -> String {
     s
 }
 
-/// Render one frame in Anthropic wire shape (`event:` always present).
 pub fn render_anthropic(event: &str, data: &str) -> String {
     let mut s = String::with_capacity(data.len() + event.len() + 24);
     s.push_str("event: ");

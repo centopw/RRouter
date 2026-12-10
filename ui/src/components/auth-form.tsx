@@ -16,7 +16,6 @@ import { BrandMark } from "./brand-mark";
 import { saveBlob } from "../lib/http";
 import { passwordStrength, MIN_PASSWORD } from "../lib/auth";
 
-/** Shared frame identifies the gateway throughout sign-in, invitation and recovery. */
 export function AuthShell({ children, width = 440 }: { children: ReactNode; width?: number }) {
   return (
     <div className="flex min-h-dvh flex-col bg-bg text-fg">
@@ -34,7 +33,6 @@ export function AuthShell({ children, width = 440 }: { children: ReactNode; widt
   );
 }
 
-/** Bordered panel, generous padding. No elevation: it is not a layer over the page. */
 export function AuthCard({ children, className }: { children: ReactNode; className?: string }) {
   return (
     <section
@@ -84,7 +82,6 @@ type AuthFieldContextValue = {
 
 const AuthFieldContext = createContext<AuthFieldContextValue | null>(null);
 
-/** A label, a control and an optional hint or error. */
 export function AuthField({
   label,
   hint,
@@ -139,7 +136,6 @@ export function AuthField({
   );
 }
 
-/** Tall text input used by every auth form. */
 export function AuthInput({
   id,
   name,
@@ -154,7 +150,6 @@ export function AuthInput({
   ariaDescribedBy,
 }: {
   id?: string;
-  /** Form field name, so a submit can read the DOM value rather than React state. */
   name?: string;
   type?: string;
   value: string;
@@ -197,10 +192,6 @@ export function AuthInput({
   );
 }
 
-/**
- * Password input with an advisory meter. Only the 12-character minimum blocks submit;
- * the filled segments and the label are `aria-hidden`, the rule line is not.
- */
 export function PasswordField({
   id,
   name,
@@ -222,7 +213,6 @@ export function PasswordField({
   disabled?: boolean;
   aside?: ReactNode;
   problem?: string | null;
-  /** Set screens show the strength meter and the length rule; sign-in shows neither. */
   rules?: boolean;
 }) {
   const autoId = useId();
@@ -303,7 +293,6 @@ export function PasswordField({
   );
 }
 
-/** `role="alert"` callout, tinted rather than red text alone. */
 export function AuthNotice({
   tone = "neg",
   children,
@@ -323,10 +312,6 @@ export function AuthNotice({
   );
 }
 
-/**
- * The ten recovery codes, shown exactly once. Codes live only in component state:
- * never storage, never the URL.
- */
 export function RecoveryCodes({ codes }: { codes: string[] }) {
   const text = codes.join("\n");
   const [copied, copy] = useCopy();
@@ -352,7 +337,6 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
         </Button>
         <Button onClick={download}>Download .txt</Button>
         <Button onClick={() => window.print()}>Print</Button>
-        {/* The label flip is invisible to a screen reader; this announces the copy once. */}
         <span role="status" aria-live="polite" className="sr-only">
           {copied === text ? "Copied to clipboard" : ""}
         </span>
@@ -361,11 +345,6 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
   );
 }
 
-/**
- * The action row shared by every auth screen: the secondary choice on the left in the
- * normal button style, the primary action on the right in the accent fill. Same order on
- * every screen, so muscle memory transfers.
- */
 export function AuthActions({ secondary, children }: { secondary?: ReactNode; children: ReactNode }) {
   return (
     <div className="mt-6 flex items-center justify-between gap-3">
@@ -375,7 +354,6 @@ export function AuthActions({ secondary, children }: { secondary?: ReactNode; ch
   );
 }
 
-/** The primary action of an auth card: 44px tall, centered label, no trailing arrow. */
 export function AuthPrimary({
   children,
   type = "submit",

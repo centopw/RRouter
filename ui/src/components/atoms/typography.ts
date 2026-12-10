@@ -1,5 +1,3 @@
-/** The shared type steps and text tones. Kept separate from the components so the
- *  layout primitives can reuse the same class maps. */
 export type TextVariant =
   | "hero"
   | "kpi"

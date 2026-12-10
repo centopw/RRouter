@@ -1,12 +1,3 @@
-//! `GET /api/capabilities` — which providers serve each non-chat endpoint, and the
-//! operator's stored default for it.
-//!
-//! Admin-only: the per-provider account counts are operator data, so the route lives on
-//! the admin router rather than the read-only dashboard surface. The capability lists
-//! mirror the gates the request path applies, so a default the page offers can actually
-//! be served: search by `search_spec`, rerank by `rerank_endpoint`, embeddings by the
-//! dialect `embeddings_inner` accepts.
-
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -19,7 +10,6 @@ use super::{admin_error, ok_json};
 use crate::settings::{self, CapabilityDefault};
 use crate::state::AppState;
 
-/// `GET /api/capabilities`.
 pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     let connections = match state.store.list_connections(None).await {
         Ok(connections) => connections,
@@ -33,8 +23,6 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     ok_json(aggregate(defaults, &connections))
 }
 
-/// One provider row before it is serialized: kept typed so the sort is on the facts the
-/// wire carries rather than on a JSON projection of them.
 struct Row {
     provider: &'static str,
     display: &'static str,
@@ -54,15 +42,11 @@ impl Row {
     }
 }
 
-/// The aggregate body for `defaults` and the instance's connections. Pure so the shape
-/// and the active-only counting stay testable apart from the store.
 fn aggregate(defaults: Value, connections: &[Connection]) -> Value {
     let mut search = Vec::new();
     let mut rerank = Vec::new();
     let mut embeddings = Vec::new();
     for spec in rrouter_auth::registry::all() {
-        // Only active connections name a provider; a disabled account is kept in the
-        // store but serves nothing, so it must not mark the provider connected.
         let accounts = connections
             .iter()
             .filter(|conn| conn.is_active && conn.provider == spec.id)
@@ -83,7 +67,6 @@ fn aggregate(defaults: Value, connections: &[Connection]) -> Value {
                 accounts,
             });
         }
-        // The same eligibility gate `embeddings_inner` applies before it dispatches.
         if matches!(
             spec.default_dialect,
             Dialect::OpenAiChat | Dialect::OpenAiEmbeddings
@@ -106,7 +89,6 @@ fn aggregate(defaults: Value, connections: &[Connection]) -> Value {
     })
 }
 
-/// Sort by display name, then provider id (community manifests can share a display).
 fn rows(mut rows: Vec<Row>) -> Vec<Value> {
     rows.sort_by(|a, b| (a.display, a.provider).cmp(&(b.display, b.provider)));
     rows.into_iter().map(Row::into_value).collect()
@@ -149,8 +131,6 @@ mod tests {
             .unwrap_or_else(|| panic!("{provider} missing from {list}"))
     }
 
-    /// Search rows carry the model their spec would use, counts include only active
-    /// connections, and the stored defaults are echoed unchanged.
     #[test]
     fn aggregate_lists_capable_providers_with_active_counts() {
         let connections = vec![
@@ -185,7 +165,6 @@ mod tests {
         sorted.sort_unstable();
         assert_eq!(displays, sorted, "sorted by display");
 
-        // Anthropic's dialect is not embeddings-eligible; OpenAI's is.
         let embeddings = &out["providers"]["embeddings"];
         assert!(embeddings
             .as_array()
@@ -197,12 +176,10 @@ mod tests {
         assert_eq!(openai["connected"], json!(true));
         assert_eq!(openai["accounts"], json!(1));
 
-        // A compiled provider with no connection is listed but not connected.
         let groq = find(embeddings, "groq");
         assert_eq!(groq["connected"], json!(false));
         assert_eq!(groq["accounts"], json!(0));
 
-        // Rerank is manifest-driven; a core provider without the endpoint is absent.
         let rerank = &out["providers"]["rerank"];
         assert!(rerank
             .as_array()

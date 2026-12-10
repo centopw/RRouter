@@ -5,11 +5,6 @@ import { AuthActions, AuthCard, AuthField, AuthInput, AuthNotice, AuthPrimary, A
 import { Button } from "../../components/ui";
 import { safeNext } from "./sign-in";
 
-/**
- * Break-glass sign-in for deployments that run RROUTER_ADMIN_TOKEN. The token is kept in
- * session storage only and never becomes a user session, so it has its own screen rather
- * than a form tucked under the normal one.
- */
 export default function TokenSignIn() {
   const navigate = useNavigate();
   const [params] = useSearchParams();

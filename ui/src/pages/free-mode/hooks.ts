@@ -1,9 +1,3 @@
-/**
- * React Query hooks for the redesigned Free mode surface.
- *
- * Lives under `ui/src/pages/free-mode/` while sharing `qk.freeMode` with `lib/queries.ts`
- * so Advanced import/discover/teardown mutations keep the cache in sync automatically.
- */
 import { useCallback, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ApiError, api } from "../../lib/api";
@@ -24,7 +18,6 @@ import {
   modelKey,
 } from "./model";
 
-/** Toggle pool (`enabled`) or automatic fallback (`fallback_on_quota`). */
 export function usePatchFreeMode() {
   const client = useQueryClient();
   return useMutation({
@@ -35,7 +28,6 @@ export function usePatchFreeMode() {
   });
 }
 
-/** Enable/disable one free model with per-row busy tracking and immediate cache update. */
 export function useToggleFreeModel() {
   const client = useQueryClient();
   const [pendingKeys, setPendingKeys] = useState<Set<string>>(() => new Set());
@@ -73,10 +65,6 @@ export function useToggleFreeModel() {
   return { ...mutation, isRowPending };
 }
 
-/**
- * Probe one free model inline ("Try"). Supports testing several rows independently
- * without blocking unrelated rows.
- */
 export function useProbeFreeModel() {
   const client = useQueryClient();
   const [probingKeys, setProbingKeys] = useState<Set<string>>(() => new Set());
@@ -125,13 +113,6 @@ export function useProbeFreeModel() {
   return { probe, isRowProbing, errorForRow };
 }
 
-/**
- * Refresh button behavior:
- *   - When the pool is off: re-fetches public catalogs (`GET /api/free-mode?refresh=true`)
- *     without running live probes.
- *   - When the pool is on: refreshes catalogs and re-probes every enabled usable model
- *     (`POST /api/free-mode/probe { all: true, refresh_catalogs: true }`), then reloads state.
- */
 export function useRefreshFreeMode() {
   const client = useQueryClient();
   return useMutation({
@@ -150,13 +131,7 @@ export function useRefreshFreeMode() {
   });
 }
 
-// ================================================================ Egress pool (#19)
-//
-// Data layer for the Free mode "Egress pool" section: wire types, a defensive parser,
-// the `/api/egress*` client, pure view helpers, and the React Query hooks. Everything
-// above `useEgressPool` is pure so `egress.test.ts` can exercise it without network/DOM.
 
-/** Where a pool member runs. Deploy-capable kinds are the ones RRouter can push to. */
 export type EgressKind = "worker" | "vercel" | "netlify" | "deno" | "vps" | "custom";
 export const EGRESS_KINDS: readonly EgressKind[] = [
   "worker",
@@ -167,7 +142,6 @@ export const EGRESS_KINDS: readonly EgressKind[] = [
   "custom",
 ];
 
-/** Platforms `POST /api/egress/deploy` can create a relay on. */
 export type EgressDeployPlatform = "cloudflare" | "vercel" | "netlify";
 export const EGRESS_DEPLOY_PLATFORMS: ReadonlyArray<{
   id: EgressDeployPlatform;
@@ -206,9 +180,7 @@ export function deployPlatform(id: EgressDeployPlatform): (typeof EGRESS_DEPLOY_
 export type EgressHealth = {
   ok: boolean | null;
   keys: boolean;
-  /** Unix seconds of the last health probe; `null` = never probed. */
   checked_at: number | null;
-  /** IP the relay reported from its own `/health` — the real quota bucket. */
   egress_ip: string | null;
   colo: string | null;
   latency_ms: number | null;
@@ -223,19 +195,14 @@ export type EgressMember = {
   region_hint: string | null;
   enabled: boolean;
   trusted: boolean;
-  /** Learned/seeded per-egress ceilings, enforced client-side. `null` = no cap. */
   max_rps: number | null;
   max_rpd: number | null;
-  /** Current usage against those ceilings. */
   rps_now: number | null;
   rpd_used: number | null;
   ok_count: number;
   fail_count: number;
-  /** Shares an egress IP with an earlier member, so it adds no new capacity. */
   duplicate_bucket: boolean;
-  /** Unix seconds the breaker keeps this member out of rotation until; `null` = in rotation. */
   quarantined_until: number | null;
-  /** Deploy origin when RRouter created the relay (`cloudflare` | `vercel` | `netlify`). */
   deploy_provider: string | null;
   health: EgressHealth;
 };
@@ -281,7 +248,6 @@ function strList(value: unknown): string[] {
 
 function parseHealth(raw: Record<string, unknown>): EgressHealth {
   const health = isRecord(raw.health) ? raw.health : {};
-  // `/health` reports `egress: [{ip, colo}]`; the gateway may flatten it to `egress_ip`.
   const firstEgress =
     Array.isArray(health.egress) && isRecord(health.egress[0]) ? health.egress[0] : {};
   const ok =
@@ -297,7 +263,6 @@ function parseHealth(raw: Record<string, unknown>): EgressHealth {
   };
 }
 
-/** One pool member from the wire. Unknown/missing fields degrade, never throw. */
 export function parseEgressMember(raw: unknown): EgressMember | null {
   if (!isRecord(raw)) return null;
   const id = str(raw.id);
@@ -326,7 +291,6 @@ export function parseEgressMember(raw: unknown): EgressMember | null {
   };
 }
 
-/** `GET /api/egress` body: `{ members: [...] }`, `{ pool: [...] }`, or a bare array. */
 export function parseEgressPool(raw: unknown): EgressPool {
   const list = Array.isArray(raw)
     ? raw
@@ -344,7 +308,6 @@ export function parseEgressPool(raw: unknown): EgressPool {
   };
 }
 
-/** "kilo, ovh  openrouter" → ["kilo", "ovh", "openrouter"], deduped, lower-cased. */
 export function splitPlatforms(text: string): string[] {
   const seen = new Set<string>();
   for (const part of text.split(/[\s,]+/)) {
@@ -364,7 +327,6 @@ export type EgressStatus = {
   detail: string | null;
 };
 
-/** One status line per member, most actionable state first. */
 export function egressStatus(member: EgressMember, nowSecs = Date.now() / 1000): EgressStatus {
   if (!member.enabled) return { tone: "muted", label: "off", detail: null };
   if (isQuarantined(member, nowSecs)) {
@@ -397,7 +359,6 @@ export type EgressSummary = {
   distinctIps: number;
   duplicates: number;
   quarantined: number;
-  /** "6 egresses, 5 healthy, 4 distinct IPs" */
   sentence: string;
 };
 
@@ -428,12 +389,10 @@ export function summarizeEgressPool(
 export type EgressUsage = {
   used: number | null;
   max: number | null;
-  /** 0–100 when a positive cap is known (missing usage counts as 0), else `null` (no bar). */
   percent: number | null;
   text: string;
 };
 
-/** "3 / 200" with a percentage for the meter; "—" or "12 · no cap" when a side is unknown. */
 export function egressUsage(used: number | null, max: number | null): EgressUsage {
   const percent =
     max !== null && max > 0 ? Math.min(100, Math.max(0, ((used ?? 0) / max) * 100)) : null;
@@ -466,7 +425,6 @@ export const EMPTY_CONNECT_DRAFT: ConnectDraft = {
 
 export type DraftCheck<T> = { problems: Partial<Record<string, string>>; input: T | null };
 
-/** Normalise a relay URL to its OpenAI base (`…/v1`), trimming trailing slashes. */
 export function normalizeRelayUrl(text: string): string {
   const trimmed = text.trim().replace(/\/+$/, "");
   if (!trimmed) return "";
@@ -543,7 +501,6 @@ export function checkDeployDraft(draft: DeployDraft): DraftCheck<EgressDeployInp
   return { problems, input };
 }
 
-// ---------------------------------------------------------------- egress API
 
 export const EGRESS_ENDPOINTS = {
   list: "/api/egress",
@@ -565,7 +522,6 @@ export function deployEgress(input: EgressDeployInput): Promise<unknown> {
   return api.post<unknown>(EGRESS_ENDPOINTS.deploy, input);
 }
 
-/** Re-probe `/health` on every member, or one when `id` is given. */
 export function checkEgressHealth(id?: string): Promise<unknown> {
   return api.post<unknown>(EGRESS_ENDPOINTS.health, id ? { id } : {});
 }
@@ -578,12 +534,10 @@ export function setEgressTrust({ id, trusted }: { id: string; trusted: boolean }
   return api.patch<unknown>(EGRESS_ENDPOINTS.member(id), { trusted });
 }
 
-/** A gateway built before the egress pool answers 404/405 on `/api/egress`. */
 export function egressUnavailable(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 405);
 }
 
-// ---------------------------------------------------------------- egress hooks
 
 export const egressKey = ["egress"] as const;
 
@@ -621,7 +575,6 @@ export function useSetEgressTrust() {
   return useEgressMutation(setEgressTrust);
 }
 
-/** Refresh: probe health (all, or one row) then reload the pool. Tracks busy rows. */
 export function useCheckEgressHealth() {
   const client = useQueryClient();
   const [busy, setBusy] = useState<Set<string>>(() => new Set());

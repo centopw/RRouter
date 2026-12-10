@@ -8,11 +8,6 @@ import { when } from "../lib/format";
 
 type ActionResult = { accepted?: boolean; restarting?: boolean; message?: string; warning?: string };
 
-/**
- * Update controls. Checking and downloading are harmless; "restart to update" is only
- * offered where this process can actually replace itself. Container and Helm installs get
- * the supervisor command instead of a button that cannot work.
- */
 export function UpdateCard() {
   const toast = useToast();
   const client = useQueryClient();
@@ -33,8 +28,6 @@ export function UpdateCard() {
     return () => window.clearInterval(timer);
   }, [load]);
 
-  // A manual binary swap (Kubernetes image, package manager) leaves the persisted check
-  // older than this build. Refresh once on mount instead of showing stale release data.
   useEffect(() => {
     if (!status || autoChecked.current || !status.options.auto_check) return;
     const age = status.checked_at ? Date.now() / 1000 - status.checked_at : Infinity;

@@ -1,7 +1,5 @@
-/** Unified component barrel (all 27 atoms and 12 molecules). */
 export { cx } from "../../lib/cx";
 
-// Atoms (27 modules)
 export { Badge, type BadgeSize, type BadgeTone } from "./Badge";
 export { Button } from "./Button";
 export { Checkbox } from "./Checkbox";
@@ -30,7 +28,6 @@ export { useCopy } from "./useCopy";
 export type { Gap } from "./layout";
 export type { TextVariant, Tone } from "./typography";
 
-// Molecules (12 modules)
 export { AlertBanner, type AlertTone } from "../molecules/AlertBanner";
 export { Card } from "../molecules/Card";
 export { CardFooter } from "../molecules/CardFooter";

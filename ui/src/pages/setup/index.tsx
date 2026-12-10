@@ -61,7 +61,6 @@ export default function Setup() {
     try {
       window.localStorage.setItem("rrouter:setup-dismissed", "1");
     } catch {
-      /* Storage is optional. */
     }
     navigate(to);
   }

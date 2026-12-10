@@ -1,6 +1,5 @@
 export type LegacyRewrite = "diagnostics" | "provider";
 
-/** Preserve the operator's filters, selection and anchor when resolving an old bookmark. */
 export function legacyDestination(
   location: { search: string; hash: string },
   pathname: string,

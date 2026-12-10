@@ -1,8 +1,3 @@
-//! `/api/auth/*` — the unauthenticated auth surface plus session lifecycle.
-//!
-//! These routes sit outside the admin gate on purpose: creating the first user, signing
-//! in, accepting an invitation and recovering a password must all work signed out.
-
 use std::sync::Arc;
 use std::sync::OnceLock;
 
@@ -24,9 +19,7 @@ use crate::auth::{
 };
 use crate::state::AppState;
 
-/// How long an invitation link stays usable.
 const INVITE_SECS: i64 = 7 * 24 * 60 * 60;
-/// Minimum password length; the strength meter is advisory.
 pub const MIN_PASSWORD: usize = 12;
 
 pub fn user_json(user: &User) -> Value {
@@ -42,7 +35,6 @@ pub fn user_json(user: &User) -> Value {
     })
 }
 
-/// Persist one audit row; auditing never fails the request it describes.
 pub(crate) async fn audit(
     state: &AppState,
     kind: &str,
@@ -50,8 +42,6 @@ pub(crate) async fn audit(
     ip: &str,
     detail: &str,
 ) {
-    // The audit trail has its own switch. When it is off the webhook fan-out is off with
-    // it: both surfaces describe the same event, and one without the other is a lie.
     if !crate::settings::record_audit() {
         return;
     }
@@ -63,15 +53,11 @@ pub(crate) async fn audit(
         tracing::warn!(kind, error = %e, "audit write failed");
         return;
     }
-    // Fan the row out to webhook receivers. Best effort by design: a failed enqueue must
-    // not fail the mutation whose audit row already exists, but it must be visible.
     if let Err(e) = crate::webhooks::enqueue_audit(&state.store, kind, actor, ip, detail).await {
         tracing::warn!(kind, error = %e, "audit event not queued for webhooks");
     }
 }
 
-/// Who made an admin call, in terms the audit trail can prove: the signed-in account's
-/// email, else the credential class. The secret itself is never recorded.
 pub(crate) async fn actor(state: &AppState, headers: &HeaderMap) -> String {
     if let Some(token) = session_token(headers) {
         if let Some(claims) = state.auth.verify_session(&token) {
@@ -96,14 +82,10 @@ pub(crate) async fn actor(state: &AppState, headers: &HeaderMap) -> String {
     }
 }
 
-/// Public id for one session row: a hash of the stored hash, so the API can name a
-/// session without exposing anything that authenticates.
 pub(crate) fn session_public_id(token_hash: &str) -> String {
     hash_secret(&format!("rrouter-session:{token_hash}"))
 }
 
-/// A machine-readable failure with an explicit status (auth has codes the core error
-/// enum does not carry, such as `already_initialized`).
 fn fail(status: StatusCode, code: &str, message: &str) -> Response {
     let kind = if status.is_server_error() {
         "api_error"
@@ -117,14 +99,11 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
-/// A fixed hash so a sign-in for an unknown email spends the same argon2 work as a real
-/// one; without it, response time tells an attacker which emails exist.
 fn dummy_hash() -> &'static str {
     static HASH: OnceLock<String> = OnceLock::new();
     HASH.get_or_init(|| hash_password("rrouter-dummy-password").unwrap_or_default())
 }
 
-/// A split field: `(value, problem_code)`.
 fn text(value: &Value, field: &str) -> Option<String> {
     value
         .get(field)
@@ -141,9 +120,6 @@ fn email_problem(email: &str) -> Option<&'static str> {
     None
 }
 
-/// Verify the JWT and return its database session id. A valid signature is not enough:
-/// the session row must still exist, which makes logout and password resets revoke old
-/// tokens immediately.
 pub fn current_session_id(state: &AppState, headers: &HeaderMap) -> Option<String> {
     let token = session_token(headers)?;
     state.auth.verify_session(&token).map(|claims| claims.sid)
@@ -161,7 +137,6 @@ pub async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<User>
     (user.id.to_string() == claims.sub).then_some(user)
 }
 
-/// `GET /api/auth/state` — unauthenticated; decides every route on the client.
 pub async fn state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let initialized = state.store.users_exist().await.unwrap_or(true);
     let user = if initialized {
@@ -177,7 +152,6 @@ pub async fn state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Re
     }))
 }
 
-/// `POST /api/auth/setup` — create the owner exactly once, consuming the setup code.
 pub async fn setup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -287,13 +261,8 @@ async fn issue_recovery_codes(state: &AppState, user: &User) -> rrouter_core::Re
     Ok(codes)
 }
 
-/// A short, human label derived from the stored User-Agent at read time. Deliberately a
-/// heuristic: unrecognised agents return `None` rather than a wrong family, and the raw
-/// string is still returned separately for operators who need it.
 fn device_label(user_agent: Option<&str>) -> Option<String> {
     let ua = user_agent?;
-    // Order matters: Edge and Opera also announce Chrome; iPhone/iPad also announce
-    // Safari; Chrome's UA contains Safari.
     let browser = if ua.contains("Edg/") {
         "Edge"
     } else if ua.contains("OPR/") || ua.contains("Opera") {
@@ -341,7 +310,6 @@ fn normalize_code(code: &str) -> String {
         .to_uppercase()
 }
 
-/// Create the session row and build the empty 204/201 response carrying the cookie.
 async fn start_session(
     state: &AppState,
     headers: &HeaderMap,
@@ -356,10 +324,6 @@ async fn start_session(
         } else {
             SESSION_SECS
         };
-    // Device metadata for the account page: the resolved client address and the raw
-    // User-Agent. No cookie, token or other header is read, and the store bounds both.
-    // `client_ip` falls back to the literal "unknown" for a peer it cannot see; that is a
-    // useful audit value but not a device fact, so the session stores no ip instead.
     let resolved_ip = crate::auth::client_ip(headers, peer);
     let ip = (resolved_ip != "unknown").then_some(resolved_ip);
     let user_agent = headers
@@ -385,8 +349,6 @@ async fn start_session(
     Ok(resp)
 }
 
-/// Generic sign-in failure: unknown email, wrong password and disabled account are
-/// deliberately indistinguishable.
 fn invalid_credentials() -> Response {
     fail(
         StatusCode::UNAUTHORIZED,
@@ -395,7 +357,6 @@ fn invalid_credentials() -> Response {
     )
 }
 
-/// `POST /api/auth/login`
 pub async fn login(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -419,9 +380,6 @@ pub async fn login(
         .unwrap_or(false);
     let email = normalize_email(&email);
     let ip = auth::client_ip(&headers, peer.0);
-    // The email bucket always applies. The IP bucket only guards non-loopback callers:
-    // throttling the operator's own machine by address would lock the dashboard for a
-    // minute after any five typos, while a remote or proxied client must still be limited.
     let via_proxy = headers.get("x-forwarded-for").is_some();
     let remote = peer.0.is_some_and(|addr| !addr.ip().is_loopback());
     let mut keys = vec![format!("email:{email}")];
@@ -464,10 +422,6 @@ pub async fn login(
         for key in &keys {
             state.auth.note_failure(key);
         }
-        // Reached only after the throttle let this attempt through, so a flood is
-        // bounded by the same 5-per-minute bucket. The attempted address is recorded
-        // because the trail is how an operator sees credential stuffing; the password
-        // never is.
         audit(
             &state,
             "sign_in_failed",
@@ -510,13 +464,10 @@ pub async fn login(
     resp
 }
 
-/// The stored hash for a user. `Store` deliberately hides it from the `User` type, so
-/// sign-in reads it through the one query that needs it.
 async fn stored_hash(state: &AppState, user: &User) -> Option<String> {
     state.store.password_hash(user.id).await.ok().flatten()
 }
 
-/// `GET /api/auth/me` — the signed-in person and every live session of theirs.
 pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let Some(user) = current_user(&state, &headers).await else {
         return fail(
@@ -538,8 +489,6 @@ pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
                 "created_at": session.created_at,
                 "expires_at": session.expires_at,
                 "current": session.token_hash == current,
-                // Device metadata captured when the session was created. Null for
-                // legacy rows (schema v28 and later); never a token or cookie.
                 "ip": session.ip,
                 "user_agent": session.user_agent,
                 "device_label": device_label(session.user_agent.as_deref()),
@@ -549,7 +498,6 @@ pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     ok_json(json!({ "user": user_json(&user), "sessions": sessions }))
 }
 
-/// `PUT /api/auth/me` — rename, or change the password with the current one.
 pub async fn update_me(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -628,8 +576,6 @@ pub async fn update_me(
             "sessions ended",
         )
         .await;
-        // The password change ended every session, including this one; keep the current
-        // tab signed in with a fresh cookie.
         match start_session(&state, &headers, peer.0, &user.id, false).await {
             Ok(resp) => cookie = Some(resp),
             Err(e) => return admin_error(&e),
@@ -653,7 +599,6 @@ pub async fn update_me(
     resp
 }
 
-/// `DELETE /api/auth/me/sessions/{id}` — revoke one device.
 pub async fn revoke_session(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -713,7 +658,6 @@ pub async fn revoke_session(
     resp
 }
 
-/// `POST /api/auth/me/sessions/revoke-others` — end every other device.
 pub async fn revoke_other_sessions(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -749,9 +693,6 @@ pub async fn revoke_other_sessions(
     }
 }
 
-/// `POST /api/auth/refresh` — rotate the session id and issue a fresh JWT. The old JWT
-/// stops matching the database row immediately, so a copied cookie is useless once the
-/// real client has reloaded its token.
 pub async fn refresh(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if !csrf_ok(&headers) {
         return fail(
@@ -827,7 +768,6 @@ pub async fn refresh(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
     resp
 }
 
-/// `POST /api/auth/logout` — clears the session both server- and client-side.
 pub async fn logout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -852,8 +792,6 @@ pub async fn logout(
     resp
 }
 
-/// `POST /api/auth/recover` — a recovery code resets the password and ends every other
-/// session. The response never says whether the email exists.
 pub async fn recover(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -875,8 +813,6 @@ pub async fn recover(
     let Some(email) = text(&value, "email") else {
         return invalid();
     };
-    // Recovery codes are 64-bit and single use, but a script can still guess: the same
-    // per-email bucket as sign-in keeps the endpoint honest.
     let email = normalize_email(&email);
     let key = format!("recover:{email}");
     if let Some(wait) = state.auth.throttle(&key) {
@@ -944,7 +880,6 @@ pub async fn recover(
     StatusCode::NO_CONTENT.into_response()
 }
 
-/// `GET /api/auth/invites/{token}`
 pub async fn invite(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(token): axum::extract::Path<String>,
@@ -976,7 +911,6 @@ pub async fn invite(
     }
 }
 
-/// `POST /api/auth/signup` — joins through a single-use invitation.
 pub async fn signup(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1070,7 +1004,6 @@ pub async fn signup(
     resp
 }
 
-/// `POST /api/users/invites` — admin only; the link is returned once.
 pub async fn create_invite(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -1098,8 +1031,6 @@ pub async fn create_invite(
             "role must be admin, member or viewer",
         );
     };
-    // The handler is behind the admin gate, which may have admitted a token, a key or
-    // a loopback call, so the invitation is attributed to the owner when it can be.
     let creator = match state.store.users().await {
         Ok(users) => users.into_iter().find(|u| u.is_owner),
         Err(e) => return admin_error(&e),
@@ -1157,7 +1088,6 @@ pub fn invite_json(invite: &rrouter_store::Invite) -> Value {
     })
 }
 
-/// `GET /api/users/invites`
 pub async fn list_invites(State(state): State<Arc<AppState>>) -> Response {
     match state.store.pending_invites().await {
         Ok(invites) => ok_json(json!({
@@ -1167,7 +1097,6 @@ pub async fn list_invites(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `DELETE /api/users/invites/{id}`
 pub async fn revoke_invite(
     State(state): State<Arc<AppState>>,
     axum::extract::Path(id): axum::extract::Path<String>,

@@ -1,8 +1,3 @@
-//! The system-managed playground key end to end: minted on first use, stable across a
-//! restart, listed and editable on the Access page, and refused on `/v1` unless the
-//! request comes from the dashboard playground with an admin session or the configured
-//! admin token.
-
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,8 +63,6 @@ fn data_dir() -> support::TempDir {
     support::TempDir::new("keys")
 }
 
-/// A gateway over a file-backed store in `dir`, so a second harness on the same dir is a
-/// restart: same database, same `master.key`.
 fn harness(dir: &Path) -> H {
     let client = || {
         reqwest::Client::builder()
@@ -137,7 +130,6 @@ impl H {
         (status, out)
     }
 
-    /// `POST /api/playground/key` with the admin token: `(key, id, created)`.
     async fn ensure(&self) -> (String, String, bool) {
         let (status, body) = self
             .post(
@@ -154,7 +146,6 @@ impl H {
         )
     }
 
-    /// Create the owner (an admin) and return the session cookie.
     async fn setup(&self) -> String {
         let (status, headers, body) = self
             .call(
@@ -173,7 +164,6 @@ impl H {
         cookie_of(&headers).expect("owner cookie")
     }
 
-    /// Invite a non-admin `member`, accept, and return their session cookie.
     async fn member(&self, owner: &str) -> String {
         let (status, body) = self
             .post(
@@ -351,8 +341,6 @@ async fn playground_key_is_refused_on_v1_outside_the_playground() {
     let bearer = format!("Bearer {key}");
     let bearer = bearer.as_str();
 
-    // The bearer alone, the marker without a session, and a session without the marker
-    // are all refused with the scope code; so is a non-admin account.
     for headers in [
         vec![("authorization", bearer)],
         vec![("authorization", bearer), ("x-rrouter-playground", "1")],
@@ -377,7 +365,6 @@ async fn playground_key_is_refused_on_v1_outside_the_playground() {
     assert_eq!(status, StatusCode::FORBIDDEN, "chat: {body}");
     assert_eq!(code(&body), "key_scope");
 
-    // Marker + admin session: accepted.
     let (status, body) = h
         .get(
             "/v1/models",
@@ -390,7 +377,6 @@ async fn playground_key_is_refused_on_v1_outside_the_playground() {
         .await;
     assert_eq!(status, StatusCode::OK, "playground: {body}");
 
-    // An ordinary key is unaffected by the marker rule.
     let (status, created) = h
         .post(
             "/api/keys",
@@ -407,10 +393,6 @@ async fn playground_key_is_refused_on_v1_outside_the_playground() {
     std::fs::remove_dir_all(&dir).ok();
 }
 
-/// A token-only instance has no dashboard session, so the configured admin token is the
-/// admin authority: the marker plus `x-admin-token` admits the playground key, the token
-/// without the marker is still outside the playground, a wrong token proves nothing, and
-/// a signed-in member gains no authority from the marker.
 #[tokio::test]
 async fn playground_key_is_admitted_by_the_admin_token_alone() {
     let dir = data_dir();
@@ -420,7 +402,6 @@ async fn playground_key_is_admitted_by_the_admin_token_alone() {
     let (key, _, _) = h.ensure().await;
     let bearer = format!("Bearer {key}");
 
-    // No cookie at all: the token is the whole authority.
     let (status, body) = h
         .get(
             "/v1/models",

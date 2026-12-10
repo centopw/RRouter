@@ -2,7 +2,6 @@ import * as Popover from "@radix-ui/react-popover";
 import type { Capabilities } from "../lib/api";
 import { Badge } from "./ui";
 
-/** The nine capabilities the registry advertises, in the order models are read. */
 export const CAPABILITY_KEYS = [
   "vision",
   "pdf",
@@ -27,15 +26,6 @@ export const CAPABILITY_LABELS: Record<keyof Capabilities, { chip: string; title
   search: { chip: "search", title: "supports server-side search" },
 };
 
-/**
- * Only the capabilities that are actually true, each with the sentence that explains it.
- * Sparse capability maps (older rows) read as false, never as unknown, so an empty row is
- * honestly `—`.
- *
- * The table shows at most `max` chips; the remainder is a real button that opens a popover
- * listing every hidden capability with its description. A tooltip alone was the old
- * behaviour and it was unreachable by keyboard and touch.
- */
 export function CapabilityChips({
   capabilities,
   max = 2,
@@ -43,7 +33,6 @@ export function CapabilityChips({
 }: {
   capabilities: Partial<Capabilities> | null | undefined;
   max?: number;
-  /** The model or row this belongs to, so the trigger's name is unique on the page. */
   subject?: string;
 }) {
   const on = CAPABILITY_KEYS.filter((key) => capabilities?.[key] === true);

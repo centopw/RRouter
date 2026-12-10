@@ -4,12 +4,9 @@ import { CopyButton } from "../../components/ui";
 import { curlFor } from "./request-log";
 import { Heading } from "../../components/atoms";
 
-/** Zero-traffic gateway: show how to send the first request instead of four dashes. */
 
 export function Onboarding({ baseUrl, canAdmin = true }: { baseUrl: string; canAdmin?: boolean }) {
   const curl = curlFor(baseUrl, "/v1/chat/completions", "claude/sonnet-4-5");
-  // A reader can see that the gateway is idle but cannot add a provider or mint a key,
-  // so those steps lose their link rather than leading to a page that redirects away.
   const providerLink = canAdmin ? { to: "/providers", cta: "Open Providers" } : {};
   const keyLink = canAdmin ? { to: "/access/keys", cta: "Open API Keys" } : {};
   return (

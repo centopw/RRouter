@@ -1,9 +1,3 @@
-//! `GET /api/compression/stats` end to end: the aggregate the Compression page reads.
-//!
-//! The counters are seeded straight through the store, so the route test covers the
-//! handler's windowing, arithmetic and team narrowing rather than the proxy's recording
-//! path (which the store tests cover from the writer side).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -38,8 +32,6 @@ fn config() -> Config {
         static_dir: None,
         cors_origins: vec![],
         allow_remote_admin: false,
-        // No admin token: an in-process `oneshot` call is loopback, which `require_reader`
-        // admits as an admin. That keeps this test about the handler, not about sessions.
         admin_token: None,
         max_concurrency: 0,
         max_attempts: 4,
@@ -147,8 +139,6 @@ fn now() -> i64 {
         .as_secs() as i64
 }
 
-/// Totals, the saturating saving, the documented token estimate, and the window: rows
-/// older than the requested range are excluded.
 #[tokio::test]
 async fn stats_sums_the_window_and_estimates_tokens() {
     let h = harness();
@@ -168,14 +158,11 @@ async fn stats_sums_the_window_and_estimates_tokens() {
     assert_eq!(body["rtk_saved_tokens_estimate"], 700, "2800 bytes / 4");
     assert_eq!(body["caveman_requests"], 1);
 
-    // A narrower window still includes both recent rows.
     let (status, recent) = h.get("/api/compression/stats?hours=1").await;
     assert_eq!(status, StatusCode::OK, "{recent}");
     assert_eq!(recent["requests"], 2);
 }
 
-/// No rows is zeros, never a missing field or a 404: the page renders `0` and `—` from a
-/// successful answer.
 #[tokio::test]
 async fn stats_is_zero_without_events() {
     let h = harness();
@@ -190,8 +177,6 @@ async fn stats_is_zero_without_events() {
     assert_eq!(body["caveman_requests"], 0);
 }
 
-/// `team_id` narrows for an admin, exactly like the usage summary, and an unparseable id
-/// is a 400 rather than a silently unscoped answer.
 #[tokio::test]
 async fn stats_narrows_to_one_team() {
     let h = harness();

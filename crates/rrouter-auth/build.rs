@@ -1,13 +1,3 @@
-//! Generates provider specs from `providers/community/*.json`.
-//!
-//! Community manifests are reviewed in a pull request and are compiled into the next
-//! binary; the gateway never loads provider configuration from the network at runtime.
-//!
-//! Validation lives in `src/manifest.rs` and is `include!`d here, so the build applies the
-//! exact rules the crate's tests exercise: an unknown key, a credential in a header, an
-//! http endpoint or an unrepresentable wire field fails the build instead of being
-//! silently dropped.
-
 use std::path::Path;
 
 use serde_json::Value;

@@ -1,10 +1,3 @@
-//! Egress pool: config, registry, limits, bucket selection, health, admin API and the
-//! free-mode dispatch that leaves through a member.
-//!
-//! The harness follows `tests/free_mode.rs`: the real router over `oneshot`, plus real
-//! local HTTP relays so the dispatch under test goes through the wire (auth header,
-//! path and breaker included) rather than a stub.
-
 use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -23,21 +16,14 @@ use rrouter_store::Store;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
-// ---------------------------------------------------------------- mock relays
-
-/// A relay that reports its egress identity on `/health` and answers chat completions.
 #[derive(Clone)]
 struct Relay {
     ip: String,
     colo: String,
     label: String,
-    /// Whether `/health` advertises per-request key passthrough (`keys`).
     keys: bool,
-    /// Whether `/health` advertises `x-edge-target` support (`targets`).
     targets_ok: bool,
     hits: Arc<AtomicUsize>,
-    /// The `x-edge-key` each request carried, so a test can prove the account credential
-    /// never reaches a member that is not allowed to carry it.
     edge_keys: Arc<Mutex<Vec<String>>>,
 }
 
@@ -145,8 +131,6 @@ async fn relay_chat(
     .into_response()
 }
 
-/// The direct upstream of the imported free provider. If an egress is doing its job this
-/// is never reached.
 async fn direct_chat(State(relay): State<Relay>) -> Response {
     relay.record("");
     axum::Json(json!({
@@ -191,8 +175,6 @@ async fn start_direct(relay: Relay) -> String {
     });
     format!("http://{addr}")
 }
-
-// ----------------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -341,7 +323,6 @@ impl Harness {
         .await
     }
 
-    /// Import a one-provider free document whose account points at `direct`.
     async fn import_free_provider(&self, direct: &str) {
         let (status, body) = self
             .post(
@@ -393,16 +374,10 @@ fn acquire_keyed_at(state: &AppState, provider: &str, now: i64) -> Option<String
         .map(|lease| lease.id)
 }
 
-/// Probe a member so its `/health` capability (`keys`) is known. Nothing in the pool is
-/// eligible before its first successful probe.
 async fn probe_all(state: &AppState, now: i64) {
     state.egress().probe(&state.http, None, now).await;
 }
 
-// ------------------------------------------------------------------------ tests
-
-/// The admin API is the pool's single mutation surface: create, read, update, delete,
-/// and every body is secret-free.
 #[tokio::test]
 async fn admin_api_creates_reads_updates_and_deletes_a_member() {
     let h = harness().await;
@@ -468,7 +443,6 @@ async fn admin_api_creates_reads_updates_and_deletes_a_member() {
     assert_eq!(listed["members"].as_array().unwrap().len(), 0);
 }
 
-/// Onboarding probes `/health`; two relays behind one egress IP are one bucket, not two.
 #[tokio::test]
 async fn onboarding_flags_duplicate_buckets_by_reported_ip() {
     let h = harness().await;
@@ -519,13 +493,11 @@ async fn onboarding_flags_duplicate_buckets_by_reported_ip() {
     assert_eq!(listed["summary"]["duplicate_buckets"], 2);
     assert_eq!(listed["summary"]["healthy"], 3);
 
-    // Re-probing one member keeps the pool-wide duplicate view consistent.
     let (status, probed) = h.post("/api/egress/health", json!({ "id": "cf-a" })).await;
     assert_eq!(status, StatusCode::OK, "{probed}");
     assert_eq!(probed["members"].as_array().unwrap().len(), 3);
 }
 
-/// Client-side ceilings stop the send before the upstream would answer 429.
 #[tokio::test]
 async fn client_side_rate_limits_skip_a_member_at_its_ceiling() {
     let state = harness().await;
@@ -538,7 +510,6 @@ async fn client_side_rate_limits_skip_a_member_at_its_ceiling() {
             id: Some("limited".into()),
             base_url: Some(format!("{relay}/v1")),
             secret: Some("relay-secret".into()),
-            // 1 request per minute: a 2 req/min OVH ceiling is expressed as 1/30.
             max_rps: Some(1.0 / 60.0),
             max_rpd: Some(5),
             ..Default::default()
@@ -557,14 +528,11 @@ async fn client_side_rate_limits_skip_a_member_at_its_ceiling() {
         None,
         "the minute window is spent"
     );
-    // Next minute: the per-second estimate replenishes, the daily count does not reset.
     assert_eq!(
         acquire_at(&state.state, "groq", now + 60).as_deref(),
         Some("limited")
     );
 
-    // Daily ceiling: five sends already happened (one per minute); the sixth day-window
-    // send is refused while the minute window has room.
     let mut minute = now + 120;
     let mut sent = 2;
     while sent < 5 {
@@ -579,8 +547,6 @@ async fn client_side_rate_limits_skip_a_member_at_its_ceiling() {
     );
 }
 
-/// Three consecutive 429s trip the breaker; the member is skipped until the TTL, then
-/// retried.
 #[tokio::test]
 async fn three_429s_quarantine_a_member_then_it_is_retried_after_the_ttl() {
     let h = harness().await;
@@ -626,7 +592,6 @@ async fn three_429s_quarantine_a_member_then_it_is_retried_after_the_ttl() {
         .is_none());
 }
 
-/// A successful send closes the breaker; a 4xx that is not 429 does not trip it.
 #[tokio::test]
 async fn success_and_configuration_errors_do_not_quarantine() {
     let state = harness().await;
@@ -658,7 +623,6 @@ async fn success_and_configuration_errors_do_not_quarantine() {
     assert_eq!(view.consecutive_failures, 0);
 }
 
-/// Selection prefers a distinct bucket; duplicates stay as standby instead of vanishing.
 #[tokio::test]
 async fn selection_prefers_a_distinct_bucket_and_keeps_duplicates_as_standby() {
     let h = harness().await;
@@ -687,14 +651,11 @@ async fn selection_prefers_a_distinct_bucket_and_keeps_duplicates_as_standby() {
         );
     }
 
-    // With only duplicate buckets left, the pool still serves from one of them.
     h.state.egress().remove("c");
     let picked = acquire_at(&h.state, "groq", now).expect("standby member");
     assert!(picked == "a" || picked == "b", "{picked}");
 }
 
-/// Platform capability and health both gate dispatch: a member that cannot reach the
-/// provider is not used, and an unreachable member is reported unhealthy.
 #[tokio::test]
 async fn platform_scope_and_health_gate_selection() {
     let h = harness().await;
@@ -718,7 +679,6 @@ async fn platform_scope_and_health_gate_selection() {
         Some("kilo-only")
     );
 
-    // A member with no reachable /health is reported unhealthy.
     let (status, body) = h
         .post(
             "/api/egress/onboard",
@@ -732,8 +692,6 @@ async fn platform_scope_and_health_gate_selection() {
     assert_eq!(listed["summary"]["unhealthy"], 1, "{listed}");
 }
 
-/// A keyed free account is leased only to a member that is trusted **and** reached over
-/// https; an untrusted or plaintext member never receives the account credential.
 #[tokio::test]
 async fn keyed_free_traffic_requires_a_trusted_https_member() {
     let h = harness().await;
@@ -766,7 +724,6 @@ async fn keyed_free_traffic_requires_a_trusted_https_member() {
     );
     let now = 1_700_000_000;
 
-    // Untrusted: keyless traffic may ride it, a keyed account may not.
     assert_eq!(
         acquire_at(&h.state, "mock-free", now).as_deref(),
         Some("edge-for-mock")
@@ -782,7 +739,6 @@ async fn keyed_free_traffic_requires_a_trusted_https_member() {
     );
     assert!(edge.edge_keys().is_empty());
 
-    // Trusted but plaintext http: still refused for a keyed send.
     let (status, patched) = h
         .patch("/api/egress/edge-for-mock", json!({ "trusted": true }))
         .await;
@@ -801,7 +757,6 @@ async fn keyed_free_traffic_requires_a_trusted_https_member() {
         "a plaintext relay never carries a keyed account"
     );
 
-    // Trusted + https + key-capable: the member is leaseable for a keyed send.
     let (status, patched) = h
         .patch(
             "/api/egress/edge-for-mock",
@@ -813,7 +768,6 @@ async fn keyed_free_traffic_requires_a_trusted_https_member() {
         acquire_keyed_at(&h.state, "mock-free", now).as_deref(),
         Some("edge-for-mock")
     );
-    // Revoking trust immediately removes it from keyed selection.
     let (status, _) = h
         .patch("/api/egress/edge-for-mock", json!({ "trusted": false }))
         .await;
@@ -825,8 +779,6 @@ async fn keyed_free_traffic_requires_a_trusted_https_member() {
     );
 }
 
-/// Streaming free-mode traffic keeps working (direct) when no member is trusted; the
-/// member's own SSE relay path is covered by `edge/relay.test.mjs`.
 #[tokio::test]
 async fn streaming_free_mode_call_falls_back_direct_when_no_member_is_trusted() {
     let h = harness().await;
@@ -894,8 +846,6 @@ async fn streaming_free_mode_call_falls_back_direct_when_no_member_is_trusted() 
     assert_eq!(edge.hits(), 0, "an untrusted member is skipped");
 }
 
-/// A relay that does not advertise key passthrough never receives a keyed free account:
-/// the send stays direct, so the account credential is never replaced by the relay bearer.
 #[tokio::test]
 async fn keyed_send_stays_direct_when_the_relay_cannot_carry_the_key() {
     let h = harness().await;
@@ -918,7 +868,6 @@ async fn keyed_send_stays_direct_when_the_relay_cannot_carry_the_key() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The pool knows the member but never leases it: the relay cannot carry the send.
     let now = 1_700_000_000;
     assert!(
         h.state.egress().acquire("mock-free", true, now).is_none(),
@@ -935,8 +884,6 @@ async fn keyed_send_stays_direct_when_the_relay_cannot_carry_the_key() {
     assert_eq!(edge.hits(), 0, "a keyed send must not lose its account key");
 }
 
-/// An egress that does not list the provider is skipped, so the call falls back to the
-/// account's own base URL.
 #[tokio::test]
 async fn out_of_scope_egress_is_skipped_and_direct_dispatch_still_works() {
     let h = harness().await;
@@ -967,8 +914,6 @@ async fn out_of_scope_egress_is_skipped_and_direct_dispatch_still_works() {
     assert_eq!(direct.hits(), 1);
 }
 
-/// The pool survives a restart through `egress.json`; the inline secret is stored as a
-/// `0600` file and only its reference is persisted.
 #[tokio::test]
 async fn pool_and_secrets_persist_across_a_restart() {
     let h = harness().await;
@@ -1016,7 +961,6 @@ async fn pool_and_secrets_persist_across_a_restart() {
         assert_eq!(mode, 0o600, "credential file must be private");
     }
 
-    // A fresh snapshot over the same data dir is the next process start.
     let restarted = rrouter_gateway::config::ConfigSnapshot::new(config_at(&h.data_dir));
     let pool = restarted.egress();
     let member = pool.get("persisted").expect("member after restart");
@@ -1030,7 +974,6 @@ async fn pool_and_secrets_persist_across_a_restart() {
     assert_eq!(lease.secret.as_deref(), Some("persisted-material"));
 }
 
-/// The config file's `egress.pool` schema is validated as a whole at load time.
 #[tokio::test]
 async fn config_file_rejects_an_invalid_egress_member() {
     use rrouter_gateway::config::Config as GatewayConfig;
@@ -1071,9 +1014,6 @@ async fn config_file_rejects_an_invalid_egress_member() {
     assert!(error.contains("max_rps"), "{error}");
 }
 
-/// A relay that accepts the selected target is required too: with `ALLOW_TARGETS=0` a
-/// relay reports `targets:false`, ignores `x-edge-target`, and would forward its own
-/// PROXY_KEY upstream — the exact credential substitution the gate prevents.
 #[tokio::test]
 async fn key_capability_requires_targets_as_well_as_keys() {
     let h = harness().await;
@@ -1101,7 +1041,6 @@ async fn key_capability_requires_targets_as_well_as_keys() {
     assert_eq!(acquire_keyed_at(&h.state, "mock-free", now), None);
 }
 
-/// Granting or revoking trust is audited; the detail names the flag, never a secret.
 #[tokio::test]
 async fn granting_trust_is_audited_without_secrets() {
     let h = harness().await;
@@ -1135,7 +1074,6 @@ async fn granting_trust_is_audited_without_secrets() {
     assert!(detail.contains("trusted=true"), "{detail}");
     assert!(!log.to_string().contains("trust-secret-material"), "{log}");
 
-    // Revoking is another audited transition.
     let (status, _) = h
         .patch("/api/egress/audited", json!({ "trusted": false }))
         .await;
@@ -1149,8 +1087,6 @@ async fn granting_trust_is_audited_without_secrets() {
         .contains("trusted=false")));
 }
 
-/// The pool is re-armed after a restart: a member created from persisted state has no
-/// capability until a probe runs, and the startup probe task performs it without blocking.
 #[tokio::test]
 async fn startup_probe_rearms_a_persisted_pool() {
     let h = harness().await;
@@ -1194,9 +1130,6 @@ async fn startup_probe_rearms_a_persisted_pool() {
     assert!(acquire_at(&h.state, "mock-free", now).is_some());
 }
 
-/// `trusted` is an administrative grant: a non-admin credential can never set it, on
-/// create, patch or onboarding. The routes sit behind the admin gate, so the refusal
-/// happens before the handler; the member and the audit trail must both stay untouched.
 #[tokio::test]
 async fn non_admin_caller_can_never_set_trusted() {
     let h = harness_with_token(Some("admin-secret")).await;
@@ -1226,7 +1159,6 @@ async fn non_admin_caller_can_never_set_trusted() {
     assert_eq!(status, StatusCode::OK, "{created}");
     assert_eq!(created["member"]["trusted"], false);
 
-    // An ordinary inference key: a non-admin credential, even from loopback.
     let (plain, key) = h
         .state
         .store
@@ -1282,7 +1214,6 @@ async fn non_admin_caller_can_never_set_trusted() {
         "a refused grant must not be audited as a change: {audit}"
     );
 
-    // The admin path still grants it.
     let (status, granted) = h
         .call(admin(
             "PATCH",
@@ -1294,8 +1225,6 @@ async fn non_admin_caller_can_never_set_trusted() {
     assert_eq!(granted["member"]["trusted"], true);
 }
 
-/// A member with no resolved relay secret cannot authenticate to the relay: `/health` is
-/// open, so the probe succeeds, but the lease must be refused before a 401 is paid.
 #[tokio::test]
 async fn member_without_a_relay_secret_is_never_leased() {
     let h = harness().await;
@@ -1321,9 +1250,6 @@ async fn member_without_a_relay_secret_is_never_leased() {
     assert_eq!(acquire_keyed_at(&h.state, "mock-free", now), None);
 }
 
-/// The relay rejecting RRouter's own credential is the member's failure: it is quarantined
-/// for the long auth window and loses its capability, so the next request does not pay
-/// another 401 (the dispatch path then replays the account directly).
 #[tokio::test]
 async fn relay_credential_refusal_quarantines_and_disables_the_member() {
     let h = harness().await;
@@ -1363,6 +1289,5 @@ async fn relay_credential_refusal_quarantines_and_disables_the_member() {
         Some("relay refused the credential")
     );
     assert_eq!(acquire_at(&h.state, "mock-free", now), None);
-    // Still skipped for a short while; the long window is the auth quarantine.
     assert_eq!(acquire_at(&h.state, "mock-free", now + 300), None);
 }

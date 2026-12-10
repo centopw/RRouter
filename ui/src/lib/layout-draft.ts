@@ -8,43 +8,20 @@ import {
   type ModelPreset,
 } from "./api";
 
-/**
- * The editable form of a preset layout.
- *
- * The draft is the source of truth for rendering: every reorder, hide and restore lands
- * here first and is persisted by a 250 ms debounced `PUT /layout` carrying the revision the
- * client edited. A `409 preset_conflict` keeps the draft and pauses saving (the operator
- * loads the current revision or saves the draft as a new preset); any other failure rolls
- * the draft back to the last saved snapshot, so the table never keeps an order the gateway
- * rejected.
- *
- * The wire format is a `LayoutDocument`: items carry `provider`, `id`, a dense `position`
- * inside their visibility group, and `visible`. The page works in refs (`provider/id`),
- * which is what the registry rows key on, so the two conversions live here.
- */
 
-/**
- * One row of the board. `last_visible_position` and `hidden_at` are the document's own
- * restore memory: they travel with the entry, so a reload keeps the slot a hidden row
- * came from.
- */
 export type DraftEntry = {
   ref: string;
   visible: boolean;
-  /** Explicit group id; absent means the provider bucket. */
   group?: string;
   last_visible_position?: number;
   hidden_at?: number;
 };
 
-/** A named group on the board. Provider groups keep the reserved `provider:` id. */
 export type DraftGroup = {
   id: string;
   name: string;
   provider?: string;
-  /** Whether the group and its models are advertised by `/v1/models`. */
   visible: boolean;
-  /** Team/key/user grants; absent means the group is open to every caller. */
   access?: GroupAccess;
 };
 
@@ -57,38 +34,26 @@ export type LayoutDraft = {
   state: DraftState;
   savedAt: number | null;
   conflict: { message: string } | null;
-  /** A save that was not a conflict: the draft was rolled back, and this says so. */
   error: string | null;
-  /** Registry refs the preset has never seen; auto-include appends them to the draft. */
   adopt: (refs: string[]) => void;
   reorder: (from: string, to: string) => void;
-  /** Create a free-form group and return its id. */
   createGroup: (name: string) => string;
   renameGroup: (id: string, name: string) => void;
   reorderGroup: (from: string, to: string) => void;
-  /** Remove a free-form group; its models fall back to their provider buckets. */
   deleteGroup: (id: string) => void;
-  /** Materialize provider buckets so they can be renamed and reordered. */
   ensureProviderGroups: (providers: Array<{ provider: string; name: string }>) => void;
-  /** Move a model into a group; `null` returns it to its provider bucket. */
   assignGroup: (ref: string, group: string | null) => void;
-  /** Toggle whether a group and its models are advertised by `/v1/models`. */
   setGroupVisible: (id: string, visible: boolean) => void;
-  /** Show/hide one entry, adding it to the layout when it was never stored. */
   setVisible: (ref: string, visible: boolean) => void;
   hide: (ref: string) => void;
   restore: (ref: string) => void;
-  /** Bring every hidden row back, and adopt registry refs the preset never stored. */
   restoreAll: (extraRefs?: string[]) => void;
   setAutoInclude: (next: boolean) => void;
-  /** Flush the debounce now; resolves whether the gateway accepted the layout. */
   saveNow: () => Promise<boolean>;
   discard: () => void;
-  /** Take the current server document after a conflict; the local draft is dropped. */
   loadLatest: () => void;
 };
 
-/** Visible rows first (in order), then the hidden ones: the two groups the store validates. */
 export function entriesOf(layout: LayoutDocument | undefined): DraftEntry[] {
   const items = layout?.items ?? [];
   return [...items]
@@ -107,7 +72,6 @@ export function entriesOf(layout: LayoutDocument | undefined): DraftEntry[] {
     }));
 }
 
-/** The explicit groups stored in a layout, in display order. */
 export function groupsOf(layout: LayoutDocument | undefined): DraftGroup[] {
   return (layout?.groups ?? []).map((group) => ({
     ...group,
@@ -115,7 +79,6 @@ export function groupsOf(layout: LayoutDocument | undefined): DraftGroup[] {
   }));
 }
 
-/** The document the gateway validates: dense, zero-based positions per visibility group. */
 export function layoutFor(
   entries: DraftEntry[],
   groups: DraftGroup[],
@@ -131,7 +94,6 @@ export function layoutFor(
         ...(entry.group && known.has(entry.group) ? { group: entry.group } : {}),
         position,
         visible: entry.visible,
-        // Restore memory belongs to hidden rows only; a visible row carries none.
         ...(entry.visible || entry.last_visible_position === undefined
           ? {}
           : { last_visible_position: entry.last_visible_position }),
@@ -155,11 +117,6 @@ export function layoutFor(
   };
 }
 
-/**
- * The groups to render: explicit groups first, then implicit provider buckets for
- * visible models that are not assigned to an explicit group. An implicit bucket is not in
- * the saved document until the operator customizes groups.
- */
 export function effectiveGroups(
   entries: DraftEntry[],
   groups: DraftGroup[],
@@ -195,7 +152,6 @@ export function effectiveGroups(
   return out;
 }
 
-/** The group a visible row resolves to, including the implicit provider bucket. */
 export function groupForEntry(
   entry: DraftEntry | undefined,
   groups: Array<DraftGroup & { implicit?: boolean }>,
@@ -227,7 +183,6 @@ function insertAtVisible(
 
 export function useLayoutDraft(
   preset: ModelPreset | undefined,
-  /** Called after the gateway accepts a layout, so a list with counts can refresh. */
   onSaved?: () => void,
 ): LayoutDraft {
   const [entries, setEntries] = useState<DraftEntry[]>([]);
@@ -247,9 +202,6 @@ export function useLayoutDraft(
   const timer = useRef<number | null>(null);
   const dirty = state === "dirty" || state === "saving";
 
-  // Seed once per (preset, revision). A refetch of the same revision never touches the
-  // draft; a newer revision is ignored while the operator has unsaved edits, so their work
-  // is not replaced — the next save gets the 409 this screen knows how to resolve.
   useEffect(() => {
     if (!preset) return;
     const key = `${preset.id}:${preset.revision}:${epoch}`;
@@ -280,7 +232,7 @@ export function useLayoutDraft(
           layout: layoutFor(next, nextGroups, auto),
         })
         .then((accepted) => {
-          if (attempt !== saves.current) return false; // a newer save has already started
+          if (attempt !== saves.current) return false;
           revision.current = accepted.revision;
           saved.current = next;
           savedGroups.current = nextGroups;
@@ -300,8 +252,6 @@ export function useLayoutDraft(
             });
             return false;
           }
-          // Roll back to what the gateway last accepted, and say so: the table must not
-          // keep an order the server rejected.
           setEntries(saved.current);
           setGroups(savedGroups.current);
           setState("clean");
@@ -312,7 +262,6 @@ export function useLayoutDraft(
     [preset?.id, onSaved],
   );
 
-  // One save 250 ms after the last change, not one per row moved.
   useEffect(() => {
     if (state !== "dirty" || conflict) return;
     if (timer.current !== null) window.clearTimeout(timer.current);
@@ -408,9 +357,6 @@ export function useLayoutDraft(
       if (added.length > 0) change(entries, [...groups, ...added]);
     },
     assignGroup: (ref, group) => {
-      // Moving a row into a group is a placement: it must render in that section, so a
-      // hidden entry is shown as part of the same write. `setGroupVisible` stays what it
-      // was — the group-level /v1 toggle, not a per-row visibility switch.
       const current = entries.find((entry) => entry.ref === ref) ?? {
         ref,
         visible: true,
@@ -472,7 +418,6 @@ export function useLayoutDraft(
         ));
         return;
       }
-      // The remembered slot is the document's, so a reload restores to the same place.
       change(insertAtVisible(entries, entry, position));
     },
     restoreAll: (extraRefs = []) => {

@@ -1,10 +1,3 @@
-//! Evals over HTTP: suites, cases, and runs executed through the gateway's own `/v1` path.
-//!
-//! The harness mirrors `tests/teams.rs` (admin token + sessions so reader denial is real)
-//! and `tests/models.rs` (a mock upstream reached through a connection's base URL). The
-//! runner is background work, so a test starts a run and polls it to completion instead of
-//! waiting on the start response.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -24,9 +17,6 @@ use tower::ServiceExt;
 
 mod support;
 
-// ----- mock upstream -------------------------------------------------------------
-
-/// What the mock answers, decided from the prompt it was sent.
 struct Mock {
     delay: Duration,
     hits: AtomicUsize,
@@ -116,7 +106,6 @@ async fn mock_chat(State(mock): State<Arc<Mock>>, body: String) -> Response {
     let answer = if prompt.contains("ITALY") {
         "Lyon"
     } else if prompt.contains("ECHOKEY") {
-        // The harness passes an API key; a provider echoing it must not reach a result.
         "sk-rr-do-not-echo-this"
     } else {
         "Paris"
@@ -149,8 +138,6 @@ async fn start_mock(delay: Duration) -> (Arc<Mock>, String) {
     });
     (mock, format!("http://{addr}"))
 }
-
-// ----- harness -------------------------------------------------------------------
 
 struct H {
     state: Arc<AppState>,
@@ -322,7 +309,6 @@ impl H {
         cookie_of(&headers).expect("session cookie")
     }
 
-    /// Point `provider` at the mock upstream, as an operator would.
     async fn connect(&self, provider: &str, base_url: &str) {
         let creds = Credentials {
             api_key: Some("test-key".into()),
@@ -336,7 +322,6 @@ impl H {
             .expect("connection");
     }
 
-    /// Start a run and poll until it finishes.
     async fn run_to_completion(&self, owner: &str, suite_id: &str, model: &str) -> Value {
         self.run_to_completion_body(owner, json!({"suite_id": suite_id, "model": model}))
             .await
@@ -399,8 +384,6 @@ async fn add_case(h: &H, owner: &str, suite: &str, input: &str, expected: Option
     body["data"].clone()
 }
 
-// ----- tests ---------------------------------------------------------------------
-
 #[tokio::test]
 async fn suite_and_case_round_trip_with_validation() {
     let h = harness();
@@ -414,7 +397,6 @@ async fn suite_and_case_round_trip_with_validation() {
     assert_eq!(rows[0]["name"], "support smoke");
     assert_eq!(rows[0]["cases"], 0);
 
-    // A duplicate name and an empty input are client errors, not 500s.
     let (status, body) = h
         .post(
             "/api/evals/suites",
@@ -459,7 +441,6 @@ async fn suite_and_case_round_trip_with_validation() {
     assert_eq!(body["cases"].as_array().expect("cases").len(), 1);
     assert_eq!(body["data"]["cases"], 1);
 
-    // Ordering is creation order, which the UI relies on for the results table.
     add_case(&h, &owner, &suite, "Name a colour", None).await;
     let (_, body) = h
         .get(&format!("/api/evals/suites/{suite}"), &auth(&owner))
@@ -512,7 +493,6 @@ async fn a_run_records_pass_and_fail_in_case_order() {
     assert_eq!(status, StatusCode::ACCEPTED, "{started}");
     assert_eq!(started["data"]["model"], "openai/gpt-4.1");
     assert_eq!(started["data"]["progress"]["total"], 3);
-    // The request is answered before any case is executed: the runner is async.
     let run_id = started["data"]["id"].as_str().expect("run id").to_string();
 
     let deadline = std::time::Instant::now() + Duration::from_secs(15);
@@ -648,8 +628,6 @@ async fn the_run_credential_never_reaches_a_result() {
     let suite = create_suite(&h, &owner, "echo").await;
     add_case(&h, &owner, &suite, "ECHOKEY", None).await;
 
-    // The key is accepted for the run and used as the inbound credential; the mock echoes
-    // it, and the runner must scrub it before it becomes a stored output.
     let secret = "sk-rr-do-not-echo-this";
     let (status, started) = h
         .post(
@@ -690,7 +668,6 @@ async fn the_run_credential_never_reaches_a_result() {
     assert!(!run_list.to_string().contains(secret), "{run_list}");
 }
 
-/// The suite system prompt is the first message of every case request.
 #[tokio::test]
 async fn suite_system_prompt_precedes_each_case() {
     let (mock, url) = start_mock(Duration::ZERO).await;
@@ -732,7 +709,6 @@ async fn suite_system_prompt_precedes_each_case() {
     assert_eq!(messages[1]["role"], "user");
     assert_eq!(messages[1]["content"], "Can I get a refund?");
 
-    // `null` clears the context, and the view says so.
     let (status, _, cleared) = h
         .call(
             Method::PATCH,
@@ -745,8 +721,6 @@ async fn suite_system_prompt_precedes_each_case() {
     assert_eq!(cleared["data"]["system_prompt"], Value::Null);
 }
 
-/// A run-level judge replaces containment with an LLM verdict. The judge call is an
-/// ordinary gateway completion, so the mock sees two upstream calls per scored case.
 #[tokio::test]
 async fn judge_model_scores_criteria_and_round_trips_on_the_run() {
     let (mock, url) = start_mock(Duration::ZERO).await;
@@ -791,7 +765,6 @@ async fn judge_model_scores_criteria_and_round_trips_on_the_run() {
     assert_eq!(mock.hits(), 4, "two cases plus two judge calls");
 }
 
-/// A judge that answers garbage becomes a case error, never a guessed score.
 #[tokio::test]
 async fn judge_parse_failure_is_a_case_error_not_a_score() {
     let (_mock, url) = start_mock(Duration::ZERO).await;

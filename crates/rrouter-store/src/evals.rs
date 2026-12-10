@@ -1,25 +1,3 @@
-//! Eval suites, cases, runs and per-case results.
-//!
-//! A suite is a named list of cases (an input, and optionally the text a correct answer
-//! should contain). A run pins one suite to one model: the gateway executes every case
-//! through its normal `/v1` path and writes one result row per case. The tables have no
-//! foreign keys (the same choice `prompt_templates` makes), so a delete is an explicit,
-//! transactional cascade here rather than a per-connection pragma.
-//!
-//! # Ordering
-//!
-//! Cases read in `(created_at, id)` order and results are joined back to their case, so a
-//! run's results always appear in case order even though the runner finishes them in
-//! whatever order the completions return. That is the only stable ordering a table of
-//! UUIDs can offer.
-//!
-//! # Bounds
-//!
-//! Sizes are validated here, not only in the API: a case's input and expected text are
-//! capped, a suite holds a bounded number of cases, and a run's model name is capped. A
-//! run that fits those bounds can still be long; the runner (gateway side) bounds its own
-//! concurrency and per-case deadline.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{params, OptionalExtension, Row};
@@ -31,30 +9,19 @@ use rrouter_core::{Error, Result};
 use crate::migrations;
 use crate::store::Store;
 
-/// Longest suite or case name.
 pub const MAX_EVAL_NAME: usize = 80;
-/// Longest `input` or `expected` body, in characters.
 pub const MAX_EVAL_TEXT: usize = 8_000;
-/// Longest model reference a run may name.
 pub const MAX_EVAL_MODEL: usize = 200;
-/// Longest suite system prompt. Generous: it is policy context, not a single sentence.
 pub const MAX_EVAL_SYSTEM_PROMPT: usize = 16_000;
-/// Cases a suite may hold. A suite is a smoke set, not a benchmark corpus.
 pub const MAX_EVAL_CASES: usize = 200;
-/// Runs returned by a list call.
 pub const EVAL_RUN_PAGE: usize = 50;
 
-/// Where a run is in its lifecycle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EvalRunStatus {
-    /// Created, not yet picked up by the runner.
     Pending,
-    /// The runner is executing cases.
     Running,
-    /// Every case produced a result (some may have failed individually).
     Completed,
-    /// The run itself failed — no case results are trustworthy.
     Failed,
 }
 
@@ -82,52 +49,43 @@ impl EvalRunStatus {
         Self::parse(raw).unwrap_or(Self::Failed)
     }
 
-    /// Is this run still moving? The dashboard polls only while this is true.
     pub fn is_active(self) -> bool {
         matches!(self, Self::Pending | Self::Running)
     }
 }
 
-/// One suite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalSuite {
     pub id: Uuid,
     pub name: String,
     pub description: Option<String>,
-    /// System prompt prepended to every case in this suite, or `None`.
     pub system_prompt: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
 }
 
-/// One case: an input and the text a correct answer should contain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EvalCase {
     pub id: Uuid,
     pub suite_id: Uuid,
     pub name: Option<String>,
     pub input: String,
-    /// `None` means "record the output without scoring it".
     pub expected: Option<String>,
     pub created_at: i64,
 }
 
-/// One run of one suite against one model.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvalRun {
     pub id: Uuid,
     pub suite_id: Uuid,
     pub model: String,
-    /// Optional decision model for judging natural-language criteria.
     pub judge_model: Option<String>,
     pub status: EvalRunStatus,
     pub created_at: i64,
     pub completed_at: Option<i64>,
-    /// `{cases, passed, failed, errors, scored, duration_ms}` once the run finishes.
     pub summary: Option<serde_json::Value>,
 }
 
-/// One case's outcome, with the case label joined in for display and stable ordering.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EvalResult {
     pub id: Uuid,
@@ -142,20 +100,14 @@ pub struct EvalResult {
     pub created_at: i64,
 }
 
-/// The numbers a finished run reports.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct EvalSummary {
     pub cases: usize,
-    /// Cases whose output contained the expected text.
     pub passed: usize,
-    /// Scored cases whose output did not.
     pub failed: usize,
-    /// Cases with no expectation: the output was recorded, not judged.
     pub unscored: usize,
-    /// Cases that could not be executed at all.
     pub errors: usize,
     pub duration_ms: u64,
-    /// Set only when the run itself failed (the suite could not be read).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
@@ -244,7 +196,6 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-/// Trim, reject empty and over-long names.
 fn check_name(raw: &str, what: &str) -> Result<String> {
     let name = raw.trim().to_string();
     if name.is_empty() {
@@ -258,7 +209,6 @@ fn check_name(raw: &str, what: &str) -> Result<String> {
     Ok(name)
 }
 
-/// Validate a body of text (an input or an expectation).
 fn check_text(raw: &str, what: &str) -> Result<String> {
     let text = raw.trim().to_string();
     if text.is_empty() {
@@ -272,7 +222,6 @@ fn check_text(raw: &str, what: &str) -> Result<String> {
     Ok(text)
 }
 
-/// Validate optional suite context. Empty/whitespace is "no prompt", never an error.
 fn check_system_prompt(raw: Option<&str>) -> Result<Option<String>> {
     let Some(raw) = raw else {
         return Ok(None);
@@ -289,8 +238,6 @@ fn check_system_prompt(raw: Option<&str>) -> Result<Option<String>> {
     Ok(Some(prompt.to_string()))
 }
 
-/// Does `output` satisfy `expected`? Case-insensitive containment: an expectation names
-/// the fact the answer must state, not the whole sentence it must be.
 pub fn eval_passes(output: &str, expected: &str) -> bool {
     let expected = expected.trim();
     if expected.is_empty() {
@@ -300,9 +247,6 @@ pub fn eval_passes(output: &str, expected: &str) -> bool {
 }
 
 impl Store {
-    // ----- suites ------------------------------------------------------------------
-
-    /// Create a suite. The name is unique; a duplicate is a `400`, not a raw constraint.
     pub async fn create_eval_suite(
         &self,
         name: &str,
@@ -343,7 +287,6 @@ impl Store {
         Ok(suite)
     }
 
-    /// Every suite, by name — the order a dashboard list wants.
     pub async fn eval_suites(&self) -> Result<Vec<EvalSuite>> {
         let conn = self.conn();
         let mut stmt = conn
@@ -379,7 +322,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Rename or re-describe a suite. Absent fields keep their value.
     pub async fn update_eval_suite(
         &self,
         id: Uuid,
@@ -425,7 +367,6 @@ impl Store {
         Ok(Some(suite))
     }
 
-    /// Delete a suite and everything under it, in one transaction.
     pub async fn delete_eval_suite(&self, id: Uuid) -> Result<bool> {
         let mut conn = self.conn();
         let tx = conn
@@ -451,9 +392,6 @@ impl Store {
         Ok(true)
     }
 
-    // ----- cases -------------------------------------------------------------------
-
-    /// Add a case. A suite is bounded, so the check is here and not only in the API.
     pub async fn create_eval_case(
         &self,
         suite_id: Uuid,
@@ -502,7 +440,6 @@ impl Store {
         Ok(case)
     }
 
-    /// A suite's cases in stable order.
     pub async fn eval_cases(&self, suite_id: Uuid) -> Result<Vec<EvalCase>> {
         let conn = self.conn();
         let mut stmt = conn
@@ -539,9 +476,6 @@ impl Store {
         Ok(n > 0)
     }
 
-    // ----- runs --------------------------------------------------------------------
-
-    /// Create a run in `pending`. The caller starts the runner; the store only records.
     pub async fn create_eval_run(
         &self,
         suite_id: Uuid,
@@ -603,7 +537,6 @@ impl Store {
         Ok(run)
     }
 
-    /// Newest first; optionally one suite's.
     pub async fn eval_runs(&self, suite_id: Option<Uuid>, limit: usize) -> Result<Vec<EvalRun>> {
         let conn = self.conn();
         let limit = limit.clamp(1, EVAL_RUN_PAGE) as i64;
@@ -651,8 +584,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Move a run from `pending` to `running`. `None` when it is not pending, so a
-    /// duplicated start cannot run the same suite twice.
     pub async fn start_eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
         let n = self
             .conn()
@@ -671,14 +602,6 @@ impl Store {
         self.eval_run(id).await
     }
 
-    /// Fail runs that were still active *before* `cutoff`, with the reason. Called once at
-    /// startup: a run is in-process work, so anything `pending`/`running` when the process
-    /// boots belongs to a process that is gone, and leaving it that way would make the
-    /// dashboard poll forever.
-    ///
-    /// `created_at < cutoff` is what makes the sweep safe to run concurrently with serving:
-    /// a run created after the cutoff is live work and is never touched. A run created in
-    /// the same second as the boot survives this sweep and is caught by the next one.
     pub async fn fail_orphan_eval_runs(&self, cutoff: i64, reason: &str) -> Result<usize> {
         let summary = EvalSummary {
             cases: 0,
@@ -702,7 +625,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Append one case outcome.
     pub async fn insert_eval_result(
         &self,
         run_id: Uuid,
@@ -744,17 +666,12 @@ impl Store {
         })
     }
 
-    /// Finish a run: status, timestamp and summary in one transaction.
-    ///
-    /// Only an active run is completed, so a late write cannot reopen a finished one.
     pub async fn complete_eval_run(
         &self,
         id: Uuid,
         status: EvalRunStatus,
         summary: EvalSummary,
     ) -> Result<Option<EvalRun>> {
-        // The guard is confined to this block: a `MutexGuard` held across the `await`
-        // below would make the future non-`Send`, and the runner spawns this on tokio.
         let updated = {
             let mut conn = self.conn();
             let tx = conn
@@ -783,10 +700,6 @@ impl Store {
         self.eval_run(id).await
     }
 
-    /// A run's results in case order, with the case label joined in.
-    ///
-    /// Joined rather than read per result so the dashboard can render a table from one
-    /// query; ordered by the case's `(created_at, id)` so a run always reads the same way.
     pub async fn eval_results(&self, run_id: Uuid) -> Result<Vec<EvalResult>> {
         let conn = self.conn();
         let mut stmt = conn
@@ -803,7 +716,6 @@ impl Store {
         rows.map(|r| r.map_err(migrations::db_err)).collect()
     }
 
-    /// Count of results already written for a run — the runner's progress signal.
     pub async fn eval_result_count(&self, run_id: Uuid) -> Result<usize> {
         self.conn()
             .query_row(

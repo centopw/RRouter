@@ -28,11 +28,6 @@ import { useModelProviders, useModels } from "../lib/queries";
 import { isFree } from "../pages/models/price";
 import { Select, cx } from "./ui";
 
-/**
- * Every routing model field in this app is a select grouped by provider.
- * A stored value that is no longer listed stays selectable, marked "(missing)",
- * so a stale alias is visible instead of silently retargeted.
- */
 
 export type ModelSelectProps = {
   value: string;
@@ -42,9 +37,7 @@ export type ModelSelectProps = {
   provider?: string | null;
   disabled?: boolean;
   className?: string;
-  /** Borderless trigger for the composer. */
   plain?: boolean;
-  /** Persistent controls under the option list. */
   footer?: ReactNode;
 };
 
@@ -116,7 +109,6 @@ function useGroups(
   }, [display, models, provider]);
 }
 
-/** Ordered list editor used by combos: each step is a model select. */
 export function ModelChain({
   models,
   onChange,

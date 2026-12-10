@@ -15,7 +15,6 @@ import {
 import { Button, CopyButton } from "../../components/ui";
 import { Heading } from "../../components/atoms";
 
-/** B3: recovery-code reset, plus the two local escape hatches. */
 export default function Forgot() {
   const navigate = useNavigate();
   const [email, setEmail] = useState("");

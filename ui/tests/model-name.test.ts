@@ -1,8 +1,3 @@
-/**
- * The gateway's name normaliser, mirrored in the UI so a form can preview the name it
- * will store. These cases are the ones `crates/rrouter-store/src/names.rs` pins on the
- * server side; a divergence here is a form promising a name the API will not keep.
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {

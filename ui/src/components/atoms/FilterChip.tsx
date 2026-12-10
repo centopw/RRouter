@@ -2,7 +2,6 @@ import * as Toggle from "@radix-ui/react-toggle";
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx";
 
-/** A filter pill built on Radix Toggle; `bad` marks an error count. */
 export function FilterChip({
   children,
   on = false,

@@ -52,7 +52,9 @@ check(not sm.regex_of("/api/keys").match("/api/keys/7/extra"), "endpoint match i
 # The router: every route it parses exists at its call path, under one handler.
 endpoints = sm.declared_endpoints()
 check(endpoints, "declared_endpoints() read no route")
-check(all(k.startswith("/api") for k in endpoints), "an endpoint escaped the /api mount")
+check(all(k.startswith("/") for k in endpoints), "an endpoint is not a rooted path")
+check(any(k.startswith("/api/") for k in endpoints), "the /api router contributed no route")
+check(any(k.startswith("/v1/") for k in endpoints), "the /v1 proxy contributed no route")
 routes = sm.rust_router("api")[0]
 check(len(routes) > 50, f"rust_router(api) found only {len(routes)} routes")
 check("/api/connections" in endpoints, "/api/connections is missing from the map")
@@ -79,6 +81,38 @@ check(
 print("ok")
 PY
 pass "regexes, router, pages and the providers closure"
+
+# Test attribution must come from code, not from prose. The comment strip removed the
+# word "activity" from capture.rs, and without a code path back the page loses its test.
+step "a test is attributed by the endpoint it calls"
+python3 - <<'PY' || exit 1
+import importlib.util
+
+spec = importlib.util.spec_from_file_location("surface_map", "scripts/surface-map.py")
+sm = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sm)
+
+TEST = "crates/rrouter-gateway/tests/capture.rs"
+with open(TEST, encoding="utf-8") as handle:
+    source = handle.read()
+
+if "activity" in source:
+    raise SystemExit(f"FAIL {TEST} still spells 'activity'; the case proves nothing")
+
+data = sm.build()
+if TEST not in data["pages"]["activity"]["tests"]:
+    raise SystemExit(f"FAIL {TEST} did not reach the activity page by its endpoint")
+
+endpoints = sm.endpoints_in(source)
+if "/api/usage/*/capture" not in endpoints:
+    raise SystemExit(f"FAIL the capture endpoint was not parsed: {sorted(endpoints)}")
+
+if "activity" not in data["endpoints"]["/api/usage/*/capture"]["pages"]:
+    raise SystemExit("FAIL /api/usage/*/capture did not resolve to activity")
+
+print("ok")
+PY
+pass "capture.rs -> activity, through /api/usage/*/capture alone"
 
 step "the committed map matches the tree"
 out=$(python3 scripts/surface-map.py --check)

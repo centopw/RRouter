@@ -1,12 +1,3 @@
-/**
- * The headline window over time: sampled usage (solid, broken at days without samples),
- * the straight-line forecast to reset from pace.ts (dashed, omitted when there is none),
- * the 100% limit (dotted) and, when the forecast crosses it before reset, a ring at the
- * crossing with the time past the limit hatched. Inline SVG sized to its container; no
- * animation, so `prefers-reduced-motion` has nothing to turn off. Everything the chart
- * shows is also in its text summary (`role="img"`) and the visible footer.
- */
-
 import { useCallback, useId, useState } from "react";
 import type { AccountUsageHistory, SubscriptionWindow } from "../../lib/api";
 import { cx } from "../../components/ui";
@@ -16,12 +7,9 @@ import { shortDate } from "./quota";
 
 const HEIGHT = 168;
 const PAD = { top: 14, right: 12, bottom: 22, left: 36 };
-/** Labels closer than this give way to the more important one. */
 const LABEL_GAP = 52;
-/** Windows shorter than this have at most one daily sample: nothing to draw. */
 const MIN_CHART_WINDOW_S = 2 * 86_400;
 
-/** Whether a daily-sampled chart can say anything about this window. */
 export function chartable(window: SubscriptionWindow): boolean {
   return window.window_seconds === null || window.window_seconds >= MIN_CHART_WINDOW_S;
 }
@@ -30,10 +18,6 @@ function percentText(value: number): string {
   return value < 100 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`;
 }
 
-/**
- * Width of the element in px, kept current with ResizeObserver. A callback ref, so it
- * attaches whenever the element mounts (it does not exist while history is collecting).
- */
 function useWidth(): [(element: HTMLDivElement | null) => (() => void) | undefined, number] {
   const [width, setWidth] = useState(0);
   const ref = useCallback((element: HTMLDivElement | null) => {
@@ -74,7 +58,6 @@ export function LimitChart({
   now,
 }: {
   window: SubscriptionWindow;
-  /** The window's display name, e.g. "Weekly". */
   label: string;
   pace: Pace;
   history: AccountUsageHistory;

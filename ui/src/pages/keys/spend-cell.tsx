@@ -3,7 +3,6 @@ import { Badge, cx } from "../../components/ui";
 import { compact, usd, when } from "../../lib/format";
 import type { BudgetWindow, Guardrails, KeyResult } from "../../lib/api";
 
-/** Spend counters are already scoped to the key's window; this only names that window. */
 export const WINDOW_NOW: Record<BudgetWindow, string | null> = {
   total: null,
   daily: "today",
@@ -13,7 +12,6 @@ export const WINDOW_NOW: Record<BudgetWindow, string | null> = {
 
 const EXPIRING_SOON_SECS = 7 * 86_400;
 
-/** Inactive outranks expired: a disabled key is off whatever its date says. */
 export function statusOf(row: KeyResult): {
   label: string;
   tone: "pos" | "neutral" | "warn";
@@ -43,7 +41,6 @@ export function modelScopeLabel(row: KeyResult): string {
   return mapped > 0 ? `${scope} · ${mapped} mapped` : scope;
 }
 
-/** Everything hidden by a narrow breakpoint, kept as the row's title/aria summary. */
 export function rowSummary(row: KeyResult, team: string | null | undefined): string {
   const limits = [
     row.rpm > 0 ? `${compact(row.rpm)} rpm` : "unlimited rpm",
@@ -63,10 +60,6 @@ export function rowSummary(row: KeyResult, team: string | null | undefined): str
   ].join(" · ");
 }
 
-/**
- * Status is text, not a coloured pill: the normal case is "active", so tinting it would
- * colour every row. Only an expiry that needs action shows state colour.
- */
 export function StatusCell({ row }: { row: KeyResult }) {
   const { label } = statusOf(row);
   const title = [
@@ -83,7 +76,6 @@ export function StatusCell({ row }: { row: KeyResult }) {
   );
 }
 
-/** Displays upcoming (or elapsed on a disabled key) expiration dates. */
 export function ExpiryBadge({
   expiresAt,
   isActive,
@@ -94,7 +86,6 @@ export function ExpiryBadge({
   if (expiresAt === null) return null;
   const nowSecs = Date.now() / 1000;
   const elapsed = expiresAt <= nowSecs;
-  // Active expired keys already read "expired" in the status column.
   if (elapsed && isActive) return null;
   const soon = !elapsed && expiresAt - nowSecs <= EXPIRING_SOON_SECS;
   return (
@@ -108,7 +99,6 @@ export function ExpiryBadge({
   );
 }
 
-/** One key's identity: name (the row's detail affordance), prefix, kind, expiry, scope. */
 export function KeyCell({
   row,
   team,
@@ -116,7 +106,6 @@ export function KeyCell({
 }: {
   row: KeyResult;
   team?: string | null;
-  /** Omit to render the name as plain text (no detail surface on this screen). */
   onOpen?: () => void;
 }) {
   const scope = modelScopeLabel(row);
@@ -170,13 +159,11 @@ export function KeyCell({
   );
 }
 
-/** Recency is context, not signal: no colour, and a key that never ran says so. */
 export function LastUsedCell({ lastUsedAt }: { lastUsedAt?: number }) {
   if (!lastUsedAt) return <span className="text-faint">never</span>;
   return <span className="tnum text-muted">{when(lastUsedAt)}</span>;
 }
 
-/** Shared keys are the default, so they stay plain text; an assigned team is named. */
 export function TeamCell({ team }: { team: string | null }) {
   return (
     <span
@@ -188,7 +175,6 @@ export function TeamCell({ team }: { team: string | null }) {
   );
 }
 
-/** Dense neutral chips keep repeated limits scannable without a wall of separators. */
 function LimitChip({ children, title }: { children: ReactNode; title?: string }) {
   return (
     <span
@@ -200,10 +186,8 @@ function LimitChip({ children, title }: { children: ReactNode; title?: string })
   );
 }
 
-/** Faint table marker; the tooltip spells out every check the key carries. */
 function Guarded({ guardrails }: { guardrails: Guardrails }) {
   const cap = guardrails.max_prompt_chars;
-  // Defaults are dropped on the wire, so a policy that only caps prompts has no `blocked`.
   const blocked = guardrails.blocked ?? [];
   if (
     cap === undefined &&
@@ -265,10 +249,6 @@ export function LimitsCell({ row }: { row: KeyResult }) {
   );
 }
 
-/**
- * A budget bar is information only when a budget exists, so it is drawn only then; its
- * fill is neutral until the spend is close to, or past, the limit.
- */
 export function SpendProgressBar({
   share,
   reached,
@@ -296,7 +276,6 @@ export function SpendProgressBar({
   );
 }
 
-/** Money & token usage against the budget that is set, right-aligned, tabular. */
 export function SpendCell({ row }: { row: KeyResult }) {
   const now = WINDOW_NOW[row.budget_window];
   const hasUsdBudget = row.budget_micros > 0;

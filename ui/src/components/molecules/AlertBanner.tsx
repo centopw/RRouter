@@ -44,7 +44,6 @@ const TONE_STYLES: Record<
   },
 };
 
-/** Loud semantic banner for actionable incidents, warnings, or confirmations. */
 export function AlertBanner({
   title,
   children,
@@ -56,7 +55,6 @@ export function AlertBanner({
   title: string;
   children: ReactNode;
   actions?: ReactNode;
-  /** When set, the banner carries a close control and the caller drops it. */
   onDismiss?: () => void;
   tone?: AlertTone;
   className?: string;

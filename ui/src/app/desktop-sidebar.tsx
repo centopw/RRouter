@@ -27,7 +27,6 @@ export function DesktopSidebar({
     )}>
         <div className={cx("flex items-center gap-2 pt-3", collapsed ? "justify-center px-2" : "px-3")}>
           {collapsed ? (
-            /* One target in the rail: the logo becomes the expand control on hover. */
             <button
               type="button"
               onClick={onCollapse}
@@ -102,8 +101,6 @@ export function DesktopSidebar({
   );
 }
 
-/** The sidebar's palette affordance. It is a button, not an input: the real field lives
- *  in the dialog, so ⌘K and the click share one entry point. */
 function JumpButton({ onClick, collapsed }: { onClick: () => void; collapsed?: boolean }) {
   if (collapsed) {
     return (
@@ -133,4 +130,3 @@ function JumpButton({ onClick, collapsed }: { onClick: () => void; collapsed?: b
     </button>
   );
 }
-

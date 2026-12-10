@@ -1,39 +1,18 @@
-//! Which base URL an account actually talks to, and when a spec refuses to answer.
-//!
-//! A provider can ship a *placeholder* host (Azure OpenAI's `RESOURCE.openai.azure.com`)
-//! because the real host names the tenant. Its manifest sets `base_url_requires_override`,
-//! and every connection must then supply the resource URL. The rule is enforced on the
-//! request path as well as at save time: a row can predate the check or be edited around
-//! the API, and a DNS failure is a far worse diagnostic than the message here.
-
 use crate::credentials::Credentials;
 use crate::manifest::{host_of, is_placeholder_host};
 use crate::registry::ProviderSpec;
 use rrouter_core::Error;
 
-/// The base URL this account will use, or an error naming what the operator must fix.
-///
-/// Returns the same `Unauthorized` class the refresher uses for an unusable account, so
-/// the dispatcher skips this connection and tries the next one: a second Azure account
-/// with a real resource URL still serves the request.
 pub fn effective_base_url<'a>(
     spec: &'a ProviderSpec,
     override_url: Option<&'a str>,
 ) -> Result<&'a str, Error> {
     match validate_base_url_override(spec, override_url) {
         Ok(()) => Ok(override_url.unwrap_or(spec.base_url)),
-        // A dispatch-time failure must be retryable per *account*: another connection to
-        // the same provider may carry a real resource URL.
         Err(error) => Err(Error::Unauthorized(error.to_string())),
     }
 }
 
-/// Whether this connection may be saved with `override_url`.
-///
-/// A placeholder host is refused whether it came from the spec or from an operator who
-/// copied `RESOURCE` into the form: the first is "this provider needs a resource URL", the
-/// second is the same mistake spelled out. The error is a `400`: the save request is what
-/// is wrong, and a connection form can show the message verbatim.
 pub fn validate_base_url_override(
     spec: &ProviderSpec,
     override_url: Option<&str>,
@@ -60,9 +39,6 @@ pub fn validate_base_url_override(
     Err(Error::BadRequest(message))
 }
 
-/// The base URL for one outbound call, checked.
-///
-/// `build_headers` calls this so no request is ever dispatched to a placeholder host.
 pub fn checked_base_url<'a>(spec: &'a ProviderSpec, c: &'a Credentials) -> Result<&'a str, Error> {
     effective_base_url(spec, c.base_url_override.as_deref())
 }
@@ -84,7 +60,6 @@ mod tests {
             effective_base_url(spec, Some("https://gateway.internal/v1/chat/completions")).unwrap(),
             "https://gateway.internal/v1/chat/completions"
         );
-        // A normal provider may not point at a placeholder either.
         assert!(effective_base_url(spec, Some("https://RESOURCE.openai.azure.com/v1")).is_err());
     }
 

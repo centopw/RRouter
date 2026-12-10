@@ -2,7 +2,6 @@ import { Component, useEffect, useState, type ReactNode } from "react";
 import { isRouteErrorResponse, useRouteError } from "react-router-dom";
 import { clearChunkReload, isStaleChunk } from "./build-updates";
 
-/** Route errors keep the shell usable: the sidebar stays, the page explains itself. */
 export function RouteError() {
   const error = useRouteError();
   const stale = isStaleChunk(error);
@@ -56,7 +55,6 @@ export function NotFound() {
   );
 }
 
-/** Last line of defence: a crash outside the router still renders something usable. */
 export class FatalBoundary extends Component<{ children: ReactNode }, { error: Error | null }> {
   state = { error: null as Error | null };
 
@@ -83,7 +81,6 @@ export class FatalBoundary extends Component<{ children: ReactNode }, { error: E
   }
 }
 
-/** Route chunk fallback. A chunk that never resolves must not trap the tab on one word. */
 export function RouteLoading() {
   const [slow, setSlow] = useState(false);
   useEffect(() => {

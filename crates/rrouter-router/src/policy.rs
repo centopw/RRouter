@@ -1,65 +1,29 @@
-//! Request-scoped provider policy: the OpenRouter `provider` object, plus compact
-//! `x-rrouter-*` headers that override it.
-//!
-//! The policy is a *hard filter* over the providers a model could be served by, and an
-//! intra-priority ordering hint. It never overrides a connection's `priority`: an
-//! operator's configured preference stays authoritative, and the request only decides
-//! which accounts are admissible and which of the equally-preferred ones to try first.
-//!
-//! Everything here is pure: no I/O, no store reads. The planner applies it after
-//! alias/combo expansion, so a preference (or a key allowlist) is judged against the
-//! provider that would actually be called rather than against the client's spelling.
-
 use serde_json::{Map, Value};
 
 use rrouter_core::{Error, Result};
 
 use crate::capabilities::QUANTIZATIONS;
 
-/// `provider.data_collection` — may this request be retained by the provider?
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DataCollection {
-    /// Any provider is acceptable.
     Allow,
-    /// Only providers that contractually do not retain or train on the request.
     Deny,
 }
 
-/// Provider routing preferences for one request.
-///
-/// Unknown JSON keys are ignored on purpose: a client that sends OpenRouter's full object
-/// (including fields RRouter does not implement, such as `sort`) must still route, and
-/// silently ignoring an unimplemented preference is worse than rejecting the request —
-/// so the *implemented* fields are validated strictly and the rest are documented as
-/// unsupported.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderPolicy {
-    /// Preferred providers, first to last. Ordering hint inside one priority group.
     pub order: Vec<String>,
-    /// When non-empty, the only providers that may serve the request.
     pub only: Vec<String>,
-    /// Providers that must never serve the request.
     pub ignore: Vec<String>,
-    /// `false` stops the plan at the first priority group (and at `order[0]` when it is
-    /// named there): a failed provider is not replaced by a lower-priority one.
     pub allow_fallbacks: Option<bool>,
-    /// `Some(Deny)` excludes providers without a no-retention commitment.
     pub data_collection: Option<DataCollection>,
-    /// Zero data retention required.
     pub zdr: bool,
-    /// Acceptable precisions; a provider that publishes none of them is excluded.
     pub quantizations: Vec<String>,
-    /// Ceiling on `input + output` USD per million tokens, as [`crate::planner`] prices a
-    /// candidate. A candidate with no published price cannot prove it is under the limit
-    /// and is therefore excluded.
     pub max_price_per_million: Option<f64>,
-    /// Require the provider to honour sampling controls.
     pub require_parameters: bool,
 }
 
 impl ProviderPolicy {
-    /// Parse the `provider` object of a client body. `None` when the body has no such
-    /// object; a non-object `provider` is a client error, not a preference to ignore.
     pub fn from_body(body: &Value) -> Result<Option<Self>> {
         let Some(value) = body.get("provider") else {
             return Ok(None);
@@ -84,7 +48,6 @@ impl ProviderPolicy {
         };
         let max_price_per_million = match obj.get("max_price") {
             None | Some(Value::Null) => None,
-            // A bare number is the total per million, which is how a candidate is priced.
             Some(Value::Number(n)) => Some(positive(n.as_f64(), "provider.max_price")?),
             Some(Value::Object(price)) => {
                 let mut total = 0.0;
@@ -114,12 +77,6 @@ impl ProviderPolicy {
         }))
     }
 
-    /// Parse the `x-rrouter-*` header form. `header` is a lookup so a caller can pass the
-    /// request's header map without building an intermediate collection.
-    ///
-    /// The header form exists for clients that cannot add a field to the body (proxies,
-    /// OpenAI SDKs with a fixed request shape). Every header is optional and replaces the
-    /// matching body field when present.
     pub fn from_headers<'a, F>(header: F) -> Result<Option<Self>>
     where
         F: Fn(&str) -> Option<&'a str>,
@@ -127,11 +84,6 @@ impl ProviderPolicy {
         Ok(parse_headers(header)?.map(HeaderFields::into_policy))
     }
 
-    /// Body policy with the header policy laid over it, field by field.
-    ///
-    /// Presence, not value, decides: a header that says `false` for a field the body
-    /// said `true` for must win, which is why the header form is parsed into
-    /// [`HeaderFields`] (where both booleans are `Option`) rather than into this struct.
     pub fn from_request<'a, F>(body: &Value, header: F) -> Result<Option<Self>>
     where
         F: Fn(&str) -> Option<&'a str>,
@@ -146,8 +98,6 @@ impl ProviderPolicy {
         })
     }
 
-    /// `over` (headers) wins wherever a header was present, including an explicit
-    /// `false`.
     fn overlay(mut self, over: HeaderFields) -> Self {
         if !over.order.is_empty() {
             self.order = over.order;
@@ -179,9 +129,6 @@ impl ProviderPolicy {
         self
     }
 
-    /// Position of `provider` in `order`, for intra-priority ordering. Unlisted
-    /// providers sort after every listed one and keep their strategy order among
-    /// themselves.
     pub fn order_position(&self, provider: &str) -> usize {
         self.order
             .iter()
@@ -190,11 +137,6 @@ impl ProviderPolicy {
     }
 }
 
-/// The `x-rrouter-*` header form, before it is merged into a [`ProviderPolicy`].
-///
-/// The two booleans that [`ProviderPolicy`] stores with a `false` default are `Option`
-/// here on purpose: presence is the contract, so a header saying `false` can *lower* a
-/// body field that said `true`, instead of being indistinguishable from "no header".
 #[derive(Debug, Default)]
 struct HeaderFields {
     order: Vec<String>,
@@ -209,8 +151,6 @@ struct HeaderFields {
 }
 
 impl HeaderFields {
-    /// The header form read on its own: an absent boolean is `false`, exactly like a body
-    /// field that was not sent.
     fn into_policy(self) -> ProviderPolicy {
         ProviderPolicy {
             order: self.order,
@@ -226,10 +166,6 @@ impl HeaderFields {
     }
 }
 
-/// Parse the `x-rrouter-*` headers into their presence-tracking form.
-///
-/// `None` means no routing header was sent at all, so a request without preferences does
-/// not pay for a merge.
 fn parse_headers<'a, F>(header: F) -> Result<Option<HeaderFields>>
 where
     F: Fn(&str) -> Option<&'a str>,
@@ -287,23 +223,6 @@ where
     Ok(any.then_some(fields))
 }
 
-/// Does an allowlist cover the model string a client sent?
-///
-/// `allowed` comes from the database: `None` (NULL) allows every model, while an
-/// explicitly empty list allows none. An entry matches when it is
-///
-/// - `*`,
-/// - the model string itself,
-/// - a `provider/*` glob covering the model's `provider/` prefix,
-/// - the same model in its other form: a bare id matches the allowlist's full ref
-///   (`openai/gpt-4.1` allows `gpt-4.1`), because the planner adds the provider and a
-///   client should not be denied for spelling the model the shorter way.
-///
-/// A bare id is never covered by a `provider/*` glob: the provider is only known after
-/// planning, and guessing it would widen the allowlist. This is the *pre-expansion*
-/// check, used to refuse an obviously disallowed model early; it is not sufficient on
-/// its own — see [`candidate_allowed`], which the planner applies to the expanded
-/// `(provider, model)` pairs.
 pub fn model_allowed(allowed: &[String], model: &str) -> bool {
     let bare = model.rsplit_once('/').map(|(_, id)| id).unwrap_or(model);
     allowed.iter().any(|raw| {
@@ -320,14 +239,6 @@ pub fn model_allowed(allowed: &[String], model: &str) -> bool {
     })
 }
 
-/// Does an allowlist cover one expanded `(provider, model)` candidate?
-///
-/// Stricter than [`model_allowed`] on purpose, and this is the check that decides
-/// routing: a full ref pins the provider (`openai/gpt-4.1` never routes to
-/// `github/gpt-4.1`, which a bare-id request would otherwise reach through the
-/// catalog), a `provider/*` glob covers only that provider, `*` covers everything, and a
-/// bare entry covers the model id on any provider — the spelling an operator uses when
-/// they do not care which account serves it.
 pub fn candidate_allowed(allowed: &[String], provider: &str, model: &str) -> bool {
     allowed.iter().any(|raw| {
         let entry = raw.trim();
@@ -339,13 +250,10 @@ pub fn candidate_allowed(allowed: &[String], provider: &str, model: &str) -> boo
         }
         match entry.split_once('/') {
             Some((name, id)) => name == provider && id == model,
-            // A bare entry names the model, not an account.
             None => entry == model,
         }
     })
 }
-
-// ----- parsing helpers ---------------------------------------------------------------
 
 fn strings(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>> {
     let Some(value) = obj.get(key) else {
@@ -438,7 +346,6 @@ fn parse_bool(raw: &str, header: &str) -> Result<bool> {
     }
 }
 
-/// Comma-separated list, trimmed, empty entries dropped, duplicates collapsed.
 fn split_list(raw: &str) -> Vec<String> {
     let mut out = Vec::new();
     for part in raw.split(',') {
@@ -478,7 +385,6 @@ mod tests {
                 "quantizations": ["FP16", "int8"],
                 "max_price": {"prompt": 1.5, "completion": 2.5},
                 "require_parameters": true,
-                // Unsupported OpenRouter field: ignored, not an error.
                 "sort": "throughput"
             }
         });
@@ -562,9 +468,6 @@ mod tests {
         assert_eq!(policy.max_price_per_million, Some(3.5));
     }
 
-    /// Regression: `zdr` and `require_parameters` are `bool` on the public type, so a
-    /// header that said `false` used to be indistinguishable from an absent header and
-    /// the body's `true` survived. The header is documented to win.
     #[test]
     fn explicit_false_header_overrides_body_true() {
         let body = json!({
@@ -585,7 +488,6 @@ mod tests {
             "an explicit require-parameters=false header must win"
         );
 
-        // The `0` spelling is the same statement.
         let policy = ProviderPolicy::from_request(
             &body,
             headers(&[
@@ -598,7 +500,6 @@ mod tests {
         assert!(!policy.zdr && !policy.require_parameters);
     }
 
-    /// The direction that already worked: a header may also raise a body field.
     #[test]
     fn explicit_true_header_overrides_body_false() {
         let body = json!({
@@ -617,7 +518,6 @@ mod tests {
         assert!(policy.require_parameters);
     }
 
-    /// No header for these fields leaves the body's value alone, including `false`.
     #[test]
     fn absent_header_keeps_the_body_value() {
         let body = json!({"provider": {"zdr": true, "require_parameters": false}});
@@ -683,9 +583,6 @@ mod tests {
         assert!(!model_allowed(&[], "claude/haiku"));
     }
 
-    /// The regression the audit found: a bare-id request resolves through the catalog to
-    /// several providers, so a provider-scoped allowlist entry must not leak the request
-    /// to a different provider that happens to serve the same id.
     #[test]
     fn candidate_allowlist_is_provider_scoped() {
         let allowed = vec!["openai/gpt-4.1".to_string()];
@@ -696,7 +593,6 @@ mod tests {
         assert!(candidate_allowed(&glob, "claude", "claude-sonnet-4-5"));
         assert!(!candidate_allowed(&glob, "openai", "gpt-4.1"));
 
-        // A bare entry names the model, not an account.
         let bare = vec!["gpt-4.1".to_string()];
         assert!(candidate_allowed(&bare, "openai", "gpt-4.1"));
         assert!(candidate_allowed(&bare, "github", "gpt-4.1"));

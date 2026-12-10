@@ -31,7 +31,6 @@ export default function Aliases() {
   const [target, setTarget] = useState("");
   const [pending, setPending] = useState<{ alias: string } | null>(null);
   const [editing, setEditing] = useState(false);
-  /** The values the drawer opened with, so `dirty` means "changed since opening". */
   const [opened, setOpened] = useState<{ name: string; target: string }>({
     name: "",
     target: "",
@@ -81,8 +80,6 @@ export default function Aliases() {
   }, [editParam, aliases.data]);
 
   const save = useMutation({
-    // The name is the record's key: edit mode posts the name the row was opened with, so a
-    // save can only update that alias, never fork a second one.
     mutationFn: () =>
       api.post<Alias>("/api/aliases", {
         alias: editing ? opened.name : name.trim(),
@@ -101,9 +98,6 @@ export default function Aliases() {
 
   const aliasList = aliases.data ?? [];
   const dirty = name !== opened.name || target !== opened.target;
-  // Create must not upsert onto a name that already exists: POST /api/aliases replaces the
-  // target of an existing row, silently rerouting every client pinned to that name. Compare
-  // in the server's canonical form, since `Fast` and `fast` store as the same alias.
   const canonical = canonicalSlug(name.trim());
   const clash =
     editing || canonical === ""
@@ -112,13 +106,8 @@ export default function Aliases() {
   const nameError = clash
     ? `An alias named “${clash.alias}” already exists. Edit it to change its target.`
     : undefined;
-  // With no loaded list there is nothing to compare against, so saving waits rather than
-  // risking the upsert this check exists to prevent.
   const namesPending = aliases.data === undefined;
-  // An errored first load leaves `data` undefined forever unless the reader retries, and the
-  // retry on the page table sits behind this modal — so the drawer names the cause itself.
   const namesFailed = namesPending && aliases.isError;
-  // Only a first load is "checking"; a failed load shows the ErrorNote instead.
   const namesChecking = namesPending && !namesFailed;
   const blocked =
     nameError !== undefined || namesPending || !name.trim() || !target || save.isPending;
@@ -304,10 +293,6 @@ export default function Aliases() {
   );
 }
 
-/**
- * The name this form will actually store, when it differs from what was typed: the
- * gateway normalises every combo/alias name, so say so before saving rather than after.
- */
 function NamePreviewHint({ name }: { name: string }) {
   const preview = normalisedPreview(name);
   if (!preview) return null;

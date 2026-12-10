@@ -4,7 +4,6 @@ import type { RangeId } from "../../lib/activity";
 import type { UsageSummaryRow } from "../../lib/api";
 import { compact, ms, pct } from "../../lib/format";
 
-/** The summary covers the whole server-side window. The request log is capped at 200 rows. */
 export function ActivitySummary({ rows, range }: { rows?: UsageSummaryRow[]; range: RangeId }) {
   let requests = 0;
   let failures = 0;

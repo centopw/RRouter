@@ -1,9 +1,3 @@
-/**
- * Pure-logic tests for the Free mode egress pool section (#19): the `/api/egress` parser,
- * pool summary, per-member status, usage meters and the connect/deploy form checks.
- *
- * Run with `npm test` from `ui/`.
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -127,7 +121,7 @@ test("parseEgressPool accepts members / pool / bare array and ignores junk", () 
 test("summarizeEgressPool counts healthy members and distinct egress IPs", () => {
   const members = [
     member({ id: "a" }),
-    member({ id: "b", duplicate_bucket: true }), // same IP as a
+    member({ id: "b", duplicate_bucket: true }),
     member({ id: "c", health: { ...member().health, egress_ip: "54.236.4.66" } }),
     member({ id: "d", health: { ...member().health, ok: false, egress_ip: "54.151.222.61" } }),
     member({ id: "e", quarantined_until: NOW + 120, health: { ...member().health, egress_ip: "9.9.9.9" } }),
@@ -153,7 +147,6 @@ test("egressStatus ranks off > quarantined > unhealthy > unchecked > duplicate >
   assert.equal(quarantined.label, "quarantined");
   assert.equal(quarantined.tone, "warn");
   assert.match(quarantined.detail ?? "", /~3m/);
-  // An expired quarantine is back in rotation.
   assert.equal(egressStatus(member({ quarantined_until: NOW - 1 }), NOW).label, "healthy");
   const sick = egressStatus(member({ health: { ...member().health, ok: false, last_error: "429" } }), NOW);
   assert.deepEqual([sick.label, sick.tone, sick.detail], ["unhealthy", "neg", "429"]);
@@ -223,7 +216,6 @@ test("checkConnectDraft validates URL, id and duplicates, then builds the body",
     region_hint: "fra",
   });
 
-  // Optional fields stay off the wire when blank.
   const minimal = checkConnectDraft({ ...EMPTY_CONNECT_DRAFT, base_url: "https://relay.example" }, existing);
   assert.deepEqual(minimal.input, { kind: "custom", base_url: "https://relay.example/v1", platforms: [] });
 });

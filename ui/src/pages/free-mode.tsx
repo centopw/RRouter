@@ -14,13 +14,6 @@ import type { FreeModel } from "./free-mode/model";
 import { ModelsSection } from "./free-mode/models-section";
 import { StatusHero } from "./free-mode/status-hero";
 
-/**
- * Free mode: find free models automatically, turn them on in one click with live probe
- * results, and opt in to automatic fallback when paid quota runs out.
- *
- * The egress pool (relays that let per-IP free-tier quotas stack) sits under the models;
- * the JSON document importer and per-account proxies stay intact under Advanced.
- */
 export default function FreeMode() {
   const free = useFreeMode();
   const patchPool = usePatchFreeMode();

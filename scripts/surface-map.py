@@ -105,6 +105,25 @@ HOOK_CALL = re.compile(r"\b(use[A-Z]\w*)\s*\(")
 # A path literal in a call: `api.get("/x")`, `list<T>(`/x/${id}`)`. The leading `/api`
 # is optional because the client itself is rooted there, so `/health` means `/api/health`.
 JSON_CALL = re.compile(r"([`\"])(/?(?:api/)?[\w-]+(?:/[\w.${}-]+)*)(?:\?[^`\"]*)?\1")
+TEMPLATE = re.compile(r"`((?:[^`\\]|\\.)*)`")
+HOLE = re.compile(r"\$\{(?:[^{}]|\{[^{}]*\})*\}", re.S)
+
+
+def path_literal(path: str) -> str | None:
+    """A client path as the route spells it, or None when the string is not one.
+
+    Each `${...}` hole becomes one `*` before the query and fragment are dropped, because
+    a hole can hold `??` (`${requestId ?? ""}`) and splitting on `?` first would cut the
+    path in half. A path without the mount takes it: `/health` is `/api/health`.
+    """
+    path = HOLE.sub("*", path)
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    if not path.startswith("/"):
+        return None
+    path = normalize(path)
+    if re.search(r"[^\w/*.:-]", path):
+        return None
+    return path if path.startswith("/api/") or path == "/api" else "/api" + path
 
 
 def endpoints_in(text: str) -> set[str]:
@@ -112,9 +131,16 @@ def endpoints_in(text: str) -> set[str]:
     one `*` per hole, so `/api/evals/suites/${...}` is `/api/evals/suites/*`, and a
     client path without the mount (`/health`) is `/api/health`."""
     found: set[str] = set()
+    for body in TEMPLATE.findall(text):
+        path = path_literal(body)
+        if path:
+            found.add(path)
     for _quote, path in JSON_CALL.findall(text):
-        head = normalize(re.sub(r"\$\{[^}]*\}", "*", path.split("?", 1)[0]))
-        found.add(head if head.startswith("/api/") else "/api" + head)
+        if "`" in _quote:
+            continue
+        literal = path_literal(path)
+        if literal:
+            found.add(literal)
     return found
 
 
@@ -289,20 +315,23 @@ def snake(module: str) -> str:
     return module.replace("_", "-")
 
 
-def rust_router(variable: str) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]]]:
-    """(endpoint, verb, route module) and (prefix, variable) for one `let {var} = ...`.
+def rust_router(variable: str) -> tuple[list[tuple[str, str, str]], list[tuple[str, str]], list[str]]:
+    """(endpoint, verb, route module), (prefix, variable) and merged variables for one router.
 
     Read positionally: every `.route(` owns the text up to the next one, so each handler
     under it is that path's, with its verb and its defining module (the `::` path, whose
     first segment is the crate, mapped to the crate's directory). The router ends at the
     statement that owns it, so a free function below cannot be read as a handler.
+
+    `merge(...)` splices another router in at the same prefix (`api_read` carries the
+    whole `/usage` group), so its variable is returned to be visited alongside.
     """
     text = read(GATEWAY_RS)
     start = re.search(rf"\blet\s+{variable}\s*=", text)
     if not start:
-        return [], []
+        return [], [], []
     text = text[start.end():]
-    owns = re.search(r"\n\s{0,8}(?:let|pub fn|fn|impl|struct|mod|#\[cfg\(test\)\])", text)
+    owns = re.search(r"\n\s{0,8}(?:let|pub fn|fn|impl|struct|mod|Router::new\(\)|#\[cfg\(test\)\])", text)
     if owns:
         text = text[:owns.start()]
     # A route whose path sits on its own line (`/settings/retention/sweep`) follows a
@@ -322,34 +351,72 @@ def rust_router(variable: str) -> tuple[list[tuple[str, str, str]], list[tuple[s
             handler_file = f"crates/rrouter-gateway/src/{pieces[0]}.rs"
             if len(pieces) >= 3:
                 handler_file = f"crates/rrouter-gateway/src/{pieces[0]}/{pieces[1]}.rs"
+            if not is_file(handler_file):
+                continue  # `axum::http::StatusCode` is not a route module.
             routes.append((normalize(call.group(1)), verb.upper(), handler_file))
     nested: list[tuple[str, str]] = []
     for prefix, var in re.findall(r"\.nest\(\s*\"([^\"]*)\"\s*,\s*(\w+)", text):
         nested.append((normalize(prefix), var))
-    return routes, nested
+    merged = re.findall(r"\.merge\(\s*(\w+)\s*\)", text)
+    return routes, nested, merged
+
+
+def app_router() -> tuple[list[tuple[str, str, str]], list[tuple[str, str]], list[str]]:
+    """The root router in `pub fn app`: the literal after the last `Router::new()`, which
+    is the one the handler builds last and returns. It is unnamed, so `rust_router`'s
+    `let` search cannot find it."""
+    text = read(GATEWAY_RS)
+    start = text.find("pub fn app(")
+    if start < 0:
+        return [], [], []
+    body = text[start:]
+    root = body.rindex("Router::new()")
+    body = body[root:]
+    calls = [m for m in re.finditer(r"\.route\(\s*\"([^\"]+)\"\s*,", body, re.S)]
+    routes: list[tuple[str, str, str]] = []
+    for index, call in enumerate(calls):
+        end = calls[index + 1].start() if index + 1 < len(calls) else len(body)
+        for verb, handler in VERB_HANDLER.findall(body[call.end():end]):
+            pieces = handler.split("::")
+            if verb not in ROUTE_VERBS or len(pieces) < 2:
+                continue
+            handler_file = f"crates/rrouter-gateway/src/{pieces[0]}.rs"
+            if len(pieces) >= 3:
+                handler_file = f"crates/rrouter-gateway/src/{pieces[0]}/{pieces[1]}.rs"
+            if not is_file(handler_file):
+                continue  # `axum::http::StatusCode` is not a route module.
+            routes.append((normalize(call.group(1)), verb.upper(), handler_file))
+    nested = [(normalize(p), v) for p, v in re.findall(r"\.nest\(\s*\"([^\"]*)\"\s*,\s*(\w+)", body)]
+    return routes, nested, re.findall(r"\.merge\(\s*(\w+)\s*\)", body)
 
 
 def declared_endpoints() -> dict[str, dict]:
     """Endpoint -> {handlers, verbs} for every route the gateway mounts.
 
     The gateway nests routers (`/api` into the app router, a team router under a
-    prefix); walk that graph so each route is reported at the path a client calls.
+    prefix) and merges some at the same prefix; walk that graph so each route is
+    reported at the path a client calls.
     """
     routers: dict[str, tuple] = {}
     endpoints: dict[str, dict] = {}
 
-    def visit(variable: str, prefix: str) -> None:
+    def load(variable: str) -> tuple:
         if variable not in routers:
-            routers[variable] = rust_router(variable)
-        routes, nested = routers[variable]
+            routers[variable] = app_router() if variable == "@app" else rust_router(variable)
+        return routers[variable]
+
+    def visit(variable: str, prefix: str) -> None:
+        routes, nested, merged = load(variable)
         for path, verb, handler in routes:
             row = endpoints.setdefault(prefix + path, {"handlers": [], "verbs": []})
             row["handlers"] = sorted(set(row["handlers"]) | {handler})
             row["verbs"] = sorted(set(row["verbs"]) | {verb})
         for nested_prefix, child in nested:
             visit(child, prefix + nested_prefix)
+        for child in merged:
+            visit(child, prefix)
 
-    visit("api", "/api")
+    visit("@app", "")
     return dict(sorted(endpoints.items()))
 
 
@@ -394,20 +461,19 @@ def reference(path: str, needles: list[str]) -> bool:
     return any(re.search(n, text) for n in needles)
 
 
-def needles_for(page: str, data: dict) -> list[str]:
-    """How a test names a page: its own file name and the files under it.
-
-    Not a shared hook name — `useConnections` is called from a dozen pages, so a test
-    that mentions it is not evidence about this page.
-    """
+def page_name(page: str) -> str:
+    """How a page signs its name: its file stem, or its directory when it is an index."""
     stem = posixpath.basename(page).rsplit(".", 1)[0]
-    words = {posixpath.basename(posixpath.dirname(page)) if stem == "index" else stem}
-    directory = posixpath.dirname(page) + "/"
-    for component in data["components"]:
-        # Only the page's own subtree: `pages/free-mode/model.ts` is not `pages/health.tsx`.
-        if component.startswith(directory) and posixpath.basename(component) not in ("model.ts", "index.ts"):
-            words.add(posixpath.basename(component).rsplit(".", 1)[0])
-    return [rf"\b{re.escape(w)}\b" for w in sorted(words) if len(w) > 3]
+    return posixpath.basename(posixpath.dirname(page)) if stem == "index" else stem
+
+
+def needles_for(page: str) -> list[str]:
+    """The page's own name as a word, for UI tests that name it without importing it.
+
+    Component stems are left out: `Text`, `layout`, `price` and `rows` are ordinary words
+    in a Rust test, and matching them attributed dozens of unrelated files to a page.
+    """
+    return [rf"\b{re.escape(name)}\b" for name in [page_name(page)] if len(name) > 3]
 
 
 def endpoint_hits(path: str, endpoint: str) -> bool:
@@ -420,6 +486,25 @@ def endpoint_hits(path: str, endpoint: str) -> bool:
         if pattern.match(normalize(match.group(0))):
             return True
     return False
+
+
+def ui_imports(path: str, pages: dict) -> set[str]:
+    """Pages a UI test imports by path, at page scope only.
+
+    `../src/pages/usage/board-model.ts` is the usage page. A shared component
+    (`components/atoms/Badge.tsx`) is imported by a dozen pages, so a test importing it
+    proves nothing about any one of them and is not counted here.
+    """
+    found: set[str] = set()
+    for specifier in IMPORT.findall(read(path)):
+        target = resolve(path, specifier)
+        if not target:
+            continue
+        for route, row in pages.items():
+            stem = row["page"].rsplit(".", 1)[0]
+            if target == row["page"] or target.startswith(stem + "/"):
+                found.add(route)
+    return found
 
 
 def screenshot(row: dict) -> list[str]:
@@ -465,6 +550,23 @@ def build() -> dict:
             ep for hook in row["hooks"] for ep in hook_eps.get(hook, ())
         } | {ep for ep in endpoints_in(read(row["page"])) if ep in endpoints})
 
+    owners: dict[str, int] = {}
+    for row in pages.values():
+        for component in row["components"]:
+            owners[component] = owners.get(component, 0) + 1
+    reach = {}
+    for route, row in pages.items():
+        found = set(row["endpoints"])
+        for component in row["components"]:
+            if owners[component] == 1:
+                found |= {ep for ep in endpoints_in(read(component)) if ep in endpoints}
+        reach[route] = found
+    popularity: dict[str, int] = {}
+    for found in reach.values():
+        for endpoint in found:
+            popularity[endpoint] = popularity.get(endpoint, 0) + 1
+    specific = {ep for ep, count in popularity.items() if count <= 3}
+
     for route, row in pages.items():
         if not row["endpoints"]:
             warnings.append(f"{route} reaches no /api hook (read fine, or the page is static)")
@@ -472,8 +574,8 @@ def build() -> dict:
         warnings.append(f"no route parsed out of {MAIN}; the map would be empty")
 
     callers: dict[str, list[str]] = {}
-    for route, row in pages.items():
-        for endpoint in row["endpoints"]:
+    for route, found in reach.items():
+        for endpoint in found:
             callers.setdefault(endpoint, []).append(route)
 
     entries = {}
@@ -487,9 +589,12 @@ def build() -> dict:
             "pages": sorted(callers.get(endpoint, [])),
         }
 
+    called = {t: {ep for ep in endpoints_in(read(t)) if ep in endpoints} for t in tests}
+    imported = {t: ui_imports(t, pages) if t.startswith("ui/") else set() for t in tests}
+
     doc_names = {d: read(d) for d in docs}
     for route, row in pages.items():
-        words = needles_for(row["page"], row)
+        words = needles_for(row["page"])
         route_word = rf"(?<![\w/-]){re.escape(route.lstrip('/'))}(?![\w/-])"
         # A doc that names the route, or one that spells an endpoint the page calls.
         row["docs"] = sorted(
@@ -498,8 +603,10 @@ def build() -> dict:
         )
         row["tests"] = sorted(
             t for t in tests
-            if any(re.search(w, read(t)) for w in words)
+            if bool(reach[route] & specific & called[t])
             or any(ep.startswith("/api/") and endpoint_hits(t, ep) for ep in row["endpoints"])
+            or route in imported[t]
+            or (t.startswith("ui/") and any(re.search(w, read(t)) for w in words))
         )
         row["screenshots"] = screenshot(row)
         # A shared component, a molecule or a hook file: named loosely, because a test

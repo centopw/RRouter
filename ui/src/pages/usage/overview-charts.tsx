@@ -1,13 +1,3 @@
-/**
- * Inline SVG charts for the `/usage` Overview page:
- * - `MiniSparkline`: subtle trend sparkline inside KPI tiles (only drawn from real series data).
- * - `UsageDonut`: provider share donut ring with center total and legend.
- * - `UsageTrendCard`: multi-line Total + top-3-providers trend chart over the active range.
- *
- * Uses existing CSS theme tokens (`--color-series-*`, `--color-rule`, `--color-faint`) so
- * both Cool-Slate Light and Obsidian-Slate Dark render with high contrast and zero new deps.
- */
-
 import { useCallback, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChartLineUp } from "@phosphor-icons/react";
@@ -32,7 +22,6 @@ function useContainerWidth(): [(el: HTMLDivElement | null) => (() => void) | und
   return [ref, width];
 }
 
-/** Build a smooth cubic spline SVG path through (x, y) points, clamped against overshoot. */
 function smoothPath(points: Array<{ x: number; y: number }>, yBottom: number): string {
   if (points.length === 0) return "";
   if (points.length === 1) return `M${points[0]!.x.toFixed(1)},${points[0]!.y.toFixed(1)}`;
@@ -48,7 +37,6 @@ function smoothPath(points: Array<{ x: number; y: number }>, yBottom: number): s
   return d;
 }
 
-/** Small sparkline from real series values; returns null when there is no real variation. */
 export function MiniSparkline({
   values,
   color,
@@ -90,7 +78,6 @@ export function MiniSparkline({
   );
 }
 
-/** Provider usage breakdown donut card (tokens or requests across all providers). */
 export function UsageBreakdownCard({
   breakdown,
   rangeLabel,
@@ -201,10 +188,8 @@ export function UsageBreakdownCard({
 
 const TREND_HEIGHT = 200;
 const TREND_PAD = { top: 18, right: 16, bottom: 24, left: 46 };
-/** Minimum px between Usage Trend x-axis labels so dates/times never collide on narrow viewports. */
 const TREND_X_LABEL_MIN_GAP = 72;
 
-/** Multi-line Usage Trend card: Total + top 3 providers across the active range. */
 export function UsageTrendCard({
   trend,
   range,

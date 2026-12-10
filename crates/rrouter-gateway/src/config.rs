@@ -1,10 +1,3 @@
-//! Resolved runtime configuration: one `Config`, built from an optional declarative
-//! file (`RROUTER_CONFIG`) and the environment, in that order of increasing precedence.
-//!
-//! There is exactly one schema: [`config_file::FileLayer`] is a thin JSON reader that
-//! hands this module the same textual values the environment provides, so defaults,
-//! ranges, clamping and error wording are shared rather than duplicated.
-
 use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
@@ -18,70 +11,35 @@ pub mod config_file;
 
 use config_file::{EnvLookup, FileLayer};
 
-/// Default listen port used by existing client configurations.
 pub const DEFAULT_PORT: u16 = 20128;
 pub const DEFAULT_HOST: &str = "127.0.0.1";
 pub const DEFAULT_DATA_DIR: &str = "./data";
 const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 600;
 const DEFAULT_CONNECT_TIMEOUT_SECS: u64 = 15;
 const DEFAULT_LOG: &str = "rrouter=info";
-/// Hedge delay when `RROUTER_HEDGE_MS` is unset: off. A hedge spends a second account,
-/// so it is opt-in per deployment.
 const DEFAULT_HEDGE_MS: usize = 0;
-/// Upper bound on `RROUTER_HEDGE_MS`: a hedge past a minute would be a fallback in its
-/// own right, and the request timeout already bounds the client's wait.
 const MAX_HEDGE_MS: usize = 60_000;
-/// Upstream sends per client request when `RROUTER_MAX_ATTEMPTS` is unset.
 const DEFAULT_MAX_ATTEMPTS: usize = 4;
-/// Upper bound on `RROUTER_MAX_ATTEMPTS`: more sends than this per request turn a
-/// provider outage into a slow client-visible failure for no diagnostic gain.
 const MAX_ATTEMPTS_CEILING: usize = 8;
-/// Extra tries per candidate when `RROUTER_RETRY_ATTEMPTS` is unset: one retry keeps a
-/// transient 503 from spending a second account, which is the whole point.
 const DEFAULT_RETRY_ATTEMPTS: usize = 1;
-/// Upper bound on per-candidate retries. Together with `RROUTER_MAX_ATTEMPTS` this is
-/// what stops an outage from turning one request into a retry storm.
 const MAX_RETRY_ATTEMPTS: usize = 5;
-/// First backoff when `RROUTER_RETRY_BASE_MS` is unset.
 const DEFAULT_RETRY_BASE_MS: usize = 200;
-/// Upper bound on the first backoff: a longer one would exceed the request timeout
-/// before any fallback is tried.
 const MAX_RETRY_BASE_MS: usize = 5_000;
-/// Backoff ceiling when `RROUTER_RETRY_MAX_MS` is unset.
 const DEFAULT_RETRY_MAX_MS: usize = 5_000;
-/// Upper bound on the backoff ceiling.
 const MAX_RETRY_MAX_MS: usize = 60_000;
 const DEFAULT_SHUTDOWN_GRACE_SECS: u64 = 20;
-/// Response cache lifetime when `RROUTER_CACHE_TTL_SECS` is unset.
 const DEFAULT_CACHE_TTL_SECS: usize = 300;
-/// Upper bound on a cache entry's life: a day is the longest an operator can keep
-/// serving a response that a model/provider may since have changed.
 const MAX_CACHE_TTL_SECS: usize = 86_400;
-/// Cache rows kept when `RROUTER_CACHE_MAX_ENTRIES` is unset.
 const DEFAULT_CACHE_MAX_ENTRIES: usize = 1_000;
-/// Hard ceiling on cache rows: the whole point is a bounded amount of memory/disk.
 const MAX_CACHE_ENTRIES: usize = 100_000;
-/// Semantic-cache lifetime when `RROUTER_SEMANTIC_CACHE_TTL_SECS` is unset.
 const DEFAULT_SEMANTIC_TTL_SECS: usize = 3_600;
-/// Default cosine similarity a semantic hit must reach (0.92 = close paraphrase).
 const DEFAULT_SEMANTIC_THRESHOLD: f64 = 0.92;
-/// Subscription reserve when `RROUTER_SUBSCRIPTION_RESERVE_PERCENT` is unset. 90 leaves
-/// one tenth of a plan window for ad-hoc traffic before an account is avoided.
 const DEFAULT_SUBSCRIPTION_RESERVE_PERCENT: u8 = 90;
 
-/// Days of `usage`/`attempts` history kept when `RROUTER_USAGE_RETENTION_DAYS` is
-/// unset. `0` keeps everything, which is the pre-phase-14 behaviour.
 const DEFAULT_USAGE_RETENTION_DAYS: usize = 0;
-/// Upper bound on retention: ten years, well past any history a local gateway can use.
 const MAX_USAGE_RETENTION_DAYS: usize = 3650;
-/// The retention setting's env var, named once so parsing and tests agree.
 const USAGE_RETENTION_VAR: &str = "RROUTER_USAGE_RETENTION_DAYS";
 
-/// Where the exact-match response cache keeps its entries.
-///
-/// `Off` (the default) means the gateway never reads or writes one; `Sqlite` reuses the
-/// gateway database, so a restart keeps cached responses and an operator can inspect
-/// them with `sqlite3`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum CacheMode {
     #[default]
@@ -97,7 +55,6 @@ impl CacheMode {
         }
     }
 
-    /// Case-insensitive, trimmed. `None` for an unknown name.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" => Some(Self::Off),
@@ -107,8 +64,6 @@ impl CacheMode {
     }
 }
 
-/// Shape of every log line. `Text` (default) suits a terminal; `Json` suits Loki or
-/// CloudWatch, where one object per line is queryable by field.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum LogFormat {
     #[default]
@@ -124,7 +79,6 @@ impl LogFormat {
         }
     }
 
-    /// Case-insensitive, trimmed. `None` for an unknown name.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "text" => Some(Self::Text),
@@ -134,90 +88,48 @@ impl LogFormat {
     }
 }
 
-/// Everything the binary needs, resolved and validated once.
 #[derive(Debug, Clone)]
 pub struct Config {
     pub host: IpAddr,
     pub port: u16,
     pub data_dir: PathBuf,
-    /// Hex-encoded 32-byte AES key; `None` means `<data_dir>/.key`.
     pub master_key: Option<String>,
     pub require_api_key: bool,
     pub request_timeout_secs: u64,
     pub connect_timeout_secs: u64,
     pub log_filter: String,
-    /// Extra static files served under `/ext/*` (enterprise overlay assets).
     pub static_dir: Option<PathBuf>,
-    /// Allowed CORS origins. Empty means loopback origins only; `*` allows any.
     pub cors_origins: Vec<String>,
-    /// Permits binding beyond loopback. Requires `admin_token` to be set — the socket
-    /// address never authenticates an admin request, so startup refuses the flag alone.
     pub allow_remote_admin: bool,
-    /// Bearer token the admin API (and `/metrics`) requires. `None` keeps the
-    /// loopback rule; `Some` replaces it, so every admin request must present it.
     pub admin_token: Option<String>,
-    /// Maximum concurrent `/v1/*` proxy requests; `0` (default) is unlimited.
     pub max_concurrency: usize,
-    /// Upstream sends per client request, clamped to `1..=8` (default 4).
     pub max_attempts: usize,
-    /// Extra tries per provider before falling back, clamped to `0..=5` (default 1).
     pub retry_attempts: usize,
-    /// First retry backoff in milliseconds, clamped to `0..=5000` (default 200).
     pub retry_base_ms: u64,
-    /// Retry backoff ceiling in milliseconds, clamped to `0..=60000` (default 5000).
     pub retry_max_ms: u64,
-    /// Seconds graceful shutdown may spend draining live streams; `0` waits forever.
     pub shutdown_grace_secs: u64,
-    /// Ordering of equal-priority connections. Priority itself always dominates.
     pub strategy: Strategy,
-    /// Exact-match response cache backend; `Off` by default.
     pub cache: CacheMode,
-    /// Seconds a cached response stays servable, clamped to `1..=86400`.
     pub cache_ttl_secs: u64,
-    /// Cached responses kept, clamped to `1..=100000`; oldest evicted first.
     pub cache_max_entries: usize,
-    /// Days of `usage`/`attempts` history to keep, clamped to `0..=3650`. `0` keeps
-    /// everything; expired `response_cache` rows are swept either way.
     pub usage_retention_days: usize,
-    /// Shape of every log line: `text` (default) or `json`.
     pub log_format: LogFormat,
-    /// Emit one `request` info line per finished request. `false` silences only that line.
     pub access_log: bool,
-    /// Hedge delay for non-streaming requests; `0` (default) keeps sequential fallback.
-    /// After this long without an answer, the next eligible candidate of the same
-    /// priority starts in parallel. Restart-only: the dispatcher is built at startup.
     pub hedge_ms: u64,
-    /// Operator A/B rule (`RROUTER_CANARY`), or `None`. Reloadable: it is read per plan.
     pub canary: Option<CanaryRule>,
-    /// Subscription reserve (`RROUTER_SUBSCRIPTION_RESERVE_PERCENT`), `0..=100`, default 90.
-    /// A provider account at or above this percentage of any plan window is skipped while
-    /// at least one healthier candidate remains; `0` disables subscription-aware filtering
-    /// and ordering. Reloadable: it is read per plan.
     pub subscription_reserve_percent: u8,
-    /// Semantic response cache backend (`RROUTER_SEMANTIC_CACHE`); `Off` by default.
-    /// Reloadable: every read consults the snapshot.
     pub semantic_cache: CacheMode,
-    /// Minimum cosine similarity for a semantic hit, `0..=1` (`RROUTER_SEMANTIC_CACHE_THRESHOLD`).
     pub semantic_cache_threshold: f64,
-    /// Embedding model as a `provider/model` ref; required when the cache is on.
     pub semantic_embedding_model: Option<String>,
-    /// Semantic entry lifetime in seconds, clamped `1..=86400`.
     pub semantic_cache_ttl_secs: u64,
-    /// Semantic rows kept, clamped `1..=100000`; oldest evicted first.
     pub semantic_cache_max_entries: usize,
 }
 
 impl Config {
-    /// The `Access-Control-Allow-Origin` value to echo, if any.
-    ///
-    /// There is deliberately no wildcard: a `*` grant would let any web origin read a
-    /// loopback-bound, unauthenticated admin API. `RROUTER_CORS_ORIGINS=*` is rejected
-    /// at parse time; see [`parse_env`].
     pub fn cors_origin_for(&self, origin: &str) -> Option<String> {
         if self.cors_origins.iter().any(|o| o == origin) {
             return Some(origin.to_string());
         }
-        // Loopback tooling (curl, local dev servers) always works.
         let host = origin
             .split("://")
             .nth(1)
@@ -227,7 +139,6 @@ impl Config {
     }
 }
 
-/// Where an effective setting came from. Precedence is `Env` > `File` > `Default`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Origin {
@@ -236,13 +147,10 @@ pub enum Origin {
     Env,
 }
 
-/// One setting's value before parsing, carrying the label its error message must use so
-/// a bad file value is never reported as an environment variable (or vice versa).
 #[derive(Debug, Clone)]
 struct Raw {
     value: String,
     origin: Origin,
-    /// `RROUTER_PORT` or `config file /etc/rrouter.json: field "port"`.
     head: String,
 }
 
@@ -263,9 +171,6 @@ impl Raw {
         }
     }
 
-    /// What an operator reads: `RROUTER_PORT="x"` or
-    /// `config file /p: field "port" = "x"`. The environment spelling stays exactly what
-    /// it always was, so existing messages and greps keep working.
     fn describe(&self) -> String {
         match self.origin {
             Origin::Env => format!("{}={:?}", self.head, self.value),
@@ -278,8 +183,6 @@ impl Raw {
     }
 }
 
-/// Provenance for every setting, printed by `--print-config` and summarised by
-/// `--check-config`.
 #[derive(Debug, Clone, Default, Serialize)]
 #[serde(transparent)]
 pub struct SourceMap(BTreeMap<&'static str, Origin>);
@@ -289,7 +192,6 @@ impl SourceMap {
         self.0.get(field).copied()
     }
 
-    /// `(env, file, default)` counts.
     pub fn counts(&self) -> (usize, usize, usize) {
         let mut counts = (0, 0, 0);
         for origin in self.0.values() {
@@ -303,28 +205,15 @@ impl SourceMap {
     }
 }
 
-/// The resolved configuration plus where each value came from.
 #[derive(Debug, Clone)]
 pub struct Loaded {
     pub config: Config,
     pub sources: SourceMap,
     pub config_file: Option<PathBuf>,
-    /// Resolved OTLP exporter settings; present only when the `otel` feature is built
-    /// and `RROUTER_OTEL_ENDPOINT` (or `otel_endpoint` in the config file) is set.
     #[cfg(feature = "otel")]
     pub otel: Option<OtelConfig>,
 }
 
-/// Optional OTLP/HTTP span export (`otel` feature, default off).
-///
-/// The endpoint is the **full** traces URL (for example
-/// `http://collector:4318/v1/traces`); nothing is guessed. `sample_ratio` is a trace
-/// ratio in `0.0..=1.0` applied only to the local root decision — an inbound
-/// `traceparent`'s sampling flag wins, so a sampled client trace is never dropped by a
-/// lower local ratio. Values are validated at startup: an invalid setting stops the
-/// process instead of exporting nowhere. Read from the environment only — the config
-/// file schema rejects unknown keys, so `otel_endpoint` there is an error, not silently
-/// ignored.
 #[cfg(feature = "otel")]
 #[derive(Debug, Clone, PartialEq)]
 pub struct OtelConfig {
@@ -338,7 +227,6 @@ impl OtelConfig {
     pub const DEFAULT_SERVICE_NAME: &'static str = "rrouter";
     pub const DEFAULT_SAMPLE_RATIO: f64 = 1.0;
 
-    /// Pure validation shared by startup and tests.
     pub fn validate(endpoint: &str, service_name: &str, sample_ratio: f64) -> Result<Self, String> {
         let endpoint = endpoint.trim();
         if endpoint.is_empty() {
@@ -384,12 +272,8 @@ impl OtelConfig {
     }
 }
 
-/// Read the OTel settings from one `Source` (environment first, then the config file),
-/// recording origin-aware problems. `None` means the exporter is disabled.
 #[cfg(feature = "otel")]
 fn otel_setting(source: &mut Source, problems: &mut Vec<String>) -> Option<OtelConfig> {
-    // Disabled means absent: do not add `otel_endpoint` to the source map as a default,
-    // which would make the setting look tracked while nothing is exported.
     if !source.present("otel_endpoint", "RROUTER_OTEL_ENDPOINT") {
         return None;
     }
@@ -420,7 +304,6 @@ fn otel_setting(source: &mut Source, problems: &mut Vec<String>) -> Option<OtelC
 }
 
 impl Loaded {
-    /// Secrets-free view for `--print-config`, with per-field provenance.
     pub fn redacted(&self) -> Redacted<'_> {
         Redacted {
             config: &self.config,
@@ -429,21 +312,11 @@ impl Loaded {
         }
     }
 
-    /// What adopting this configuration would do to a process running `old`.
     pub fn plan_against(&self, old: &Config) -> ReloadPlan {
         ReloadPlan::between(old, &self.config)
     }
 }
 
-/// A configuration that can be replaced while the gateway runs.
-///
-/// A reader takes one [`Arc`] snapshot per request ([`ConfigSnapshot::load`]), so a reload
-/// can never leave a request reading half of the old and half of the new configuration.
-///
-/// The egress pool lives here for the same reason: it is the live, runtime-editable half
-/// of routing configuration (seeded from the file, mutated by the admin API), and every
-/// `AppState` already owns exactly one of these. Keeping it beside the snapshot means a
-/// test or a second instance gets its own pool, never a process global.
 #[derive(Debug)]
 pub struct ConfigSnapshot(RwLock<Arc<Config>>, crate::egress::EgressPool);
 
@@ -453,12 +326,10 @@ impl ConfigSnapshot {
         Self(RwLock::new(Arc::new(config)), egress)
     }
 
-    /// The egress pool this instance dispatches free-mode traffic through.
     pub fn egress(&self) -> &crate::egress::EgressPool {
         &self.1
     }
 
-    /// The configuration in effect right now. Cheap: one read lock plus an `Arc` clone.
     pub fn load(&self) -> Arc<Config> {
         let guard = self
             .0
@@ -467,7 +338,6 @@ impl ConfigSnapshot {
         Arc::clone(&guard)
     }
 
-    /// Replace the snapshot, returning the previous one.
     pub fn store(&self, config: Arc<Config>) -> Arc<Config> {
         std::mem::replace(
             &mut *self
@@ -478,11 +348,6 @@ impl ConfigSnapshot {
         )
     }
 
-    /// Compute and apply a reload against `candidate`.
-    ///
-    /// Only [`ReloadPlan::changed`] fields move; restart-only and rejected fields keep their
-    /// live value, and the swap happens under one write lock, so a reader sees either the
-    /// whole old configuration or the whole new one.
     pub fn apply(&self, candidate: &Config) -> ReloadOutcome {
         let current = self.load();
         let plan = ReloadPlan::between(&current, candidate);
@@ -509,27 +374,20 @@ impl From<Config> for ConfigSnapshot {
     }
 }
 
-/// What a reload attempt decided and did. Safe to log: a plan carries no secret values.
 #[derive(Debug, Clone)]
 pub struct ReloadOutcome {
     pub plan: ReloadPlan,
-    /// The snapshot now in effect (the previous one when `applied` is false).
     pub config: Arc<Config>,
     pub applied: bool,
 }
 
 impl ReloadOutcome {
-    /// Fields the caller must push into subsystems it owns (the tracing subscriber).
     pub fn changed_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.plan.changed_fields()
     }
 }
 
 impl Config {
-    /// Apply the plan's changes from `candidate` onto `self`.
-    ///
-    /// Every other field — restart-only, rejected, or unchanged — keeps its live value, so
-    /// a partial reload can never introduce a value the plan refused.
     pub fn reloaded(&self, candidate: &Config, plan: &ReloadPlan) -> Config {
         let mut next = self.clone();
         for change in &plan.changed {
@@ -569,8 +427,6 @@ impl Config {
                 "usage_retention_days" => {
                     next.usage_retention_days = candidate.usage_retention_days;
                 }
-                // `ReloadPlan::between` emits only the names above in `changed`; anything
-                // else is a plan bug, not a value to apply.
                 _ => {}
             }
         }
@@ -578,8 +434,6 @@ impl Config {
     }
 }
 
-/// One setting a reload can adopt now. Secret material is reduced to its presence
-/// (`set`/`unset`/`rotated`); the value never appears in a plan.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Changed {
     pub field: &'static str,
@@ -587,26 +441,18 @@ pub struct Changed {
     pub to: String,
 }
 
-/// One setting that differs but cannot apply to the running process.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RestartRequired {
     pub field: &'static str,
     pub reason: &'static str,
 }
 
-/// One setting the planner refused. The running configuration keeps its old value; the
-/// field is deliberately absent from [`ReloadPlan::changed`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Rejected {
     pub field: &'static str,
     pub reason: &'static str,
 }
 
-/// What a reload would do, computed without touching the running process.
-///
-/// The contract for Wave 3B: apply exactly [`ReloadPlan::changed`]; report
-/// `restart_required` and `rejected` to the operator and apply **nothing** from either.
-/// An empty plan means the new file still describes the running configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct ReloadPlan {
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -618,14 +464,9 @@ pub struct ReloadPlan {
 }
 
 impl ReloadPlan {
-    /// Compare two resolved configurations, field by field, in a fixed order.
-    ///
-    /// Pure: nothing here reads the environment or the file system, and no field can
-    /// move between the three lists because of an unrelated failure.
     pub fn between(old: &Config, new: &Config) -> Self {
         let mut plan = Self::default();
 
-        // Startup-only: a reload can never rebind a listener or relocate the data dir.
         for (field, differs) in [
             ("host", old.host != new.host),
             ("port", old.port != new.port),
@@ -639,21 +480,12 @@ impl ReloadPlan {
             }
         }
 
-        // Key material. The master key is bound into the store's cipher when the store
-        // opens, so rotating it means decrypting and re-encrypting every credential — a
-        // migration, not a reload. The admin token is compared per admin request and has
-        // no stored state, so it can be swapped (dashboard sessions are JWTs and do not
-        // depend on it).
         if old.master_key != new.master_key {
             plan.restart_required.push(RestartRequired {
                 field: "master_key",
                 reason: "the store's cipher is bound at open; rotation needs re-encryption",
             });
         }
-        // `allow_remote_admin` and `admin_token` are one switch: the flag only permits a
-        // non-loopback bind, the token is what authenticates the remote caller. Adopting
-        // either half alone can build the combination startup refuses — or drop the only
-        // credential a live remote-admin deployment has.
         let flag_changed = old.allow_remote_admin != new.allow_remote_admin;
         let token_dropped = old.admin_token.is_some() && new.admin_token.is_none();
         let remote_admin_without_token =
@@ -680,9 +512,6 @@ impl ReloadPlan {
             push_changed(&mut plan, "admin_token", from, to);
         }
 
-        // A reload must uphold the startup invariant that the admin API is never
-        // silently unreachable. `serve()` refuses a non-loopback bind without
-        // `allow_remote_admin`; adopting that value live would do the same damage quietly.
         if !remote_admin_without_token && old.allow_remote_admin != new.allow_remote_admin {
             if !new.allow_remote_admin && !new.host.is_loopback() {
                 plan.rejected.push(Rejected {
@@ -700,8 +529,6 @@ impl ReloadPlan {
             }
         }
 
-        // `static_dir` is served per request, but v1 does not promise a live asset-root
-        // swap: restarting is cheap and the failure mode (half-served overlay) is not.
         if old.static_dir != new.static_dir {
             plan.restart_required.push(RestartRequired {
                 field: "static_dir",
@@ -744,10 +571,6 @@ impl ReloadPlan {
                 new.cache_max_entries.to_string(),
             );
         }
-        // Retry policy and the HTTP client are built once from the startup config, and the
-        // breaker that owns failure state lives inside the dispatcher. Swapping either
-        // mid-flight would discard state or silently keep using the old values, so these
-        // are restart-only rather than "applied but ineffective".
         for (field, differs) in [
             ("max_attempts", old.max_attempts != new.max_attempts),
             ("retry_attempts", old.retry_attempts != new.retry_attempts),
@@ -888,18 +711,15 @@ impl ReloadPlan {
         plan
     }
 
-    /// Nothing differs: adopting this file would be a no-op.
     pub fn is_empty(&self) -> bool {
         self.changed.is_empty() && self.restart_required.is_empty() && self.rejected.is_empty()
     }
 
-    /// Fields a Wave 3B swap must apply, in plan order.
     pub fn changed_fields(&self) -> impl Iterator<Item = &'static str> + '_ {
         self.changed.iter().map(|change| change.field)
     }
 }
 
-/// Record one changed setting.
 fn push_changed(
     plan: &mut ReloadPlan,
     field: &'static str,
@@ -913,18 +733,15 @@ fn push_changed(
     });
 }
 
-/// How a secret changed, without the secret: `set`/`unset`/`rotated`.
 fn secret_transition(old_set: bool, new_set: bool) -> (&'static str, &'static str) {
     match (old_set, new_set) {
         (false, true) => ("unset", "set"),
         (true, false) => ("set", "unset"),
         (true, true) => ("set", "rotated"),
-        // Callers only reach here when the values differ, so both-unset cannot happen.
         (false, false) => ("unset", "unset"),
     }
 }
 
-/// Precedence lookup: environment first, then the file, then the caller's default.
 struct Source<'a> {
     env: EnvLookup<'a>,
     file: Option<&'a FileLayer>,
@@ -936,16 +753,10 @@ impl Source<'_> {
         self.pick(field, env_name, true)
     }
 
-    /// Like [`Self::raw`], but an empty value counts as unset. That is the historical
-    /// rule for secrets and paths (`RROUTER_ADMIN_TOKEN=` must not enable auth), and it
-    /// lets a file value apply when the environment only exports an empty variable.
     fn raw_set(&mut self, field: &'static str, env_name: &str) -> Option<Raw> {
         self.pick(field, env_name, false)
     }
 
-    /// Whether a setting is present at all, without recording provenance. Used by
-    /// feature-gated settings (OTel) so a disabled feature leaves the source map exactly
-    /// as it was.
     #[cfg_attr(not(feature = "otel"), allow(dead_code))]
     fn present(&self, field: &str, env_name: &str) -> bool {
         let usable = |value: String| !value.is_empty();
@@ -980,14 +791,10 @@ impl Source<'_> {
 }
 
 impl Config {
-    /// Read `RROUTER_CONFIG` (when set) and the environment, the environment winning.
-    /// Returns an error message instead of panicking so `--check-config`,
-    /// `--print-config` and the binary can all report it cleanly.
     pub fn from_env() -> Result<Self, String> {
         Self::load_env().map(|loaded| loaded.config)
     }
 
-    /// Resolve the file and the environment, keeping provenance for the CLI.
     pub fn load_env() -> Result<Loaded, String> {
         let lookup = |name: &str| var(name);
         let path = var("RROUTER_CONFIG").filter(|path| !path.is_empty());
@@ -998,27 +805,15 @@ impl Config {
         Self::resolve(&lookup, file)
     }
 
-    /// Load a *candidate* configuration for a reload: exactly `path`, merged with the
-    /// supplied environment using the startup precedence (environment wins).
-    ///
-    /// Pure and self-contained: it reads that file and the closure only. It never looks
-    /// at `RROUTER_CONFIG`, never mutates the process environment, and returns an error
-    /// without side effects, so a dry run cannot disturb the running gateway.
     pub fn load_reloadable(path: &Path, env: EnvLookup<'_>) -> Result<Loaded, String> {
         Self::resolve(env, Some(FileLayer::load(path, env)?))
     }
 
-    /// [`Self::load_reloadable`] against the process environment — the Wave 3B entry
-    /// point, sharing `var` with startup so trimming and precedence cannot drift.
     pub fn load_reloadable_env(path: &Path) -> Result<Loaded, String> {
         let lookup = |name: &str| var(name);
         Self::load_reloadable(path, &lookup)
     }
 
-    /// Pure resolver: `env` is the environment surface, `file` the parsed layer.
-    ///
-    /// Each setting is looked up once, validated once, and recorded with its origin, so
-    /// there is no second schema whose defaults could drift from the environment's.
     pub fn resolve(env: EnvLookup<'_>, file: Option<FileLayer>) -> Result<Loaded, String> {
         let mut problems: Vec<String> = Vec::new();
         let mut source = Source {
@@ -1088,8 +883,6 @@ impl Config {
                     .map(|origin| origin.trim().trim_end_matches('/').to_string())
                     .filter(|origin| !origin.is_empty())
                     .collect();
-                // A wildcard would expose the (unauthenticated by default, loopback-bound)
-                // admin API to every web origin. Refuse it loudly, whichever source asked.
                 if origins.iter().any(|origin| origin == "*") {
                     problems.push(format!(
                         "{}: \"*\" is not allowed; list explicit origins instead",
@@ -1104,8 +897,6 @@ impl Config {
             false,
             &mut problems,
         );
-        // An admin token replaces the loopback rule rather than adding to it: behind a
-        // reverse proxy the peer is always the proxy, so loopback proves nothing.
         let admin_token = source
             .raw_set("admin_token", "RROUTER_ADMIN_TOKEN")
             .map(|raw| raw.value);
@@ -1119,8 +910,6 @@ impl Config {
             DEFAULT_MAX_ATTEMPTS,
             &mut problems,
         ));
-        // Retries are clamped, never refused: an operator writing 99 wants "retry hard",
-        // and garbage still stops startup like every other numeric knob.
         let retry_attempts = clamped_var(
             source.raw("retry_attempts", "RROUTER_RETRY_ATTEMPTS"),
             DEFAULT_RETRY_ATTEMPTS,
@@ -1147,13 +936,8 @@ impl Config {
             DEFAULT_SHUTDOWN_GRACE_SECS,
             &mut problems,
         );
-        // An unknown strategy is refused at startup rather than silently treated as
-        // `priority`: the operator asked for different routing and must know it did not
-        // take effect.
         let strategy = strategy_setting(source.raw("strategy", "RROUTER_STRATEGY"), &mut problems);
 
-        // An unknown cache backend is refused for the same reason: silently staying off
-        // would look like the cache is working.
         let cache = match source.raw("cache", "RROUTER_CACHE") {
             None => CacheMode::Off,
             Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
@@ -1191,9 +975,6 @@ impl Config {
             &mut problems,
         ) as u64;
         let canary = canary_setting(source.raw("canary", "RROUTER_CANARY"), &mut problems);
-        // The semantic cache is opt-in twice: a backend *and* an embedding model. An
-        // enabled cache with no model would have to silently embed with something the
-        // operator never chose, so startup refuses it instead.
         let semantic_cache = match source.raw("semantic_cache", "RROUTER_SEMANTIC_CACHE") {
             None => CacheMode::Off,
             Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
@@ -1267,8 +1048,6 @@ impl Config {
                 }
             },
         };
-        // Same rule as the cache bounds: an oversized number is clamped, garbage stops
-        // startup. `0` disables history deletion, not the sweep itself.
         let usage_retention_days = clamped_var(
             source.raw("usage_retention_days", USAGE_RETENTION_VAR),
             DEFAULT_USAGE_RETENTION_DAYS,
@@ -1336,7 +1115,6 @@ impl Config {
         self.data_dir.join("rrouter.db")
     }
 
-    /// The secrets-free view printed by `--print-config` (no provenance).
     pub fn redacted(&self) -> Redacted<'_> {
         Redacted {
             config: self,
@@ -1358,7 +1136,6 @@ fn parse_bool(raw: &str) -> Option<bool> {
     }
 }
 
-/// Boolean setting. `default` is the built-in when neither source set it.
 fn bool_var(raw: Option<Raw>, default: bool, problems: &mut Vec<String>) -> bool {
     match raw {
         None => default,
@@ -1373,7 +1150,6 @@ fn secs_var(raw: Option<Raw>, default: u64, problems: &mut Vec<String>) -> u64 {
     secs_var_in(raw, default, false, problems)
 }
 
-/// Like [`secs_var`] but `0` is a meaningful value (wait indefinitely).
 fn secs_var_allow_zero(raw: Option<Raw>, default: u64, problems: &mut Vec<String>) -> u64 {
     secs_var_in(raw, default, true, problems)
 }
@@ -1404,7 +1180,6 @@ fn secs_var_in(
     }
 }
 
-/// Non-negative count. `0` means "unlimited" for the callers that do not clamp.
 fn usize_var(raw: Option<Raw>, default: usize, problems: &mut Vec<String>) -> usize {
     match raw {
         None => default,
@@ -1415,16 +1190,10 @@ fn usize_var(raw: Option<Raw>, default: usize, problems: &mut Vec<String>) -> us
     }
 }
 
-/// Attempts are clamped, not refused: an operator who writes 100 wants "more retries",
-/// and failing startup over it would only take the gateway down.
 fn clamp_attempts(raw: usize) -> usize {
     raw.clamp(1, MAX_ATTEMPTS_CEILING)
 }
 
-/// Numeric setting clamped into `min..=max`; a non-numeric value is a startup error.
-///
-/// Clamping is for "more than allowed", which is an understandable operator request;
-/// garbage is not, and must be reported before the gateway starts serving.
 fn clamped_var(
     raw: Option<Raw>,
     default: usize,
@@ -1444,18 +1213,14 @@ fn clamped_var(
     }
 }
 
-/// Cache TTL is clamped, never refused: a longer life than a day only risks serving a
-/// stale answer, while failing startup would take a working gateway down.
 fn clamp_cache_ttl(raw: usize) -> usize {
     raw.clamp(1, MAX_CACHE_TTL_SECS)
 }
 
-/// Same reasoning as [`clamp_cache_ttl`]: the entry cap is a bound, not a contract.
 fn clamp_cache_entries(raw: usize) -> usize {
     raw.clamp(1, MAX_CACHE_ENTRIES)
 }
 
-/// Log line shape: `text` for a terminal, `json` for Loki/CloudWatch. Unknown is refused.
 fn log_format_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> LogFormat {
     match raw {
         None => LogFormat::Text,
@@ -1466,8 +1231,6 @@ fn log_format_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> LogFormat
     }
 }
 
-/// Equal-priority ordering. Unset means `priority`; a name the router does not know is a
-/// startup error, because silently routing differently than asked is the worst outcome.
 fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Strategy {
     match raw {
         None => Strategy::Priority,
@@ -1481,7 +1244,6 @@ fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Strategy {
     }
 }
 
-/// The per-request access line is on unless the operator explicitly turns it off.
 fn access_log_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> bool {
     match raw {
         None => true,
@@ -1492,11 +1254,6 @@ fn access_log_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> bool {
     }
 }
 
-/// Parse `RROUTER_CANARY`'s `model=provider:percent` form.
-///
-/// An empty value (or `off`) means no canary. A malformed value, an unregistered
-/// provider, or a percentage above 100 stops startup: silently running an A/B the
-/// operator did not ask for — or not running the one they did — is the worse outcome.
 fn canary_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Option<CanaryRule> {
     let raw = raw?;
     let value = raw.value.trim();
@@ -1544,8 +1301,6 @@ fn canary_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Option<Canary
     })
 }
 
-/// Cosine threshold for a semantic hit. Anything outside `0..=1` is a startup error: a
-/// threshold of 1.5 would disable the cache while looking enabled.
 fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
     match raw {
         None => DEFAULT_SEMANTIC_THRESHOLD,
@@ -1559,9 +1314,6 @@ fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
     }
 }
 
-/// Serializes configuration for `--print-config`, never echoing the master key or the
-/// admin token. When built from [`Loaded`] it also reports `config_file` and a `sources`
-/// map, so an operator can see which layer won without seeing any value that is secret.
 pub struct Redacted<'a> {
     config: &'a Config,
     sources: Option<&'a SourceMap>,
@@ -1836,8 +1588,6 @@ mod tests {
         assert_eq!(Strategy::parse("CHEAPEST"), Some(Strategy::Cheapest));
         assert_eq!(Strategy::parse("least-latency"), None);
         assert_eq!(Strategy::parse(""), None);
-        // The startup message is the only place an operator learns the accepted names,
-        // so it must list every one of them.
         let mut problems = Vec::new();
         assert_eq!(strategy_setting(None, &mut problems), Strategy::Priority);
         assert_eq!(
@@ -1878,8 +1628,6 @@ mod tests {
         assert_eq!(CacheMode::Sqlite.as_str(), "sqlite");
     }
 
-    /// TTL and entry caps are clamped into the documented windows; the values are
-    /// operator intent, so an oversized number must not take the gateway down.
     #[test]
     fn cache_numbers_are_clamped_into_the_supported_range() {
         assert_eq!(
@@ -1906,16 +1654,11 @@ mod tests {
         assert_eq!(clamp_attempts(usize::MAX), MAX_ATTEMPTS_CEILING);
     }
 
-    /// Retry knobs: unset means the documented defaults, oversized values clamp into
-    /// the windows, `0` disables a stage, and garbage stops startup like every other
-    /// numeric setting.
     #[test]
     fn retry_settings_default_clamp_and_refuse_garbage() {
         static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let _guard = ENV.lock().unwrap_or_else(|p| p.into_inner());
         let read = |name: &str, default: usize, max: usize, problems: &mut Vec<String>| {
-            // The resolver builds a `Raw` per setting; this reproduces that for the
-            // environment-only case the test exercises.
             clamped_var(
                 var(name).map(|value| Raw::env(name, value)),
                 default,
@@ -2113,8 +1856,6 @@ mod tests {
         }
     }
 
-    /// Retention is a bound, not a promise: unset keeps everything, an oversized number
-    /// is clamped to ten years, and garbage stops startup like the other numeric knobs.
     #[test]
     fn usage_retention_defaults_to_zero_and_is_clamped() {
         static ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -2210,8 +1951,6 @@ mod tests {
         );
         assert_eq!(cfg.cors_origin_for("https://evil.example"), None);
         cfg.cors_origins = vec!["*".into()];
-        // A stored wildcard must never grant a foreign origin: an admin API that is
-        // unauthenticated by default must not be readable from any web page.
         assert_eq!(cfg.cors_origin_for("https://evil.example"), None);
     }
 
@@ -2260,15 +1999,10 @@ mod tests {
         );
     }
 
-    // ----- config file v1 ---------------------------------------------------------
-
-    /// A raw environment value, as the resolver builds it.
     fn raw_env(name: &str, value: &str) -> Option<Raw> {
         Some(Raw::env(name, value.to_string()))
     }
 
-    /// An environment lookup backed by a map, so these tests never mutate the process
-    /// environment (and can run in parallel with everything else).
     fn env_map(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<String> {
         let map: BTreeMap<String, String> = pairs
             .iter()
@@ -2277,7 +2011,6 @@ mod tests {
         move |name| map.get(name).cloned()
     }
 
-    /// Parse inline JSON as if it lived at `path`.
     fn file_at(path: &str, json: &str) -> Result<FileLayer, String> {
         FileLayer::parse(Path::new(path), json, &env_map(&[]))
     }
@@ -2300,7 +2033,6 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        // Every field is accounted for, and all of them are defaults.
         assert_eq!(loaded.sources.counts(), (0, 0, 33));
         assert!(loaded.config_file.is_none());
     }
@@ -2347,8 +2079,6 @@ mod tests {
             .expect_err("a string port must be refused");
         assert!(error.contains("invalid type"), "{error}");
         assert!(error.contains("line 2"), "{error}");
-        // The port refusal (file cannot set bind settings) is not what fired here: the
-        // message must be about the type, so the operator fixes the right thing.
         assert!(!error.contains("RROUTER_PORT"), "{error}");
     }
 
@@ -2388,8 +2118,6 @@ mod tests {
             r#"{{"admin_token":{{"key_env":"ADMIN_TOKEN"}},"master_key":{{"key_file":"{}"}}}}"#,
             key_file.display()
         );
-        // A `key_env` reference is resolved while the file loads, against the same
-        // environment the rest of the merge reads.
         let env = env_map(&[("ADMIN_TOKEN", "token-from-env")]);
         let layer = FileLayer::parse(Path::new("/etc/rrouter.json"), &json, &env)
             .expect("secret refs parse");
@@ -2495,15 +2223,11 @@ mod tests {
         .expect("file parses");
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
-        // env + file + default must add up to the settings the resolver tracks.
         let (env, file, defaults) = loaded.sources.counts();
         assert_eq!((env, file, defaults), (1, 2, 30));
         assert_eq!(env + file + defaults, 33);
     }
 
-    // ----- reload planning --------------------------------------------------------
-
-    /// Write `body` to a fresh temp file and return its path.
     fn temp_file(tag: &str, body: &str) -> PathBuf {
         let path = std::env::temp_dir().join(format!("rrouter-{tag}-{}.tmp", uuid::Uuid::new_v4()));
         std::fs::write(&path, body).expect("write temp file");
@@ -2525,7 +2249,6 @@ mod tests {
         assert!(plan.restart_required.is_empty(), "{plan:?}");
         assert!(plan.rejected.is_empty(), "{plan:?}");
         assert!(!plan.is_empty());
-        // Deterministic: the same inputs produce the same plan and order.
         assert_eq!(plan, ReloadPlan::between(&old.config, &new.config));
     }
 
@@ -2596,7 +2319,6 @@ mod tests {
             plan.changed.is_empty(),
             "startup-only settings must never be applied by a reload: {plan:?}"
         );
-        // Planning has no side effects: the running config is exactly what it was.
         assert_eq!(old.config.port, DEFAULT_PORT);
         assert_eq!(old.config.host.to_string(), DEFAULT_HOST);
         assert_eq!(old.config.data_dir, PathBuf::from(DEFAULT_DATA_DIR));
@@ -2613,7 +2335,6 @@ mod tests {
 
         assert!(error.contains("cache"), "{error}");
         assert!(error.contains("off, sqlite"), "{error}");
-        // Same values, and an empty plan against itself: nothing was applied.
         assert_eq!(old.config.cache, before.cache);
         assert_eq!(old.config.port, before.port);
         assert!(ReloadPlan::between(&before, &old.config).is_empty());
@@ -2641,8 +2362,6 @@ mod tests {
             "reload-env",
             r#"{"cache":"sqlite","log_filter":"rrouter=debug"}"#,
         );
-        // `RROUTER_CONFIG` in the environment must be irrelevant: the caller named the
-        // file explicitly, and a stale variable must not redirect the reload.
         let env = env_map(&[
             ("RROUTER_CACHE", "off"),
             ("RROUTER_CONFIG", "/nonexistent/ignored.json"),
@@ -2727,9 +2446,6 @@ mod tests {
         );
     }
 
-    /// The flag and the token are one switch: with the flag on, a reload that drops the
-    /// token (or turns the flag on without one) would disable remote admin exactly the way
-    /// startup refuses, so both fields are rejected and the live pair is kept.
     #[test]
     fn a_reload_cannot_enable_remote_admin_without_a_token() {
         let old = Config::resolve(&env_map(&[("RROUTER_HOST", "0.0.0.0")]), None).expect("old");
@@ -2784,8 +2500,6 @@ mod tests {
         );
     }
 
-    // ----- live snapshot and reload ----------------------------------------------
-
     fn candidate_from(live: &Config) -> Config {
         live.clone()
     }
@@ -2813,7 +2527,6 @@ mod tests {
         candidate.require_api_key = true;
         candidate.allow_remote_admin = true;
         candidate.admin_token = Some("new-admin-token".into());
-        // Restart-only differences must be ignored by the swap.
         candidate.host = "0.0.0.0".parse().expect("ip");
         candidate.port = 20_999;
         candidate.data_dir = PathBuf::from("/other");
@@ -2856,7 +2569,6 @@ mod tests {
         assert_eq!(live.connect_timeout_secs, 15);
         assert_eq!(live.master_key, old.master_key);
 
-        // A request that already took a snapshot keeps it, whole.
         assert_eq!(held.strategy, Strategy::Priority);
         assert_eq!(held.port, old.port);
 
@@ -2956,8 +2668,6 @@ mod tests {
 
         let snapshot = std::sync::Arc::new(ConfigSnapshot::new(priority.clone()));
         let stop = std::sync::Arc::new(AtomicBool::new(false));
-        // Readers and the writer start together; otherwise a loaded machine can finish
-        // all 500 writes before any reader thread is scheduled, making the total zero.
         let start = std::sync::Arc::new(std::sync::Barrier::new(5));
         let readers: Vec<_> = (0..4)
             .map(|_| {
@@ -2993,8 +2703,6 @@ mod tests {
             .sum();
         assert!(total > 0, "readers must have observed a snapshot");
     }
-
-    // ----- secret files -----------------------------------------------------------
 
     #[test]
     fn a_multi_line_key_file_is_refused() {

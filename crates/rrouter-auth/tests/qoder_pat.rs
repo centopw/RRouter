@@ -1,8 +1,3 @@
-//! PAT (`pt-…`) → job token (`jt-…`) exchange, against a mock and never a real host.
-//!
-//! Each test owns a [`MockServer`] (its origin is part of the credential-cache key), so
-//! hits are counted per test and no cache entry survives between them.
-
 use std::time::Duration;
 
 use serde_json::json;
@@ -41,7 +36,6 @@ async fn userinfo(server: &MockServer, response: ResponseTemplate) {
         .await;
 }
 
-/// A successful exchange whose job token lives for `expires_in` milliseconds.
 fn exchanged(token: &str, expires_in_ms: u64) -> ResponseTemplate {
     ResponseTemplate::new(200).set_body_json(json!({
         "token": token,
@@ -90,7 +84,6 @@ async fn one_exchange_serves_two_requests() {
 #[tokio::test]
 async fn a_token_inside_the_refresh_buffer_is_exchanged_again() {
     let server = MockServer::start().await;
-    // 299s < the 5-minute refresh buffer, so the cached entry is never reused.
     exchange(&server, exchanged("jt-buffered", 299_000)).await;
     userinfo(&server, user("user-9")).await;
     let http = reqwest::Client::new();

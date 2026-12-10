@@ -1,7 +1,6 @@
 import type { HTMLAttributes, ReactNode, Ref } from "react";
 import { cx } from "../../lib/cx";
 
-/** Square ghost control for a single icon; the label is mandatory for screen readers. */
 export function IconButton({
   label,
   children,

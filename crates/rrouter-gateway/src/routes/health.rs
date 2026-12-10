@@ -1,5 +1,3 @@
-//! `GET /health` and `GET /ready`.
-
 use std::sync::Arc;
 
 use axum::extract::State;
@@ -16,8 +14,6 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Response {
     .into_response()
 }
 
-/// `GET /ready` — readiness for orchestrators: the process is up *and* the store answers.
-/// Unlike `/health`, a database that cannot be read is not ready.
 pub async fn ready(State(state): State<Arc<AppState>>) -> Response {
     match state.store.users_exist().await {
         Ok(_) => (

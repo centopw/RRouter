@@ -1,11 +1,3 @@
-//! Subscription usage windows, read from the provider that owns the account.
-//!
-//! These are the limits a plan already has (Claude's 5-hour and weekly windows, Codex's
-//! primary/secondary windows, OpenCode Go's rolling/weekly/monthly meters). They are
-//! **not** operator quotas: RRouter only displays them and caches the answer briefly,
-//! because every provider endpoint here is shared with the vendor's own client and is
-//! cheap to hammer.
-
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -19,22 +11,15 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-// Anthropic rate-limits this endpoint aggressively (it is the one Claude Code itself
-// polls). Five minutes is the documented polite cadence; failures wait fifteen.
 const SUCCESS_TTL: Duration = Duration::from_secs(300);
 const FAILURE_TTL: Duration = Duration::from_secs(900);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// How long the sampled usage curve is kept. Longer than the longest provider window
-/// (30 days) so the chart's first day is not clipped by the prune.
 const SAMPLE_RETENTION: i64 = 35 * 24 * 3600;
 
-/// One subscription window: percent consumed plus when it rolls over.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct UsageWindow {
-    /// Stable id: `five_hour`, `weekly`, `weekly_opus`, `extra`.
     pub id: String,
     pub label: String,
-    /// 0–100, the percentage already consumed.
     pub used_percent: f64,
     pub window_seconds: Option<i64>,
     pub resets_at: Option<i64>,
@@ -42,13 +27,11 @@ pub struct UsageWindow {
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct AccountUsage {
-    /// String form: the JSON contract spells ids as strings everywhere else.
     pub connection_id: String,
     pub provider: String,
     pub name: Option<String>,
     pub plan: Option<String>,
     pub windows: Vec<UsageWindow>,
-    /// Why no windows were returned (API key mode, unsupported provider, upstream error).
     pub error: Option<String>,
     pub fetched_at: i64,
 }
@@ -60,13 +43,10 @@ struct Cached {
 
 static CACHE: LazyLock<Mutex<HashMap<Uuid, Cached>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
 
-/// Providers whose plan limits this module knows how to read.
 pub fn supports(provider: &str) -> bool {
     matches!(provider, "claude" | "codex" | "github" | "opencode-go")
 }
 
-/// Fetch one account's subscription windows, with a short success cache and a longer
-/// failure cache so a broken provider endpoint is not called on every page load.
 pub async fn account(state: &AppState, conn: &Connection) -> AccountUsage {
     if let Some(cached) = cache_get(conn.id) {
         return cached;
@@ -113,15 +93,10 @@ pub async fn account(state: &AppState, conn: &Connection) -> AccountUsage {
     value
 }
 
-/// Cached usage for one connection, without a provider call.
 pub fn cached(id: Uuid) -> Option<AccountUsage> {
     cache_get(id)
 }
 
-/// Subscription hints for every connection with a fresh cached snapshot.
-///
-/// Routing must never wait on a plan-usage endpoint: the background refresh (or a
-/// dashboard read) populates this cache, and an unobserved account simply has no hint.
 pub fn cached_hints() -> CapacityHints {
     let map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let mut hints = CapacityHints::new();
@@ -141,7 +116,6 @@ pub fn cached_hints() -> CapacityHints {
     hints
 }
 
-/// The binding window: the most-consumed one, with the earliest reset among ties.
 fn hint(usage: &AccountUsage) -> Option<CapacityHint> {
     let used = usage
         .windows
@@ -162,11 +136,6 @@ fn hint(usage: &AccountUsage) -> Option<CapacityHint> {
     })
 }
 
-/// Refresh every OAuth subscription account in the background.
-///
-/// `account` already applies a five-minute success TTL and a fifteen-minute failure TTL,
-/// so a one-minute poll fetches each provider at a polite cadence rather than on every
-/// request. The first pass waits a minute so a restart is never delayed by a provider.
 pub fn spawn_refresh(state: std::sync::Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(60)).await;
@@ -179,11 +148,6 @@ pub fn spawn_refresh(state: std::sync::Arc<AppState>) {
     });
 }
 
-/// Accounts whose plan usage the background pass fetches: active, a supported provider,
-/// and signed in. OpenCode Go is the one API-key exception — it reports its plan through
-/// the connection's key. This gates provider calls only; the admin list still returns a
-/// row for every supported account, so an inactive or API-key account keeps its place on
-/// the providers page instead of vanishing.
 fn eligible(conn: &Connection) -> bool {
     conn.is_active
         && supports(&conn.provider)
@@ -193,11 +157,8 @@ fn eligible(conn: &Connection) -> bool {
 async fn refresh_once(state: &AppState) -> Result<()> {
     let connections = state.store.list_connections(None).await?;
     for conn in connections.into_iter().filter(eligible) {
-        // `account` caches its own answer; a cached entry costs no network I/O.
         let _ = account(state, &conn).await;
     }
-    // Prune once per pass, not on every fetch: the samples are small and the delete is a
-    // table scan, so paying it 60 times a minute per account bought nothing.
     let _ = state
         .store
         .prune_quota_ping_samples(crate::now_unix() - SAMPLE_RETENTION)
@@ -226,7 +187,6 @@ fn cache_put(id: Uuid, value: AccountUsage) {
     );
 }
 
-/// A dashboard sentence, not an upstream dump: the raw body belongs in the log.
 fn explain(error: &Error) -> String {
     match error {
         Error::Upstream {
@@ -254,9 +214,6 @@ async fn fetch(state: &AppState, conn: &Connection) -> Result<Windows> {
             conn.provider
         )));
     };
-    // OpenCode Go meters its plan against the connection's API key. The key is stored
-    // whole (an sk- key or a copied Go access token); asking the OAuth refresher would
-    // only fail.
     if conn.provider == "opencode-go" {
         let key = conn
             .credentials
@@ -264,12 +221,9 @@ async fn fetch(state: &AppState, conn: &Connection) -> Result<Windows> {
             .as_deref()
             .filter(|key| !key.is_empty())
             .ok_or_else(|| Error::Unauthorized("this account has no API key".into()))?;
-        // The usage meter is per account, so it is read from that account's address.
         let http = state.http_for(&conn.credentials)?;
         return opencode_go(&http, key).await;
     }
-    // An API key has no plan: asking the OAuth usage endpoint would only produce a 401
-    // that reads like a broken account.
     if conn.auth_type != "oauth" {
         return Err(Error::Unauthorized(
             "API-key accounts have no plan windows".into(),
@@ -297,10 +251,6 @@ async fn fetch(state: &AppState, conn: &Connection) -> Result<Windows> {
     }
 }
 
-/// OpenCode Go's official usage endpoint, authenticated with the connection's API key.
-/// The JSON is `{"usage": {"rolling" | "weekly" | "monthly": {"percent", "resetsAt"}}}`;
-/// a meter whose `status` is not `ok` (OpenCode's `rate-limited`) is spent even when its
-/// percentage is below 100.
 async fn opencode_go(http: &reqwest::Client, key: &str) -> Result<Windows> {
     let response = http
         .get("https://opencode.ai/zen/go/v1/usage")
@@ -334,7 +284,6 @@ async fn opencode_go(http: &reqwest::Client, key: &str) -> Result<Windows> {
     opencode_go_windows(&body)
 }
 
-/// Pure parser for OpenCode Go's usage payload.
 fn opencode_go_windows(body: &Value) -> Result<Windows> {
     let usage = body
         .get("usage")
@@ -377,8 +326,6 @@ fn opencode_go_windows(body: &Value) -> Result<Windows> {
     })
 }
 
-/// Claude Code's own `/usage` endpoint. `utilization` is the consumed percentage; buckets
-/// that do not apply to a plan are absent or null.
 async fn claude(http: &reqwest::Client, token: &str) -> Result<Windows> {
     let response = http
         .get("https://api.anthropic.com/api/oauth/usage")
@@ -412,7 +359,6 @@ async fn claude(http: &reqwest::Client, token: &str) -> Result<Windows> {
     claude_windows(&body)
 }
 
-/// Pure parser for Claude's usage payload (fixtures cover the shape without a network).
 fn claude_windows(body: &Value) -> Result<Windows> {
     let mut windows = Vec::new();
     for (key, label) in [
@@ -461,9 +407,6 @@ fn claude_windows(body: &Value) -> Result<Windows> {
     })
 }
 
-/// Codex surfaces the ChatGPT plan's rate-limit windows. The response shape changed
-/// twice in 2026, so every window is parsed defensively and classified by its own
-/// `limit_window_seconds` rather than by field position.
 async fn codex(
     http: &reqwest::Client,
     token: &str,
@@ -508,7 +451,6 @@ async fn codex(
     codex_windows(&body)
 }
 
-/// Pure parser for Codex's WHAM payload.
 fn codex_windows(body: &Value) -> Result<Windows> {
     let root = body
         .get("rate_limit")
@@ -528,7 +470,6 @@ fn codex_windows(body: &Value) -> Result<Windows> {
             continue;
         };
         let seconds = window.get("limit_window_seconds").and_then(Value::as_i64);
-        // Classify by the window itself; older payloads only carried positions.
         let weekly = seconds
             .map(|s| s >= 2 * 24 * 3600)
             .unwrap_or(alias == "weekly");
@@ -560,8 +501,6 @@ fn codex_windows(body: &Value) -> Result<Windows> {
     })
 }
 
-/// GitHub Copilot reports monthly request allowances per feature under
-/// `quota_snapshots`. It authenticates with the derived copilot token.
 async fn github(
     http: &reqwest::Client,
     spec: &'static rrouter_auth::ProviderSpec,
@@ -606,7 +545,6 @@ async fn github(
     github_windows(&body)
 }
 
-/// Pure parser for Copilot's snapshot payload.
 fn github_windows(body: &Value) -> Result<Windows> {
     let mut windows = Vec::new();
     let snapshots = body
@@ -667,7 +605,6 @@ fn github_windows(body: &Value) -> Result<Windows> {
     })
 }
 
-/// `used_percent`, or `percent_left` converted to used.
 fn percent_used(window: &Value) -> Option<f64> {
     if let Some(used) = window.get("used_percent").and_then(Value::as_f64) {
         return Some(used.clamp(0.0, 100.0));
@@ -678,7 +615,6 @@ fn percent_used(window: &Value) -> Option<f64> {
         .map(|left| (100.0 - left).clamp(0.0, 100.0))
 }
 
-/// `reset_time_ms` (ms), `reset_at`/`resetsAt` (seconds or RFC 3339).
 fn reset_at(window: &Value) -> Option<i64> {
     for key in ["reset_time_ms", "reset_at", "resetsAt"] {
         let Some(value) = window.get(key) else {
@@ -707,7 +643,6 @@ fn reset_at(window: &Value) -> Option<i64> {
     None
 }
 
-/// The ChatGPT account id lives in the OAuth id token (or an extra credential field).
 pub(crate) fn codex_account_id(
     id_token: Option<&str>,
     extra: &serde_json::Map<String, Value>,
@@ -731,7 +666,6 @@ pub(crate) fn codex_account_id(
         .map(str::to_string)
 }
 
-/// Minimal RFC 3339 (`2026-04-08T18:59:59Z`, offset ignored after parsing as UTC).
 fn parse_rfc3339(raw: &str) -> Option<i64> {
     let bytes = raw.as_bytes();
     if bytes.len() < 19 {
@@ -746,8 +680,6 @@ fn parse_rfc3339(raw: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
-/// Days since 1970-01-01 (H. Hinnant), duplicated from the store so this module does not
-/// depend on a private helper.
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -758,8 +690,6 @@ fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// A row for an account that must not trigger a provider call: its fresh cached value if
-/// there is one, otherwise the explanation the account's fetch would have produced.
 fn without_fetch(conn: &Connection) -> AccountUsage {
     if let Some(cached) = cache_get(conn.id) {
         return cached;
@@ -779,12 +709,8 @@ fn without_fetch(conn: &Connection) -> AccountUsage {
     }
 }
 
-/// JSON for the admin API: every account with a known usage endpoint.
 pub async fn list(state: &AppState) -> Result<Value> {
     let connections = state.store.list_connections(None).await?;
-    // One provider call in flight per account instead of ten seconds per account in
-    // turn; `account` still answers from its cache without I/O. Ineligible accounts are
-    // listed without a fetch — an inactive or API-key account still needs its row.
     let accounts = futures_util::future::join_all(
         connections
             .iter()
@@ -827,7 +753,6 @@ mod tests {
 
     #[test]
     fn codex_classifies_windows_by_duration() {
-        // Current shape: one weekly window in the primary slot.
         let single = json!({
             "plan_type": "team",
             "rate_limit": {
@@ -842,7 +767,6 @@ mod tests {
         assert_eq!(windows.windows[0].used_percent, 1.0);
         assert_eq!(windows.windows[0].resets_at, Some(1_785_260_773));
 
-        // Legacy shape: both windows, percent_left instead of used.
         let legacy = json!({
             "rate_limits": {
                 "five_hour": {"percent_left": 73.4, "limit_window_seconds": 18000, "reset_time_ms": 1_775_000_000_000i64},

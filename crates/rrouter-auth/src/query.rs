@@ -1,21 +1,5 @@
-//! Outbound URL shaping: the static query parameters a transport declares.
-//!
-//! Some OpenAI-compatible transports require a query parameter on every request — Azure
-//! OpenAI's dated surface needs `api-version`, and a tenant may need a specific version
-//! or `preview`. A manifest declares the reviewed default; a connection's
-//! `base_url_override` is the deployment's own statement about its endpoint, so it wins
-//! and the declared value only fills the gap.
-//!
-//! The proxy applies this to the URL it computed from the provider's native path (see
-//! `rrouter_gateway::proxy::endpoint`): no credential ever rides in a URL, and the values
-//! are validated tokens, so nothing here needs percent-encoding.
-
 use crate::registry::ProviderSpec;
 
-/// Append `spec.query` to `url`, keeping any parameter the URL already carries.
-///
-/// Order is preserved: existing parameters first, then the declared ones the URL lacks.
-/// A fragment is carried across untouched.
 pub fn with_query(url: &str, spec: &ProviderSpec) -> String {
     if spec.query.is_empty() {
         return url.to_string();
@@ -61,7 +45,6 @@ mod tests {
     use super::*;
     use crate::registry;
 
-    /// A spec that declares the parameter Azure's dated surface requires.
     fn dated_azure() -> ProviderSpec {
         ProviderSpec {
             query: &[("api-version", "2024-10-21")],

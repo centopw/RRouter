@@ -1,5 +1,3 @@
-/** First-request snippets: one pure function, so the copy and the code block never drift. */
-
 export type SnippetLang = "curl" | "python" | "typescript";
 
 export const SNIPPET_LANGS: ReadonlyArray<{ id: SnippetLang; label: string }> = [
@@ -8,7 +6,6 @@ export const SNIPPET_LANGS: ReadonlyArray<{ id: SnippetLang; label: string }> = 
   { id: "typescript", label: "TypeScript" },
 ];
 
-/** The key a snippet carries when the resume path has no plaintext to show. */
 export const KEY_PLACEHOLDER = "YOUR_API_KEY";
 
 export function snippetFor(lang: SnippetLang, baseUrl: string, key: string, model: string): string {

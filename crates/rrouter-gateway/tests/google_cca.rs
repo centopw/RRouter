@@ -1,11 +1,3 @@
-//! End-to-end Google Code Assist (Antigravity) transport tests.
-//!
-//! These exercise the real proxy against a mock CCA server: envelope, headers, two client
-//! grammars, streaming, the production-host fallback and the missing-project refusal.
-//!
-//! The auth registry entry (`google-antigravity`) is Wave 15B's slice; these tests assert
-//! the transport contract it registers.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -28,8 +20,6 @@ mod support;
 
 const PROVIDER: &str = "google-antigravity";
 const PROJECT: &str = "proj-test";
-
-// ---------------------------------------------------------------- mock upstream
 
 #[derive(Clone)]
 struct Mock {
@@ -118,8 +108,6 @@ async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
         headers,
         body: body.clone(),
     });
-    // One queued reply per call: a test that sees an extra upstream call sees it as a
-    // 500 here and an unexpected count in `calls()`, never a silently repeated answer.
     let reply = mock
         .inner
         .replies
@@ -146,8 +134,6 @@ fn render(reply: Reply) -> Response {
             .expect("sse"),
     }
 }
-
-// ---------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -348,8 +334,6 @@ fn cca_response(text: &str, prompt_tokens: u32, output_tokens: u32) -> Value {
         "traceId": "trace-cca"
     })
 }
-
-// ---------------------------------------------------------------- tests
 
 #[tokio::test]
 async fn openai_client_gets_cca_text_tools_usage_and_the_envelope() {
@@ -674,9 +658,6 @@ async fn route_explain_returns_the_planned_candidate_without_dispatching() {
     assert_eq!(mock.hits(), 0, "explain is a plan, not a dispatch");
 }
 
-/// A terminated account is named in the error and leaves rotation, so the next request for
-/// the same model never contacts it again. Before the taxonomy it was an opaque
-/// `Translation` error and the account was retried on every request.
 #[tokio::test]
 async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
     let mock = Mock::start(vec![Reply::Json(
@@ -711,7 +692,6 @@ async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
         "the message names the suspension: {body}"
     );
 
-    // The retirement write is off the request path; wait for it rather than racing it.
     let deadline = Instant::now() + Duration::from_secs(5);
     let retired = loop {
         let mut rows = h.state.store.list_connections(None).await.expect("list");
@@ -740,7 +720,6 @@ async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
         retired.last_error
     );
 
-    // The dead account is not a candidate any more, and the upstream is not asked again.
     let (status, body) = h.post("/v1/chat/completions", request).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "body: {body}");
     assert_eq!(
@@ -750,10 +729,6 @@ async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
     );
 }
 
-/// Verification-required arrives on healthy accounts: it cools the account down for this
-/// request but must never retire it, so the next request still has a candidate. The reason
-/// is still written down — the breaker that owns the cooldown is in memory, so the row is
-/// the only thing that explains the account after a restart.
 #[tokio::test]
 async fn a_verification_requirement_cools_the_account_without_retiring_it() {
     let mock = Mock::start(vec![Reply::Json(
@@ -782,7 +757,6 @@ async fn a_verification_requirement_cools_the_account_without_retiring_it() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "body: {body}");
     assert_eq!(body["error"]["code"], "account_verification_required");
 
-    // The reason write is off the request path; wait for it rather than racing it.
     let deadline = Instant::now() + Duration::from_secs(5);
     let row = loop {
         let mut rows = h.state.store.list_connections(None).await.expect("list");
@@ -821,19 +795,12 @@ async fn a_verification_requirement_cools_the_account_without_retiring_it() {
     assert!(row.last_error_at.is_some());
 }
 
-// ------------------------------------------------------- refusals inside a 200 stream
-
-/// The one connection's id, whatever the store assigned it.
 async fn only_connection(h: &Harness) -> uuid::Uuid {
     let rows = h.state.store.list_connections(None).await.expect("list");
     assert_eq!(rows.len(), 1, "the harness registers exactly one account");
     rows[0].id
 }
 
-/// Wait for a retirement that is written after the response was already handed over.
-///
-/// The stream has closed by the time the body is collected, so the write is in flight at
-/// most: poll for it rather than racing it.
 async fn retired_row(h: &Harness) -> rrouter_store::Connection {
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
@@ -853,20 +820,9 @@ async fn retired_row(h: &Harness) -> rrouter_store::Connection {
     }
 }
 
-/// A streaming request whose answer turns out to be a terminated account must end the
-/// same way the buffered answer does: the client reads the refusal, and the row leaves
-/// rotation for every later model.
-///
-/// cloudcode-pa opens the body (`200 text/event-stream`) and only then reports the
-/// account's state, so this refusal has no HTTP status of its own and the transport has
-/// already committed to serving a stream. There is no failover to attempt; what must not
-/// be lost is the *lifecycle* verdict, which arrives one frame too late for the dispatcher
-/// to see.
 #[tokio::test]
 async fn a_suspended_account_in_a_200_stream_is_named_and_leaves_rotation() {
     let sse = concat!(
-        // One ordinary frame first: the refusal really is mid-stream, after output the
-        // client has already been sent.
         "data: {\"response\":{\"candidates\":[{\"content\":{\"parts\":[{\"text\":\"Hello\"}]}}]}}\n\n",
         "data: {\"error\":{\"code\":403,\"status\":\"TOS_VIOLATION\",\"message\":",
         "\"The service has been disabled in this account for violation of our Terms of Service.\"}}\n\n"
@@ -899,14 +855,11 @@ async fn a_suspended_account_in_a_200_stream_is_named_and_leaves_rotation() {
         Some(403),
         "the class's own status is recorded even though the wire said 200"
     );
-    // The refusal is also the breaker's verdict: before this carrier recorded it, the
-    // dispatcher's stream wrapper settled the call as a success instead.
     assert!(
         !h.state.dispatcher.breaker().is_available(connection),
         "a streamed refusal must never be booked as a healthy call"
     );
 
-    // Out of rotation: the next request for the same model never contacts it again.
     let (status, body) = h.post_stream("/v1/chat/completions", request).await;
     assert_eq!(status, StatusCode::NOT_FOUND, "body: {body}");
     assert_eq!(
@@ -916,9 +869,6 @@ async fn a_suspended_account_in_a_200_stream_is_named_and_leaves_rotation() {
     );
 }
 
-/// The same mid-stream carrier with the verification signal: a healthy, fully-quota'd
-/// account that must pass a check. It benches for this request and must stay routable —
-/// retiring it would take a fixable account out of rotation for good.
 #[tokio::test]
 async fn a_streamed_verification_requirement_benches_without_retiring() {
     let sse = concat!(
@@ -956,8 +906,6 @@ async fn a_streamed_verification_requirement_benches_without_retiring() {
         rows[0].refusal, None,
         "only a permanent refusal is recorded against the row"
     );
-    // The bench is in-process only: this account is cooled down for every later request
-    // until the breaker's auth window expires, then becomes eligible again by itself.
     assert!(
         !h.state.dispatcher.breaker().is_available(connection),
         "the streamed refusal must bench the account, not just the row"

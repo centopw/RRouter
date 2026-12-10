@@ -1,18 +1,6 @@
-//! Header set for one outbound call, already including auth.
-
 use crate::credentials::Credentials;
 use crate::registry::{AuthStyle, ProviderKind, ProviderSpec};
 
-/// Build the full header list for one upstream request to `provider` with `c`.
-///
-/// Auth selection: `github` → `copilot_token`; OAuth → `access_token`; `XApiKey` → `api_key`
-/// in `x-api-key`; `ApiKeyHeader` → `api_key` in the provider's own header (Azure's
-/// `api-key`); `None` → nothing. A missing credential is an error, never an unauthenticated
-/// request: sending one would burn a retryable upstream error and mask a local bug.
-///
-/// Also refuses a placeholder endpoint before any header is built: a provider that declares
-/// `base_url_requires_override` cannot be called until its connection supplies the resource
-/// URL, and this is the one function every outbound request passes through.
 pub fn build_headers(
     provider: &ProviderSpec,
     c: &Credentials,
@@ -25,7 +13,6 @@ pub fn build_headers(
             let token = match provider.kind {
                 ProviderKind::OAuth if provider.id == "github" => c.copilot_token.as_deref(),
                 ProviderKind::OAuth => c.access_token.as_deref(),
-                // API-key provider with Bearer auth: the key is the bearer token.
                 ProviderKind::ApiKey | ProviderKind::Local => {
                     c.api_key.as_deref().or(c.access_token.as_deref())
                 }
@@ -42,9 +29,6 @@ pub fn build_headers(
             headers.push(("x-api-key".to_string(), key.to_string()));
         }
         AuthStyle::ApiKeyHeader => {
-            // A provider that names no header cannot be called safely, so this fails closed
-            // instead of falling back to Authorization (which the provider would reject,
-            // turning a spec bug into a confusing 401).
             if provider.auth_header.is_empty() {
                 return Err(rrouter_core::Error::Store(format!(
                     "provider {} uses api-key auth but names no header",
@@ -67,20 +51,10 @@ pub fn build_headers(
     Ok(headers)
 }
 
-/// Endpoint to call for this account: the credential's `base_url_override` wins.
 pub fn resolve_base_url<'a>(provider: &'a ProviderSpec, c: &'a Credentials) -> &'a str {
     provider.base_url_for(c.base_url_override.as_deref())
 }
 
-/// Merge the client's own protocol headers into a provider's outbound header list.
-///
-/// Only the names [`ProviderSpec::passthrough_headers`] lists are read at all, which is
-/// what keeps a client's `authorization`, `x-api-key`, `cookie` or `host` from reaching a
-/// provider. A name the spec already sets (`anthropic-beta` carries the gateway's own
-/// OAuth flag) is **unioned** rather than replaced, so neither side's flags are lost, and
-/// duplicate tokens are dropped.
-///
-/// The proxy calls this after [`build_headers`], with the inbound request's headers.
 pub fn merge_client_headers(
     provider: &ProviderSpec,
     headers: &mut Vec<(String, String)>,
@@ -90,8 +64,6 @@ pub fn merge_client_headers(
         let mut tokens: Vec<String> = Vec::new();
         for value in client.get_all(*name).iter() {
             let Ok(text) = value.to_str() else {
-                // A non-ASCII beta header is not a token list; skipping it is safer than
-                // forwarding bytes a provider will reject.
                 continue;
             };
             for token in text.split(',') {
@@ -309,7 +281,6 @@ mod tests {
         }
         merge_client_headers(spec, &mut headers, &client);
 
-        // The gateway's own credential stands; the client's does not replace it.
         assert_eq!(header(&headers, "authorization"), Some("Bearer at"));
         assert_eq!(header(&headers, "x-api-key"), None);
         for forbidden in ["cookie", "host", "content-length", "x-admin-token"] {
@@ -318,7 +289,6 @@ mod tests {
                 "{forbidden} must never be forwarded: {headers:?}"
             );
         }
-        // A beta the provider's surface does not speak stays behind.
         assert!(header(&headers, "openai-beta").is_none());
         assert!(header(&headers, "anthropic-beta")
             .is_some_and(|beta| beta.contains("context-1m-2025-08-07")));
@@ -350,7 +320,6 @@ mod tests {
             ..base
         };
         let mut creds = full();
-        // Clear the base-url gate so the missing header is what fails.
         creds.base_url_override = Some("https://contoso.openai.azure.com".into());
         let err = build_headers(&broken, &creds).expect_err("must fail");
         assert_eq!(err.status(), 502, "{err}");

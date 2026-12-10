@@ -1,10 +1,3 @@
-//! `/api/free-mode` — zero-config free model discovery, toggles, live probes, plus the
-//! Advanced JSON document import and teardown.
-//!
-//! Admin-only, like every other write on this router. Every response is secrets-free: proxy
-//! URLs are masked, credentials appear as `has_*` booleans, probe errors are scrubbed, and
-//! any stored document is redacted before it is echoed.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -20,11 +13,6 @@ use crate::free_mode::{
 };
 use crate::state::AppState;
 
-/// `POST /api/free-mode/import` — validate the document, then apply it. Idempotent.
-///
-/// The body is the document itself; `{"document": {...}}` is accepted too because the
-/// dashboard posts a form object. Validation is total and runs before the first write, so a
-/// rejected document changes nothing.
 pub async fn import(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -35,14 +23,11 @@ pub async fn import(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    // A wrapper object is accepted without ambiguity: `document` is not a document field.
     let raw = value
         .get("document")
         .filter(|_| value.get("providers").is_none())
         .cloned()
         .unwrap_or(value);
-    // The catalog guard is dropped before the first await: `apply` is async and the lock
-    // guard is not `Send`.
     let validated = {
         let catalog = state
             .providers
@@ -56,8 +41,6 @@ pub async fn import(
     };
     match free_mode::apply(state.store.as_ref(), &document).await {
         Ok(report) => {
-            // A new custom provider has to become visible to ref resolution now, not on
-            // the next restart.
             if let Err(error) = state.reload_providers().await {
                 return admin_error(&error);
             }
@@ -84,8 +67,6 @@ pub async fn import(
     }
 }
 
-/// `GET /api/free-mode[?refresh=true]` — zero-config free-mode state, discovered models,
-/// probe status, catalogs, plus any imported Advanced document and accounts.
 pub async fn get(
     State(state): State<Arc<AppState>>,
     Query(query): Query<Vec<(String, String)>>,
@@ -99,7 +80,6 @@ pub async fn get(
     }
 }
 
-/// `PATCH /api/free-mode` — toggle the free pool and/or automatic quota fallback.
 pub async fn patch(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -133,7 +113,6 @@ pub async fn patch(
     }
 }
 
-/// `PATCH /api/free-mode/models` — enable or disable one discovered free model.
 pub async fn patch_model(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -164,8 +143,6 @@ pub async fn patch_model(
     }
 }
 
-/// `POST /api/free-mode/probe` — test one free model now, or every enabled usable model
-/// when `model` is omitted (or `all: true`).
 pub async fn probe(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -223,11 +200,6 @@ pub async fn probe(
     }
 }
 
-/// `POST /api/free-mode/discover` with an optional `{"providers": ["openrouter"]}`.
-///
-/// Refreshes both imported free-mode accounts and public catalogs. Each account is asked
-/// through its own credentials, so one broken account costs its own row in the report and
-/// nothing else.
 pub async fn discover(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -284,10 +256,6 @@ pub async fn discover(
     }
 }
 
-/// `DELETE /api/free-mode[?disable=true]` — forget the document and every discovery row.
-///
-/// `?disable=true` also flips the free-mode accounts inactive. Credentials are never
-/// deleted: a teardown that dropped them could not be undone by a re-import.
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -327,7 +295,6 @@ pub async fn remove(
     ok_json(json!({ "ok": true, "disabled": disabled }))
 }
 
-/// A `400` in the shape the spec fixes: one message plus every problem found.
 fn invalid(error: &ValidationError) -> Response {
     (
         StatusCode::BAD_REQUEST,
@@ -341,8 +308,6 @@ fn invalid(error: &ValidationError) -> Response {
         .into_response()
 }
 
-/// One audit row per free-mode mutation. Counts only: the document itself is secret
-/// material and a trail that recorded it would be a second copy of it.
 async fn audit(
     state: &Arc<AppState>,
     headers: &HeaderMap,

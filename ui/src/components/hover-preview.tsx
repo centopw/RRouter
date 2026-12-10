@@ -1,23 +1,3 @@
-/**
- * Deep-link entity name with a non-modal, non-focus-stealing hover/focus preview.
- *
- * Both Providers and Usage put a name on screen whose real question ("what is this, and
- * why is it (not) ready?") belongs to that same screen, so the answer is a small panel
- * anchored to the name instead of a navigation. This component owns that whole policy
- * once, so the two screens cannot drift:
- *
- *   - mouse hover opens after 350 ms; leaving the link or the panel closes after 120 ms,
- *     and timers are cancelled when the pointer crosses between them;
- *   - keyboard focus opens immediately, but only for `:focus-visible` (mouse clicks and
- *     touch taps navigate straight through);
- *   - Escape on the focused link or the panel, or blurring it, closes immediately;
- *   - the panel never takes focus and contains zero interactive controls, so the link
- *     stays the single tab stop nobody has to tab out of.
- *
- * `children` is the link label; `content` is the panel body. Both callers vary only in
- * link styling and panel stack spacing, so those are the only styling hooks.
- */
-
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import * as Popover from "@radix-ui/react-popover";
@@ -92,7 +72,6 @@ export function HoverPreview({
             scheduleClose();
           }}
           onFocus={(event) => {
-            // Only keyboard focus opens the preview; mouse clicks and touch taps navigate directly.
             if (event.currentTarget.matches(":focus-visible")) {
               clearTimers();
               setOpen(true);

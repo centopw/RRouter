@@ -2,12 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { api } from "../lib/api";
 import { CopyButton, Disclosure, ErrorNote, cx } from "./ui";
 
-/** What `GET /api/usage/{request_id}/capture` returns. */
 export type CapturePayload = {
   request_id: string;
-  /** `false` when capture was off (or the row is gone): an answer, not an error. */
   captured: boolean;
-  /** Whether capture is on right now, so the viewer can explain the difference. */
   enabled: boolean;
   ts?: number;
   request_headers?: Record<string, string> | null;
@@ -21,18 +18,10 @@ export type CapturePayload = {
 
 const CAPTURE_KEY = ["request-capture"] as const;
 
-/**
- * The stored request/response bodies for one request.
- *
- * Capture is opt-in and per request, so "nothing was stored" is a first-class state and
- * is spelled out instead of rendering an empty panel. Mounted by the request inspector;
- * it owns its own fetch so the drawer only has to pass the request id.
- */
 export function CaptureViewer({
   requestId,
   className,
 }: {
-  /** Usage row request id; `null` renders nothing (no request selected). */
   requestId: string | null;
   className?: string;
 }) {
@@ -170,10 +159,6 @@ function BodyBlock({
   );
 }
 
-/**
- * Pretty-print a JSON body. Anything unparseable — a truncated capture, an SSE frame
- * stream, a form body — is shown exactly as stored rather than replaced with an error.
- */
 function prettyJson(text: string): string {
   const trimmed = text.trim();
   if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return text;

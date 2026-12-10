@@ -9,7 +9,6 @@ import { legacyDestination, type LegacyRewrite } from "./redirects";
 import { NotFound, RouteError } from "./route-feedback";
 import { SectionLayout } from "./section-layout";
 
-// Route-level chunks: the shell and Activity land first, the rest on demand.
 const Activity = page(() => import("../pages/activity"));
 const Health = page(() => import("../pages/health"));
 const SystemLogs = page(() => import("../pages/system-logs"));
@@ -61,14 +60,12 @@ function Legacy({ to, rewrite }: { to: string; rewrite?: LegacyRewrite }) {
 
 export const router = createBrowserRouter(
   [
-    // Signed-out surfaces. They own their chrome: no sidebar.
     { path: "setup/admin", element: <SetupAdmin />, errorElement: <RouteError /> },
     { path: "sign-in", element: <SignIn />, errorElement: <RouteError /> },
     { path: "sign-in/token", element: <TokenSignIn />, errorElement: <RouteError /> },
     { path: "register", element: <Register />, errorElement: <RouteError /> },
     { path: "forgot", element: <Forgot />, errorElement: <RouteError /> },
     { path: "invite/:token", element: <Invite />, errorElement: <RouteError /> },
-    // The wizard and the app both need a signed-in admin.
     {
       path: "setup",
       element: (
@@ -92,8 +89,6 @@ export const router = createBrowserRouter(
       errorElement: <RouteError />,
       children: [
         {
-          // Pathless layout: a failure renders inside the shell, so the sidebar and
-          // the rest of the dashboard stay usable.
           errorElement: <RouteError />,
           children: [
             { index: true, element: <Legacy to="/activity" /> },
@@ -101,7 +96,6 @@ export const router = createBrowserRouter(
               path: "activity",
               children: [
                 { index: true, element: <Activity /> },
-                // Logs and audit have canonical homes now; the old tabs stay as redirects.
                 { path: "logs", element: <Legacy to="/system/logs" /> },
                 { path: "audit", element: <Legacy to="/access/audit" /> },
               ],
@@ -180,8 +174,6 @@ export const router = createBrowserRouter(
               ],
             },
             { path: "account", element: <Legacy to="/settings/profile" /> },
-            // Legacy URLs keep working, filters included; `/models` and `/providers` are
-            // canonical, so only the old surfaces redirect.
             { path: "logs", element: <Legacy to="/system/logs" /> },
             { path: "audit", element: <Legacy to="/access/audit" /> },
             { path: "topology", element: <Legacy to="/routing/topology" /> },
@@ -198,7 +190,6 @@ export const router = createBrowserRouter(
             { path: "keys", element: <Legacy to="/access/keys" /> },
             { path: "teams", element: <Legacy to="/access/teams" /> },
             { path: "users", element: <Legacy to="/access/users" /> },
-            // Diagnostics split back into Health and System logs; a bookmarked tab picks its half.
             { path: "diagnostics", element: <Legacy to="/system/health" rewrite="diagnostics" /> },
             { path: "system/diagnostics", element: <Legacy to="/system/health" rewrite="diagnostics" /> },
             { path: "health", element: <Legacy to="/system/health" /> },

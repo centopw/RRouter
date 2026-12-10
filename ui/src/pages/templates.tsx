@@ -26,18 +26,11 @@ import {
 } from "../lib/queries";
 import type { Template, TemplateVersion } from "../lib/api";
 
-/**
- * Reusable system prompts: one body an operator writes once and loads into the
- * Playground. The live row carries the newest body; every earlier body stays in the
- * version history, so a restore is an ordinary save that appends a revision.
- */
 
 type Draft = {
-  /** null while creating: a non-null id means the save is a PUT. */
   id: string | null;
   name: string;
   body: string;
-  /** The values the editor opened with; the discard guard compares against these. */
   openedName: string;
   openedBody: string;
 };
@@ -65,7 +58,6 @@ export default function Templates() {
 
   const nameProblem = draft && draft.name.trim() === "" ? "A name is required." : null;
   const bodyProblem = draft && draft.body.trim() === "" ? "A body is required." : null;
-  // Escape and a backdrop click must not throw away a pasted prompt body.
   const dirty = draft ? draft.name !== draft.openedName || draft.body !== draft.openedBody : false;
 
   const save = () => {
@@ -86,7 +78,6 @@ export default function Templates() {
   const [deleting, setDeleting] = useState<Template | null>(null);
   const del = (row: Template) => setDeleting(row);
 
-  /** A restored body is a PUT, so the server records it as the next version. */
   const restore = (row: Template, version: TemplateVersion) => {
     setHistoryOf(null);
     open({ id: row.id, name: row.name, body: version.body });
@@ -324,7 +315,6 @@ export default function Templates() {
   );
 }
 
-/** Mounted only while open, so the revision list never loads for a closed drawer. */
 function TemplateHistory({
   template,
   onClose,

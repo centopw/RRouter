@@ -1,38 +1,18 @@
-// Reviewed community provider manifests: the contract `providers/schema.json` describes.
-//
-// This file is compiled twice — as a module of this crate (so the round-trip tests can
-// exercise it) and `include!`d by `build.rs` (so the generator uses the same rules). One
-// validator means a manifest the tests accept is a manifest the build accepts, and a
-// manifest with an unknown key can never reach the generated provider table: the build
-// script refuses it instead of silently ignoring the field.
-//
-// Everything here is pure `serde_json` + `std` and uses fully-qualified paths, because
-// `include!` pastes it into the build script's root module.
-
-/// One reviewed manifest, validated.
-///
-/// Fields the compiled [`ProviderSpec`](crate::registry::ProviderSpec) does not carry
-/// (website, docs, key_url, notes) are review metadata and are intentionally absent.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(dead_code)]
 pub struct Manifest {
     pub id: String,
     pub display: String,
     pub base_url: String,
-    /// The host above is a placeholder, so every connection supplies its own base URL.
     pub base_url_requires_override: bool,
     pub auth: Auth,
-    /// Header that carries the key for [`Auth::ApiKeyHeader`]; empty otherwise.
     pub auth_header: String,
     pub default_dialect: DialectName,
     pub models_url: Option<String>,
     pub responses_url: Option<String>,
     pub messages_url: Option<String>,
-    /// Native rerank endpoint, when the provider serves `/v1/rerank` itself.
     pub rerank_url: Option<String>,
-    /// OpenAI-compatible file API (`POST /v1/files`, list, retrieve, content).
     pub files_url: Option<String>,
-    /// OpenAI-compatible batch API (`POST /v1/batches`, list, retrieve, cancel).
     pub batches_url: Option<String>,
     pub images_url: Option<String>,
     pub audio_speech_url: Option<String>,
@@ -45,7 +25,6 @@ pub struct Manifest {
     pub passthrough_headers: Vec<String>,
 }
 
-/// How the credential is presented on the wire.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum Auth {
@@ -70,8 +49,6 @@ pub enum MaxTokensName {
     MaxCompletionTokens,
 }
 
-/// Every key a manifest may contain. Anything else is a build failure: an ignored key is a
-/// reviewed endpoint that silently never takes effect.
 #[allow(dead_code)]
 pub const KNOWN_KEYS: &[&str] = &[
     "id",
@@ -104,8 +81,6 @@ pub const KNOWN_KEYS: &[&str] = &[
     "notes",
 ];
 
-/// Headers a manifest may never set: credentials belong in the credential store, and
-/// hop-by-hop headers are the HTTP client's business.
 #[allow(dead_code)]
 const FORBIDDEN_HEADERS: &[&str] = &[
     "authorization",
@@ -120,9 +95,6 @@ const FORBIDDEN_HEADERS: &[&str] = &[
     "proxy-authorization",
 ];
 
-/// Header names that can never be the auth carrier: Authorization has its own style, and
-/// the rest belong to the HTTP client. `api-key`/`x-api-key` are deliberately absent —
-/// naming one is exactly how [`Auth::ApiKeyHeader`] carries a key.
 #[allow(dead_code)]
 const AUTH_HEADER_FORBIDDEN: &[&str] = &[
     "authorization",
@@ -135,7 +107,6 @@ const AUTH_HEADER_FORBIDDEN: &[&str] = &[
     "proxy-authorization",
 ];
 
-/// Query-parameter names that would put a credential in a URL (and therefore in logs).
 #[allow(dead_code)]
 const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "api-key",
@@ -151,13 +122,9 @@ const FORBIDDEN_QUERY_KEYS: &[&str] = &[
     "signature",
 ];
 
-/// The only client beta headers there are. A manifest cannot invent one, so a forwarded
-/// header is always a reviewed protocol flag.
 #[allow(dead_code)]
 const PASSTHROUGH_ALLOWED: &[&str] = &["anthropic-beta", "openai-beta"];
 
-/// Parse and validate one manifest. The error names the offending field and is shown
-/// verbatim in the build failure, so a manifest author can fix it without reading code.
 #[allow(dead_code)]
 pub fn parse(value: &serde_json::Value) -> Result<Manifest, String> {
     let object = value
@@ -189,8 +156,6 @@ pub fn parse(value: &serde_json::Value) -> Result<Manifest, String> {
             .as_bool()
             .ok_or_else(|| "base_url_requires_override must be a boolean".to_string())?,
     };
-    // The flag says "this host is a placeholder". A real endpoint that sets it would force
-    // every connection to override a host that already works, so the two must agree.
     if base_url_requires_override && !is_placeholder_host(&base_url) {
         return Err(format!(
             "base_url_requires_override is set but `{}` is not a placeholder host              (first label must be resource, your-resource or placeholder)",
@@ -345,8 +310,6 @@ fn optional_string(
     }
 }
 
-/// A reviewed endpoint: https, absolute, and a literal (no `${…}` or `{…}` templates —
-/// a template would make the compiled spec route somewhere the reviewer never saw).
 fn https_url(
     object: &serde_json::Map<String, serde_json::Value>,
     key: &str,
@@ -369,9 +332,6 @@ fn optional_url(
     }
 }
 
-/// A capability endpoint (`rerank_url`, `files_url`, `batches_url`) is posted to verbatim,
-/// so it must be exact: no trailing slash, and no query of its own (a static parameter
-/// belongs in `query`, where it is reviewed).
 fn capability_url(
     object: &serde_json::Map<String, serde_json::Value>,
     key: &str,
@@ -405,11 +365,9 @@ fn check_url(key: &str, url: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// First labels that mark a documented placeholder host rather than a usable endpoint.
 #[allow(dead_code)]
 pub const PLACEHOLDER_HOST_LABELS: &[&str] = &["resource", "your-resource", "placeholder"];
 
-/// Host of an absolute URL, without userinfo, port, path, query or fragment.
 #[allow(dead_code)]
 pub fn host_of(url: &str) -> Option<&str> {
     let rest = url.split_once("://").map(|(_, rest)| rest)?;
@@ -423,7 +381,6 @@ pub fn host_of(url: &str) -> Option<&str> {
     }
 }
 
-/// Whether the URL's first host label is a placeholder this gateway must never call.
 #[allow(dead_code)]
 pub fn is_placeholder_host(url: &str) -> bool {
     host_of(url)
@@ -449,8 +406,6 @@ fn is_query_token(value: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '~' | '-'))
 }
 
-/// A value that looks like a credential. A reviewed manifest is public, so a token in one
-/// would be a leaked secret rather than a configuration mistake.
 fn looks_like_secret(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     lower.starts_with("bearer ")
@@ -662,8 +617,6 @@ mod tests {
             "the flag defaults to false"
         );
 
-        // A real host that requires an override would force every operator to override a
-        // working endpoint, which is a manifest bug rather than a deployment choice.
         let mut real = minimal();
         real["base_url_requires_override"] = json!(true);
         let err = parse(&real).expect_err("must refuse");

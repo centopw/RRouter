@@ -1,14 +1,3 @@
-//! End-to-end Qoder transport tests.
-//!
-//! These drive the real proxy against a mock that speaks Qoder's wire: an obfuscated,
-//! COSY-signed POST to `/algo/api/v2/service/pro/sse/agent_chat_generation?…&Encode=1`, a
-//! signed `GET /algo/api/v2/model/list`, and a `{statusCodeValue, body}` SSE answer.
-//!
-//! The mock does not hold the RSA private key (that round-trip is proven in
-//! `rrouter-auth/tests/qoder_cosy.rs`); it asserts the signing contract the gateway owes
-//! instead — a fresh COSY signature on every attempt, a body that de-obfuscates to the
-//! envelope, and a `Cosy-Bodyhash` that covers the bytes actually sent.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -35,8 +24,6 @@ const USER_ID: &str = "user-42";
 const TOKEN: &str = "dt-test-token";
 const CHAT_PATH: &str = "/algo/api/v2/service/pro/sse/agent_chat_generation";
 
-// ---------------------------------------------------------------- mock upstream
-
 #[derive(Clone)]
 struct Mock {
     url: String,
@@ -50,23 +37,18 @@ struct MockInner {
     replies: Mutex<VecDeque<Reply>>,
 }
 
-/// One inference call, already de-obfuscated.
 #[derive(Debug, Clone)]
 struct Call {
     uri: String,
     headers: Vec<(String, String)>,
     body: Value,
-    /// `Cosy-Bodyhash` as recomputed over the bytes that arrived.
     body_hash: String,
-    /// The raw encoded bytes, so a test can prove the signature covered them.
     raw_len: usize,
 }
 
 #[derive(Clone)]
 enum Reply {
-    /// Code `10605`: the model is momentarily out of capacity.
     Queued,
-    /// Code `112`: the account is out of quota.
     Quota,
     Sse(String),
 }
@@ -133,7 +115,6 @@ async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
     }
 
     mock.inner.chat_hits.fetch_add(1, Ordering::SeqCst);
-    // The body is obfuscated: nothing standard survives base64 or JSON until it is undone.
     let decoded = match rrouter_auth::qoder::encoding::decode_body(&bytes) {
         Ok(decoded) => decoded,
         Err(error) => {
@@ -210,7 +191,6 @@ fn catalog_body() -> Value {
     ]})
 }
 
-/// One unwrapped OpenAI chunk inside Qoder's envelope.
 fn frame(inner: Value) -> String {
     format!(
         "data: {}\n\n",
@@ -225,7 +205,6 @@ fn completion_sse(text: &str) -> String {
             "model": "auto",
             "choices": [{"index": 0, "delta": {"content": text}}],
         })),
-        // Heartbeats are frequent and carry nothing.
         ": keepalive\n\n".to_string(),
         "data:\n\n".to_string(),
         frame(json!({
@@ -247,15 +226,12 @@ fn sse(body: String) -> Response {
         .expect("sse")
 }
 
-/// An error envelope: HTTP 200, the failure lives inside the first frame.
 fn envelope_error(body: Value) -> Response {
     sse(format!(
         "data: {}\n\n",
         json!({"statusCodeValue": 500, "body": body.to_string()})
     ))
 }
-
-// ---------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -446,8 +422,6 @@ fn chat_body(model: &str, stream: bool) -> Value {
     })
 }
 
-// ---------------------------------------------------------------- tests
-
 #[tokio::test]
 async fn a_signed_envelope_is_sent_and_its_envelope_is_unwrapped() {
     let mock = Mock::start(vec![Reply::Sse(completion_sse("hi there"))]).await;
@@ -469,7 +443,6 @@ async fn a_signed_envelope_is_sent_and_its_envelope_is_unwrapped() {
         call.uri
     );
 
-    // COSY header contract.
     assert!(
         header(&call.headers, "authorization").starts_with("Bearer COSY."),
         "authorization: {}",
@@ -506,7 +479,6 @@ async fn a_signed_envelope_is_sent_and_its_envelope_is_unwrapped() {
         "the token only lives inside the COSY blob: {seen:?}"
     );
 
-    // Envelope contract.
     let sent = &call.body;
     assert_eq!(sent["chat_task"], "FREE_INPUT");
     assert_eq!(sent["session_type"], "qodercli");
@@ -605,7 +577,6 @@ async fn a_queued_model_is_retried_with_a_fresh_signature() {
         "the queue is keyed by request_set_id, so it is stable across attempts"
     );
     assert_eq!(calls[0].body["session_id"], calls[1].body["session_id"]);
-    // A retry re-signs; it does not re-fetch the account catalog.
     assert_eq!(mock.catalog_hits(), 1);
 }
 
@@ -635,7 +606,6 @@ async fn qoder_requests_are_never_cached() {
         Reply::Sse(completion_sse("second")),
     ])
     .await;
-    // The cache is on: a cacheable provider would answer the second call itself.
     let h = harness(true);
     h.connect(&mock).await;
 
@@ -655,7 +625,6 @@ async fn qoder_requests_are_never_cached() {
 async fn a_connection_without_a_user_id_fails_before_signing() {
     let mock = Mock::start(vec![Reply::Sse(completion_sse("never sent"))]).await;
     let h = harness(false);
-    // `machine_id` is optional, `user_id` is not: COSY cannot be signed without it.
     h.connect_with_creds(&mock, "machine_id", "11111111-2222-5333-a444-555555555555")
         .await;
 
@@ -691,7 +660,6 @@ async fn the_catalog_can_be_fetched_into_upstream_rows() {
     assert_eq!(body["count"], 2);
     assert_eq!(body["added"], 2);
 
-    // The stored rows are what routing needs to resolve `qoder/<key>`.
     let rows: Vec<String> = h
         .state
         .store

@@ -1,18 +1,3 @@
-//! One-shot loopback HTTP listener for the OAuth redirect.
-//!
-//! Scope is deliberately minimal: bind `127.0.0.1` on a chosen port, accept requests
-//! until the provider redirects to the registered callback path, hand the query
-//! parameters to the waiting flow, and shut down. No routing framework, no TLS, no
-//! access from another host.
-//!
-//! Security properties this module is responsible for:
-//! - binds `127.0.0.1` only (never `0.0.0.0`), so a LAN peer cannot inject a code;
-//! - accepts exactly one callback and then stops listening;
-//! - rejects a request whose `state` does not match, and reports it as an error
-//!   rather than silently ignoring it (a mismatch means someone else completed a
-//!   flow, and continuing would bind the wrong account);
-//! - times out, so an abandoned login cannot hold a port forever.
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::time::Duration;
@@ -23,27 +8,20 @@ use tokio::time::timeout;
 
 use rrouter_core::{Error, Result};
 
-/// Result of a completed redirect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Callback {
     pub code: String,
     pub state: String,
 }
 
-/// What the browser callback page may show. Never holds credential material.
 #[derive(Debug, Clone, Default)]
 pub struct PageContext {
-    /// Provider display name ("Claude (Anthropic OAuth)").
     pub provider: Option<String>,
-    /// Account label the provider reported, when the caller already knows it.
     pub account: Option<String>,
-    /// Dashboard root (absolute URL) when the operator configured a safe public URL.
     pub dashboard_url: Option<String>,
 }
 
 impl PageContext {
-    /// Context for a provider sign-in, with the dashboard link derived from
-    /// `RROUTER_PUBLIC_URL` when it is a safe absolute URL.
     pub fn for_provider(display: &str) -> Self {
         Self {
             provider: Some(display.to_string()),
@@ -53,11 +31,6 @@ impl PageContext {
     }
 }
 
-/// Dashboard root from `RROUTER_PUBLIC_URL`, or `None` when unset/unsafe.
-///
-/// Only `https://` and loopback `http://` are accepted: the callback page is served by
-/// the gateway, but a link derived from an operator-supplied value must never become an
-/// open redirect. Query, fragment and embedded credentials are discarded.
 fn dashboard_url_from_env() -> Option<String> {
     let raw = std::env::var("RROUTER_PUBLIC_URL").ok()?;
     let url = reqwest::Url::parse(raw.trim()).ok()?;
@@ -78,13 +51,9 @@ fn dashboard_url_from_env() -> Option<String> {
     Some(out)
 }
 
-/// A listening loopback server; drop or [`LoopbackServer::close`] to release the port.
 pub struct LoopbackServer {
     listener: TcpListener,
-    /// `localhost` can resolve to ::1 first, so a named host listens on both loopback
-    /// families; a browser that picks either one still reaches the callback.
     listener_v6: Option<TcpListener>,
-    /// Host the provider registered for this client (usually `localhost` or 127.0.0.1).
     host: String,
     pub port: u16,
     pub callback_path: String,
@@ -92,7 +61,6 @@ pub struct LoopbackServer {
 }
 
 impl LoopbackServer {
-    /// Bind `127.0.0.1` on `port` (`0` picks an ephemeral port).
     pub async fn bind(port: u16, callback_path: &str, host: &str) -> Result<Self> {
         let listener = TcpListener::bind(("127.0.0.1", port)).await.map_err(|e| {
             Error::Transport(format!(
@@ -121,18 +89,11 @@ impl LoopbackServer {
         format!("http://{}:{}{}", self.host, self.port, self.callback_path)
     }
 
-    /// Wait for the provider's redirect and return its query parameters.
-    ///
-    /// Requests to any other path get `404` and are consumed without ending the wait;
-    /// the first request to the callback path with a matching `state` ends it.
-    /// A callback whose `state` mismatches, or that carries `error=`, terminates the
-    /// wait with an error — continuing would be indistinguishable from success.
     pub async fn wait(self, expected_state: &str, max_wait: Duration) -> Result<Callback> {
         self.wait_with(expected_state, max_wait, &PageContext::default())
             .await
     }
 
-    /// [`wait`] rendering `context.provider`/`context.dashboard_url` on its pages.
     pub async fn wait_with(
         self,
         expected_state: &str,
@@ -166,7 +127,6 @@ impl LoopbackServer {
                 Ok(Err(e)) => return Err(Error::Transport(format!("loopback accept: {e}"))),
                 Ok(Ok(pair)) => pair,
             };
-            // Defence in depth: the listener is already loopback-bound.
             if !peer.ip().is_loopback() {
                 serve_reject(stream, context).await;
                 continue;
@@ -199,23 +159,16 @@ impl LoopbackServer {
     }
 }
 
-/// Parse a callback URL pasted by an operator: a full redirect URL, or just its query.
-///
-/// The `state` check is the same one the loopback listener applies, so a pasted URL is
-/// bound to exactly one pending login. A callback carrying `error=` is refused with the
-/// provider's description, never treated as success.
 pub fn parse_callback_url(input: &str, expected_state: &str) -> Result<Callback> {
     let input = input.trim();
     if input.is_empty() {
         return Err(Error::BadRequest("callback URL is empty".into()));
     }
-    // A pasted browser URL is short; anything larger is not a callback.
     if input.len() > 8 * 1024 {
         return Err(Error::BadRequest("callback URL is too long".into()));
     }
     let query = match reqwest::Url::parse(input) {
         Ok(url) => url.query().unwrap_or("").to_string(),
-        // Tolerate an operator pasting only `?code=…&state=…`.
         Err(_) => input.trim_start_matches('?').to_string(),
     };
     if query.is_empty() {
@@ -226,7 +179,6 @@ pub fn parse_callback_url(input: &str, expected_state: &str) -> Result<Callback>
     interpret(&parse_query(&query), expected_state)
 }
 
-/// Turn callback query parameters into a [`Callback`] or a caller-facing error.
 fn interpret(params: &HashMap<String, String>, expected_state: &str) -> Result<Callback> {
     if let Some(err) = params.get("error") {
         let description = params
@@ -244,8 +196,6 @@ fn interpret(params: &HashMap<String, String>, expected_state: &str) -> Result<C
     let state = params
         .get("state")
         .ok_or_else(|| Error::BadRequest("OAuth redirect carried no state".into()))?;
-    // Constant-time comparison is unnecessary here: `state` is a one-shot random
-    // value consumed immediately, and an attacker who can read it already has it.
     if state != expected_state {
         return Err(Error::Unauthorized(
             "OAuth state mismatch: the redirect belongs to a different login attempt".into(),
@@ -257,11 +207,9 @@ fn interpret(params: &HashMap<String, String>, expected_state: &str) -> Result<C
     })
 }
 
-/// Read one HTTP request head and return `(path, query, stream)`.
 async fn read_request(mut stream: TcpStream) -> Option<(String, String, TcpStream)> {
     let mut buf = Vec::with_capacity(2048);
     let mut chunk = [0u8; 1024];
-    // Bound the read so a slow or hostile peer cannot hold resources.
     let head_end = loop {
         if buf.len() > 16 * 1024 {
             return None;
@@ -328,8 +276,6 @@ async fn respond(stream: &mut TcpStream, status: u16, body: &str) {
     let _ = stream.flush().await;
 }
 
-/// Split a query string into decoded key/value pairs. The last value wins, which
-/// matches how authorization servers mangle nothing in practice.
 fn parse_query(query: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();
     for pair in query.split('&').filter(|p| !p.is_empty()) {
@@ -382,7 +328,6 @@ fn normalize_path(path: &str) -> String {
     }
 }
 
-/// Shared card shell: no external assets, light/dark safe, focus-visible affordances.
 fn page(title: &str, content: &str) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
@@ -398,14 +343,12 @@ fn page(title: &str, content: &str) -> String {
     )
 }
 
-/// Inline SVG check, tinted by the stylesheet.
 const ICON_SUCCESS: &str = "<div class=\"icon\" role=\"img\" aria-label=\"Success\">\
 <svg viewBox=\"0 0 48 48\" aria-hidden=\"true\" focusable=\"false\">\
 <circle cx=\"24\" cy=\"24\" r=\"22\" class=\"okfill\"/>\
 <path d=\"M15 24.5l6 6L34 18\" fill=\"none\" stroke=\"#fff\" stroke-width=\"4\" \
 stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg></div>";
 
-/// Inline SVG alert for failures.
 const ICON_FAILURE: &str = "<div class=\"icon\" role=\"img\" aria-label=\"Failure\">\
 <svg viewBox=\"0 0 48 48\" aria-hidden=\"true\" focusable=\"false\">\
 <circle cx=\"24\" cy=\"24\" r=\"22\" class=\"failfill\"/>\
@@ -571,7 +514,6 @@ mod tests {
             .unwrap();
         let port = srv.port;
         let waiter = tokio::spawn(srv.wait("S", Duration::from_secs(5)));
-        // Browser favicon/health probes must not end the wait.
         let body = get(port, "/favicon.ico").await;
         assert!(body.contains("404"), "{body}");
         let _ = get(port, "/callback?code=real&state=S").await;
@@ -593,7 +535,6 @@ mod tests {
             .await
             .unwrap();
         let port = first.port;
-        // The same port must be unavailable while the first listener lives.
         let second = LoopbackServer::bind(port, "/auth/callback", "127.0.0.1").await;
         assert!(second.is_err(), "port {port} should be taken");
         drop(first);
@@ -609,7 +550,6 @@ mod tests {
         assert_eq!(cb.code, "abc/def");
         assert_eq!(cb.state, "S1");
 
-        // Query-only paste is tolerated.
         assert_eq!(
             parse_callback_url("?code=x&state=S1", "S1")
                 .expect("query")
@@ -670,7 +610,6 @@ mod tests {
         assert!(missing.contains("RRouter"));
         assert!(missing.contains("Page not found"));
 
-        // Unconfigured context: no link, still branded and escaped.
         let plain = success_page(&PageContext {
             provider: Some("<script>".into()),
             ..PageContext::default()

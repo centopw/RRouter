@@ -1,7 +1,6 @@
 import * as Switch from "@radix-ui/react-switch";
 import { cx } from "../../lib/cx";
 
-/** Radix Switch with our visual states: controlled, keyboard and form semantics for free. */
 export function Toggle({
   checked,
   onChange,
@@ -17,7 +16,6 @@ export function Toggle({
   onChange: (next: boolean) => void;
   label: string;
   disabled?: boolean;
-  /** `sm` is the in-table switch; `md` is the settings switch. */
   size?: "sm" | "md";
   id?: string;
   "aria-describedby"?: string;
@@ -37,8 +35,6 @@ export function Toggle({
       disabled={disabled}
       className={cx(
         "relative shrink-0 cursor-pointer rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50",
-        // A 48×46 target without touching the visual: the pseudo-element is transparent
-        // and extends past the painted box (16px tall + 15px each side, 28px wide + 10).
         "before:absolute before:-inset-x-[10px] before:-inset-y-[15px] before:content-['']",
         small ? "h-4 w-7" : "h-6 w-11",
         "data-[state=checked]:border-accent data-[state=checked]:bg-accent",

@@ -5,7 +5,6 @@ import { useAuthState, useIsAdmin, useSignOut, useUpdateStatus } from "../lib/qu
 
 const REPO_URL = "https://github.com/centopw/RRouter";
 
-/** A new release is otherwise invisible until someone opens Settings. */
 export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
   const admin = useIsAdmin();
   const update = useUpdateStatus(admin);
@@ -77,7 +76,6 @@ export function StarLink({ collapsed }: { collapsed: boolean }) {
   );
 }
 
-/** The signed-in person, and the way out. */
 export function SessionFooter({ collapsed }: { collapsed?: boolean }) {
   const state = useAuthState();
   const signOut = useSignOut();

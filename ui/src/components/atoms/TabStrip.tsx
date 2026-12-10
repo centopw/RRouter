@@ -2,14 +2,6 @@ import type { ReactNode } from "react";
 import * as Tabs from "@radix-ui/react-tabs";
 import { cx } from "../../lib/cx";
 
-/**
- * In-page views as tabs, drawn as a segmented pill.
- *
- * `Segmented` is the right control for a setting (it is a labelled radio group), but
- * switching the whole page is a tab set: arrows must move *and* select, and each view
- * must own a `tabpanel` labelled by its tab. Radix Tabs gives both for free, and it
- * unmounts the panels that are not active, so a view cannot fetch data it does not show.
- */
 export function TabStrip<T extends string>({
   options,
   value,
@@ -23,7 +15,6 @@ export function TabStrip<T extends string>({
   onChange: (v: T) => void;
   ariaLabel: string;
   className?: string;
-  /** The `TabPanel`s, one per option. */
   children: ReactNode;
 }) {
   return (
@@ -55,5 +46,4 @@ export function TabStrip<T extends string>({
   );
 }
 
-/** One view's content; only the active panel is mounted. */
 export const TabPanel = Tabs.Content;

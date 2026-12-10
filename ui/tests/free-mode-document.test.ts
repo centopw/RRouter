@@ -1,11 +1,3 @@
-/**
- * Unit tests for Free mode:
- *   1. Advanced document validation (`free-mode-document.ts`)
- *   2. Frozen API contract parsers, cache reducers, status classification, headline copy,
- *      fallback preview, and sort/filter partitioning (`pages/free-mode/model.ts`)
- *
- * Run with `npm test` (Node's built-in runner over the TS sources).
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -31,7 +23,6 @@ import {
   type FreeModeState,
 } from "../src/pages/free-mode/model.ts";
 
-// ---------------------------------------------------------------- document validation
 
 test("the shipped example validates with no problems", () => {
   const check = validateFreeDocument(FREE_DOCUMENT_EXAMPLE);
@@ -124,7 +115,6 @@ test("routing.models must be a list of model ids", () => {
   ]);
 });
 
-// ---------------------------------------------------------------- frozen API contract
 
 function fixturePayload() {
   return {
@@ -315,7 +305,6 @@ test("modelStatus classifies working, rate-limited with needs_key, unprobed key-
 });
 
 test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, and click 2", () => {
-  // Click 0: fresh zero-config state (off)
   const click0 = parseFreeModeState(fixturePayload());
   const h0 = statusHeadline(click0, false);
   assert.equal(h0.title, "Free models are off.");
@@ -324,7 +313,6 @@ test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, an
   assert.equal(f0.warning, false);
   assert.match(f0.summary, /Turn Free models on/);
 
-  // Click 1: pool turned on, probes returned
   const click1: FreeModeState = { ...click0, enabled: true };
   const h1 = statusHeadline(click1, false);
   assert.equal(h1.title, "Free models are on. 1 of 3 answer right now.");
@@ -332,7 +320,6 @@ test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, an
   const f1 = fallbackPreview(click1);
   assert.match(f1.summary, /big-pickle first/);
 
-  // Click 2: automatic fallback turned on
   const click2: FreeModeState = { ...click1, fallback_on_quota: true };
   const h2 = statusHeadline(click2, false);
   assert.match(h2.detail, /retry on a free model/);
@@ -341,7 +328,6 @@ test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, an
   assert.match(f2.summary, /429\/402 or an exhausted quota/);
   assert.match(f2.summary, /big-pickle first/);
 
-  // Edge: fallback on while pool is off warns honestly
   const mismatch = fallbackPreview({ ...click0, fallback_on_quota: true });
   assert.equal(mismatch.warning, true);
   assert.match(mismatch.summary, /free pool is off/);

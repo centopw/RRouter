@@ -1,5 +1,3 @@
-//! `/api/update` — release checks, staged downloads, and deployment-aware restarts.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -14,7 +12,6 @@ pub async fn status(State(state): State<Arc<AppState>>) -> Response {
     ok_json(crate::updates::snapshot(&state).await)
 }
 
-/// `POST /api/update/check` always checks; `POST /api/update/download` checks and stages.
 pub async fn check(State(state): State<Arc<AppState>>) -> Response {
     match crate::updates::check(&state, false).await {
         Ok(value) => ok_json(value),
@@ -36,8 +33,6 @@ pub async fn apply(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `PUT /api/update/settings {auto_check, auto_download}` — persisted with the rest of
-/// the gateway settings; the scheduler reads them on every tick.
 pub async fn settings(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,

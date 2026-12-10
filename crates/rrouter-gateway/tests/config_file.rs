@@ -1,9 +1,3 @@
-//! `--check-config` and `--print-config` against the real binary.
-//!
-//! The unit tests in `config.rs` cover precedence and validation; these prove the CLI
-//! contract an operator (or a deploy script) actually depends on: exit codes, the
-//! source-annotated error, and that a referenced secret never reaches stdout.
-
 use std::path::Path;
 use std::process::{Command, Output};
 
@@ -17,8 +11,6 @@ fn temp_dir(tag: &str) -> support::TempDir {
     support::TempDir::new(&format!("config-{tag}"))
 }
 
-/// Run the binary with a clean environment, so an ambient `RROUTER_*` variable in the
-/// developer's shell can never change what these tests assert.
 fn run(args: &[&str], envs: &[(&str, &str)]) -> Output {
     let mut command = Command::new(bin());
     command.env_clear().args(args);

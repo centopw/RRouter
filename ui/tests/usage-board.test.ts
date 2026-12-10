@@ -1,18 +1,3 @@
-/**
- * Unit tests for the multi-provider `/usage` Limits Board model:
- * - Provider display resolution (empty `""` -> "Unrouted", catalog names, unknown id fallback)
- * - Risk sorting (exhausted -> earliest projected hit -> failing -> highest % -> no-limit -> inactive)
- * - Summary strip counts & status filtering
- * - Non-admin honest "admin_only" state (never false "no_limit")
- * - Loading honesty: admin sees "loading", never a false "no_limit"/"healthy", until both
- *   limit sources answer
- * - Default chart window selection & per-window pace status wording (only notable pace printed)
- * - Board grouping (attention / ok / untracked / inactive) and one-line failure summaries
- * - Unrouted requests: kept off the board, summarised per reason (API breakdown → recent
- *   events' reason ids → classified error text → none)
- *
- * Run with `npm test` (Node's built-in runner over TS sources).
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -156,7 +141,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
   ];
 
   const subscriptions: AccountSubscription[] = [
-    // Exhausted (100%)
     makeSub("c-codex", "codex", [
       {
         id: "5h",
@@ -166,7 +150,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
         resets_at: NOW_S + HOUR,
       },
     ]),
-    // On pace to hit before reset (27% in 34m of 5h window -> hits in ~1.5h)
     makeSub(
       "c-claude",
       "claude",
@@ -188,7 +171,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
       ],
       { plan: "max" },
     ),
-    // Healthy with 3 windows (54% monthly, 20 days in -> projected ~81% at reset)
     makeSub("c-ocg", "opencode-go", [
       {
         id: "5h",
@@ -232,7 +214,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
       requests: 6,
       errors: 6,
     }),
-    // Empty provider string (failed before dispatch)
     makeSummary({
       connection_id: null,
       provider: "",
@@ -266,8 +247,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
     now: NOW,
   });
 
-  // Order: Exhausted (codex) -> On-pace (claude) -> Failing (openrouter) -> Healthy (ocg) -> No limit (openai) -> Inactive (anthropic).
-  // The provider "" bucket (failed before dispatch) is not an account and never becomes a card.
   assert.deepEqual(
     items.map((i) => i.key),
     ["c-codex", "c-claude", "c-or", "c-ocg", "c-oa", "c-off"],
@@ -283,7 +262,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
   assert.equal(items[4]!.status, "no_limit");
   assert.equal(items[5]!.status, "inactive");
 
-  // Grouped so each grid row holds cards of one shape, risk order kept inside each group.
   assert.deepEqual(
     groupBoardAccounts(items).map(({ group, items: g }) => [group, g.map((i) => i.key)]),
     [
@@ -353,7 +331,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
     ]),
   ];
 
-  // No subscription data yet: the old code claimed "no_limit" here.
   const empty = buildBoardAccounts({
     connections,
     subscriptions: [],
@@ -368,8 +345,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
   assert.equal(summarizeBoard(empty, emptyTotals()).noLimit, 0);
   assert.equal(filterBoardAccounts(empty, "no_limit").length, 0);
 
-  // Plan windows already answered but operator caps are still pending: the old code
-  // claimed "healthy" (and would count the account as at-risk) from half the data.
   const partial = buildBoardAccounts({
     connections,
     subscriptions,
@@ -391,7 +366,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
   assert.equal(filterBoardAccounts(partial, "healthy").length, 0);
   assert.equal(filterBoardAccounts(partial, "no_limit").length, 0);
 
-  // Once both sources answer, the same account is honestly exhausted.
   const loaded = buildBoardAccounts({
     connections,
     subscriptions,
@@ -481,7 +455,6 @@ test("windowPaceStatus prints only notable pace; quiet states stay in the meter"
   assert.equal(zero.notable, false);
   assert.equal(zero.text, "Unused this window");
 
-  // 9% after 2 of 7 days -> on pace for ~32%: announced, not printed, drawn as a tick.
   const weeklyRisk = windowRisk(
     { id: "w", label: "Weekly", used_percent: 9, window_seconds: 7 * DAY, resets_at: NOW_S + 5 * DAY },
     NOW,
@@ -521,7 +494,6 @@ test("failureSummary explains partial failures and backoff in one sentence", () 
     failureSummary({ ...base, backoffLevel: 2, totals: emptyTotals() }),
     "Backing off after recent upstream errors",
   );
-  // A refusal explains itself through refusalView; no second sentence.
   assert.equal(
     failureSummary({ ...base, refusal: "account_suspended", isFailing: true, totals: emptyTotals() }),
     null,
@@ -638,7 +610,6 @@ test("playgroundHeaders attaches x-admin-token only for same-origin paths when t
     "x-rrouter-playground": "1",
     "x-admin-token": "adm-secret",
   });
-  // Without an admin token (session-cookie operator or Node test env), only the marker is sent.
   assert.deepEqual(playgroundHeaders("/v1/chat/completions", null), {
     "x-rrouter-playground": "1",
   });
@@ -648,7 +619,6 @@ test("playgroundHeaders attaches x-admin-token only for same-origin paths when t
   assert.deepEqual(playgroundHeaders("/v1/chat/completions"), {
     "x-rrouter-playground": "1",
   });
-  // Cross-origin, scheme-relative, backslash, or non-root paths must never receive x-admin-token.
   for (const unsafe of [
     "https://other.example/v1/chat/completions",
     "http://localhost:9999/v1/messages",
@@ -697,13 +667,10 @@ test("trackedQuotaAccounts excludes untracked/failing no-quota providers while t
     now: NOW,
   });
 
-  // Only tracked quota accounts appear in the Providers quota table: OpenRouter (failing, no quota)
-  // and inactive OpenAI (no quota) are excluded.
   const tracked = trackedQuotaAccounts(board);
   assert.deepEqual(tracked.map((a) => a.key), ["c-claude", "c-ocg"]);
   assert.equal(tracked.some((a) => a.provider === "openrouter"), false);
 
-  // Bucketing maps 5h/weekly/monthly into their columns and leaves missing windows null.
   const ocgBuckets = bucketAccountWindows(tracked[1]!, NOW);
   assert.equal(ocgBuckets["5h"]?.primary, "12%");
   assert.equal(ocgBuckets.daily, null);
@@ -716,7 +683,6 @@ test("trackedQuotaAccounts excludes untracked/failing no-quota providers while t
   assert.equal(claudeBuckets.weekly, null);
   assert.equal(claudeBuckets.monthly, null);
 
-  // KPIs reflect peak tracked usage (80%), active/total providers (3/4), pace countdown, and ALL spend ($1.50).
   const kpis = computeOverviewKpis({
     boardAccounts: board,
     trackedAccounts: tracked,
@@ -734,7 +700,6 @@ test("trackedQuotaAccounts excludes untracked/failing no-quota providers while t
   assert.equal(kpis.estimatedDaysLeft.title, "Estimated Time Left");
   assert.equal(kpis.spend.costMicros, 1_500_000);
 
-  // Multi-day pace hit keeps "Estimated Days Left" title.
   const multiDayBoard = buildBoardAccounts({
     connections: [makeConnection({ id: "c-m", provider: "opencode-go", name: "ocg" })],
     subscriptions: [
@@ -760,8 +725,6 @@ test("trackedQuotaAccounts excludes untracked/failing no-quota providers while t
   assert.equal(multiDayKpis.estimatedDaysLeft.title, "Estimated Days Left");
   assert.match(multiDayKpis.estimatedDaysLeft.label, /days?$/);
 
-  // Alerts include Claude's on-pace 5h window with time-to-hit cue (matching the tile, not reset time)
-  // and never include untracked OpenRouter.
   const alerts = buildQuotaAlerts(tracked, NOW);
   assert.ok(alerts.length >= 1);
   assert.equal(alerts[0]!.severity, "warn");
@@ -777,7 +740,6 @@ test("classifyWindowColumn, buildUsageBreakdown, and buildUsageTrend handle all 
   assert.equal(classifyWindowColumn({ id: "m", label: "Monthly", window_seconds: 30 * DAY }), "monthly");
   assert.equal(classifyWindowColumn({ id: "session", label: "Short", window_seconds: null }), "5h");
 
-  // Breakdown folds tail past 4 providers into Others and excludes unrouted "".
   const breakdown = buildUsageBreakdown([
     { provider: "", totals: { requests: 10, errors: 10, tokens: 0, costMicros: 0 }, models: [] },
     { provider: "opencode-go", totals: { requests: 50, errors: 0, tokens: 500, costMicros: 0 }, models: [] },
@@ -797,7 +759,6 @@ test("classifyWindowColumn, buildUsageBreakdown, and buildUsageTrend handle all 
     ["Others", 10],
   ]);
 
-  // Trend aligns buckets to range and folds Total + top providers + spendMicros.
   const bucketEnd = Math.floor(NOW_S / DAY) * DAY;
   const trend = buildUsageTrend(
     [
@@ -872,7 +833,6 @@ test("usdDisplay shows two decimals from $0.01 up while preserving sub-cent prec
   assert.equal(usdDisplay(null), "$0.00");
   assert.equal(usdDisplay(null, { dash: true }), "—");
   assert.equal(usdDisplay(undefined, { dash: true }), "—");
-  // Per-request usd() stays four decimals from $0.01 up.
   assert.equal(usd(24_100_000), "$24.1000");
   assert.equal(usd(42_169_400), "$42.1694");
   assert.equal(usd(430_000), "$0.4300");

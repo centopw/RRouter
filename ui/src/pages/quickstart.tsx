@@ -28,7 +28,6 @@ import {
   type Recipe,
 } from "./quickstart/recipes";
 
-/** Preserve inline code in guide steps instead of showing literal backticks. */
 function InlineCode({ text }: { text: string }) {
   return (
     <>
@@ -72,7 +71,6 @@ export default function QuickStart() {
   const [minted, setMinted] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
   const origin = window.location.origin;
-  // Both pickers sit outside a Field, so their neighbouring description is addressed by id.
   const wireHintId = useId();
   const fileHintId = useId();
   const openai = `${origin}/v1`;

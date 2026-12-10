@@ -1,45 +1,9 @@
-//! PII redaction: a pure text scanner with a small, documented policy.
-//!
-//! Four classes are recognised and replaced with stable placeholders:
-//!
-//! | Class | Placeholder | Recognised as |
-//! | --- | --- | --- |
-//! | email | `[email]` | `local@domain.tld` with an alphabetic TLD |
-//! | phone | `[phone]` | `+`-prefixed international numbers, or formatted national numbers with three groups |
-//! | card | `[card]` | 13–19 digits (space/dash separated) that pass the Luhn check |
-//! | secret | `[secret]` | `Bearer`/`Basic` auth values and known key shapes (`sk-…`, `ghp_…`, `xoxb-…`, `AKIA…`, `AIza…`, JWT triples) |
-//!
-//! Design rules, each paid for by a test:
-//!
-//! - **No whole-text buffering decision is made here**: the input is one `&str`, the output
-//!   is borrowed when nothing matched, so the caller decides how to chunk. Streams use
-//!   [`StreamRedactor`], which holds only a bounded carry (see [`STREAM_CARRY_BYTES`]).
-//! - **Conservative about numbers.** A long number is only a card when Luhn passes (and it
-//!   is not all one digit), and an unprefixed digit run is only a phone when it is
-//!   formatted into three groups — a bare 10-digit run is as likely to be a timestamp or
-//!   an order id, so it is left alone. A card-shaped run (`4-4-…`) is never treated as a
-//!   phone, so a benign 16-digit order number keeps every digit instead of losing three
-//!   groups to `[phone]`.
-//! - **Deterministic overlap policy.** Candidates are sorted by earliest start, then the
-//!   longest match, then class priority (`secret` > `card` > `email` > `phone`); any
-//!   candidate overlapping an accepted one is dropped. No two placeholders overlap, and
-//!   the same input always produces the same output.
-//! - **UTF-8 safe.** Patterns are ASCII-only, so a match always begins and ends on a
-//!   character boundary; multibyte text between matches is copied verbatim.
-//! - **Nothing secret is retained.** [`RedactionReport`] holds counts only; its `Debug` and
-//!   `Display` cannot print an input value, because no input value is stored.
-//!
-//! What it is not: an NER model, a DLP engine, or a guarantee. Names, addresses, and
-//! unstructured secrets (a PEM block, a password in prose) are out of scope; the wiring
-//! contract in `docs/GUARDRAILS.md` says where to run it and what remains the caller's job.
-
 use std::borrow::Cow;
 use std::fmt;
 
 use rrouter_core::{ChatRequest, ChatResponse, Part};
 use serde_json::Value;
 
-/// The classes this scanner knows about.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum PiiClass {
     Email,
@@ -49,7 +13,6 @@ pub enum PiiClass {
 }
 
 impl PiiClass {
-    /// Every class, in stable report order.
     pub const ALL: [PiiClass; 4] = [
         PiiClass::Email,
         PiiClass::Phone,
@@ -57,7 +20,6 @@ impl PiiClass {
         PiiClass::Secret,
     ];
 
-    /// Index into [`RedactionReport::counts`].
     pub const fn index(self) -> usize {
         match self {
             Self::Email => 0,
@@ -67,7 +29,6 @@ impl PiiClass {
         }
     }
 
-    /// Stable label for logs and metrics (`rrouter_redactions_total{class="email"}`).
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Email => "email",
@@ -77,7 +38,6 @@ impl PiiClass {
         }
     }
 
-    /// The text that replaces a match. Stable: receivers and tests can rely on it.
     pub const fn placeholder(self) -> &'static str {
         match self {
             Self::Email => "[email]",
@@ -88,10 +48,6 @@ impl PiiClass {
     }
 }
 
-/// What was removed, by class.
-///
-/// Counts only: no original value is stored, so this type is safe to log, serialize into a
-/// usage row, or export as a metric. `redacted` is `true` exactly when a count is non-zero.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RedactionReport {
     pub redacted: bool,
@@ -134,7 +90,6 @@ impl fmt::Display for RedactionReport {
     }
 }
 
-/// One detected span, in bytes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Candidate {
     start: usize,
@@ -142,9 +97,6 @@ struct Candidate {
     class: PiiClass,
 }
 
-/// Replace every detected value with its class placeholder.
-///
-/// Returns the input unchanged (borrowed, no allocation) when nothing matched.
 pub fn redact(text: &str) -> (Cow<'_, str>, RedactionReport) {
     let matches = resolve(candidates(text));
     let mut report = RedactionReport::default();
@@ -165,29 +117,8 @@ pub fn redact(text: &str) -> (Cow<'_, str>, RedactionReport) {
     (Cow::Owned(out), report)
 }
 
-/// Raw bytes the streaming redactor holds back before emitting. A match must fit inside
-/// this many bytes to be caught when it is split across deltas; longer runs can straddle
-/// the emission cut. Kept small enough that a live chat is not visibly delayed (the first
-/// text of a short response may wait for the stream to end, and longer responses emit
-/// after roughly this many bytes), and large enough for the email/card/secret shapes this
-/// scanner recognises.
 pub const STREAM_CARRY_BYTES: usize = 512;
 
-/// Incremental redaction for streamed text.
-///
-/// The wire path feeds each text delta to [`push`](Self::push) and writes whatever comes
-/// back; [`finish`](Self::finish) flushes the tail at `Done`, at an upstream/decode error,
-/// or when a stream is abandoned. Only the last [`STREAM_CARRY_BYTES`] raw bytes are held,
-/// so a match split across two deltas is still seen whole once its tail arrives.
-///
-/// Emission rules:
-///
-/// - a match that ends at the current buffer end is held (it may still grow);
-/// - a match that crosses the emission cut is held, not split;
-/// - nothing already emitted is ever rescanned, so placeholders cannot be redacted twice
-///   and a match is counted once.
-///
-/// `finish` is idempotent. The buffer never exceeds one delta plus the carry bound.
 #[derive(Debug, Default)]
 pub struct StreamRedactor {
     carry: String,
@@ -198,22 +129,15 @@ impl StreamRedactor {
         Self::default()
     }
 
-    /// Feed one delta; returns the text that is safe to emit now (possibly empty).
     pub fn push(&mut self, delta: &str) -> (String, RedactionReport) {
         self.carry.push_str(delta);
         self.emit_ready(false)
     }
 
-    /// Flush the carried tail. Safe to call more than once.
     pub fn finish(&mut self) -> (String, RedactionReport) {
         self.emit_ready(true)
     }
 
-    /// Flush after an upstream error, decode error or guardrail stop. Complete matches are
-    /// redacted, and a trailing token that looks like the *start* of a PII value (an
-    /// unterminated email, a long digit run, a known secret prefix) is dropped rather than
-    /// emitted: no complete match exists to replace it, and emitting its prefix would be
-    /// the one leak this path could otherwise cause.
     pub fn finish_interrupted(&mut self) -> (String, RedactionReport) {
         let (out, report) = self.emit_ready(true);
         (drop_partial_token(&out), report)
@@ -232,13 +156,11 @@ impl StreamRedactor {
             floor_char_boundary(&self.carry, len.saturating_sub(STREAM_CARRY_BYTES))
         };
         if !final_flush {
-            // A match touching the buffer end may continue in the next delta.
             if let Some(last) = spans.last() {
                 if last.end == len {
                     cut = cut.min(last.start);
                 }
             }
-            // Never cut inside a match: hold from its start instead.
             for span in &spans {
                 if span.start < cut && cut < span.end {
                     cut = span.start;
@@ -266,8 +188,6 @@ impl StreamRedactor {
     }
 }
 
-/// Drop a trailing token that could be the beginning of a PII value. Used only when a
-/// stream ends without its terminal frame; a normal flush emits everything.
 fn drop_partial_token(text: &str) -> String {
     let token_char = |c: char| {
         c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | '+' | ':' | '/' | '=' | '-')
@@ -287,12 +207,10 @@ fn drop_partial_token(text: &str) -> String {
     }
 }
 
-/// Byte length of the character starting at `index`.
 fn c_len_at(text: &str, index: usize) -> usize {
     text[index..].chars().next().map_or(1, char::len_utf8)
 }
 
-/// The largest character boundary at or below `index`.
 fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     while index > 0 && !text.is_char_boundary(index) {
         index -= 1;
@@ -300,7 +218,6 @@ fn floor_char_boundary(text: &str, mut index: usize) -> usize {
     index
 }
 
-/// Every candidate from every scanner.
 fn candidates(text: &str) -> Vec<Candidate> {
     let mut all = Vec::new();
     all.extend(scan_emails(text));
@@ -310,8 +227,6 @@ fn candidates(text: &str) -> Vec<Candidate> {
     all
 }
 
-/// Earliest start wins; at the same start the longest match wins; exact ties go to the
-/// higher-priority class. Anything overlapping an accepted span is dropped.
 fn resolve(mut candidates: Vec<Candidate>) -> Vec<Candidate> {
     candidates.sort_by(|a, b| {
         a.start
@@ -343,17 +258,13 @@ fn is_word_byte(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// A token may start here: the preceding byte is not part of an identifier.
 fn starts_token(bytes: &[u8], index: usize) -> bool {
     index == 0 || !is_word_byte(bytes[index - 1])
 }
 
-/// A token may end here.
 fn ends_token(bytes: &[u8], index: usize) -> bool {
     index >= bytes.len() || !is_word_byte(bytes[index])
 }
-
-// ----- email ----------------------------------------------------------------------
 
 fn scan_emails(text: &str) -> Vec<Candidate> {
     let bytes = text.as_bytes();
@@ -421,18 +332,12 @@ fn valid_domain(domain: &str) -> bool {
         if index + 1 == labels.len()
             && (label.len() < 2 || !label.bytes().all(|byte| byte.is_ascii_alphabetic()))
         {
-            // An alphabetic TLD is the cheapest guard against matching `a@b` or
-            // `user@host-01`.
             return false;
         }
     }
     true
 }
 
-// ----- numbers: shared grouping ---------------------------------------------------
-
-/// Consecutive digit runs inside one number token, separated by spaces, dashes, dots, or
-/// parentheses.
 #[derive(Debug, Clone, Copy)]
 struct Group {
     start: usize,
@@ -452,15 +357,8 @@ impl Group {
     }
 }
 
-/// Most digit groups considered inside one number token (`+44 20 7946 0958` has four,
-/// French national formatting has six).
 const MAX_GROUPS: usize = 6;
 
-/// Group the digit runs of the token that starts at `start` (`+`, `(`, or a digit).
-///
-/// The scanners need group boundaries, not one maximal digit run: a phone followed by
-/// another number must be judged per group, or every later digit is swallowed into a
-/// "number" too long to be either a phone or a card.
 fn collect_groups(text: &str, start: usize) -> Vec<Group> {
     let bytes = text.as_bytes();
     let mut groups = Vec::new();
@@ -484,7 +382,6 @@ fn collect_groups(text: &str, start: usize) -> Vec<Group> {
         if groups.len() >= MAX_GROUPS {
             break;
         }
-        // A separator run continues the token only when another digit follows.
         let mut next = cursor;
         while next < bytes.len() && matches!(bytes[next], b' ' | b'-' | b'.' | b'(' | b')') {
             next += 1;
@@ -498,8 +395,6 @@ fn collect_groups(text: &str, start: usize) -> Vec<Group> {
     groups
 }
 
-// ----- payment cards --------------------------------------------------------------
-
 fn scan_cards(text: &str) -> Vec<Candidate> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -510,8 +405,6 @@ fn scan_cards(text: &str) -> Vec<Candidate> {
             if let Some(candidate) = card_window(text, bytes, &groups) {
                 found.push(candidate);
             }
-            // Resume after the first group so a number glued on by spaces is still
-            // examined; `collect_groups` bounds the work per token.
             index = groups
                 .first()
                 .map_or(index + 1, |group| group.end)
@@ -523,7 +416,6 @@ fn scan_cards(text: &str) -> Vec<Candidate> {
     found
 }
 
-/// The longest 13–19 digit prefix that passes Luhn.
 fn card_window(text: &str, bytes: &[u8], groups: &[Group]) -> Option<Candidate> {
     let mut best = None;
     let mut digits = 0usize;
@@ -546,7 +438,6 @@ fn card_window(text: &str, bytes: &[u8], groups: &[Group]) -> Option<Candidate> 
     best
 }
 
-/// Luhn, plus a rejection of repeated digits: `0000 …` is checksum-valid but never a PAN.
 fn valid_card(span: &str) -> bool {
     let digits: Vec<u8> = span
         .bytes()
@@ -573,8 +464,6 @@ fn valid_card(span: &str) -> bool {
     sum.is_multiple_of(10)
 }
 
-// ----- phone numbers --------------------------------------------------------------
-
 fn scan_phones(text: &str) -> Vec<Candidate> {
     let bytes = text.as_bytes();
     let mut found = Vec::new();
@@ -599,7 +488,6 @@ fn scan_phones(text: &str) -> Vec<Candidate> {
     found
 }
 
-/// The longest 8–15 digit prefix that looks like a phone number.
 fn phone_window(
     text: &str,
     bytes: &[u8],
@@ -610,10 +498,6 @@ fn phone_window(
     let first_is_year = groups
         .first()
         .is_some_and(|group| group.digits == 4 && (1900..=2099).contains(&group.value(text)));
-    // `1234 5678 9012 3456` is a long number, not a phone with a trailing group. A
-    // card-shaped run (4-4-…) is decided by the card scanner and its Luhn check alone, so
-    // a benign 16-digit order number is left untouched instead of losing three groups to
-    // `[phone]`.
     let card_shaped = groups.len() >= 3 && groups[0].digits == 4 && groups[1].digits == 4;
     if card_shaped {
         return None;
@@ -629,11 +513,8 @@ fn phone_window(
             continue;
         }
         let plausible = if has_plus {
-            // An international prefix is unambiguous.
             true
         } else {
-            // Unprefixed needs real formatting (three groups) and must not be a
-            // year-prefixed id such as `2024-000123456`.
             offset >= 2 && !first_is_year
         };
         if plausible {
@@ -647,9 +528,6 @@ fn phone_window(
     best
 }
 
-// ----- secrets --------------------------------------------------------------------
-
-/// Provider prefixes with the minimum number of key characters that must follow.
 const SECRET_PREFIXES: &[(&str, usize)] = &[
     ("sk-rr-", 10),
     ("sk-", 16),
@@ -720,8 +598,6 @@ fn is_b64url(byte: u8) -> bool {
     byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_')
 }
 
-/// `Bearer <value>` / `Basic <value>`: the keyword and the value are replaced together so
-/// a log line cannot keep the credential while losing the word that identified it.
 fn match_auth(bytes: &[u8], start: usize) -> Option<usize> {
     let rest = &bytes[start..];
     let keyword = if rest.len() >= 6 && rest[..6].eq_ignore_ascii_case(b"bearer") {
@@ -753,7 +629,6 @@ fn is_auth_value_byte(byte: u8) -> bool {
         )
 }
 
-/// A JWT triple (`eyJ….<payload>.<signature>`) is distinctive enough to redact on its own.
 fn match_jwt(bytes: &[u8], start: usize) -> Option<usize> {
     if !bytes[start..].starts_with(b"eyJ") {
         return None;
@@ -777,12 +652,6 @@ fn match_jwt(bytes: &[u8], start: usize) -> Option<usize> {
     ends_token(bytes, index).then_some(index)
 }
 
-/// Redact the text a model will read from a canonical request.
-///
-/// Covers the system prompt, message text and reasoning, and tool-result content (the
-/// place a pasted credential usually arrives). Tool schemas and tool-call arguments are
-/// protocol payloads, not prose: rewriting them would change what a tool does, so they are
-/// deliberately untouched.
 pub fn redact_chat_request(request: &mut ChatRequest) -> RedactionReport {
     let mut report = RedactionReport::default();
     if let Some(system) = request.system.as_mut() {
@@ -802,10 +671,6 @@ pub fn redact_chat_request(request: &mut ChatRequest) -> RedactionReport {
     report
 }
 
-/// Redact the text a client would read from a canonical response.
-///
-/// Text and reasoning only. Tool calls are structured protocol payloads — a redacted
-/// argument would break the tool call — and image/opaque parts carry no prose.
 pub fn redact_chat_response(response: &mut ChatResponse) -> RedactionReport {
     let mut report = RedactionReport::default();
     for part in &mut response.parts {
@@ -816,12 +681,6 @@ pub fn redact_chat_response(response: &mut ChatResponse) -> RedactionReport {
     report
 }
 
-/// Redact the text-bearing fields of a client request body, in place.
-///
-/// This runs on the raw wire body so same-dialect forwarding (which sends the client's
-/// body, not the canonical one) is covered too. Only the fields the model reads are
-/// touched — prompt/system/content text — while ids, model names, images, tool schemas and
-/// tool-call arguments stay byte-identical.
 pub fn redact_json_body(body: &mut Value) -> RedactionReport {
     let mut report = RedactionReport::default();
     let Value::Object(map) = body else {
@@ -829,7 +688,6 @@ pub fn redact_json_body(body: &mut Value) -> RedactionReport {
     };
     for (key, value) in map.iter_mut() {
         match key.as_str() {
-            // Top-level prompt containers across the three chat dialects.
             "messages" | "system" | "input" | "instructions" | "prompt" => {
                 redact_json_text(value, &mut report);
             }
@@ -839,7 +697,6 @@ pub fn redact_json_body(body: &mut Value) -> RedactionReport {
     report
 }
 
-/// Recurse through the prompt shape, redacting text leaves only.
 fn redact_json_text(value: &mut Value, report: &mut RedactionReport) {
     match value {
         Value::String(text) => redact_in_place(text, report),
@@ -849,8 +706,6 @@ fn redact_json_text(value: &mut Value, report: &mut RedactionReport) {
             }
         }
         Value::Object(map) => {
-            // Inside a message/part, only `content` and `text` carry prose. Nested
-            // objects of other names are protocol payloads (tool schemas, tool inputs).
             for (key, child) in map.iter_mut() {
                 if matches!(key.as_str(), "content" | "text") {
                     redact_json_text(child, report);
@@ -875,7 +730,6 @@ mod tests {
     use rrouter_core::{FinishReason, Message, Role, Usage};
     use serde_json::json;
 
-    /// Redact and hand back an owned string, for readable assertions.
     fn clean(text: &str) -> (String, RedactionReport) {
         let (output, report) = redact(text);
         (output.into_owned(), report)
@@ -931,8 +785,6 @@ mod tests {
 
     #[test]
     fn bare_digit_runs_are_not_phone_numbers() {
-        // Deliberate policy: ten digits and no formatting is as likely a timestamp or an
-        // order id, so the scanner stays out of it.
         for text in ["timestamp 1700000000", "id 4155552671", "ms 1234567890"] {
             let (output, report) = clean(text);
             assert_eq!(output, text, "{text}");
@@ -1047,13 +899,10 @@ mod tests {
 
     #[test]
     fn overlapping_matches_resolve_to_the_longest_at_the_same_start() {
-        // The email starts at the same byte as the card inside it and is longer, so the
-        // email wins and no digits survive to become a second candidate.
         let (output, report) = clean("mail 4111111111111111@example.com now");
         assert_eq!(output, "mail [email] now");
         assert_eq!(report.count(PiiClass::Email), 1);
         assert_eq!(report.count(PiiClass::Card), 0);
-        // Deterministic: the same input gives the same answer.
         assert_eq!(clean("mail 4111111111111111@example.com now").0, output);
     }
 
@@ -1118,8 +967,6 @@ mod tests {
         assert_eq!(total.total(), 2);
         assert!(total.redacted);
     }
-
-    // ----- canonical request / response / wire body --------------------------------
 
     #[test]
     fn a_canonical_request_is_redacted_but_ids_and_tool_arguments_are_not() {
@@ -1272,12 +1119,9 @@ mod tests {
             .expect("description")
             .contains("a@b.co"));
 
-        // Idempotent: a second pass finds nothing.
         let second = redact_json_body(&mut body);
         assert!(second.is_empty(), "{second}");
     }
-
-    // ----- streaming carry window -------------------------------------------------
 
     #[test]
     fn a_short_stream_is_held_then_redacted_at_finish() {
@@ -1349,7 +1193,6 @@ mod tests {
             "text before the token survives: {seen}"
         );
 
-        // A secret prefix split at the end is dropped the same way.
         let mut redactor = StreamRedactor::new();
         let _ = redactor.push("key sk-rr-0123");
         assert_eq!(redactor.finish_interrupted().0, "key ");

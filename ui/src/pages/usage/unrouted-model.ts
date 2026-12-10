@@ -1,22 +1,5 @@
-/**
- * Pure model for the "Requests that never reached a provider" section on `/usage`.
- *
- * Requests the gateway rejects before dispatch are recorded with `provider === ""` (see
- * `resolveProviderDisplay`). They are not an account, so they no longer render as a
- * provider card: this module folds them into one summary with a per-reason breakdown.
- *
- * Reason source, best first:
- * 1. `api`    — a per-reason breakdown from the gateway (typed optional, `UnroutedApiBreakdown`).
- * 2. `recent` — stable reason ids on recent usage events (`unrouted_reason`), or, failing
- *               that, the event's `error` text classified by `classifyUnroutedError`.
- * 3. `none`   — no reason data at all; the section shows the requested models only.
- *
- * No React, so every edge is pinned in `ui/tests/usage-board.test.ts`.
- */
-
 import type { UsageEvent, UsageSummaryByConnection } from "../../lib/api";
 
-/** Stable machine-readable reasons the gateway may report; unknown ids pass through. */
 export type UnroutedReasonId =
   | "unknown_model"
   | "no_healthy_candidate"
@@ -35,15 +18,11 @@ export type UnroutedReasonId =
   | "other"
   | (string & {});
 
-/** One row of the gateway's per-reason breakdown (optional until the API ships it). */
 export type UnroutedReasonRow = {
   reason: UnroutedReasonId;
   requests: number;
-  /** Unix seconds of the newest request with this reason. */
   last_ts?: number | null;
-  /** A model the client asked for, e.g. the unknown slug. */
   sample_model?: string | null;
-  /** One verbatim error message for this reason. */
   sample_error?: string | null;
 };
 
@@ -52,7 +31,6 @@ export type UnroutedApiBreakdown = {
   reasons: ReadonlyArray<UnroutedReasonRow>;
 };
 
-/** A recent usage event, optionally carrying the gateway's stable reason id. */
 export type UnroutedEvent = Pick<UsageEvent, "provider" | "ts" | "error" | "model"> &
   Partial<Pick<UsageEvent, "requested_model" | "status">> & {
     unrouted_reason?: string | null;
@@ -61,7 +39,6 @@ export type UnroutedEvent = Pick<UsageEvent, "provider" | "ts" | "error" | "mode
 export type UnroutedReasonInfo = {
   label: string;
   explanation: string;
-  /** Where the operator fixes it. */
   fix: { label: string; href: string } | null;
 };
 
@@ -145,7 +122,6 @@ const REASONS: Record<string, UnroutedReasonInfo> = {
   },
 };
 
-/** Display info for a reason id; unknown ids get a readable label and the generic text. */
 export function unroutedReasonInfo(reason: string): UnroutedReasonInfo {
   const known = REASONS[reason];
   if (known) return known;
@@ -157,10 +133,6 @@ export function unroutedReasonInfo(reason: string): UnroutedReasonInfo {
   };
 }
 
-/**
- * Best-effort reason from the error text of a request rejected before dispatch. Only used
- * when the gateway has not recorded a stable reason id on the event.
- */
 export function classifyUnroutedError(error: string | null | undefined): UnroutedReasonId {
   const text = (error ?? "").toLowerCase();
   if (!text.trim()) return "other";
@@ -199,7 +171,6 @@ export type UnroutedReasonView = {
   id: string;
   info: UnroutedReasonInfo;
   requests: number;
-  /** 0–100 share of the reason rows' total. */
   share: number;
   lastSeenAt: number | null;
   sampleModel: string | null;
@@ -207,16 +178,12 @@ export type UnroutedReasonView = {
 };
 
 export type UnroutedSummary = {
-  /** Range totals from `/api/usage/summary` (or the API breakdown when larger). */
   requests: number;
   errors: number;
-  /** Unix seconds of the newest unrouted request seen, or `null`. */
   lastSeenAt: number | null;
-  /** Requested models in range, most requests first. */
   models: { model: string; requests: number }[];
   reasons: UnroutedReasonView[];
   reasonSource: "api" | "recent" | "none";
-  /** How many recent events the `recent` breakdown was built from. */
   sampled: number;
 };
 
@@ -300,7 +267,6 @@ export function buildUnroutedSummary(input: {
 
   if (events.length > 0) {
     const byReason = new Map<string, Omit<UnroutedReasonView, "share" | "info">>();
-    // Newest first, so the sample on each reason is its most recent example.
     for (const event of [...events].sort((a, b) => b.ts - a.ts)) {
       const id = event.unrouted_reason?.trim() || classifyUnroutedError(event.error);
       const model = event.requested_model?.trim() || event.model.trim() || null;
@@ -333,10 +299,6 @@ export function buildUnroutedSummary(input: {
   return { requests, errors, lastSeenAt, models, reasons: [], reasonSource: "none", sampled: 0 };
 }
 
-/**
- * Defensive read of the `unrouted` key the gateway adds to `/api/usage/summary` (#13):
- * anything malformed is dropped rather than rendered as a false breakdown.
- */
 export function normalizeUnroutedBreakdown(raw: unknown): UnroutedApiBreakdown | null {
   if (typeof raw !== "object" || raw === null) return null;
   const record = raw as { requests?: unknown; reasons?: unknown };

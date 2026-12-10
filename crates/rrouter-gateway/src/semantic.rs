@@ -1,19 +1,5 @@
-//! Prompt canonicalisation and vector math for the semantic response cache.
-//!
-//! The cache needs three things from a canonical [`ChatRequest`]: a stable text to embed,
-//! a hash of that text, and a similarity measure between two stored vectors. All three
-//! live here so the cache path has no ad-hoc copies and the tests can exercise them
-//! without a database or an upstream.
-
 use rrouter_core::{ChatRequest, Part, Role};
 
-/// Stable prompt text for one canonical request.
-///
-/// Roles and parts are spelled out so two requests cannot collide just because their
-/// concatenated human text happens to match: a tool call and a text block with the same
-/// payload must not look identical to the embedder. Sampling controls (`temperature`,
-/// `top_p`, `max_tokens`) are deliberately *not* part of the text — they change decoding,
-/// not the meaning the cache matches on.
 pub fn canonical_prompt(request: &ChatRequest) -> String {
     let mut out = String::with_capacity(256);
     if let Some(system) = &request.system {
@@ -34,8 +20,6 @@ pub fn canonical_prompt(request: &ChatRequest) -> String {
         for part in &message.parts {
             match part {
                 Part::Text(text) => out.push_str(text),
-                // The URL is not stable (signed links rotate) and never text the
-                // embedder should compare; the presence of an image is the signal.
                 Part::Image { .. } => out.push_str("[image]"),
                 Part::ToolUse { name, input, .. } => {
                     out.push_str("[tool_use ");
@@ -49,7 +33,6 @@ pub fn canonical_prompt(request: &ChatRequest) -> String {
                     out.push_str(content);
                     out.push(']');
                 }
-                // Reasoning is model-internal, not text the client asked to match on.
                 Part::Reasoning { .. } => {}
                 Part::Opaque(_) => {}
             }
@@ -68,12 +51,10 @@ fn role_tag(role: Role) -> &'static str {
     }
 }
 
-/// SHA-256 hex of the prompt text: the exact-text dedupe key inside one cache scope.
 pub fn prompt_hash(text: &str) -> String {
     rrouter_store::cache_key(text)
 }
 
-/// Raw little-endian `f32` bytes, the format the `semantic_cache.embedding` column holds.
 pub fn encode_embedding(values: &[f32]) -> Vec<u8> {
     let mut out = Vec::with_capacity(values.len() * 4);
     for value in values {
@@ -82,8 +63,6 @@ pub fn encode_embedding(values: &[f32]) -> Vec<u8> {
     out
 }
 
-/// Decode a stored vector. A trailing partial float (a corrupt row) is ignored; the
-/// caller's length check in [`cosine`] then treats it as a non-match.
 pub fn decode_embedding(bytes: &[u8]) -> Vec<f32> {
     let (chunks, _) = bytes.as_chunks::<4>();
     chunks
@@ -92,11 +71,6 @@ pub fn decode_embedding(bytes: &[u8]) -> Vec<f32> {
         .collect()
 }
 
-/// Cosine similarity, or `0.0` when the vectors cannot be compared.
-///
-/// Different lengths mean a different embedding model or a corrupt row, and a zero norm
-/// has no direction: neither can be "similar", so both are a guaranteed miss rather than
-/// a NaN that would poison the comparison.
 pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     if a.len() != b.len() || a.is_empty() {
         return 0.0;

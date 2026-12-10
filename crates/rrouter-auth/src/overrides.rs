@@ -1,12 +1,9 @@
-//! Process-wide OAuth endpoint overrides for operators and local integration tests.
-
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::{LazyLock, RwLock};
 
 use rrouter_core::{Error, Result};
 
-/// OAuth endpoint kinds that can be overridden.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum OverrideKind {
     Authorize,
@@ -15,22 +12,17 @@ pub enum OverrideKind {
 }
 
 struct Overrides {
-    /// Values are leaked once on load so a caller can hold `&'static str`, which is what
-    /// the const-shaped [`crate::LoginFlow`] fields need. A reload leaks a fresh set; the
-    /// old strings stay valid because something may still be holding them.
     values: HashMap<(String, OverrideKind), &'static str>,
     invalid: Vec<String>,
 }
 
 static OVERRIDES: LazyLock<RwLock<Overrides>> = LazyLock::new(|| RwLock::new(load_overrides()));
 
-/// Return the configured endpoint for `provider` and `kind`, if it passed validation.
 pub fn override_for(provider: &str, kind: OverrideKind) -> Option<&'static str> {
     let key = (normalize_provider(provider), kind);
     OVERRIDES.read().ok()?.values.get(&key).copied()
 }
 
-/// Return the rejected override environment variables, including their values.
 pub fn invalid_overrides() -> Vec<String> {
     OVERRIDES
         .read()
@@ -38,31 +30,18 @@ pub fn invalid_overrides() -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// Re-read the override environment.
-///
-/// The cache exists so hot paths do not parse URLs per call, but an integration test that
-/// starts its own endpoint has to be able to install an override *after* the cache was
-/// populated by an earlier test in the same process. Reloading is also what an operator
-/// gets if they export overrides into a running process' environment. Reads take the lock
-/// for the duration of one map lookup, so a reload cannot tear a lookup.
 pub fn reload_overrides() {
     if let Ok(mut overrides) = OVERRIDES.write() {
         *overrides = load_overrides();
     }
 }
 
-/// OAuth client id for `provider`: `GOOGLE_ANTIGRAVITY_CLIENT_ID` for the built-in
-/// Antigravity client, else `RROUTER_OAUTH_CLIENT_ID_<PROVIDER>`, else the registered
-/// default. Read per call so an operator rotation applies without a restart.
 pub fn client_id_for(provider: &str, default: &'static str) -> Cow<'static, str> {
     client_env(provider, "CLIENT_ID")
         .map(Cow::Owned)
         .unwrap_or(Cow::Borrowed(default))
 }
 
-/// OAuth client secret for `provider`, with the same precedence as [`client_id_for`].
-///
-/// The value is credential material: callers put it in a form body and never log it.
 pub fn client_secret_for(
     provider: &str,
     default: Option<&'static str>,
@@ -84,16 +63,12 @@ fn client_env(provider: &str, kind: &str) -> Option<String> {
         .or_else(|| read_nonempty(&format!("RROUTER_OAUTH_{kind}_{normalized}")))
 }
 
-/// Client id/secret for one OAuth exchange or refresh: the environment override wins,
-/// otherwise the registered (possibly built-in public) client is used.
 pub fn oauth_client(
     provider: &str,
     default_id: &'static str,
     default_secret: Option<&'static str>,
 ) -> Result<(Cow<'static, str>, Option<Cow<'static, str>>)> {
     if provider == crate::antigravity::PROVIDER_ID {
-        // A client id and secret are a pair: mixing an override with the built-in
-        // client produces a confusing `invalid_client`, so require both or neither.
         match (
             client_env(provider, "CLIENT_ID"),
             client_env(provider, "CLIENT_SECRET"),
@@ -271,7 +246,6 @@ mod tests {
             Some(crate::antigravity::DEFAULT_CLIENT_SECRET)
         );
 
-        // One variable is not enough.
         std::env::set_var("GOOGLE_ANTIGRAVITY_CLIENT_ID", "env-id");
         assert!(
             oauth_client(

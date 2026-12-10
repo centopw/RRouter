@@ -4,7 +4,6 @@ import { AuthActions, AuthCard, AuthField, AuthInput, AuthPrimary, AuthShell, Au
 import { Button } from "../../components/ui";
 import { safeNext } from "./sign-in";
 
-/** Extract the token from a full invitation URL, a path, or a bare code. */
 export function inviteToken(raw: string): string {
   const text = raw.trim();
   if (!text) return "";
@@ -13,7 +12,6 @@ export function inviteToken(raw: string): string {
   return tail.split(/[?#\s]/, 1)[0] ?? "";
 }
 
-/** Registration is invite-only: this screen takes the link and hands off to the join form. */
 export default function Register() {
   const navigate = useNavigate();
   const [params] = useSearchParams();

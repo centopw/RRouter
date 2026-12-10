@@ -1,10 +1,3 @@
-/**
- * Pure data shapes, defensive wire parsers, cache reducers, and derived copy for the
- * redesigned Free mode page.
- *
- * Kept free of React and network imports so `node --test` can load it directly and pin
- * every contract field, status classification, fallback preview, and sort/filter rule.
- */
 import type { ModelProvider } from "../../lib/api.ts";
 import type { FreeRouting } from "../../lib/free-mode-document.ts";
 import {
@@ -15,22 +8,18 @@ import {
 
 export type FreeModelAuthMode = "key_or_anonymous" | "key_required" | "anonymous";
 
-/** Live probe outcome for one free model (`POST /api/free-mode/probe` or `GET /api/free-mode`). */
 export type FreeModelProbe = {
   ok: boolean;
   status: number;
   latency_ms: number;
   message: string | null;
   needs_key: boolean;
-  /** Unix seconds. */
   at: number;
 };
 
-/** One discovered free model from public catalogs or an imported free-mode document. */
 export type FreeModel = {
   provider: string;
   provider_display: string;
-  /** Provider shorthand used in model refs; resolved from `/api/models/providers`. */
   provider_code?: string;
   model: string;
   display: string;
@@ -50,7 +39,6 @@ export type FreeModel = {
   probe: FreeModelProbe | null;
 };
 
-/** Server-computed pool counts; derived from `models` only if an older build omits `summary`. */
 export type FreeModeSummary = {
   total: number;
   usable: number;
@@ -59,7 +47,6 @@ export type FreeModeSummary = {
   unusable: number;
 };
 
-/** Sync state of one public free-model catalog (`opencode`, `openrouter`, …). */
 export type FreeCatalogStatus = {
   provider: string;
   url: string;
@@ -69,7 +56,6 @@ export type FreeCatalogStatus = {
   error: string | null;
 };
 
-/** One imported account (Advanced). `proxy` is masked by the server; raw keys never leave. */
 export type FreeAccount = {
   connection_id: string;
   provider: string;
@@ -80,7 +66,6 @@ export type FreeAccount = {
   last_error: string | null;
 };
 
-/** Complete `GET /api/free-mode` (and `PATCH /api/free-mode`) response. */
 export type FreeModeState = {
   enabled: boolean;
   fallback_on_quota: boolean;
@@ -98,14 +83,12 @@ export type FreeModeState = {
   accounts: FreeAccount[];
 };
 
-/** Request body for `PATCH /api/free-mode`. */
 export type FreeModePatch = {
   enabled?: boolean;
   fallback_on_quota?: boolean;
   probe_on_enable?: boolean;
 };
 
-/** Response body for `PATCH /api/free-mode/models`. */
 export type FreeModelToggleResult = {
   ok: boolean;
   provider: string;
@@ -115,7 +98,6 @@ export type FreeModelToggleResult = {
   next_fallback_model: string | null;
 };
 
-/** Single-model response from `POST /api/free-mode/probe`. */
 export type FreeProbeSingleResult = {
   provider: string;
   model: string;
@@ -123,14 +105,12 @@ export type FreeProbeSingleResult = {
   probe: FreeModelProbe;
 };
 
-/** All-models response from `POST /api/free-mode/probe` with `{ all: true }`. */
 export type FreeProbeAllResult = {
   ok: boolean;
   checked_at: number | null;
   results: FreeProbeSingleResult[];
 };
 
-/** `POST /api/free-mode/import`: counts only, never a credential. */
 export type FreeImportResult = {
   ok: boolean;
   providers: number | null;
@@ -138,7 +118,6 @@ export type FreeImportResult = {
   disabled: number | null;
 };
 
-/** One provider's slice of an Advanced discovery run. */
 export type FreeDiscoverProvider = {
   provider: string;
   models: number | null;
@@ -146,7 +125,6 @@ export type FreeDiscoverProvider = {
   accounts: number | null;
 };
 
-/** One account that failed during an Advanced discovery run. */
 export type FreeDiscoverError = { provider: string; label: string | null; error: string };
 
 export type FreeDiscoverResult = {
@@ -154,7 +132,6 @@ export type FreeDiscoverResult = {
   errors: FreeDiscoverError[];
 };
 
-// ---------------------------------------------------------------- wire parsers
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -219,7 +196,6 @@ function parseModel(value: unknown): FreeModel | null {
   };
 }
 
-/** Recompute summary counts from the current model list (used as fallback or after local probe merge). */
 export function summarizeModels(models: readonly FreeModel[]): FreeModeSummary {
   const freeOnly = models.filter((row) => row.free);
   let usable = 0;
@@ -388,14 +364,11 @@ export function parseDiscoverResult(body: unknown): FreeDiscoverResult {
   };
 }
 
-// ---------------------------------------------------------------- state reducers
 
-/** Stable identity key for one discovered model row. */
 export function modelKey(model: Pick<FreeModel, "provider" | "model">): string {
   return `${model.provider}/${model.model}`;
 }
 
-/** Pick the next fallback model from the current model list when updating cache locally. */
 export function deriveNextFallbackModel(models: readonly FreeModel[]): string | null {
   const working = models
     .filter((row) => row.free && row.usable && row.enabled && row.probe?.ok)
@@ -411,7 +384,6 @@ export function deriveNextFallbackModel(models: readonly FreeModel[]): string | 
   return ready ? ready.model : null;
 }
 
-/** Merge a `PATCH /api/free-mode/models` response into cached `FreeModeState`. */
 export function applyToggleToState(
   state: FreeModeState,
   result: FreeModelToggleResult,
@@ -428,7 +400,6 @@ export function applyToggleToState(
   };
 }
 
-/** Merge a single-model `POST /api/free-mode/probe` response into cached `FreeModeState`. */
 export function applyProbeSingleToState(
   state: FreeModeState,
   result: FreeProbeSingleResult,
@@ -459,7 +430,6 @@ export function applyProbeSingleToState(
   };
 }
 
-/** Merge an all-models `POST /api/free-mode/probe` response into cached `FreeModeState`. */
 export function applyProbeAllToState(
   state: FreeModeState,
   result: FreeProbeAllResult,
@@ -487,7 +457,6 @@ export function applyProbeAllToState(
   };
 }
 
-// ---------------------------------------------------------------- status & copy
 
 export type ModelStatusKind =
   | "unusable"
@@ -506,10 +475,6 @@ export type ModelStatusView = {
   showAddKeyLink: boolean;
 };
 
-/**
- * Single source of truth for a free model row's live state.
- * Used by both the status cell and the filter chips so counts never disagree.
- */
 export function modelStatus(row: FreeModel): ModelStatusView {
   if (!row.usable) {
     return {
@@ -588,7 +553,6 @@ export function modelStatus(row: FreeModel): ModelStatusView {
   };
 }
 
-/** Honest auth badge text beside the provider name (never hides anonymous keyless routing). */
 export function authModeLabel(row: Pick<FreeModel, "auth_mode" | "has_account">): string {
   if (row.has_account) return "account connected";
   if (row.auth_mode === "key_or_anonymous" || row.auth_mode === "anonymous") {
@@ -597,7 +561,6 @@ export function authModeLabel(row: Pick<FreeModel, "auth_mode" | "has_account">)
   return "key required";
 }
 
-/** Strip scheme for compact display while keeping host + path scannable. */
 export function compactEndpoint(endpoint: string | null): string {
   if (!endpoint) return "—";
   return endpoint.replace(/^https?:\/\//i, "");
@@ -610,7 +573,6 @@ function joinList(items: string[]): string {
   return `${items.slice(0, -1).join(", ")}, and ${items[items.length - 1]}`;
 }
 
-/** Derived status headline answering: is it on, what works, what happens on quota exhaustion. */
 export function statusHeadline(
   state: FreeModeState,
   probing: boolean,
@@ -691,10 +653,6 @@ function triggerPhrase(triggers: readonly string[]): string {
   return "a quota error";
 }
 
-/**
- * Plain-language preview of the automatic fallback switch, derived from real settings.
- * Always reflects what will actually happen before and after flipping the switch.
- */
 export function fallbackPreview(state: FreeModeState): {
   summary: string;
   footnote: string;
@@ -743,7 +701,6 @@ export function fallbackPreview(state: FreeModeState): {
   };
 }
 
-// ---------------------------------------------------------------- filtering & sorting
 
 export type ModelFilter = "all" | "working" | "needs_key" | "off";
 
@@ -754,12 +711,6 @@ export type ModelBuckets = {
   providers: Array<{ id: string; display: string; code: string; count: number }>;
 };
 
-/**
- * Resolve each row's provider identity from `/api/models/providers`. The free-mode wire
- * names a provider only for compiled transports, so a custom provider would otherwise
- * show its slug as both name and code; this fills the display name and the ref shorthand
- * from the one catalog every page uses.
- */
 export function withProviderLabels(
   models: readonly FreeModel[],
   providers: readonly ModelProvider[] | undefined,

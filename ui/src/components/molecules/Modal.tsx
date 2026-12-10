@@ -10,9 +10,7 @@ import { ConfirmDialog } from "./ConfirmDialog";
 
 export type ModalWidth = "sm" | "md" | "lg" | "xl";
 
-/** What a footer render prop receives: the guarded close and the flag that guards it. */
 export type ModalFooterApi = {
-  /** Close the panel — asks "Discard unsaved changes?" first when `dirty`. */
   requestClose: () => void;
   dirty: boolean;
 };
@@ -50,28 +48,13 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   children: ReactNode;
-  /**
-   * Footer content. Pass a function to get the guarded close instead of the raw
-   * `onClose`: `footer={({ requestClose }) => <Button onClick={requestClose}>Cancel</Button>}`.
-   * Anything else bypasses the discard prompt.
-   */
   footer?: ReactNode | ((api: ModalFooterApi) => ReactNode);
-  /** Dialog width: sm 420/400, md 560/520, lg 720/700, xl 900/880. */
   width?: ModalWidth;
-  /** Optional second line under the title. */
   description?: string;
-  /** Right-hand side sheet by default; centred dialog for focused tasks & confirmations. */
   variant?: "drawer" | "dialog";
-  /** Set `false` for non-blocking side inspectors that keep the underlying page interactive. */
   modal?: boolean;
-  /** Return focus to the opener on close. Defaults to `true`; independent of `modal`. */
   restoreFocus?: boolean;
-  /** Guard accidental dismissal when the surface has unsaved edits. */
   dirty?: boolean;
-  /**
-   * Last look at Escape before the dialog closes: `preventDefault` keeps it open, which is
-   * what a field that consumes the first Escape (a search that clears) needs.
-   */
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
 }) {
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);

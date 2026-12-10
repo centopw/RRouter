@@ -6,11 +6,6 @@ import { Badge, cx } from "./ui";
 import { Checkbox } from "./atoms";
 import { compareModels } from "../lib/models";
 
-/**
- * Multi-select over model refs, grouped by provider. Built for a permission list
- * rather than a single choice: an empty selection means "any model", so the list
- * stays filterable and scrolls instead of pushing the dialog past the viewport.
- */
 export function ModelPicker({
   selected,
   onChange,
@@ -30,7 +25,6 @@ export function ModelPicker({
     [providers.data],
   );
   const groups = useMemo(() => group(models.data, query), [models.data, query]);
-  /** Selected refs the registry no longer lists: offer them so they can be removed. */
   const missing = useMemo(() => {
     const known = new Set((models.data ?? []).map((m) => m.ref));
     return selected.filter((ref) => !known.has(ref)).sort();
@@ -176,7 +170,6 @@ function Row({
   );
 }
 
-/** Models grouped under their provider, narrowed by ref, display name, or "free". */
 function group(models: Model[] | undefined, query: string) {
   const needle = query.trim().toLowerCase();
   const buckets = new Map<string, Model[]>();

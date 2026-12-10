@@ -15,10 +15,6 @@ const DENSITIES: Record<PageDensity, string> = {
   comfortable: "gap-6",
 };
 
-/**
- * Shared page layout wrapper enforcing canonical column widths and vertical spacing.
- * Variants: `standard` (1160px), `focused` (880px), `auth` (440px).
- */
 export function PageLayout({
   variant = "standard",
   density,

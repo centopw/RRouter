@@ -13,7 +13,6 @@ type TextProps = {
   children?: ReactNode;
 } & Omit<HTMLAttributes<HTMLElement>, "color">;
 
-/** Any run of text: one type step, one semantic tone, optional mono/tabular. */
 export function Text({
   as: Tag = "span",
   variant = "body",

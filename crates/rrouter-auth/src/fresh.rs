@@ -1,15 +1,3 @@
-//! Credential freshness: exactly one refresh per credential no matter how many concurrent
-//! requests need it.
-//!
-//! The failure this module exists to prevent: several in-flight requests notice an expired
-//! access token at the same moment, all POST the *single-use* refresh token, the first one
-//! rotates it, the rest send a now-dead token and the account is permanently `401`. Instead
-//! each credential id owns a `tokio::sync::Mutex<()>`; the first waiter refreshes and
-//! persists, everyone else re-reads the store after acquiring it and sees the new token.
-//!
-//! Lock ordering is always `refresh_locks -> store`, never the reverse: `CredentialStore`
-//! implementations must not call back into [`Refresher`] while holding their own lock.
-
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
@@ -25,35 +13,22 @@ use crate::credentials::Credentials;
 use crate::overrides::{oauth_client, override_for, OverrideKind};
 use crate::registry::{ProviderKind, ProviderSpec, RefreshBody, RefreshSpec};
 
-/// Credentials are considered stale this many seconds before they actually expire, so a
-/// token cannot die mid-flight between the freshness check and the upstream request.
 pub const LEAD_SECS: i64 = 300;
 
-/// Total attempts for one refresh when the token endpoint answers 429 or 5xx.
 const REFRESH_RETRIES: u32 = 3;
-/// First retry delay; doubled per attempt.
 const REFRESH_RETRY_BASE: Duration = Duration::from_millis(250);
 
-/// GitHub Copilot session-token endpoint. Not a `RefreshSpec`: the long-lived GitHub token
-/// is the credential and the copilot token is derived from it.
 pub const GITHUB_COPILOT_TOKEN_URL: &str = "https://api.github.com/copilot_internal/v2/token";
 
 const GITHUB_EDITOR_VERSION: &str = "vscode/1.110.0";
 const GITHUB_USER_AGENT: &str = "rrouter/0.1.0";
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// `Credentials.extra` key that redirects the copilot token derivation (enterprise or
-/// self-hosted GitHub). Tests use it to point at a local mock server.
 pub const EXTRA_COPILOT_URL: &str = "copilot_token_url";
 
 pub trait CredentialStore: Send + Sync {
-    /// Read current credentials. Called on every request, so it must be cheap.
     fn load(&self, id: Uuid) -> Pin<Box<dyn Future<Output = Result<Credentials>> + Send + '_>>;
 
-    /// Atomically merge these fields into the stored row; returns the merged value.
-    ///
-    /// `None` and empty `extra` mean "leave as stored", so two refreshes cannot clobber
-    /// each other's fields. The returned value is the authoritative post-merge state.
     fn merge(
         &self,
         id: Uuid,
@@ -63,11 +38,8 @@ pub trait CredentialStore: Send + Sync {
 
 type RefreshLock = Arc<AsyncMutex<()>>;
 
-/// Refreshes expired credentials with per-credential deduplication.
 pub struct Refresher {
     http: reqwest::Client,
-    /// One async mutex per credential id. Entries are removed when the last waiter drops
-    /// its `Arc`; the outer mutex guards only the map, never network or store I/O.
     locks: Mutex<HashMap<Uuid, RefreshLock>>,
 }
 
@@ -79,16 +51,6 @@ impl Refresher {
         }
     }
 
-    /// Returns credentials guaranteed valid for the next [`LEAD_SECS`].
-    ///
-    /// Fast path: nothing expires within the lead window → one `load`, no lock, no HTTP.
-    /// Slow path: take the credential's mutex, re-read the store (a peer may have refreshed
-    /// while we waited), and only transport for real if it is *still* stale.
-    ///
-    /// This is [`Self::fresh_via`] through the shared client. Callers that can route an
-    /// account's traffic must use that form instead: a refresh is an authenticated request
-    /// on the account's own credential, and one that leaves from an address the account
-    /// never uses is exactly the inconsistency providers suspend accounts for.
     pub async fn fresh(
         &self,
         store: &dyn CredentialStore,
@@ -99,15 +61,6 @@ impl Refresher {
             .await
     }
 
-    /// [`Self::fresh`], with the refresh request sent by a client chosen from the
-    /// credential being refreshed.
-    ///
-    /// `client_for` is a factory rather than a client because the caller cannot know which
-    /// proxy applies until this module has read the credential — that is the whole reason
-    /// the proxy lives on the credential. It is consulted only on the slow path, so a
-    /// credential that is still valid pays nothing for it. A factory that fails (an
-    /// unusable proxy URL) fails the attempt: refreshing from the wrong address is worse
-    /// than not refreshing, so falling back to the shared client is not an option.
     pub async fn fresh_via<F>(
         &self,
         store: &dyn CredentialStore,
@@ -126,7 +79,6 @@ impl Refresher {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
 
-        // Double-check: the peer we queued behind has already refreshed and persisted.
         let creds = store.load(id).await?;
         if !self.is_stale(provider, &creds) {
             return Ok(creds);
@@ -138,20 +90,6 @@ impl Refresher {
         store.merge(id, patch).await
     }
 
-    /// Refresh a credential the upstream *rejected*, rather than one the clock calls stale.
-    ///
-    /// A rejected bearer is the case [`Self::fresh`] cannot see: the recorded expiry still
-    /// says the token is good, so its fast path hands back the very token the upstream just
-    /// refused. `rejected` is the token the failed send actually carried, and it is what
-    /// makes concurrent rejections collapse: when the store no longer holds that token, a
-    /// peer refreshed while this call queued, so the stored credential *is* the answer and
-    /// the token endpoint is not contacted again. Anthropic rotates the refresh token on
-    /// use, so spending the rotated value twice invalidates the connection — the exact
-    /// outcome this deduplication exists to prevent.
-    ///
-    /// Locking is the same per-credential mutex [`Self::fresh`] uses, taken before the
-    /// store read: a refresh is either observed through the store or waited for, never
-    /// raced. `rejected = None` forces the refresh (no bearer was on the wire to compare).
     pub async fn fresh_after_rejection(
         &self,
         store: &dyn CredentialStore,
@@ -163,9 +101,6 @@ impl Refresher {
             .await
     }
 
-    /// [`Self::fresh_after_rejection`] with the same credential-chosen refresh client as
-    /// [`Self::fresh_via`], for the same reason: the replacement token must be obtained
-    /// from the address the account actually uses.
     pub async fn fresh_after_rejection_via<F>(
         &self,
         store: &dyn CredentialStore,
@@ -181,7 +116,6 @@ impl Refresher {
         let _guard = lock.lock().await;
 
         let creds = store.load(id).await?;
-        // A peer already replaced the rejected token while this caller queued.
         if rejected.is_some() && creds.access_token.as_deref() != rejected {
             return Ok(creds);
         }
@@ -192,14 +126,9 @@ impl Refresher {
         store.merge(id, patch).await
     }
 
-    /// True when the credential material this provider authenticates with will expire
-    /// within [`LEAD_SECS`], or is already expired.
     fn is_stale(&self, provider: &ProviderSpec, c: &Credentials) -> bool {
         let now = now_unix();
         let deadline = match provider.id {
-            // The copilot session token is what goes on the wire; the GitHub token behind it
-            // is long-lived, so its own expiry does not matter here. A connection holding the
-            // long-lived token but no copilot token yet must derive one immediately.
             "github" => {
                 if c.copilot_token.is_none() && c.access_token.is_some() {
                     return true;
@@ -213,22 +142,16 @@ impl Refresher {
         };
         match deadline {
             Some(at) => at - LEAD_SECS <= now,
-            // No expiry recorded: nothing to refresh toward.
             None => false,
         }
     }
 
-    /// Per-credential lock. Entries with no waiter left are dropped, so the map
-    /// stays bounded by the credentials refreshing *right now*, not by every
-    /// credential the process has ever refreshed.
     fn lock_for(&self, id: Uuid) -> RefreshLock {
         let mut map = lock_map(&self.locks);
         map.retain(|_, lock| Arc::strong_count(lock) > 1);
         map.entry(id).or_default().clone()
     }
 
-    /// Perform the provider's refresh and turn the response into a store patch (never a
-    /// full overwrite: only the fields the endpoint actually returned).
     async fn exchange(
         &self,
         provider: &ProviderSpec,
@@ -254,11 +177,6 @@ impl Refresher {
             .await
     }
 
-    /// RFC 6749 refresh for `claude` (JSON), `codex`/Google (form) and any future OAuth
-    /// provider.
-    ///
-    /// Transient upstream failures (429, 5xx) are retried twice with exponential backoff;
-    /// a 4xx is the credential's fault (`invalid_grant`) and is surfaced immediately.
     async fn exchange_oauth(
         &self,
         provider_id: &str,
@@ -267,7 +185,6 @@ impl Refresher {
         http: &reqwest::Client,
     ) -> Result<Credentials> {
         let token_url = override_for(provider_id, OverrideKind::Token).unwrap_or(spec.token_url);
-        // Google Antigravity has no static client: missing env fails before any request.
         let (client_id, client_secret) =
             oauth_client(provider_id, spec.client_id, spec.client_secret)?;
 
@@ -301,8 +218,6 @@ impl Refresher {
                     if let Some(secret) = client_secret.as_deref() {
                         form.push(("client_secret", secret));
                     }
-                    // Google rejects a scope it did not issue (it has no `offline_access`
-                    // scope); only the Codex client sends one.
                     if provider_id == "codex" {
                         form.push(("scope", "openid profile email offline_access"));
                     }
@@ -347,8 +262,6 @@ impl Refresher {
         }
     }
 
-    /// `github`: derive a short-lived copilot session token from the long-lived GitHub
-    /// access token stored in `access_token`.
     async fn exchange_github_copilot(
         &self,
         c: &Credentials,
@@ -358,7 +271,6 @@ impl Refresher {
             Error::Unauthorized("github credential has no access token".to_string())
         })?;
 
-        // Enterprise/self-hosted GitHub may override via provider-specific data.
         let url = c
             .extra
             .get(EXTRA_COPILOT_URL)
@@ -391,15 +303,12 @@ impl Refresher {
             copilot_expires_at: token.expires_at,
             ..Credentials::default()
         };
-        // Copilot tokens carry per-token upstream selection in the `proxy-ep`/`tid` query
-        // of the token string; keep the raw token and leave `extra` untouched.
         patch.extra = serde_json::Map::new();
         tracing::debug!("derived new GitHub Copilot session token");
         Ok(patch)
     }
 }
 
-/// Response of an RFC 6749 token endpoint (superset of what any provider returns).
 #[derive(Debug, Deserialize)]
 pub(crate) struct TokenResponse {
     pub(crate) access_token: String,
@@ -411,7 +320,6 @@ pub(crate) struct TokenResponse {
     pub(crate) expires_in: Option<u32>,
 }
 
-/// Response of the GitHub Copilot token endpoint.
 #[derive(Debug, Deserialize)]
 struct CopilotTokenResponse {
     token: String,
@@ -419,8 +327,6 @@ struct CopilotTokenResponse {
     expires_at: Option<i64>,
 }
 
-/// Map a reqwest failure onto the shared error type, keeping timeouts distinguishable so the
-/// gateway can return 504 rather than 502.
 fn transport(e: reqwest::Error) -> Error {
     if e.is_timeout() {
         Error::Timeout(format!("credential refresh: {e}"))
@@ -430,8 +336,6 @@ fn transport(e: reqwest::Error) -> Error {
 }
 
 fn refresh_error(provider_id: &str, status: u16, body: &str) -> Error {
-    // A dead refresh token is the account's problem, not the client's: surface it as
-    // Unauthorized(401) so routing can fall through to another account.
     Error::Unauthorized(format!(
         "provider {provider_id} refresh failed with HTTP {status}: {}",
         truncate(body, 512)
@@ -452,8 +356,6 @@ fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-/// Rows are never poisoned by a panic in another task in a way that matters here (the map
-/// holds no invariants beyond "id → mutex"), so recover the guard instead of panicking.
 fn lock_map(m: &Mutex<HashMap<Uuid, RefreshLock>>) -> MutexGuard<'_, HashMap<Uuid, RefreshLock>> {
     m.lock().unwrap_or_else(|poison| poison.into_inner())
 }
@@ -471,7 +373,6 @@ mod tests {
     use super::*;
     use crate::registry;
 
-    /// In-memory store that counts `load`/`merge` and can be seeded.
     struct FakeStore {
         row: Mutex<Credentials>,
         loads: AtomicUsize,
@@ -508,7 +409,6 @@ mod tests {
             self.merges.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
                 let mut row = self.row.lock().expect("row");
-                // `None`/empty patch fields mean "leave as stored".
                 if patch.access_token.is_some() {
                     row.access_token = patch.access_token;
                 }
@@ -545,14 +445,12 @@ mod tests {
         }
     }
 
-    /// `'static` URL of a mock server, for building a `ProviderSpec` inside a test.
     fn mock_url(server: &wiremock::MockServer) -> &'static str {
         let uri = server.uri();
         let mut urls = MOCK_URLS.lock().unwrap_or_else(|p| p.into_inner());
         if let Some(found) = urls.iter().find(|u| **u == uri) {
             return found;
         }
-        // Mock servers outlive the specs built from them; one small allocation per test.
         let url = Box::leak(uri.into_boxed_str());
         urls.push(url);
         url
@@ -560,7 +458,6 @@ mod tests {
 
     static MOCK_URLS: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
-    /// Registry spec of `id` with its token endpoint swapped for a mock.
     fn claude_spec(id: &str, token_url: &'static str, body: RefreshBody) -> ProviderSpec {
         ProviderSpec {
             refresh: Some(RefreshSpec {
@@ -582,12 +479,9 @@ mod tests {
         wiremock::Mock::given(wiremock::matchers::method("POST"))
             .respond_with(move |req: &wiremock::Request| {
                 hits_for_handler.fetch_add(1, Ordering::SeqCst);
-                // Single-use refresh token: the rotated value is what proves dedup.
                 let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
                 assert_eq!(body["refresh_token"], "rt-old");
                 wiremock::ResponseTemplate::new(200)
-                    // Hold the winner in the endpoint so late arrivals must queue on the
-                    // per-credential mutex instead of racing past a completed refresh.
                     .set_delay(Duration::from_millis(50))
                     .set_body_json(serde_json::json!({
                         "access_token": "at-new",
@@ -601,12 +495,10 @@ mod tests {
         let store = FakeStore::new(expired("at-old"));
         let refresher = Arc::new(Refresher::new(client()));
 
-        // Same provider, pointed at the mock endpoint.
         let spec = claude_spec("claude", mock_url(&server), RefreshBody::Json);
 
         let id = Uuid::new_v4();
 
-        // All 20 are spawned before the first await, so they contend on the leader's lock.
         let mut tasks = Vec::with_capacity(20);
         for _ in 0..20 {
             let refresher = refresher.clone();
@@ -659,7 +551,6 @@ mod tests {
             .expect("first");
         assert_eq!(first.access_token.as_deref(), Some("at-new"));
 
-        // Second caller entering after the first completed: fresh now, zero network.
         let second = refresher
             .fresh(store.as_ref(), &spec, id)
             .await
@@ -667,7 +558,6 @@ mod tests {
         assert_eq!(second.access_token.as_deref(), Some("at-new"));
         assert_eq!(store.merges.load(Ordering::SeqCst), 1);
 
-        // Dropping the mock asserts `expect(1)` was satisfied exactly.
         drop(server);
     }
 
@@ -686,8 +576,6 @@ mod tests {
             .mount(&server)
             .await;
 
-        // Well inside its lifetime: `fresh` would return this token untouched, which is
-        // exactly why a 401 needs its own entry point.
         let store = FakeStore::new(Credentials {
             access_token: Some("at-rejected".to_string()),
             refresh_token: Some("rt-old".to_string()),
@@ -703,12 +591,9 @@ mod tests {
         assert_eq!(c.access_token.as_deref(), Some("at-new"));
         assert_eq!(store.snapshot().refresh_token.as_deref(), Some("rt-new"));
 
-        // The mock's `expect(1)` is asserted when it drops.
         drop(server);
     }
 
-    /// Two requests 401 on the same token at the same moment: one refresh, both sent the
-    /// new bearer. A rotated refresh token spent twice would invalidate the connection.
     #[tokio::test]
     async fn concurrent_rejections_of_one_bearer_refresh_once() {
         let server = wiremock::MockServer::start().await;
@@ -721,8 +606,6 @@ mod tests {
                 let body: serde_json::Value = serde_json::from_slice(&req.body).unwrap_or_default();
                 assert_eq!(body["refresh_token"], "rt-old");
                 wiremock::ResponseTemplate::new(200)
-                    // Keep the winner inside the endpoint so the losers must queue on the
-                    // per-credential mutex instead of racing past a completed refresh.
                     .set_delay(Duration::from_millis(50))
                     .set_body_json(serde_json::json!({
                         "access_token": "at-new",
@@ -765,8 +648,6 @@ mod tests {
         );
         assert_eq!(store.merges.load(Ordering::SeqCst), 1, "one persist");
 
-        // A later caller that names the old bearer is answered from the store: the token it
-        // was rejected for is already gone, so nothing more is spent.
         let c = refresher
             .fresh_after_rejection(store.as_ref(), &spec, id, Some("at-rejected"))
             .await
@@ -871,7 +752,6 @@ mod tests {
             "long-lived GitHub token must not be rewritten"
         );
 
-        // Copilot token now inside the lead window: no second derivation.
         let again = refresher
             .fresh(store.as_ref(), provider, id)
             .await
@@ -880,7 +760,7 @@ mod tests {
         assert_eq!(store.merges.load(Ordering::SeqCst), 1);
     }
 
-    #[allow(clippy::await_holding_lock)] // serializes env mutation against the override test
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn google_refresh_sends_the_env_client_secret_and_no_scope() {
         use std::sync::Mutex as StdMutex;
@@ -961,8 +841,7 @@ mod tests {
         }
     }
 
-    /// A half-configured override fails before the token endpoint is contacted.
-    #[allow(clippy::await_holding_lock)] // serializes env mutation against the override test
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn google_refresh_refuses_a_half_configured_client_without_http() {
         let _guard = crate::TEST_ENV
@@ -1080,9 +959,6 @@ mod tests {
         assert!(matches!(err, Error::Unauthorized(_)), "got {err:?}");
     }
 
-    /// A refresh is an authenticated call on the account's own credential, so it must
-    /// leave through the account's egress — and a client that cannot route must fail the
-    /// refresh rather than quietly using the shared direct one.
     #[tokio::test]
     async fn fresh_via_sends_the_refresh_through_the_accounts_client() {
         let server = wiremock::MockServer::start().await;
@@ -1093,8 +969,6 @@ mod tests {
                     "expires_in": 3600
                 })),
             )
-            // The shared client can reach this endpoint; the account's client cannot. Zero
-            // hits is the proof that the refresh did not fall back to a direct connection.
             .expect(0)
             .mount(&server)
             .await;
@@ -1115,12 +989,9 @@ mod tests {
         assert!(matches!(err, Error::Transport(_)), "got {err:?}");
         assert_eq!(store.merges.load(Ordering::SeqCst), 0, "nothing persisted");
 
-        // The mock asserts `expect(0)` when it is dropped.
         drop(server);
     }
 
-    /// The factory is only consulted on the slow path: a credential that is still valid
-    /// must not pay for a client (or a proxy) it never uses.
     #[tokio::test]
     async fn fresh_via_builds_a_client_only_when_a_refresh_is_needed() {
         let calls = Arc::new(AtomicUsize::new(0));

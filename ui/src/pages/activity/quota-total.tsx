@@ -1,18 +1,3 @@
-/**
- * Operator quota totals on Activity, one line per window (daily / weekly / monthly).
- *
- * Caps of different windows are never added together: a daily $5 and a monthly $100 are
- * not a $105 budget. Within one window the line sums one dimension — spend if any account
- * there carries a spend cap, else tokens, else requests — over the accounts that carry that
- * cap, and says how many of the active accounts that is. Disabled accounts take no part:
- * they route nothing, so their caps are not budget. With no limit anywhere the component
- * renders nothing — a bar needs a real budget behind it.
- *
- * Provider plan windows (`/api/accounts/usage`) are deliberately absent: they are percent
- * only, with no absolute budget, so they cannot be summed honestly. They are shown per
- * account on /usage (Limits Board) instead.
- */
-
 import type { AccountQuotaRow, AccountQuotaWindow, Connection } from "../../lib/api";
 import { Meter, barText, cx } from "../../components/ui";
 import { compact, pct, usdDisplay } from "../../lib/format";
@@ -23,14 +8,12 @@ type Unit = "cost" | "tokens" | "requests";
 
 type Dimension = {
   unit: Unit;
-  /** Read in a sentence: "a daily spend limit". */
   noun: string;
   limit: (row: AccountQuotaRow) => number;
   used: (row: AccountQuotaRow) => number;
   format: (value: number) => string;
 };
 
-/** Money first: a spend cap is the limit an operator reads as "quota". */
 const DIMENSIONS: Dimension[] = [
   {
     unit: "cost",
@@ -58,28 +41,22 @@ const DIMENSIONS: Dimension[] = [
 export type QuotaTotal = {
   window: AccountQuotaWindow;
   unit: Unit;
-  /** How the counted limit reads in a sentence: "spend", "token", "request". */
   noun: string;
   used: number;
   limit: number;
   percent: number;
-  /** Active accounts the bar covers: those with a cap in this window and dimension. */
   limited: number;
-  /** Every active account the caller can see. */
   accounts: number;
   detail: string;
-  /** Earliest reset among the counted rows (unix seconds), `null` when none was given. */
   resets_at: number | null;
 };
 
-/** An active quota row that states a limit (one of its three caps is non-zero). */
 export function hasLimit(row: AccountQuotaRow): boolean {
   return (
     row.is_active && (row.max_cost_micros > 0 || row.max_tokens > 0 || row.max_requests > 0)
   );
 }
 
-/** One total per window that has any active limit, in daily → weekly → monthly order. */
 export function quotaTotals(quotas: AccountQuotaRow[], connections: Connection[]): QuotaTotal[] {
   const active = new Set<string>(
     connections.filter((connection) => connection.is_active).map((connection) => connection.id),

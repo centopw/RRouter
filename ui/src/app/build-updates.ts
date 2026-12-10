@@ -1,10 +1,5 @@
 import { lazy, type ComponentType } from "react";
 
-/**
- * A rebuilt binary ships new asset hashes, so a tab opened before the deploy asks for
- * chunks that no longer exist. One reload fetches the new entry point; a flag keeps a
- * genuinely broken build from looping.
- */
 const RELOAD_FLAG = "rrouter:chunk-reloaded";
 
 export function isStaleChunk(error: unknown): boolean {
@@ -24,7 +19,6 @@ export function page(load: () => Promise<{ default: ComponentType }>) {
             window.location.reload();
           }
         } catch {
-          // Storage is optional. The route boundary offers a manual reload.
         }
       }
       throw error;
@@ -32,12 +26,6 @@ export function page(load: () => Promise<{ default: ComponentType }>) {
   });
 }
 
-/**
- * A tab left open across a deploy keeps the old bundle in memory; no HTTP header can
- * replace JavaScript that is already running. Compare the loaded entry chunk with the one
- * the server currently serves, and reload once when they differ. Dev mode has no hashed
- * entry, so the check is a no-op there.
- */
 export function watchForNewBuild() {
   const loaded = document.querySelector('script[type="module"][src]')?.getAttribute("src") ?? "";
   const loadedChunk = /assets\/index-[^/]+\.js/.exec(loaded)?.[0];
@@ -58,7 +46,6 @@ export function watchForNewBuild() {
       sessionStorage.setItem(RELOADED_KEY, String(Date.now()));
       window.location.reload();
     } catch {
-      // Offline or a transient failure: try again on the next focus/tick.
     }
   };
   window.addEventListener("focus", () => void check());
@@ -70,6 +57,5 @@ export function clearChunkReload() {
   try {
     sessionStorage.removeItem(RELOAD_FLAG);
   } catch {
-    // The dashboard also works with browser storage disabled.
   }
 }

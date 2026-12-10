@@ -5,10 +5,6 @@ import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import { Button } from "../atoms/Button";
 import { ErrorNote } from "./ErrorNote";
 
-/**
- * Destructive confirmation on Radix AlertDialog: focus starts on the safe action, Escape
- * cancels, and the consequence is announced before the confirming verb.
- */
 export function ConfirmDialog({
   open,
   title,
@@ -24,7 +20,6 @@ export function ConfirmDialog({
   message: ReactNode;
   confirmLabel?: string;
   busy?: boolean;
-  /** A failed confirmation stays visible instead of closing on the first click. */
   error?: unknown;
   onConfirm: () => void;
   onClose: () => void;

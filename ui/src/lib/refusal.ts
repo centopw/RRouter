@@ -1,42 +1,16 @@
-/**
- * How the dashboard reads a connection's `refusal` token — the reason the gateway last took
- * the account out of rotation (`connections.refusal`, migration V43).
- *
- * `refusal` is what separates an account a *provider* refused from one an operator switched
- * off, and the two need opposite human actions: a disabled account just needs enabling, a
- * refused one keeps being refused until its cause is gone. So every token carries its own
- * badge, its own explanation and the action it asks for, ordered by severity — and `NULL`
- * keeps the existing muted “disabled” look, which is the only case a bare toggle is honest.
- *
- * Presentation only: nothing here classifies a refusal, retries, or re-enables anything.
- */
-
-/** Badge/banner colour. These are the shared `BadgeTone`/`AlertTone` names, on purpose. */
 export type RefusalTone = "neg" | "warn" | "info";
 
 export type RefusalView = {
-  /** Wire token as the gateway stores it (`account_suspended`, …). */
   token: string;
-  /** Badge text: short enough for the row's state column. */
   label: string;
-  /** Noun phrase for the drawer banner and the re-enable confirmation. */
   title: string;
   tone: RefusalTone;
-  /** What happened, in plain English. */
   description: string;
-  /** What the operator does instead of re-enabling. */
   fix: string;
-  /** Completes “Only re-enable after …”; the condition this build cannot fix by toggling. */
   before: string;
-  /** 0 is the most severe. Unknown tokens rank after every token this build names. */
   severity: number;
 };
 
-/**
- * Every refusal this build names, most severe first. The order is the severity order: a
- * suspended account may be unrecoverable, an unentitled credential is recoverable by using
- * a different one, and a rejected client version is our own defect against a healthy account.
- */
 const KNOWN: ReadonlyArray<Omit<RefusalView, "severity">> = [
   {
     token: "account_suspended",
@@ -79,7 +53,6 @@ const KNOWN: ReadonlyArray<Omit<RefusalView, "severity">> = [
   },
 ];
 
-/** Unknown token: a newer gateway recorded a refusal this build does not name. */
 const UNKNOWN_TITLE = "Refused by the provider";
 const UNKNOWN_LABEL = "refused";
 
@@ -87,14 +60,6 @@ const BY_TOKEN = new Map(
   KNOWN.map((refusal, severity): [string, RefusalView] => [refusal.token, { ...refusal, severity }]),
 );
 
-/**
- * The badge, copy and severity for a `refusal` value, or `null` when there is none.
- *
- * `null`, `undefined` and `""` all mean “not refused”: the field is optional, so a gateway
- * older than V43 omits it and a manual disable stores `NULL` — both keep the plain disabled
- * look. A token this build does not know is still a provider refusal, so it renders as a
- * generic refusal rather than silently reading as an operator disable.
- */
 export function refusalView(token?: string | null): RefusalView | null {
   const value = token?.trim() ?? "";
   if (value === "") return null;
@@ -114,10 +79,6 @@ export function refusalView(token?: string | null): RefusalView | null {
   };
 }
 
-/**
- * The sentence a re-enable has to carry with it, or `null` for a plain manual disable where a
- * bare toggle is the whole action and nothing can go wrong.
- */
 export function reenableConsequence(view: RefusalView | null): string | null {
   if (view === null) return null;
   return `Only re-enable after ${view.before} — a refused account stays refused.`;

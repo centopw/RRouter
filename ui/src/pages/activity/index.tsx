@@ -43,15 +43,9 @@ import { LiveRoutingCard } from "../../components/live-routing";
 import { ActivitySummary } from "./summary";
 import { Onboarding } from "./onboarding";
 
-/**
- * Dismissed incidents are remembered per model ref, on the device, forever: the user's
- * rule is "dismiss a warning once, never see that warning again". The list is bounded so
- * a device cannot accumulate refs after models stop being used.
- */
 const DISMISSED_INCIDENTS = "rrouter.activity.dismissed-incidents";
 const DISMISSED_LIMIT = 32;
 
-/** A corrupt or foreign value reads as "nothing dismissed" instead of throwing. */
 function readDismissed(): string[] {
   try {
     const raw = localStorage.getItem(DISMISSED_INCIDENTS);
@@ -64,7 +58,6 @@ function readDismissed(): string[] {
   }
 }
 
-/** Most recent first, one entry per ref, oldest pruned once the cap is reached. */
 function rememberDismissed(ref: string): string[] {
   const next = [ref, ...readDismissed().filter((value) => value !== ref)].slice(
     0,
@@ -73,16 +66,10 @@ function rememberDismissed(ref: string): string[] {
   try {
     localStorage.setItem(DISMISSED_INCIDENTS, JSON.stringify(next));
   } catch {
-    // Storage disabled (private mode, quota): the banner returns next load, which is
-    // still better than breaking the page.
   }
   return next;
 }
 
-/**
- * Events, not aggregates. Spend, totals and per-model consumption belong to /usage;
- * this page answers "what happened, to which request, and what failed".
- */
 export default function Activity() {
   const navigate = useNavigate();
   const [rangeId, setRangeId] = useState<RangeId>("7d");
@@ -99,31 +86,17 @@ export default function Activity() {
 
   const spec = rangeOf(rangeId);
 
-  // Tenancy filter: an admin narrows the whole page to one team; a reader's choices are
-  // already their own teams, and the server scopes the unfiltered view anyway.
   const teams = useTeams();
   const teamParam = teamFilter ?? undefined;
   const usage = useUsage(200, spec.hours, teamParam);
-  // Per-model window totals: the only server-side source for incident detection and
-  // for the model filter's options. Not rendered as a table — /usage owns aggregates.
   const summary = useUsageSummary(spec.hours, teamParam);
-  // Same window and team scope as the log below, so the summary line cannot drift from
-  // the range control. One query for the whole page; the line reads it once.
   const compression = useCompressionStats(spec.hours, teamParam);
-  // Key names and the provider roster come from admin surface. A reader gets the log
-  // and the routing card instead of requests that would be refused.
   const isAdmin = useIsAdmin();
   const keys = useKeys(isAdmin);
-  // One row proves the gateway has ever served traffic; the window-scoped
-  // queries cannot tell "never used" from "quiet right now".
   const ever = useUsage(1);
   const live = useLiveUsage(200, teamParam);
   const connections = useConnections(isAdmin);
-  // Canonical model refs: the registry is what turns a row's recorded spelling into the
-  // one ref every surface uses (table, filter, incident banner, replay).
   const models = useModels();
-  // Operator limits per account: the only place a quota is stated, and the current-window
-  // consumption that goes with it.
   const quotas = useAccountQuotas(isAdmin);
 
   const providerIds = useMemo(() => {
@@ -132,8 +105,6 @@ export default function Activity() {
       : (live.data ?? []).map((event) => event.provider);
     return [...new Set(seen)].sort();
   }, [isAdmin, connections.data, live.data]);
-  // The log stores ids; the rosters turn them into the labels the operator knows.
-  // Readers get no roster, so a row falls back to its recorded provider and a dash.
   const keyNames = useMemo(
     () => new Map((keys.data ?? []).map((k) => [k.id, k.name ?? "—"] as const)),
     [keys.data],
@@ -174,12 +145,9 @@ export default function Activity() {
       ),
     [enriched, errorsOnly, providerFilter, providerOf, modelFilter, models.data, keyFilter],
   );
-  // A request is opened by clicking a row; nothing is selected until then.
   const selectedRow = logRows.find((e) => e.id !== null && e.id === selectedId) ?? null;
   const selectedIndex =
     selectedId === null ? -1 : logRows.findIndex((row) => row.id !== null && row.id === selectedId);
-  // Stepping past the last row of a page turns the page, so the drawer never shows a
-  // request the table is not displaying.
   const pageCount = Math.max(1, Math.ceil(logRows.length / pageSize));
   const currentPage = Math.min(page, pageCount);
   const stepSelected = (delta: -1 | 1) => {
@@ -191,7 +159,6 @@ export default function Activity() {
     setPage(Math.floor(nextIndex / pageSize) + 1);
   };
 
-  /** Filter options come from what this page can actually show, so no dead choices. */
   const providerOptions = useMemo(() => {
     const seen = new Set<string>();
     for (const event of events) {
@@ -231,7 +198,6 @@ export default function Activity() {
     [events, incidentRef, models.data],
   );
   const dominant = incidentRef ? dominantStatus(incidentFailures) : null;
-  // A dismissed ref stays dismissed; a different model failing raises its own banner.
   const showIncident =
     incident !== null && incidentRef !== null && !dismissedIncidents.includes(incidentRef);
   const providerKnown = incident !== null && incident.provider !== "";
@@ -262,13 +228,11 @@ export default function Activity() {
   const filtersActive =
     errorsOnly || providerFilter !== "" || modelFilter !== "" || keyFilter !== "" || teamFilter !== null;
 
-  // Any change to what the log contains starts the reader back at its first page.
   useEffect(
     () => setPage(1),
     [rangeId, errorsOnly, providerFilter, modelFilter, keyFilter, teamFilter, pageSize],
   );
 
-  /** The incident's primary action stays on the page: one click, filtered in place. */
   const showFailures = () => {
     setErrorsOnly(true);
     setProviderFilter("");
@@ -307,8 +271,6 @@ export default function Activity() {
         }
       />
 
-      {/* One line, no card: compression is context for the log below, not an event.
-          Hidden entirely until something was actually compressed in this window. */}
       {compression.data && compression.data.requests > 0 ? (
         <p className="mb-5 text-caption text-muted">
           Compression saved ~{compact(compression.data.rtk_saved_tokens_estimate)} tokens across{" "}
@@ -605,7 +567,6 @@ export default function Activity() {
                   keyNames={keyNames}
                   canDelete={isAdmin}
                   onDeleted={(row) => {
-                    // The inspector must not outlive the row it describes.
                     if (row.id !== null && row.id === selectedId) setSelectedId(null);
                   }}
                 />
@@ -647,13 +608,11 @@ export default function Activity() {
   );
 }
 
-/* ---------------------------------------------------------------- helpers */
 
 function isFailure(row: UsageEvent): boolean {
   return row.status >= 400 || row.error !== null;
 }
 
-/** The status most of a model's failures share; null when the sample has none. */
 function dominantStatus(rows: UsageEvent[]): number | null {
   if (rows.length === 0) return null;
   const counts = new Map<number, number>();
@@ -672,10 +631,6 @@ function dominantStatus(rows: UsageEvent[]): number | null {
   return best && best >= 400 ? best : null;
 }
 
-/**
- * The clock lives in its own component so a one-second tick never re-renders
- * the page or the selected row.
- */
 function LiveStamp({ at, waiting }: { at: number; waiting: boolean }) {
   const [, setTick] = useState(0);
   useEffect(() => {

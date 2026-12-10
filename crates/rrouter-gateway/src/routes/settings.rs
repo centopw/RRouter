@@ -1,5 +1,3 @@
-//! `/api/settings` — white-label branding and extension panel declarations.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -17,11 +15,6 @@ pub async fn get_settings(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `PUT /api/settings` merges the body into the stored settings.
-///
-/// The mutation is audited after it commits: one row naming the keys that moved. Values
-/// are deliberately not recorded — the blob holds operator-supplied panel configuration,
-/// and the audit trail must be safe to read for anyone who can read it.
 pub async fn put_settings(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -36,8 +29,6 @@ pub async fn put_settings(
     match crate::settings::merge(&state, patch).await {
         Ok(value) => {
             let actor = super::auth::actor(&state, &headers).await;
-            // Best effort: `audit` logs a failed write and never fails the mutation, and
-            // it owns the webhook enqueue for the row.
             super::auth::audit(
                 &state,
                 "settings_updated",
@@ -52,8 +43,6 @@ pub async fn put_settings(
     }
 }
 
-/// Top-level keys a settings patch writes, for the audit row. Names only, sorted: the
-/// detail is stable across clients and cannot carry a value.
 fn patched_keys(patch: &serde_json::Value) -> String {
     let Some(map) = patch.as_object() else {
         return "none".to_string();
@@ -67,11 +56,6 @@ fn patched_keys(patch: &serde_json::Value) -> String {
     }
 }
 
-/// `POST /api/settings/retention/sweep` — run the retention sweep now.
-///
-/// The daily sweep is invisible until tomorrow; an operator who just changed a retention
-/// knob needs to see what it will do. This runs the same code the scheduler runs and
-/// returns what each store dropped.
 pub async fn sweep_now(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

@@ -4,17 +4,11 @@ import { useSearchParams, type SetURLSearchParams } from "react-router-dom";
 export type UrlFilterDefaults = Record<string, string>;
 
 export type UseUrlFilterStateOptions<T extends UrlFilterDefaults> = {
-  /** Default values for each managed query parameter. Defaulted/empty values are omitted from the URL. */
   defaults: T;
-  /** Optional key managed as a debounced text search field (e.g. `"q"`). */
   searchKey?: keyof T & string;
-  /** Debounce duration in milliseconds before committing `searchKey` to the URL (default `200`). */
   debounceMs?: number;
-  /** Optional pagination key (e.g. `"page"`) reset to its default when search changes or `resetPage` is true. */
   pageKey?: keyof T & string;
-  /** Optional normalizers applied when reading each raw URL parameter. */
   sanitize?: Partial<{ [K in keyof T]: (raw: string) => T[K] }>;
-  /** Custom check for values that represent defaults and should be removed from the URL. */
   isDefault?: <K extends keyof T & string>(key: K, value: string, defaults: T) => boolean;
 };
 
@@ -37,13 +31,6 @@ export type UrlFilterState<T extends UrlFilterDefaults> = {
   resetFilters: (keys?: ReadonlyArray<keyof T & string>, replace?: boolean) => void;
 };
 
-/**
- * URL-synced search and filter state backed by `react-router-dom`'s `useSearchParams`.
- *
- * Keeps default values out of the query string, preserves unrelated URL parameters
- * (such as `?preset=` or `?inspect=`), and optionally debounces a search input with
- * `history.replaceState` semantics so typing does not pollute browser history.
- */
 export function useUrlFilterState<T extends UrlFilterDefaults>({
   defaults,
   searchKey,

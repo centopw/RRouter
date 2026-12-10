@@ -1,16 +1,3 @@
-//! Free mode: the operator's imported document, its total validation, and the discovery
-//! run that turns a provider's own model list into `free_models` rows.
-//!
-//! The document is the single place an operator declares free-tier providers, the
-//! accounts on them, and the egress proxy each account must leave through. Validation is
-//! pre-flight and total: every problem the document has is collected into one list and
-//! nothing is written until the whole document is acceptable, because a half-applied
-//! import would leave accounts that route through a proxy the operator never meant to use.
-//!
-//! Credential material is written exactly once — into each connection's encrypted blob.
-//! The stored copy of the document is redacted ([`public_document`]) because it lives in a
-//! plain column and every caller that reads it only needs the shape.
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -30,32 +17,22 @@ use crate::models_registry::{self, FetchedModel};
 use crate::provider_catalog::{self, ProviderCatalog};
 use crate::state::AppState;
 
-/// The only document version this build understands. A future schema bump must be
-/// rejected loudly rather than silently half-read.
 pub const DOCUMENT_VERSION: u32 = 1;
 
-/// Where a `free_models` row came from. Routing filters on `free`, the dashboard shows
-/// `source`, and an operator needs to know which signal decided a row.
 pub const SOURCE_PROVIDER_LIST: &str = "provider-list";
 pub const SOURCE_REGISTRY: &str = "registry";
 pub const SOURCE_DOCUMENT: &str = "document";
 
-/// Public keyless catalogs auto-discovered by zero-config Free mode.
 pub const DEFAULT_OPENCODE_CATALOG_URL: &str = "https://opencode.ai/inference/v1/models";
 pub const DEFAULT_OPENROUTER_CATALOG_URL: &str = "https://openrouter.ai/api/v1/models";
 
-/// Anonymous bearer token OpenCode Zen accepts for its public free tier.
 pub const OPENCODE_ANONYMOUS_KEY: &str = "public";
 
-/// Refresh interval for cached public catalogs when reading `GET /api/free-mode`.
 const CATALOG_TTL_SECS: i64 = 15 * 60;
 const CATALOG_FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 const PROBE_CONCURRENCY: usize = 5;
 
-/// Bounds that keep one import from turning into an unbounded write. They are generous
-/// next to any real free-tier setup — an operator with more accounts than this is running
-/// a farm and should script `POST /api/free-mode/import` per batch.
 const MAX_PROVIDERS: usize = 64;
 const MAX_ACCOUNTS_PER_PROVIDER: usize = 64;
 const MAX_MODELS_PER_PROVIDER: usize = 500;
@@ -64,32 +41,21 @@ const MAX_PROVIDER_ID_CHARS: usize = 64;
 const MAX_RPM: u32 = 100_000;
 const MAX_ATTEMPTS: u32 = 64;
 const MAX_WEIGHT: u32 = 1000;
-/// The bare `free` ref may be narrowed to this many models; an operator selecting more is
-/// describing a catalog, not a selection.
 const MAX_SELECTED_MODELS: usize = 200;
 const MAX_MODEL_ID_CHARS: usize = 200;
 
-/// Routing knobs the routing workstream reads back from `free_mode.routing`.
 const DEFAULT_MAX_ATTEMPTS: u32 = 8;
 const DEFAULT_PREFER: &str = "spread";
 
-// ---------------------------------------------------------------- document types
-
-/// One imported document.
-///
-/// Every field is either defaulted or validated rather than required at parse time, so a
-/// document with a missing `label` still reports the *other* problems in the same answer.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct FreeModeDocument {
     #[serde(default = "document_version")]
     pub version: u32,
-    /// Disable free-mode accounts of a listed provider that the document no longer names.
     #[serde(default)]
     pub prune: bool,
     #[serde(default)]
     pub routing: RoutingKnobs,
-    /// Named proxies, so several accounts can share one without repeating its URL.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub proxies: BTreeMap<String, String>,
     #[serde(default)]
@@ -100,23 +66,17 @@ fn document_version() -> u32 {
     DOCUMENT_VERSION
 }
 
-/// The routing knobs the import stores for the free router.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct RoutingKnobs {
     #[serde(default = "enabled_default")]
     pub enabled: bool,
-    /// Default proactive per-account cap; an account's own `rpm` wins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub per_account_rpm: Option<u32>,
-    /// Cap on free-mode candidates in one plan.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_attempts: Option<u32>,
-    /// `spread` (default) or `cheapest`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prefer: Option<String>,
-    /// Models the bare `free` ref may use. `None` (absent) and `Some([])` both mean every
-    /// discovered free model; a non-empty list narrows the pool to exactly those ids.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub models: Option<Vec<String>>,
 }
@@ -138,15 +98,6 @@ impl Default for RoutingKnobs {
 }
 
 impl RoutingKnobs {
-    /// The knobs as stored, with every default filled in.
-    ///
-    /// Stored resolved rather than as sent: the router must not have to carry the same
-    /// defaults as the importer, or the two can drift and a document that omitted
-    /// `max_attempts` would mean something different after a restart.
-    ///
-    /// `models` is the exception: it is stored exactly as given, and only when given, so
-    /// "absent" and "empty" both mean the full discovered pool rather than becoming a
-    /// selection of nothing.
     pub fn value(&self) -> Value {
         let mut value = json!({
             "enabled": self.enabled,
@@ -163,8 +114,6 @@ impl RoutingKnobs {
     }
 }
 
-/// One provider entry: which provider, how to reach it when it is operator-defined, the
-/// models it serves for free, and the accounts that serve them.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProviderDoc {
@@ -178,8 +127,6 @@ pub struct ProviderDoc {
     pub accounts: Vec<AccountDoc>,
 }
 
-/// A provider this build does not compile: created and updated through the same
-/// `provider_profiles` path `POST /api/models/providers` uses.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct CustomProvider {
@@ -189,13 +136,10 @@ pub struct CustomProvider {
     pub display: Option<String>,
     #[serde(default)]
     pub base_url: String,
-    /// `chat`/`openai` or `anthropic`/`messages`.
     #[serde(default)]
     pub dialect: String,
 }
 
-/// One account on a provider. `label` is the identity: `(provider, label)` is what makes a
-/// re-import an update instead of a second connection.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct AccountDoc {
@@ -207,7 +151,6 @@ pub struct AccountDoc {
     pub access_token: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub refresh_token: Option<String>,
-    /// A key of `proxies`, or a full `scheme://[user:pass@]host[:port]` URL.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proxy: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -219,8 +162,6 @@ pub struct AccountDoc {
 }
 
 impl FreeModeDocument {
-    /// The URL an account's `proxy` resolves to, or `None` when it declares no proxy.
-    /// Validation has already proved the key exists and the URL parses.
     pub fn proxy_url(&self, account: &AccountDoc) -> Option<String> {
         let raw = account.proxy.as_deref()?.trim();
         if raw.is_empty() {
@@ -233,12 +174,6 @@ impl FreeModeDocument {
     }
 }
 
-// ---------------------------------------------------------------- validation
-
-/// A rejected document: one sentence for the operator plus every problem found.
-///
-/// The list is the point. An operator fixing a hand-written JSON document one 400 at a
-/// time is the failure mode this exists to avoid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ValidationError {
     pub message: String,
@@ -261,10 +196,6 @@ impl ValidationError {
     }
 }
 
-/// Parse and validate a document, returning the normalized form the apply step uses.
-///
-/// `catalog` resolves `provider` refs exactly as model refs do (id or shorthand), so a
-/// document can name `or` and mean `openrouter`. Nothing here writes.
 pub fn validate(
     value: &Value,
     catalog: &ProviderCatalog,
@@ -289,7 +220,6 @@ pub fn validate(
             problems.push("proxies: a proxy needs a name".to_string());
         }
         if !valid_proxy_url(url) {
-            // The URL is masked in the message: it may carry `user:pass@`.
             problems.push(format!(
                 "proxies.{key}: {} is not a scheme://[user:pass@]host[:port] URL with a scheme in \
                  http, https, socks5 or socks5h",
@@ -374,8 +304,6 @@ pub fn validate(
                 ));
             }
             if let Some(rpm) = account.rpm {
-                // A cap of zero would park the account forever; "no cap" is the absence of
-                // the field (or of `routing.per_account_rpm`).
                 if rpm == 0 || rpm > MAX_RPM {
                     problems.push(format!(
                         "{account_path}.rpm: must be between 1 and {MAX_RPM}"
@@ -439,8 +367,6 @@ fn check_routing(routing: &RoutingKnobs, problems: &mut Vec<String>) {
             "routing.prefer: {other:?} is not \"spread\" or \"cheapest\""
         )),
     }
-    // A selection is a list of bare model ids: the router compares them against ids, so a
-    // whitespace or duplicated entry would silently never match and shrink the pool.
     if let Some(models) = &routing.models {
         if models.len() > MAX_SELECTED_MODELS {
             problems.push(format!(
@@ -473,12 +399,6 @@ fn check_routing(routing: &RoutingKnobs, problems: &mut Vec<String>) {
     }
 }
 
-/// The provider id one entry declares.
-///
-/// A `custom` block wins: it describes the host the accounts actually call. `provider` must
-/// still name something the gateway knows so a typo cannot conjure a provider — either the
-/// same id the block declares, or a compiled provider whose protocol family the operator
-/// used as the reference.
 fn resolve_provider_id(entry: &ProviderDoc, catalog: &ProviderCatalog) -> Result<String, String> {
     let declared = entry.provider.trim();
     if declared.is_empty() {
@@ -498,7 +418,6 @@ fn resolve_provider_id(entry: &ProviderDoc, catalog: &ProviderCatalog) -> Result
             "custom.id {id:?} must be 1-{MAX_PROVIDER_ID_CHARS} characters of a-z, 0-9, '-', '_' or '.'"
         ));
     }
-    // A compiled provider owns its transport; a custom row under its id would shadow it.
     if rrouter_auth::get(id).is_some() {
         return Err(format!(
             "custom.id {id} collides with a compiled provider; pick another id"
@@ -538,7 +457,6 @@ fn check_custom(custom: &CustomProvider, path: &str, problems: &mut Vec<String>)
     }
 }
 
-/// A provider id that can appear as a ref segment.
 fn valid_provider_id(id: &str) -> bool {
     !id.is_empty()
         && id.len() <= MAX_PROVIDER_ID_CHARS
@@ -548,9 +466,6 @@ fn valid_provider_id(id: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_' || c == '.')
 }
 
-/// Same rule `POST /api/models/providers` applies: an absolute http(s) URL with a host, no
-/// query and no fragment. A trailing slash is dropped because the proxy grafts the
-/// provider's path onto this origin.
 fn check_base_url(raw: &str) -> Result<(), String> {
     let parsed =
         reqwest::Url::parse(raw).map_err(|_| "must be an absolute http(s) URL".to_string())?;
@@ -563,10 +478,6 @@ fn check_base_url(raw: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// `scheme://[userinfo@]host[:port]` with a scheme the egress path supports.
-///
-/// `socks5`/`socks5h` need reqwest's `socks` feature, which the proxy workstream enables;
-/// accepting them here only means the document's shape is right.
 fn valid_proxy_url(raw: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(raw.trim()) else {
         return false;
@@ -585,9 +496,6 @@ fn canonical_dialect(name: &str) -> Option<&'static str> {
     }
 }
 
-// ---------------------------------------------------------------- redaction
-
-/// A proxy URL as a read path may show it: userinfo replaced with `***`, host and port kept.
 fn mask_proxy(url: &str) -> String {
     Credentials {
         proxy_url: Some(url.to_string()),
@@ -597,12 +505,6 @@ fn mask_proxy(url: &str) -> String {
     .unwrap_or_else(|| url.to_string())
 }
 
-/// The document with every secret replaced by its presence.
-///
-/// The imported document carries API keys and OAuth tokens, and it is also what
-/// `GET /api/free-mode` answers with. The credentials themselves are already sealed into
-/// each connection's blob, so this copy keeps the shape an operator needs (which accounts
-/// exist, whether they carry a key, which proxy they use) and drops the material.
 pub fn public_document(value: &Value) -> Value {
     let mut out = value.clone();
     if let Some(providers) = out.get_mut("providers").and_then(Value::as_array_mut) {
@@ -614,9 +516,6 @@ pub fn public_document(value: &Value) -> Value {
                 let Some(object) = account.as_object_mut() else {
                     continue;
                 };
-                // Replacing the secret with its presence, never re-deriving it from an
-                // already-redacted document: a second pass must keep reporting what the
-                // first one recorded, or a read path would claim an account has no key.
                 let strip = |object: &mut serde_json::Map<String, Value>, key: &str, flag: &str| {
                     match object.remove(key) {
                         Some(value) => {
@@ -652,22 +551,6 @@ pub fn public_document(value: &Value) -> Value {
     out
 }
 
-// ---------------------------------------------------------------- classification
-
-/// Decide whether one advertised model is free, and by which signal.
-///
-/// Two signals count, in this order:
-/// 1. the id advertises it — a `:free` suffix, or `-free` / `free-` / `free:` anywhere,
-///    case-insensitive. That is OpenRouter's `:free` convention and the `-free`/`free-`
-///    spelling most other free tiers use.
-/// 2. the published price is exactly zero for input *and* output, which is how a registry
-///    records a genuinely free model that carries no marker in its id.
-///
-/// A model that neither signal calls free is not free: an unknown price is not a free
-/// price, and guessing would spend an operator's paid quota by accident.
-///
-/// The provider is part of the contract because availability is per provider, but nothing
-/// here is provider-specific yet.
 pub fn classify_free(
     provider: &str,
     model_id: &str,
@@ -688,10 +571,6 @@ pub fn classify_free(
     (false, published_price, SOURCE_PROVIDER_LIST)
 }
 
-/// Per-million-token `input + output` price a stored `cost` blob publishes.
-///
-/// Same validity rule as the planner's: a partial price prices the missing side at zero
-/// rather than disqualifying the row, and a blob with no rate at all publishes nothing.
 fn published_price_of(cost: &Value) -> Option<f64> {
     if !cost.is_object() {
         return None;
@@ -704,7 +583,6 @@ fn published_price_of(cost: &Value) -> Option<f64> {
     Some(input.unwrap_or(0.0) + output.unwrap_or(0.0))
 }
 
-/// The registry's price for one model on one provider, when it has one.
 async fn published_price(
     store: &Store,
     provider: &str,
@@ -714,9 +592,6 @@ async fn published_price(
     Ok(rows.iter().find_map(|row| published_price_of(&row.cost)))
 }
 
-// ---------------------------------------------------------------- apply
-
-/// What one import changed, for the endpoint and the CLI summary.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
 pub struct ApplyReport {
     pub providers: usize,
@@ -726,12 +601,6 @@ pub struct ApplyReport {
     pub models: usize,
 }
 
-/// Write a validated document: providers, accounts, routing knobs and the seeded models.
-///
-/// Order matters. A custom provider is created before the connections that dispatch to it,
-/// and the stored document is written last, so a failure anywhere leaves the previous
-/// document in place (the router keeps reading the last document that fully applied).
-/// Every write is idempotent, so a retry after a partial failure converges.
 pub async fn apply(
     store: &Store,
     document: &FreeModeDocument,
@@ -763,8 +632,6 @@ pub async fn apply(
             let rpm = account.rpm.or(document.routing.per_account_rpm);
             match existing.iter().find(|conn| identity(conn, &label)) {
                 Some(conn) => {
-                    // A merge cannot express "remove this", so an absent proxy/rpm is sent
-                    // as the empty-string/zero sentinel `merge_into` understands.
                     let mut patch = account_credentials(entry, account, &label);
                     patch.proxy_url = Some(proxy.unwrap_or_default());
                     patch.free_rpm = Some(rpm.unwrap_or(0));
@@ -845,8 +712,6 @@ pub async fn apply(
 
     let stored = serde_json::to_value(document)?;
     let mut routing = document.routing.value();
-    // Preserve zero-config toggles, probe cache and public catalog metadata across Advanced
-    // document re-imports so importing accounts never wipes live probe or fallback state.
     if let Some(existing) = store.free_mode_config().await? {
         if let (Some(dst), Some(src)) = (routing.as_object_mut(), existing.routing.as_object()) {
             for key in [
@@ -866,8 +731,6 @@ pub async fn apply(
             }
         }
     }
-    // An import is the operator asking for free mode again: whatever a teardown left in the
-    // routing, the next read may discover the catalogs.
     if let Some(obj) = routing.as_object_mut() {
         obj.remove("teardown");
     }
@@ -877,18 +740,10 @@ pub async fn apply(
     Ok(report)
 }
 
-/// Does this connection already carry the document's account identity?
-///
-/// Both columns are checked because the two have moved independently in the past:
-/// `connections.name` is the operator's label and `credentials.account_label` is the one
-/// the importer writes. Accepting either is what keeps a re-import from creating a second
-/// account for a row the operator renamed in the dashboard.
 fn identity(conn: &Connection, label: &str) -> bool {
     conn.credentials.account_label.as_deref() == Some(label) || conn.name.as_deref() == Some(label)
 }
 
-/// The credential fields an account declares, minus the proxy and rpm (the import path sets
-/// those differently for create and update).
 fn account_credentials(entry: &ProviderDoc, account: &AccountDoc, label: &str) -> Credentials {
     let secret = |value: &Option<String>| {
         value
@@ -902,7 +757,6 @@ fn account_credentials(entry: &ProviderDoc, account: &AccountDoc, label: &str) -
         access_token: secret(&account.access_token),
         refresh_token: secret(&account.refresh_token),
         account_label: Some(label.to_string()),
-        // A custom provider owns its endpoint, exactly as `POST /api/connections` pins it.
         base_url_override: entry
             .custom
             .as_ref()
@@ -912,7 +766,6 @@ fn account_credentials(entry: &ProviderDoc, account: &AccountDoc, label: &str) -
     }
 }
 
-/// Create or update the custom provider one entry declares.
 async fn ensure_custom_provider(
     store: &Store,
     custom: &CustomProvider,
@@ -936,8 +789,6 @@ async fn ensure_custom_provider(
         .is_some_and(|profile| profile.display.is_some());
     let profile = ProviderProfile {
         provider: provider.to_string(),
-        // An existing custom provider keeps its shorthand: operators may have model refs
-        // written against it, and an import is not the place to rename a code.
         code: match existing.as_ref() {
             Some(profile) if is_custom => profile.code.clone(),
             _ => unique_code(store, provider).await?,
@@ -946,8 +797,13 @@ async fn ensure_custom_provider(
         dialect: Some(dialect.to_string()),
         base_url: Some(custom.base_url.trim().trim_end_matches('/').to_string()),
         created_at: existing
+            .as_ref()
             .map(|profile| profile.created_at)
             .unwrap_or_else(crate::now_unix),
+        currency: existing
+            .as_ref()
+            .map_or_else(|| "USD".to_string(), |profile| profile.currency.clone()),
+        usd_rate: existing.as_ref().map_or(1.0, |profile| profile.usd_rate),
     };
     if is_custom {
         store.update_custom_provider(&profile).await?;
@@ -957,10 +813,6 @@ async fn ensure_custom_provider(
     Ok(())
 }
 
-/// A shorthand for a new custom provider that no other provider owns.
-///
-/// `provider_profiles.code` is unique, so a collision has to be resolved here rather than
-/// failing the whole import on an unrelated provider that happens to share a slug.
 async fn unique_code(store: &Store, provider: &str) -> rrouter_core::Result<String> {
     let base = provider_catalog::slug(provider);
     for suffix in 0..100u32 {
@@ -979,21 +831,14 @@ async fn unique_code(store: &Store, provider: &str) -> rrouter_core::Result<Stri
     Ok(format!("fm-{}", &Uuid::new_v4().simple().to_string()[..8]))
 }
 
-// ---------------------------------------------------------------- discovery
-
-/// One provider's share of a discovery run.
 #[derive(Debug, Clone, Serialize)]
 pub struct ProviderDiscovery {
     pub provider: String,
     pub accounts: usize,
-    /// Distinct ids any of the provider's accounts listed.
     pub models: usize,
-    /// Of those, the ones classified free.
     pub free: usize,
 }
 
-/// One account's share of a discovery run. `error` is set instead of failing the run: one
-/// dead account must not cost the operator the rows the other accounts proved.
 #[derive(Debug, Clone, Serialize)]
 pub struct AccountDiscovery {
     pub connection_id: String,
@@ -1004,7 +849,6 @@ pub struct AccountDiscovery {
     pub error: Option<String>,
 }
 
-/// The answer of one discovery run.
 #[derive(Debug, Clone, Serialize)]
 pub struct DiscoveryReport {
     pub ok: bool,
@@ -1014,11 +858,6 @@ pub struct DiscoveryReport {
     pub catalogs: Vec<CatalogStatus>,
 }
 
-/// Ask every free-mode account for its own model list and record what it serves.
-///
-/// Each account is asked through *its own* client ([`egress`]) and its own credentials, so
-/// the rows prove that this account can serve this model — which is the only claim the free
-/// rotation makes. `only` filters to the named provider ids; empty means every provider.
 pub async fn discover(
     state: &Arc<AppState>,
     only: &[String],
@@ -1065,19 +904,10 @@ pub async fn discover(
                     let price = published_price(state.store.as_ref(), &conn.provider, &id).await?;
                     let (mut free, price, mut source) = classify_free(&conn.provider, &id, price);
                     if !free && whole_key_free_model(&conn.provider, &id) {
-                        // A whole-key free tier (Groq, Cerebras, Gemini, Mistral) prices
-                        // nothing at zero and carries no `:free`/`-free` id marker, so only
-                        // the vendored catalog says which of its models are on the free
-                        // tier. Widen *only* those rows: a billed key flagged `free_mode`
-                        // must never leak a paid model (e.g. gemini-2.5-pro, imagen/veo/tts)
-                        // into the free pool.
                         free = true;
                         source = SOURCE_PROVIDER_LIST;
                     }
                     if !free && declared.contains(&(conn.provider.clone(), id.clone())) {
-                        // The document named this model as free. A list that merely omits
-                        // the marker must not downgrade the operator's declaration; a list
-                        // that proves it free upgrades the source.
                         free = true;
                         source = SOURCE_DOCUMENT;
                     }
@@ -1102,9 +932,6 @@ pub async fn discover(
             }
             Err(error) => entry.error = Some(error),
         }
-        // The provider's account count includes the accounts that failed: it reports how
-        // many accounts the run covered, and a provider whose only account is broken must
-        // still appear in the answer.
         let counts = counted.entry(conn.provider.clone()).or_default();
         counts.0.extend(seen);
         counts.1.extend(free_ids);
@@ -1127,7 +954,6 @@ pub async fn discover(
             .filter(|source| only.is_empty() || only.iter().any(|p| p == source.provider))
             .collect();
         if !sources.is_empty() {
-            // An explicit discovery is the operator asking for rows again, teardown included.
             state.store.clear_free_mode_teardown().await?;
             report.catalogs = sync_public_catalogs_from(state, &sources).await?;
         }
@@ -1135,7 +961,6 @@ pub async fn discover(
     Ok(report)
 }
 
-/// The models the stored document declares free, as `(provider, model)`.
 async fn declared_models(store: &Store) -> rrouter_core::Result<BTreeSet<(String, String)>> {
     let Some(config) = store.free_mode_config().await? else {
         return Ok(BTreeSet::new());
@@ -1164,22 +989,12 @@ async fn declared_models(store: &Store) -> rrouter_core::Result<BTreeSet<(String
     Ok(declared)
 }
 
-/// The client one account's requests must leave through.
-///
-/// Discovery is an authenticated request on an account's own credential, so it has to leave
-/// from that account's address exactly like generation traffic: a provider that sees the
-/// catalogue fetched from a different IP than the completions is the inconsistency these
-/// accounts get suspended for. One place makes the decision so no call site can forget it.
 fn egress(state: &AppState, creds: &Credentials) -> Result<reqwest::Client, String> {
     state
         .http_for(creds)
         .map_err(|error| scrub(&error.to_string(), creds))
 }
 
-/// Fetch one account's model list through that account's credentials.
-///
-/// Errors are strings because they end up in the per-account row of the report, and they
-/// are scrubbed: an upstream body that echoes the key it rejected must not be handed back.
 async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<FetchedModel>, String> {
     let Some(spec) = state.provider_spec(&conn.provider) else {
         return Err(format!("unknown provider {}", conn.provider));
@@ -1196,7 +1011,6 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
         .map_err(|error| scrub(&error.to_string(), &conn.credentials))?;
     let base = creds.base_url_override.as_deref().unwrap_or(spec.base_url);
     let url = match (creds.base_url_override.as_deref(), spec.models_url) {
-        // An override points at a different deployment, so its catalogue wins.
         (Some(_), _) => models_registry::models_url(base),
         (None, Some(explicit)) => explicit.to_string(),
         (None, None) => models_registry::models_url(base),
@@ -1246,7 +1060,6 @@ fn provider_headers(
     Ok(headers)
 }
 
-/// A short, secret-free excerpt of an error message.
 fn scrub(text: &str, creds: &Credentials) -> String {
     let mut out = text.to_string();
     for secret in [
@@ -1264,16 +1077,12 @@ fn scrub(text: &str, creds: &Credentials) -> String {
     out.chars().take(200).collect()
 }
 
-// ---------------------------------------------------------------- zero-config public catalogs & probes
-
-/// One keyless public catalog source that RRouter can discover free models from.
 #[derive(Debug, Clone)]
 pub struct CatalogSource {
     pub provider: &'static str,
     pub url: String,
 }
 
-/// One free model parsed from a public catalog before persistence.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiscoveredCatalogModel {
     pub provider: String,
@@ -1288,7 +1097,6 @@ pub struct DiscoveredCatalogModel {
     pub price: Option<f64>,
 }
 
-/// Per-model catalog metadata stored inside `free_mode.routing._meta`.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ModelMeta {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1303,7 +1111,6 @@ pub struct ModelMeta {
     pub chat_only: bool,
 }
 
-/// Outcome of the most recent live probe for one free model.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ProbeResult {
     pub ok: bool,
@@ -1314,7 +1121,6 @@ pub struct ProbeResult {
     pub at: i64,
 }
 
-/// Status of one public catalog fetch.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct CatalogStatus {
     pub provider: String,
@@ -1325,7 +1131,6 @@ pub struct CatalogStatus {
     pub error: Option<String>,
 }
 
-/// Headline counts for the Free mode UI.
 #[derive(Debug, Clone, Copy, Default, Serialize, PartialEq, Eq)]
 pub struct FreeModeSummary {
     pub total: usize,
@@ -1335,7 +1140,6 @@ pub struct FreeModeSummary {
     pub unusable: usize,
 }
 
-/// One row in `GET /api/free-mode`'s `models` array.
 #[derive(Debug, Clone, Serialize)]
 pub struct FreeModelView {
     pub provider: String,
@@ -1359,7 +1163,6 @@ pub struct FreeModelView {
     pub probe: Option<ProbeResult>,
 }
 
-/// Full `GET /api/free-mode` and `PATCH /api/free-mode` response payload (frozen contract).
 #[derive(Debug, Clone, Serialize)]
 pub struct FreeModeStateView {
     pub enabled: bool,
@@ -1379,7 +1182,6 @@ pub struct FreeModeStateView {
     pub accounts: Vec<Value>,
 }
 
-/// `PATCH /api/free-mode` request body.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PatchSettingsRequest {
@@ -1388,7 +1190,6 @@ pub struct PatchSettingsRequest {
     pub probe_on_enable: Option<bool>,
 }
 
-/// `PATCH /api/free-mode/models` request body.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PatchModelRequest {
@@ -1397,7 +1198,6 @@ pub struct PatchModelRequest {
     pub enabled: bool,
 }
 
-/// `PATCH /api/free-mode/models` response body.
 #[derive(Debug, Clone, Serialize)]
 pub struct PatchModelResponse {
     pub ok: bool,
@@ -1408,7 +1208,6 @@ pub struct PatchModelResponse {
     pub next_fallback_model: Option<String>,
 }
 
-/// `POST /api/free-mode/probe` request body.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ProbeRequest {
@@ -1420,7 +1219,6 @@ pub struct ProbeRequest {
     pub refresh_catalogs: bool,
 }
 
-/// One model's probe response (`POST /api/free-mode/probe` single-model mode and batch items).
 #[derive(Debug, Clone, Serialize)]
 pub struct SingleProbeResponse {
     pub provider: String,
@@ -1429,7 +1227,6 @@ pub struct SingleProbeResponse {
     pub probe: ProbeResult,
 }
 
-/// Batch probe response (`POST /api/free-mode/probe` with `{}` or `{"all": true}`).
 #[derive(Debug, Clone, Serialize)]
 pub struct BatchProbeResponse {
     pub ok: bool,
@@ -1437,18 +1234,8 @@ pub struct BatchProbeResponse {
     pub results: Vec<SingleProbeResponse>,
 }
 
-// ---------------------------------------------------------------- vendored free tiers
-
-/// The vendored FreeLLMAPI catalog, hand-curated per `design/freellmapi-parity.md`.
-///
-/// It holds **only providers RRouter compiles** and records, per row, the upstream path and
-/// SHA it was read from. A row is a *seed*, never an authority over live evidence: the
-/// public catalogs (OpenCode, OpenRouter) and an account's own `/v1/models` still decide
-/// whether a model exists; this file supplies the free rule and the limits.
 const VENDORED_FREE_TIERS: &str = include_str!("../data/free-tiers.json");
 
-/// Provenance of the vendored file, so an operator (or the upstream-diff command) can tell
-/// exactly which upstream revision the data was read from.
 #[derive(Debug, Clone, Deserialize)]
 pub struct VendoredUpstream {
     pub repo: String,
@@ -1459,7 +1246,6 @@ pub struct VendoredUpstream {
     pub paths: Vec<String>,
 }
 
-/// One provider's vendored free-tier facts.
 #[derive(Debug, Clone, Deserialize)]
 pub struct VendoredProvider {
     pub id: String,
@@ -1475,17 +1261,14 @@ pub struct VendoredProvider {
     pub src: String,
 }
 
-/// Provider-wide request caps a free-tier pool enforces across every model on one account.
 #[derive(Debug, Clone, Deserialize)]
 pub struct VendoredProviderCaps {
     #[serde(default)]
     pub rpd: Option<u32>,
-    /// The lower daily cap for accounts that have bought fewer than the credit threshold.
     #[serde(default)]
     pub rpd_low_credit: Option<u32>,
 }
 
-/// One model's vendored limits (all `Option`; an absent limit means "unknown, do not gate").
 #[derive(Debug, Clone, Deserialize)]
 pub struct VendoredModel {
     pub provider: String,
@@ -1499,7 +1282,6 @@ pub struct VendoredModel {
     pub src: String,
 }
 
-/// The whole vendored catalog, parsed once at module load.
 #[derive(Debug, Clone, Deserialize)]
 pub struct VendoredFreeTiers {
     pub upstream: VendoredUpstream,
@@ -1507,8 +1289,6 @@ pub struct VendoredFreeTiers {
     pub models: Vec<VendoredModel>,
 }
 
-/// Parse the vendored catalog. A malformed or empty file is a hard error at first use:
-/// silent fallback to "no limits" would turn a typo into unexpected paid-quota spend.
 pub fn vendored_free_tiers() -> &'static VendoredFreeTiers {
     static TIERS: std::sync::LazyLock<VendoredFreeTiers> = std::sync::LazyLock::new(|| {
         serde_json::from_str(VENDORED_FREE_TIERS).expect("data/free-tiers.json must parse")
@@ -1516,11 +1296,6 @@ pub fn vendored_free_tiers() -> &'static VendoredFreeTiers {
     &TIERS
 }
 
-/// The vendored `free_rule` for `provider`, or `None` when the provider is not in the file.
-///
-/// * `"all-models-on-free-key"` — every model a free-mode account lists is free, but only
-///   on a free-mode account (Groq, Cerebras, Gemini, Mistral whole-key free tiers).
-/// * `"id-suffix:free"` — OpenRouter's `:free` id convention.
 pub fn vendored_free_rule(provider: &str) -> Option<&'static str> {
     vendored_free_tiers()
         .providers
@@ -1529,22 +1304,11 @@ pub fn vendored_free_rule(provider: &str) -> Option<&'static str> {
         .map(|p| p.free_rule.as_str())
 }
 
-/// True when `(provider, model)` is free by a whole-key free-tier rule: the provider
-/// (Groq, Cerebras, Gemini, Mistral) is a whole-key free tier **and** the model has a
-/// vendored row naming its free-tier limits. Restricting to vendored rows is what keeps a
-/// *billed* key flagged `free_mode` from leaking a paid model (gemini-2.5-pro,
-/// imagen/veo/tts) into the free pool — an unlisted model is never widened.
 pub fn whole_key_free_model(provider: &str, model: &str) -> bool {
     vendored_free_rule(provider) == Some("all-models-on-free-key")
         && vendored_model_limits(provider, model).is_some()
 }
 
-/// Vendored per-model limits for `(provider, model)`, or `None` when the file does not seed
-/// a row (the caller then treats limits as unknown and does not gate).
-///
-/// Gemini's OpenAI-compatible `/models` endpoint prefixes model ids with `"models/"`;
-/// [`rrouter_router::free_mode::normalize_model_key`] strips that prefix so discovery and
-/// runtime lookups resolve the vendored Gemini rows cleanly.
 pub fn vendored_model_limits(provider: &str, model: &str) -> Option<&'static VendoredModel> {
     let normalized = rrouter_router::free_mode::normalize_model_key(provider, model);
     vendored_free_tiers()
@@ -1553,8 +1317,6 @@ pub fn vendored_model_limits(provider: &str, model: &str) -> Option<&'static Ven
         .find(|m| m.provider == provider && m.model == normalized)
 }
 
-/// Effective per-model free-tier limits for `(provider, model)`: the vendored baseline
-/// tightened (never raised) by anything learned from provider 429/413 error bodies.
 pub fn effective_model_limits(
     rotation: &rrouter_router::FreeRotation,
     provider: &str,
@@ -1572,11 +1334,6 @@ pub fn effective_model_limits(
     rrouter_router::free_mode::ModelLimits::merge_tighter(base, learned)
 }
 
-/// Rebuild today's UTC-day request and token counters from durable `usage` rows once after
-/// boot so a restart does not forget an already-exhausted daily free-tier cap (gap 2).
-///
-/// Cheap on the steady-state hot path: an in-memory flag short-circuits after the first
-/// load, so normal requests pay zero database queries.
 pub async fn ensure_rotation_seeded(store: &Store, rotation: &rrouter_router::FreeRotation) {
     if !rotation.needs_usage_seed() {
         return;
@@ -1606,9 +1363,6 @@ pub async fn ensure_rotation_seeded(store: &Store, rotation: &rrouter_router::Fr
                 .saturating_add(row.output_tokens)
                 .saturating_add(row.cache_read_tokens)
                 .saturating_add(row.cache_write_tokens);
-            // `usage.model` stores `"{provider}/{model}"` (see `proxy.rs` `served_model`),
-            // whereas live counters key on the bare normalized `candidate.model`. Strip one
-            // leading `"{provider}/"` before normalizing so boot seeds match live lookups.
             let stripped = row
                 .model
                 .strip_prefix(&format!("{}/", row.provider))
@@ -1621,10 +1375,6 @@ pub async fn ensure_rotation_seeded(store: &Store, rotation: &rrouter_router::Fr
     rotation.seed_from_usage_at(&entries, now);
 }
 
-/// The provider-wide daily request cap for `provider` from the vendored file (OpenRouter
-/// 1000/day, 50 below the credit threshold), or `None` when the provider has no cap. `low`
-/// selects the lower tier for accounts that bought fewer than the credit threshold; the
-/// exact tier switch is a later header/key-poll concern, so callers pass it in.
 pub fn vendored_provider_daily_cap(provider: &str, low_credit: bool) -> Option<u32> {
     let caps = vendored_free_tiers()
         .providers
@@ -1639,7 +1389,6 @@ pub fn vendored_provider_daily_cap(provider: &str, low_credit: bool) -> Option<u
     }
 }
 
-/// Configured public catalog sources (env-overridable; empty env var disables a source).
 pub fn default_catalog_sources() -> Vec<CatalogSource> {
     let mut out = Vec::with_capacity(2);
     let opencode = std::env::var("RROUTER_FREE_OPENCODE_CATALOG_URL")
@@ -1669,13 +1418,6 @@ fn should_auto_discover_catalogs(state: &AppState) -> bool {
         || std::env::var("RROUTER_FREE_OPENROUTER_CATALOG_URL").is_ok()
 }
 
-/// Whether this instance's zero-config reads may reach the public catalogs.
-///
-/// A teardown (`DELETE /api/free-mode`) clears every discovery row, and the state read runs
-/// again immediately after — so that read would put the catalogs straight back and "cleared"
-/// would never be observable. The teardown therefore leaves a row with `routing.teardown:
-/// true`, and reads leave discovery alone until the operator asks for it again through
-/// `?refresh=true` or the discovery endpoint.
 fn catalogs_wanted(routing: Option<&Value>) -> bool {
     !routing
         .and_then(|routing| routing.get("teardown"))
@@ -1687,10 +1429,6 @@ fn model_key(provider: &str, model: &str) -> String {
     format!("{provider}/{model}")
 }
 
-/// Guard catalog-supplied chat base URLs against SSRF and credential smuggling: only the
-/// provider's own https host (with empty userinfo) is accepted. Loopback hosts are accepted
-/// only under `cfg(test)` so local wiremock tests can exercise the path without shipping a
-/// bypass that a crafted public catalog could use to probe the loopback.
 fn allowed_catalog_endpoint(provider: &str, url: &str) -> bool {
     let Ok(parsed) = reqwest::Url::parse(url) else {
         return false;
@@ -1717,13 +1455,6 @@ fn allowed_catalog_endpoint(provider: &str, url: &str) -> bool {
     }
 }
 
-/// Parse OpenCode's public `/inference/v1/models` (or `/zen/v1/models`) catalog.
-///
-/// Only models priced strictly `0` for both text input and text output are free. Models
-/// exposing `api["chat-completions"]` are usable OpenAI Chat targets; models that only
-/// speak another dialect (e.g. `jev-1.13-free` on `systemone`) are returned with
-/// `usable: false` so the UI can disclose them under "Not usable here" while the planner
-/// excludes them.
 pub fn parse_opencode_catalog(body: &Value) -> Vec<DiscoveredCatalogModel> {
     let Some(entries) = body.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -1820,7 +1551,6 @@ pub fn parse_opencode_catalog(body: &Value) -> Vec<DiscoveredCatalogModel> {
     out
 }
 
-/// Parse OpenRouter's public `/api/v1/models` catalog for `:free` / zero-priced models.
 pub fn parse_openrouter_catalog(body: &Value) -> Vec<DiscoveredCatalogModel> {
     let Some(entries) = body.get("data").and_then(Value::as_array) else {
         return Vec::new();
@@ -1875,14 +1605,11 @@ pub fn parse_openrouter_catalog(body: &Value) -> Vec<DiscoveredCatalogModel> {
     out
 }
 
-/// Fetch and persist the default public catalogs (`opencode`, `openrouter`).
 pub async fn sync_public_catalogs(state: &AppState) -> rrouter_core::Result<Vec<CatalogStatus>> {
     let sources = default_catalog_sources();
     sync_public_catalogs_from(state, &sources).await
 }
 
-/// Fetch and persist the given public catalog sources. Public so wiremock tests can point
-/// discovery at local mock HTTP servers without mutating process-wide environment variables.
 pub async fn sync_public_catalogs_from(
     state: &AppState,
     sources: &[CatalogSource],
@@ -1941,16 +1668,12 @@ pub async fn sync_public_catalogs_from(
         status.models = parsed.len();
         status.usable = parsed.iter().filter(|m| m.usable).count();
 
-        // A 200 whose body reshaped or emptied (zero parsed models) is a fetch failure, not
-        // "the provider now has no free models": never delete the existing pool on it.
         if parsed.is_empty() {
             status.error = Some("catalog answered 200 but parsed to zero models".to_string());
             statuses.push(status);
             continue;
         }
 
-        // Build the new public-catalog rows and replace the provider's stale ones atomically.
-        // Document/account rows for this provider are untouched.
         let rows: Vec<FreeModel> = parsed
             .iter()
             .map(|item| FreeModel {
@@ -1993,13 +1716,9 @@ pub async fn sync_public_catalogs_from(
         statuses.push(status);
     }
 
-    // Merge updated catalog statuses, metadata, and unusable keys into `free_mode.routing`
-    // without touching `enabled`, `fallback_on_quota`, `disabled_models`, `probes`, or any
-    // imported document.
     let (doc, mut routing) = load_config_parts(state.store.as_ref()).await?;
     {
         let obj = ensure_object(&mut routing);
-        // Merge `_meta` per model key.
         let mut meta_map = obj
             .get("_meta")
             .and_then(Value::as_object)
@@ -2012,9 +1731,6 @@ pub async fn sync_public_catalogs_from(
         }
         obj.insert("_meta".to_string(), Value::Object(meta_map));
 
-        // A provider whose fetch succeeded (`error` is None) refreshes its `unusable_models`
-        // entries and its catalog status. A failed fetch must not overwrite a previous good
-        // status (`models` -> 0) nor clear the provider's existing `unusable_models`.
         let succeeded: BTreeSet<&str> = statuses
             .iter()
             .filter(|st| st.error.is_none())
@@ -2041,8 +1757,6 @@ pub async fn sync_public_catalogs_from(
             json!(unusable.into_iter().collect::<Vec<_>>()),
         );
 
-        // Merge `catalogs` per provider. Only a successful fetch may replace an existing
-        // status; a failed one records its error only when no prior status exists.
         let mut catalog_map: BTreeMap<String, CatalogStatus> = obj
             .get("catalogs")
             .and_then(|v| serde_json::from_value::<Vec<CatalogStatus>>(v.clone()).ok())
@@ -2068,8 +1782,6 @@ pub async fn sync_public_catalogs_from(
     Ok(statuses)
 }
 
-/// Keep public free-model catalogs fresh in the background: initial pass shortly after
-/// startup, then every 30 minutes. Failures are logged, never fatal.
 pub fn spawn_catalog_sync(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
@@ -2090,16 +1802,10 @@ pub fn spawn_catalog_sync(state: Arc<AppState>) {
     });
 }
 
-/// Read the stored `(document, routing)` pair. A fresh install starts from the zero-config
-/// defaults; a teardown keeps its routing (the operator's knobs and the teardown marker)
-/// but has no document.
 async fn load_config_parts(store: &Store) -> rrouter_core::Result<(Value, Value)> {
     let config = store.free_mode_config().await?;
     Ok(match config {
         Some(cfg) if has_imported_document(&cfg.document) => (cfg.document, cfg.routing),
-        // A row without a document (teardown) still carries the routing the operator
-        // toggled and the teardown marker, so follow-ups keep both; a missing row starts
-        // from the defaults.
         Some(cfg) => (Value::Null, cfg.routing),
         None => (Value::Null, rrouter_store::zero_config_routing()),
     })
@@ -2112,13 +1818,10 @@ fn ensure_object(value: &mut Value) -> &mut Map<String, Value> {
     value.as_object_mut().expect("object initialized above")
 }
 
-/// Whether a stored `free_mode.document` represents a real imported document (versus a
-/// zero-config row created by catalog discovery or toggles).
 fn has_imported_document(doc: &Value) -> bool {
     doc.is_object() && doc.get("providers").is_some()
 }
 
-/// Public-facing `routing` object (internal metadata/probe caches stripped).
 fn public_routing(routing: &Value, enabled: bool, fallback_on_quota: bool) -> Value {
     let mut out = Map::new();
     out.insert("enabled".to_string(), Value::Bool(enabled));
@@ -2159,7 +1862,6 @@ fn public_routing(routing: &Value, enabled: bool, fallback_on_quota: bool) -> Va
     Value::Object(out)
 }
 
-/// Build the full `GET /api/free-mode` state view.
 pub async fn state_view(
     state: &AppState,
     refresh: bool,
@@ -2407,8 +2109,6 @@ fn summarize_models(models: &[FreeModelView]) -> FreeModeSummary {
     s
 }
 
-/// Choose the first model that automatic fallback would pick right now (matching the
-/// planner's working-fastest-first ordering).
 fn pick_next_fallback_model(models: &[FreeModelView]) -> Option<String> {
     let mut candidates: Vec<&FreeModelView> = models
         .iter()
@@ -2422,9 +2122,6 @@ fn pick_next_fallback_model(models: &[FreeModelView]) -> Option<String> {
     candidates.first().map(|m| m.model.clone())
 }
 
-/// Apply `PATCH /api/free-mode` (zero-config toggles). When `enabled` flips `false -> true`
-/// and `probe_on_enable` is `true` (default), probes enabled usable models concurrently,
-/// detached from this answer.
 pub async fn patch_settings(
     state: &Arc<AppState>,
     req: PatchSettingsRequest,
@@ -2453,15 +2150,8 @@ pub async fn patch_settings(
     let should_probe = !was_enabled
         && now_enabled
         && req.probe_on_enable.unwrap_or(true)
-        // Nothing discovered yet (a fresh instance, or after teardown): there is no model
-        // to probe, and the catalogs get discovered by the next state read anyway.
         && view.summary.enabled > 0;
     if should_probe {
-        // The pool IS on after the save above; a probe failure is a diagnostic, not a
-        // reason to answer the PATCH with an error. The probes are live upstream sends with
-        // their own timeouts (a whole free pool is tens of seconds), so they run detached:
-        // the toggle itself is a store write and must answer immediately. Nothing in this
-        // answer reads probe state, so the caller never waits for them.
         let state = Arc::clone(state);
         let summary = view.summary;
         tokio::spawn(async move {
@@ -2477,7 +2167,6 @@ pub async fn patch_settings(
     Ok(view)
 }
 
-/// Apply `PATCH /api/free-mode/models` to enable or disable one discovered model.
 pub async fn patch_model(
     state: &AppState,
     req: PatchModelRequest,
@@ -2550,7 +2239,6 @@ pub async fn patch_model(
     })
 }
 
-/// Probe one discovered free model right now and persist the outcome.
 pub async fn probe_one(
     state: &AppState,
     raw_provider: &str,
@@ -2590,7 +2278,6 @@ pub async fn probe_one(
     Ok(outcome)
 }
 
-/// Probe every enabled usable free model concurrently (bounded by [`PROBE_CONCURRENCY`]).
 pub async fn probe_all(
     state: &AppState,
     refresh_catalogs: bool,
@@ -2698,10 +2385,6 @@ async fn run_single_probe(
     let chosen_conn = active_free.or(active_normal);
     let has_account = chosen_conn.is_some();
 
-    // Anonymous dispatch reuses the exact guard the proxy uses: only a verified free
-    // public-catalog row on an anonymous-capable provider yields an endpoint. A probe that
-    // cannot be anonymous (paid row, unsupported provider, no verified endpoint) falls
-    // through to the "add a key" answer instead of fabricating a `Bearer public` send.
     let anonymous_endpoint = if chosen_conn.is_none() {
         anonymous_endpoint_for(state.store.as_ref(), &target.provider, &target.model).await
     } else {
@@ -2798,8 +2481,6 @@ async fn run_single_probe(
                 axum::http::header::AUTHORIZATION,
                 axum::http::HeaderValue::from_static("Bearer public"),
             );
-            // `anonymous_endpoint_for` already verified the endpoint against
-            // `allowed_catalog_endpoint`, so this URL is safe to use verbatim.
             let url = anonymous_endpoint.expect("checked Some above");
             (state.http.clone(), headers, url, None, ANONYMOUS_CONNECTION)
         }
@@ -2957,9 +2638,6 @@ async fn run_single_probe(
     }
 }
 
-// ---------------------------------------------------------------- proxy helpers
-
-/// True when both the free pool AND automatic fallback on paid quota/429/402 are turned on.
 pub async fn fallback_enabled(store: &Store) -> bool {
     let Ok(Some(cfg)) = store.free_mode_config().await else {
         return false;
@@ -2977,11 +2655,6 @@ pub async fn fallback_enabled(store: &Store) -> bool {
     enabled && fallback
 }
 
-/// Verified endpoint for an anonymous free-tier send (`opencode` `Bearer public`), or `None`
-/// if `(provider, model)` is NOT a verified usable public-catalog free model.
-///
-/// This is the hard guard guaranteeing anonymous `Bearer public` can never be used for a
-/// paid model or an unsupported dialect.
 pub async fn anonymous_endpoint_for(store: &Store, provider: &str, model: &str) -> Option<String> {
     if !supports_anonymous_free(provider) {
         return None;
@@ -3018,8 +2691,6 @@ pub async fn anonymous_endpoint_for(store: &Store, provider: &str, model: &str) 
     )
 }
 
-/// True when `(provider, model)` is a free model that only declares `chat-completions`
-/// (not `responses`), so an inbound `/v1/responses` request must translate to OpenAI Chat.
 pub async fn is_chat_only_free_model(store: &Store, provider: &str, model: &str) -> bool {
     let key = model_key(provider, model);
     if let Ok(Some(cfg)) = store.free_mode_config().await {
@@ -3033,7 +2704,6 @@ pub async fn is_chat_only_free_model(store: &Store, provider: &str, model: &str)
             return chat_only;
         }
     }
-    // Safe fallback for OpenCode public-catalog free rows when `_meta` wasn't populated.
     if provider == "opencode" {
         if let Ok(rows) = store.list_free_models().await {
             return rows.iter().any(|row| {
@@ -3047,13 +2717,6 @@ pub async fn is_chat_only_free_model(store: &Store, provider: &str, model: &str)
     false
 }
 
-/// True when `(provider, model)` is a verified free public-catalog model — one the planner
-/// may serve from a *keyed* account on that provider (OpenRouter `:free`) or anonymously
-/// (OpenCode). Distinct from [`is_chat_only_free_model`] (a dialect fact) and from
-/// [`anonymous_endpoint_for`] (which only admits anonymous-capable providers): the
-/// provider-wide free-tier cooldown must skip a keyed OpenRouter `:free` model just as it
-/// skips an anonymous OpenCode one, or one exhausted cap fans out across every model on the
-/// account.
 pub async fn is_public_catalog_free_model(store: &Store, provider: &str, model: &str) -> bool {
     let Ok(rows) = store.list_free_models().await else {
         return false;
@@ -3066,17 +2729,6 @@ pub async fn is_public_catalog_free_model(store: &Store, provider: &str, model: 
     })
 }
 
-/// True when an upstream 429 is a *platform-wide* free-tier limit that should cool the
-/// whole provider rather than one model. Two providers publish such a limit:
-///
-/// * **OpenCode** — its account/IP-wide `FreeUsageLimitError`.
-/// * **OpenRouter** — its own `:free` request caps (`free-models-per-min` /
-///   `free-models-per-day`), signalled by a message `"Rate limit exceeded: free-models-per-…"`
-///   and `metadata.provider_name` absent *or* `null` (OpenRouter is the limiter, not an
-///   upstream model provider). An OpenRouter 429 that names a real `provider_name`/`raw`
-///   (e.g. Google) is the upstream provider throttling, not OpenRouter's platform cap: that
-///   is a per-model limit, so it must NOT cool the whole provider — the breaker's
-///   `(connection, model)` cooldown and cross-model fallback own it.
 pub fn is_free_usage_limit_error(status: u16, body: &str) -> bool {
     if status != 429 {
         return false;
@@ -3087,25 +2739,18 @@ pub fn is_free_usage_limit_error(status: u16, body: &str) -> bool {
     if body.to_ascii_lowercase().contains("free usage limit") {
         return true;
     }
-    // OpenRouter's platform cap is announced in prose, which a non-JSON or reshaped body
-    // still carries. Match the message prefix before any JSON parse so a plain-text body
-    // is classified too.
     if body
         .to_ascii_lowercase()
         .contains("rate limit exceeded: free-models-per-")
     {
         return true;
     }
-    // Otherwise, a platform cap is a 429 whose `metadata` names no upstream provider
-    // (absent or `null`) and carries no `raw` inner error.
     let Ok(value) = serde_json::from_str::<Value>(body) else {
         return false;
     };
     let Some(metadata) = value.pointer("/error/metadata") else {
         return false;
     };
-    // An upstream-provider error names who refused (a non-null string) or carries an inner
-    // `raw`; either is a per-model limit, not a platform cap.
     if metadata
         .get("provider_name")
         .and_then(Value::as_str)
@@ -3114,17 +2759,12 @@ pub fn is_free_usage_limit_error(status: u16, body: &str) -> bool {
     {
         return false;
     }
-    // `error_type` (when present) is a second, provider-independent signal.
     matches!(
         metadata.get("error_type").and_then(Value::as_str),
         Some("rate_limit_exceeded" | "free_models_per_day" | "free_models_per_minute")
     )
 }
 
-/// True when a 429/413 body names a *daily* exhaustion (per-day quota, "daily limit",
-/// "requests per day", "tokens per day", RPD/TPD) rather than a transient per-minute
-/// throttle. A daily-exhausted model/account parks until UTC midnight instead of the 1 h
-/// cap a transient 429 earns.
 pub fn is_daily_exhaustion(status: u16, body: &str) -> bool {
     if status != 429 && status != 413 {
         return false;
@@ -3167,10 +2807,6 @@ fn has_ascii_word(haystack: &str, word: &str) -> bool {
     false
 }
 
-/// Cooldown duration for a platform-wide free-tier 429 (`FreeUsageLimitError` or
-/// OpenRouter `free-models-per-*`). A daily cap lifts the 1 h clamp to 24 h (parking until
-/// the provider's `X-RateLimit-Reset` or the next UTC midnight), whereas a transient
-/// per-minute/unknown cap stays clamped at 1 h.
 pub fn free_cooldown_duration(
     status: u16,
     retry_after: Option<u64>,
@@ -3187,8 +2823,6 @@ pub fn free_cooldown_duration(
     Duration::from_secs(secs)
 }
 
-/// Cooldown duration for a daily exhaustion: prefers an authoritative header/reset/body
-/// hint, otherwise parks until the next UTC midnight (clamped to `30..=86_400` s).
 pub fn daily_park_duration(retry_after: Option<u64>, body: &str, now_unix: i64) -> Duration {
     let secs = free_tier_cooldown_secs(retry_after, body, now_unix)
         .or_else(|| retry_hint_from_body(body))
@@ -3199,7 +2833,6 @@ pub fn daily_park_duration(retry_after: Option<u64>, body: &str, now_unix: i64) 
     Duration::from_secs(secs)
 }
 
-/// Parse an HTTP `Retry-After` header into whole seconds (ignores HTTP-date values).
 pub fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     let raw = headers
         .get(reqwest::header::RETRY_AFTER)?
@@ -3215,15 +2848,8 @@ pub fn parse_retry_after_secs(headers: &reqwest::header::HeaderMap) -> Option<u6
         .map(|v| v.ceil() as u64)
 }
 
-/// Hard ceiling for a learned/observed retry delay: upstream clamps its own to 24 h, and
-/// parking a free account longer than a day is an operator action, not a throttle.
 const MAX_RETRY_HINT_SECS: u64 = 86_400;
 
-/// Retry delay in whole seconds from an upstream 429/503/413 answer, in the order the
-/// parity doc fixes: the `Retry-After` header (integer, fractional, or HTTP-date) wins;
-/// otherwise a bounded body walk for `retryDelay` / `retry_after` / `retryAfterSeconds`;
-/// otherwise anchored prose ("try again in N s/m/ms"). Clamped to 24 h. `None` when the
-/// upstream said nothing.
 pub fn retry_hint(headers: &reqwest::header::HeaderMap, body: &str) -> Option<u64> {
     if let Some(secs) = retry_after_header_secs(headers) {
         return Some(secs.min(MAX_RETRY_HINT_SECS));
@@ -3231,8 +2857,6 @@ pub fn retry_hint(headers: &reqwest::header::HeaderMap, body: &str) -> Option<u6
     retry_hint_from_body(body)
 }
 
-/// Body-only retry hint (field walk then anchored prose), for call sites that already
-/// parsed the header separately. Clamped to 24 h.
 pub fn retry_hint_from_body(body: &str) -> Option<u64> {
     if let Some(secs) = body_retry_after(body) {
         return Some(secs.min(MAX_RETRY_HINT_SECS));
@@ -3240,8 +2864,6 @@ pub fn retry_hint_from_body(body: &str) -> Option<u64> {
     prose_retry_after(body).map(|secs| secs.min(MAX_RETRY_HINT_SECS))
 }
 
-/// `Retry-After` header as whole seconds: integer, fractional, or an HTTP-date (RFC 7231
-/// IMF-fixdate / RFC 2822), clamped to 24 h.
 pub fn retry_after_header_secs(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     retry_after_header_secs_at(headers, jiff::Timestamp::now())
         .map(|secs| secs.min(MAX_RETRY_HINT_SECS))
@@ -3264,13 +2886,11 @@ fn retry_after_header_secs_at(
             return Some(frac.ceil() as u64);
         }
     }
-    // HTTP-date form (RFC 7231 IMF-fixdate): "Wed, 21 Oct 2026 07:28:00 GMT".
     let when = jiff::fmt::rfc2822::parse(raw).ok()?.timestamp();
     let wait = when.as_second() - now.as_second();
     (wait > 0).then_some(wait as u64)
 }
 
-/// Depth-capped walk of a JSON error body for a retry delay field.
 fn body_retry_after(body: &str) -> Option<u64> {
     let value: Value = serde_json::from_str(body).ok()?;
     const KEYS: &[&str] = &[
@@ -3318,8 +2938,6 @@ fn parse_seconds_value(value: &Value) -> Option<u64> {
         }
         return None;
     }
-    // Protobuf / Gemini `google.rpc.RetryInfo.retryDelay` carries a duration string like
-    // `"45s"`, `"1.5s"`, or `"500ms"` (or a bare numeric string).
     let raw = value.as_str()?.trim();
     if raw.is_empty() {
         return None;
@@ -3335,11 +2953,6 @@ fn parse_seconds_value(value: &Value) -> Option<u64> {
     parse_duration_secs_exact(raw)
 }
 
-/// Anchored prose retry hints like `"Please try again in 640ms."`, `"in 2.04s"`,
-/// `"in 7m30.144s"`, `"retry in 2m"`, `"try again in 1 hour"`, `"retry after 45s"`.
-///
-/// Only word-bounded multi-word retry phrases followed by whitespace or `:` qualify, so
-/// unrelated text like `"contain 5m tokens"` or `"within 5m"` is never misread.
 fn prose_retry_after(body: &str) -> Option<u64> {
     let lower = body.to_ascii_lowercase();
     let bytes = lower.as_bytes();
@@ -3354,8 +2967,6 @@ fn prose_retry_after(body: &str) -> Option<u64> {
                 continue;
             }
             let after = &lower[end..];
-            // Require a separator (` `, `\t`, `:`) right after the phrase so e.g.
-            // "retry into" cannot match.
             let Some(first) = after.chars().next() else {
                 continue;
             };
@@ -3372,18 +2983,12 @@ fn prose_retry_after(body: &str) -> Option<u64> {
     best
 }
 
-/// Parse an exact duration string (`"45s"`, `"1.5s"`, `"500ms"`, `"7m30.144s"`), rejecting
-/// any trailing garbage.
 fn parse_duration_secs_exact(s: &str) -> Option<u64> {
     let lower = s.trim().to_ascii_lowercase();
     let (secs, rest) = parse_leading_duration_secs(&lower)?;
     rest.trim().is_empty().then_some(secs)
 }
 
-/// Parse one or more contiguous duration components from the start of lowercase `s`
-/// (longest unit match first: `ms`, `s`, `m`, `h`, `d` and their long English names),
-/// summing compound forms like `"7m30.144s"` or `"1h 30m"`. Positive sub-second waits
-/// (e.g. `"640ms"`, `"20ms"`) round up to `1` s.
 fn parse_leading_duration_secs(s: &str) -> Option<(u64, &str)> {
     let mut rest = s.trim_start_matches([' ', '\t']);
     let mut total_secs = 0.0_f64;
@@ -3434,7 +3039,6 @@ fn parse_single_duration_component(s: &str) -> Option<(f64, &str)> {
         return None;
     }
     let after_num = s[i..].trim_start_matches([' ', '\t']);
-    // Longest unit match first so `ms` / `milliseconds` is matched before `m`.
     const UNITS: &[(&str, f64)] = &[
         ("milliseconds", 0.001),
         ("millisecond", 0.001),
@@ -3462,8 +3066,6 @@ fn parse_single_duration_component(s: &str) -> Option<(f64, &str)> {
     ];
     for &(unit, mult) in UNITS {
         if let Some(tail) = after_num.strip_prefix(unit) {
-            // Reject partial identifier matches like "5meters" or "5mb", while still
-            // allowing compound durations like "7m30.144s" where `'3'` is non-alphabetic.
             if tail.chars().next().is_some_and(|c| c.is_ascii_alphabetic()) {
                 continue;
             }
@@ -3473,16 +3075,8 @@ fn parse_single_duration_component(s: &str) -> Option<(f64, &str)> {
     None
 }
 
-/// Re-exported from `rrouter-router` so learned limits and rotation share one enum.
 pub use rrouter_router::free_mode::LimitKind;
 
-/// Parse a limit the provider states in an error body:
-/// - `"Limit 30000 requests per minute"` / `"Limit 12000 tokens per minute"`
-/// - `"on tokens per minute (TPM): Limit 12000, Used 11500, Requested 1000"` (Groq 413/429)
-/// - `"quota exceeded for the day: 50 requests per day"`
-///
-/// Only ever *tightens* the stored value at the call site, never raises it. `None` when no
-/// recognizable positive limit is present.
 pub fn learn_limit_from_error(body: &str) -> Option<(LimitKind, u64)> {
     let lower = body.to_ascii_lowercase();
     let units: &[(&str, LimitKind, bool)] = &[
@@ -3506,17 +3100,14 @@ pub fn learn_limit_from_error(body: &str) -> Option<(LimitKind, u64)> {
             continue;
         };
         let before = &lower[..idx];
-        // 1. Number immediately before the unit: "Limit 30000 requests per minute".
         if let Some(n) = trailing_number(before).filter(|&n| n > 0) {
             return Some((kind, n));
         }
-        // 2. Number immediately after the unit: "requests per minute: 30".
         let after = &lower[idx + unit.len()..];
         let after_clean = after.trim_start_matches([' ', '\t', ':', '=', ')']);
         if let Some(n) = leading_number(after_clean).filter(|&n| n > 0) {
             return Some((kind, n));
         }
-        // 3. Groq 413/429 format: "on tokens per minute (TPM): Limit 12000, Used ...".
         let window_after: String = after.chars().take(48).collect();
         if let Some(lim_pos) = window_after.find("limit") {
             let after_limit =
@@ -3578,12 +3169,6 @@ fn leading_number(s: &str) -> Option<u64> {
     digits.parse().ok()
 }
 
-/// Whole seconds until a free-tier cap resets, from the most authoritative signal
-/// available. The HTTP `Retry-After` header (already parsed into `retry_after`) wins;
-/// otherwise an OpenRouter platform-cap 429 carries
-/// `error.metadata.headers.X-RateLimit-Reset` (epoch **milliseconds**, string or number),
-/// which parks a per-day cap until the provider's own reset instead of re-probing every
-/// 300 s. `None` when neither is present, so callers fall back to their own default.
 pub fn free_tier_cooldown_secs(retry_after: Option<u64>, body: &str, now_unix: i64) -> Option<u64> {
     if let Some(secs) = retry_after {
         return Some(secs);
@@ -3602,12 +3187,6 @@ pub fn free_tier_cooldown_secs(retry_after: Option<u64>, body: &str, now_unix: i
     Some((reset - now_unix) as u64)
 }
 
-/// Extract a concise, credential-scrubbed provider error message for probe responses.
-///
-/// OpenRouter wraps an upstream provider's refusal behind the generic
-/// `"Provider returned error"`; the real reason sits in `error.metadata.raw` (a JSON
-/// string the inner provider sent). Unwrap it so the operator and the UI see *why* the
-/// free model failed instead of a placeholder that names nothing.
 pub fn extract_provider_error_message(body: &str, creds: Option<&Credentials>) -> String {
     let extracted = serde_json::from_str::<Value>(body)
         .ok()
@@ -3630,11 +3209,6 @@ pub fn extract_provider_error_message(body: &str, creds: Option<&Credentials>) -
     }
 }
 
-/// OpenRouter's `error.metadata.raw`, unwrapped one level, when the outer message is the
-/// unhelpful `"Provider returned error"`. `raw` is the inner provider's own error and can
-/// be a JSON string (a provider error body), an already-parsed object, or a plain-text
-/// sentence — the plain-text form is the common upstream 429. Read the inner
-/// `error.message`/`message` from JSON, else return the raw text itself.
 fn openrouter_inner_message(value: &Value) -> Option<Value> {
     let metadata = value.pointer("/error/metadata")?;
     let raw = metadata.get("raw")?;
@@ -3651,7 +3225,6 @@ fn openrouter_inner_message(value: &Value) -> Option<Value> {
                     }
                 }
             }
-            // Plain-text raw (not JSON): the sentence is itself the reason.
             if text.trim().is_empty() {
                 None
             } else {
@@ -3674,8 +3247,6 @@ mod tests {
         published_price_of(&json!({ "input": input, "output": output }))
     }
 
-    /// The vendored catalog parses, records its upstream provenance (repo + sha + MIT
-    /// notice), and answers the free rule and per-model limits the routing paths read.
     #[test]
     fn vendored_free_tiers_parse_and_expose_rules_and_limits() {
         let tiers = vendored_free_tiers();
@@ -3690,8 +3261,6 @@ mod tests {
         assert_eq!(tiers.upstream.license, "MIT");
         assert!(tiers.upstream.paths.len() >= 8, "tracked paths recorded");
 
-        // Whole-key free tiers carry the all-models-on-free-key rule; OpenRouter keeps
-        // its `:free` suffix rule.
         assert_eq!(vendored_free_rule("groq"), Some("all-models-on-free-key"));
         assert_eq!(
             vendored_free_rule("cerebras"),
@@ -3705,7 +3274,6 @@ mod tests {
         assert_eq!(vendored_free_rule("openrouter"), Some("id-suffix:free"));
         assert_eq!(vendored_free_rule("opencode"), None);
 
-        // OpenRouter's provider-wide daily cap is recorded (the gap-3 signal).
         let openrouter = tiers
             .providers
             .iter()
@@ -3715,8 +3283,6 @@ mod tests {
         assert_eq!(caps.rpd, Some(1000));
         assert_eq!(caps.rpd_low_credit, Some(50));
 
-        // Groq's corrected final limits (TPM raised to 12000, TPD cut to 100000) survive
-        // the UPDATE-chain reconciliation the parity doc describes.
         let groq = vendored_model_limits("groq", "llama-3.3-70b-versatile").expect("groq row");
         assert_eq!(groq.rpm, Some(30));
         assert_eq!(groq.rpd, Some(1000));
@@ -3724,13 +3290,9 @@ mod tests {
         assert_eq!(groq.tpd, Some(100000));
         assert_eq!(groq.context, Some(131072));
 
-        // Gemini's stale 250/1000 RPD was corrected to the live 20 RPD free pool.
         let gemini = vendored_model_limits("gemini", "gemini-2.5-flash").expect("gemini row");
         assert_eq!(gemini.rpd, Some(20));
 
-        // Cerebras: the three originally-seeded rows were removed from the free tier (V2),
-        // and gpt-oss-120b was re-added (V10) and corrected to the shared 5 RPM / 30K TPM /
-        // 2400 RPD / 1M TPD free pool (V13). The removed qwen-3-coder-480b must not appear.
         let cerebras = vendored_model_limits("cerebras", "gpt-oss-120b").expect("cerebras row");
         assert_eq!(cerebras.rpm, Some(5));
         assert_eq!(cerebras.rpd, Some(2400));
@@ -3738,7 +3300,6 @@ mod tests {
         assert_eq!(cerebras.tpd, Some(1000000));
         assert!(vendored_model_limits("cerebras", "qwen-3-coder-480b").is_none());
 
-        // Mistral's context window was corrected 131K → 262K (V12).
         let mistral =
             vendored_model_limits("mistral", "mistral-large-latest").expect("mistral row");
         assert_eq!(mistral.context, Some(262144));
@@ -3746,18 +3307,13 @@ mod tests {
         assert!(vendored_model_limits("groq", "does-not-exist").is_none());
     }
 
-    /// The whole-key free rule widens only a vendored model row, so a billed key flagged
-    /// `free_mode` can never leak a paid model into the pool.
     #[test]
     fn whole_key_free_model_widens_only_vendored_rows() {
-        // A vendored Groq model is free; a non-vendored id on the same whole-key provider
-        // (gemini-2.5-pro, or any unlisted id) is not.
         assert!(whole_key_free_model("groq", "llama-3.3-70b-versatile"));
         assert!(whole_key_free_model("gemini", "gemini-2.5-flash"));
         assert!(!whole_key_free_model("gemini", "gemini-2.5-pro"));
         assert!(!whole_key_free_model("groq", "gpt-5-expensive"));
 
-        // Providers without the whole-key rule never widen, even for a vendored id.
         assert!(!whole_key_free_model(
             "openrouter",
             "llama-3.3-70b-versatile"
@@ -3766,19 +3322,15 @@ mod tests {
         assert!(!whole_key_free_model("unknown", "llama-3.3-70b-versatile"));
     }
 
-    /// The provider-wide daily cap comes from the vendored file, with a lower tier for
-    /// low-credit accounts; providers without a cap return `None`.
     #[test]
     fn vendored_provider_daily_cap_selects_the_tier() {
         assert_eq!(vendored_provider_daily_cap("openrouter", false), Some(1000));
         assert_eq!(vendored_provider_daily_cap("openrouter", true), Some(50));
-        // No cap for the whole-key providers.
         assert_eq!(vendored_provider_daily_cap("groq", false), None);
         assert_eq!(vendored_provider_daily_cap("gemini", true), None);
         assert_eq!(vendored_provider_daily_cap("unknown", false), None);
     }
 
-    /// The two signals, in the order the contract names them.
     #[test]
     fn an_advertised_free_id_wins_before_any_price() {
         assert_eq!(
@@ -3793,12 +3345,9 @@ mod tests {
             classify_free("openrouter", "free-gpt-oss", None),
             (true, None, SOURCE_PROVIDER_LIST)
         );
-        // Case does not matter, and neither does the provider.
         assert!(classify_free("anything", "MODEL:FREE", None).0);
     }
 
-    /// A zero registry price is free only when it is really zero: an unpublished price is
-    /// an unknown price, and guessing would spend paid quota.
     #[test]
     fn only_an_exact_zero_price_is_free_from_the_registry() {
         assert_eq!(
@@ -3813,14 +3362,11 @@ mod tests {
             classify_free("openai", "gpt-4.1-mini", None),
             (false, None, SOURCE_PROVIDER_LIST)
         );
-        // A blob that publishes no rate at all has no price.
         assert_eq!(published_price_of(&json!({})), None);
         assert_eq!(published_price_of(&json!("free")), None);
-        // A cache-only blob still publishes a price: the planner prices it the same way.
         assert_eq!(published_price_of(&json!({ "cache_read": 0.0 })), Some(0.0));
     }
 
-    /// A word that merely contains the letters is not an advertisement.
     #[test]
     fn freeform_is_not_free() {
         assert!(!classify_free("x", "freeform-7b", None).0);
@@ -3871,12 +3417,9 @@ mod tests {
         );
         assert_eq!(public["proxies"]["p1"], "http://***@10.0.0.1:8080");
 
-        // Applying it twice is stable, which is what makes it safe on a read path.
         assert_eq!(public_document(&public), public);
     }
 
-    /// OpenCode Zen: zero-priced chat models are usable; `jev-1.13-free` (systemone) is
-    /// recorded but marked unusable with the exact reason the UI discloses.
     #[test]
     fn opencode_catalog_keeps_chat_free_and_marks_systemone_unusable() {
         let body = json!({
@@ -3930,7 +3473,6 @@ mod tests {
         );
     }
 
-    /// OpenRouter: `:free` suffix OR zero pricing; always `key_required`.
     #[test]
     fn openrouter_catalog_marks_free_suffix_and_zero_price_key_required() {
         let body = json!({
@@ -3949,14 +3491,11 @@ mod tests {
             assert_eq!(m.price, Some(0.0));
             assert!(m.chat_only);
         }
-        // The `:free` suffix alone is enough even if the price string ever went nonzero.
         assert!(models
             .iter()
             .any(|m| m.model == "inclusionai/ling-3.2-flash:free"));
     }
 
-    /// OpenCode's account/IP-wide free limit is recognized by its type token, its prose, or
-    /// both; other 429s and other statuses are not.
     #[test]
     fn free_usage_limit_error_is_only_the_ip_wide_429() {
         let body = r#"{"type":"error","error":{"type":"FreeUsageLimitError","message":"Free usage limit reached."}}"#;
@@ -3967,45 +3506,32 @@ mod tests {
         assert!(!is_free_usage_limit_error(200, body));
     }
 
-    /// OpenRouter's own `:free` request cap is a platform-wide limit (cool the provider);
-    /// its upstream-provider 429 is per-model (cool the model, fall back). The real
-    /// platform-cap body carries `provider_name: null` and no `error_type` — it is
-    /// announced in the message prose — while the upstream-provider form names a real
-    /// provider.
     #[test]
     fn openrouter_free_tier_cap_cools_the_provider_but_provider_429_does_not() {
-        // OpenRouter's real per-day cap body (provider_name is null, no error_type).
         let platform_day = r#"{"error":{"message":"Rate limit exceeded: free-models-per-day. Add 10 credits to unlock 1000 free model requests per day","code":429,"metadata":{"headers":{"X-RateLimit-Limit":"50","X-RateLimit-Remaining":"0","X-RateLimit-Reset":"1741305600000"},"provider_name":null}}}"#;
         assert!(is_free_usage_limit_error(429, platform_day));
 
-        // The per-minute variant.
         let platform_min = r#"{"error":{"message":"Rate limit exceeded: free-models-per-min","code":429,"metadata":{"provider_name":null}}}"#;
         assert!(is_free_usage_limit_error(429, platform_min));
 
-        // The upstream provider (Google) throttled: named via a real provider_name.
         let provider = r#"{"error":{"code":429,"message":"Provider returned error","metadata":{"provider_name":"Google AI Studio","raw":"google/gemma-3-27b-it:free is temporarily rate-limited upstream"}}}"#;
         assert!(
             !is_free_usage_limit_error(429, provider),
             "an upstream provider 429 is per-model, not a platform cap"
         );
 
-        // Neither signal: an ordinary 429 is not a free-tier limit.
         assert!(!is_free_usage_limit_error(
             429,
             r#"{"error":{"code":429,"message":"too many requests"}}"#
         ));
     }
 
-    /// The probe surfaces the *inner* provider reason behind OpenRouter's generic
-    /// "Provider returned error", not the placeholder.
     #[test]
     fn extract_message_unwraps_openrouter_metadata_raw() {
-        // JSON-string raw: the inner provider's error body.
         let json_raw = r#"{"error":{"code":429,"message":"Provider returned error","metadata":{"raw":"{\"error\":{\"message\":\"Resource exhausted: gemini rate limit\"}}","provider_name":"Google"}}}"#;
         let msg = extract_provider_error_message(json_raw, None);
         assert_eq!(msg, "Resource exhausted: gemini rate limit");
 
-        // Plain-text raw: the sentence is itself the reason.
         let plain_raw = r#"{"error":{"code":429,"message":"Provider returned error","metadata":{"raw":"google/gemma-3-27b-it:free is temporarily rate-limited upstream. Please retry shortly, or add your own key to accumulate your rate limits: https://openrouter.ai/settings/integrations","provider_name":"Google AI Studio"}}}"#;
         let msg = extract_provider_error_message(plain_raw, None);
         assert!(
@@ -4013,14 +3539,12 @@ mod tests {
             "plain-text raw must surface verbatim, got {msg:?}"
         );
 
-        // Without a raw inner message, the outer message is the fallback.
         let plain = r#"{"error":{"code":429,"message":"Provider returned error"}}"#;
         assert_eq!(
             extract_provider_error_message(plain, None),
             "Provider returned error"
         );
 
-        // A non-OpenRouter error still reads `/error/message`.
         let anthropic = r#"{"type":"error","error":{"message":"rate_limit_error"}}"#;
         assert_eq!(
             extract_provider_error_message(anthropic, None),
@@ -4028,8 +3552,6 @@ mod tests {
         );
     }
 
-    /// `Retry-After` is read as integer seconds, fractional seconds, and ignored when it is
-    /// an HTTP-date or absent — never invented.
     #[test]
     fn retry_after_parses_seconds_and_ignores_dates() {
         let mut h = reqwest::header::HeaderMap::new();
@@ -4049,10 +3571,6 @@ mod tests {
         assert_eq!(parse_retry_after_secs(&empty), None);
     }
 
-    /// A free-tier cooldown prefers the already-parsed `Retry-After`, then reads the
-    /// OpenRouter platform cap's `metadata.headers.X-RateLimit-Reset` (epoch ms, string or
-    /// integer) so a per-day cap parks until the provider's own reset instead of re-probing
-    /// on the local default.
     #[test]
     fn free_tier_cooldown_secs_prefers_header_then_rate_limit_reset() {
         assert_eq!(
@@ -4061,7 +3579,6 @@ mod tests {
             "Retry-After wins"
         );
 
-        // No header: the string reset (epoch ms) drives the wait.
         let body = r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day","metadata":{"headers":{"X-RateLimit-Reset":"1700001000000"},"provider_name":null}}}"#;
         let now = 1_700_000_000;
         assert_eq!(
@@ -4070,39 +3587,31 @@ mod tests {
             "1000 s until the epoch-ms reset"
         );
 
-        // Numeric JSON X-RateLimit-Reset is accepted too.
         let numeric = r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-day","metadata":{"headers":{"X-RateLimit-Reset":1700020000000},"provider_name":null}}}"#;
         assert_eq!(
             free_tier_cooldown_secs(None, numeric, now),
             Some(20_000),
             "numeric epoch-ms reset"
         );
-        // Daily platform cap lifts the 1 h clamp and parks until reset (20,000 s > 3,600 s).
         assert_eq!(
             free_cooldown_duration(429, None, numeric, now),
             Duration::from_secs(20_000)
         );
-        // Transient per-minute platform cap stays clamped at 1 h.
         let transient = r#"{"error":{"code":429,"message":"Rate limit exceeded: free-models-per-min","metadata":{"headers":{"X-RateLimit-Reset":1700020000000},"provider_name":null}}}"#;
         assert_eq!(
             free_cooldown_duration(429, None, transient, now),
             Duration::from_secs(3600)
         );
 
-        // A reset already in the past yields nothing.
         assert_eq!(free_tier_cooldown_secs(None, body, 1_700_002_000), None);
     }
 
-    /// `retry_hint` prefers the header (integer/fractional/RFC 2822 HTTP-date), then a body
-    /// field (including Gemini `RetryInfo.retryDelay: "45s"`), then word-anchored prose
-    /// (supporting `ms`, decimals, compound durations, and spaced long units), clamped to 24 h.
     #[test]
     fn retry_hint_reads_header_then_body_then_prose() {
         let mut h = reqwest::header::HeaderMap::new();
         h.insert(reqwest::header::RETRY_AFTER, "61".parse().unwrap());
         assert_eq!(retry_hint(&h, "{}"), Some(61), "integer header wins");
 
-        // RFC 2822 HTTP-date header parses via jiff::fmt::rfc2822::parse.
         let mut date_h = reqwest::header::HeaderMap::new();
         date_h.insert(
             reqwest::header::RETRY_AFTER,
@@ -4117,12 +3626,10 @@ mod tests {
             "HTTP-date Retry-After"
         );
 
-        // Body field when no header.
         let empty = reqwest::header::HeaderMap::new();
         let json_body = r#"{"error":{"message":"slow down","retry_after": 30}}"#;
         assert_eq!(retry_hint(&empty, json_body), Some(30), "body field");
 
-        // Real Gemini RetryInfo protobuf duration strings ("45s", "1.5s", "500ms") and wide JSON.
         let gemini = r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"exhausted","a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"45s"}]}}"#;
         assert_eq!(retry_hint(&empty, gemini), Some(45), "Gemini RetryInfo 45s");
         let gemini_frac = r#"{"error":{"details":[{"retryDelay":"1.5s"}]}}"#;
@@ -4138,7 +3645,6 @@ mod tests {
             "Gemini RetryInfo 500ms"
         );
 
-        // Real Groq / OpenAI prose formats: ms, decimals, compound durations, spaced units.
         assert_eq!(
             retry_hint(&empty, "Please try again in 640ms."),
             Some(1),
@@ -4180,7 +3686,6 @@ mod tests {
             "retry after seconds"
         );
 
-        // Unanchored or unrelated prose must NEVER produce a false-positive cooldown.
         assert_eq!(
             retry_hint(&empty, "the request may contain 5m tokens"),
             None,
@@ -4197,15 +3702,11 @@ mod tests {
             "retry into must not match"
         );
 
-        // Clamped to 24 h.
         let mut big = reqwest::header::HeaderMap::new();
         big.insert(reqwest::header::RETRY_AFTER, "999999".parse().unwrap());
         assert_eq!(retry_hint(&big, "{}"), Some(86_400), "clamped");
     }
 
-    /// `learn_limit_from_error` extracts a numeric limit from provider prose (including
-    /// Groq's real `on tokens per minute (TPM): Limit 12000, Used ...` shape) and ignores
-    /// accidental substring hits.
     #[test]
     fn learn_limit_reads_provider_limit_prose() {
         let groq_rpm =
@@ -4233,13 +3734,10 @@ mod tests {
             Some((LimitKind::TokensPerMinute, 12000))
         );
 
-        // No number near a limit unit, or substring inside another word → nothing.
         assert_eq!(learn_limit_from_error("something went wrong"), None);
         assert_eq!(learn_limit_from_error("httpmodel limit 500"), None);
     }
 
-    /// Gemini's `/models` endpoint prefixes model ids with `models/`; vendored lookup and
-    /// whole-key matching strip that prefix while keeping paid / non-chat Gemini models out.
     #[test]
     fn vendored_gemini_normalizes_models_prefix_and_keeps_paid_out() {
         assert!(whole_key_free_model("gemini", "gemini-2.5-flash"));
@@ -4252,8 +3750,6 @@ mod tests {
         assert!(!whole_key_free_model("gemini", "models/text-embedding-004"));
     }
 
-    /// `is_daily_exhaustion` flags daily / RPD / TPD exhaustions on 429/413 and leaves
-    /// transient per-minute throttles alone.
     #[test]
     fn is_daily_exhaustion_distinguishes_daily_from_transient() {
         assert!(is_daily_exhaustion(
@@ -4272,12 +3768,8 @@ mod tests {
         assert!(!is_daily_exhaustion(200, "requests per day"));
     }
 
-    /// A catalog-supplied endpoint may only be the provider's own https host with no
-    /// userinfo. Loopback is refused outside `cfg(test)`; a credential in the URL, a query,
-    /// a fragment, or `http` on a remote host are all rejected.
     #[test]
     fn catalog_endpoint_rejects_non_https_credentials_and_remote_loopback() {
-        // The provider's own https host is accepted.
         assert!(allowed_catalog_endpoint(
             "opencode",
             "https://opencode.ai/inference/openai/v1/chat/completions"
@@ -4287,25 +3779,21 @@ mod tests {
             "https://openrouter.ai/api/v1/chat/completions"
         ));
 
-        // Credentials in the URL are smuggling material and always rejected.
         assert!(!allowed_catalog_endpoint(
             "opencode",
             "https://user:pass@opencode.ai/inference/openai/v1/chat/completions"
         ));
 
-        // `http` on a remote host is rejected (downgrade).
         assert!(!allowed_catalog_endpoint(
             "opencode",
             "http://opencode.ai/inference/openai/v1/chat/completions"
         ));
 
-        // A foreign host is rejected even over https.
         assert!(!allowed_catalog_endpoint(
             "opencode",
             "https://evil.example/chat/completions"
         ));
 
-        // A query or fragment is rejected.
         assert!(!allowed_catalog_endpoint(
             "opencode",
             "https://opencode.ai/inference/openai/v1/chat/completions?x=1"
@@ -4315,7 +3803,6 @@ mod tests {
             "https://opencode.ai/inference/openai/v1/chat/completions#frag"
         ));
 
-        // Loopback is refused in the shipping binary (only `cfg(test)` opens it).
         let loopback_ok =
             allowed_catalog_endpoint("opencode", "http://127.0.0.1:8080/chat/completions");
         if cfg!(test) {

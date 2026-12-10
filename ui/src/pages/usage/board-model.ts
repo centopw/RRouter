@@ -1,10 +1,3 @@
-/**
- * Pure data model for the `/usage` Limits Board: merges connections, provider plan
- * windows, operator caps, range usage totals, and recent timestamps into one risk-sorted
- * list of account cards, plus summary strip counts. No React, no side effects, so every
- * classification and sorting edge is pinned by unit tests (`ui/tests/usage-board.test.ts`).
- */
-
 import type {
   AccountQuotaRow,
   AccountSubscription,
@@ -75,12 +68,9 @@ export type OperatorBar = {
 };
 
 export type BoardAccount = {
-  /** Stable React key: connection id, or `unattributed:<provider>` for unattributed buckets. */
   key: string;
   connectionId: string | null;
-  /** Raw provider id from the gateway (may be empty `""` for unrouted failures). */
   provider: string;
-  /** Human-readable provider label, never blank. */
   providerLabel: string;
   accountName: string;
   email: string | null;
@@ -91,26 +81,17 @@ export type BoardAccount = {
   lastError: string | null;
   subscription?: AccountSubscription;
   quota?: AccountQuotaRow;
-  /** Plan windows in provider order, each paired with its computed pace. */
   windows: WindowRisk[];
-  /** Riskiest plan window, or `null` when the provider reported none. */
   worstWindow: WindowRisk | null;
-  /** Operator-configured caps (`max_requests` / `max_tokens` / `max_cost_micros`). */
   operatorBars: OperatorBar[];
   hasLimits: boolean;
-  /** Highest used % across all plan windows and operator caps, or `null` when none exist. */
   worstPercent: number | null;
-  /** Earliest projected limit hit across plan windows (ms), or `now` when exhausted. */
   earliestHitAt: number | null;
-  /** Provider usage fetch error, or page-level quota API error. */
   limitError: string | null;
-  /** Unix seconds when provider plan limits were last sampled, or `null`. */
   fetchedAt: number | null;
   totals: Totals;
   errorRate: number;
-  /** Range models served by this account, ranked by tokens desc. */
   models: ModelNode[];
-  /** Unix seconds of the most recent observed request in recent events, or `null`. */
   lastUsedAt: number | null;
   isAtRisk: boolean;
   isFailing: boolean;
@@ -128,10 +109,6 @@ export type BoardSummary = {
   totalErrors: number;
 };
 
-/**
- * Resolve a raw provider id to a non-empty display label. Empty strings come from requests
- * rejected before dispatch (`TraceLabels.provider` defaults to `""` in proxy.rs:3902).
- */
 export function resolveProviderDisplay(
   provider: string,
   providerDisplayMap?: ReadonlyMap<string, string>,
@@ -151,12 +128,10 @@ export function resolveProviderDisplay(
   return { label: trimmed, isUnrouted: false };
 }
 
-/** Stable key matching both `BoardAccount.key` and `lastUsedByAccount`. */
 export function boardKey(provider: string, connectionId: string | null): string {
   return connectionId ?? `unattributed:${provider.trim()}`;
 }
 
-/** Most recent request timestamp (unix seconds) per connection or unattributed provider bucket. */
 export function lastUsedByAccount(
   events: ReadonlyArray<Pick<UsageEvent, "connection_id" | "provider" | "ts">>,
 ): Map<string, number> {
@@ -272,25 +247,19 @@ function statusPriority(status: BoardStatusKind): number {
 }
 
 export function compareBoardAccounts(a: BoardAccount, b: BoardAccount): number {
-  // Inactive accounts always stay below active ones so they never masquerade as live risk.
   if (a.isActive !== b.isActive) return a.isActive ? -1 : 1;
 
-  // Earliest projected limit hit (exhausted counts as `now`) always leads.
   const hitA = a.earliestHitAt ?? Number.POSITIVE_INFINITY;
   const hitB = b.earliestHitAt ?? Number.POSITIVE_INFINITY;
   if (hitA !== hitB) return hitA < hitB ? -1 : 1;
 
-  // Next, status tier: exhausted -> at_risk -> failing -> degraded -> healthy -> unavailable
-  // / loading -> no_limit / admin_only -> inactive.
   const tierDiff = statusPriority(a.status) - statusPriority(b.status);
   if (tierDiff !== 0) return tierDiff;
 
-  // Within the same tier: highest limit % first.
   const pctA = a.worstPercent ?? -1;
   const pctB = b.worstPercent ?? -1;
   if (pctA !== pctB) return pctB - pctA;
 
-  // For failing/no-limit buckets: higher error rate, then higher spend, then more requests.
   if (a.errorRate !== b.errorRate) return b.errorRate - a.errorRate;
   if (a.totals.costMicros !== b.totals.costMicros) return b.totals.costMicros - a.totals.costMicros;
   if (a.totals.requests !== b.totals.requests) return b.totals.requests - a.totals.requests;
@@ -316,11 +285,6 @@ export type BuildBoardInput = {
   now: number;
 };
 
-/**
- * Build the complete risk-sorted list of account cards for the Limits Board.
- * Every known connection plus any unattributed/unrouted range bucket is included so
- * nothing is silently hidden behind a "1 other account" collapse.
- */
 export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
   const {
     connections,
@@ -341,7 +305,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
   const quotaById = new Map(quotas.map((q) => [q.connection_id, q]));
   const lastUsed = lastUsedByAccount(recentEvents);
 
-  // Fold summary rows per (provider, connectionId).
   const accountNodesByProvider = buildAccountNodes([...summaryRows]);
   const observedByKey = new Map<string, { provider: string; node: AccountNode }>();
   for (const [provider, nodes] of accountNodesByProvider) {
@@ -365,7 +328,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
     }
   }
 
-  // Collect every unique account key: connections, subscriptions, quotas, and observed traffic.
   const entries = new Map<string, { provider: string; connectionId: string | null }>();
   for (const conn of connections) {
     entries.set(conn.id, { provider: conn.provider, connectionId: conn.id });
@@ -399,7 +361,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
       provider,
       providerDisplayMap,
     );
-    // Requests rejected before dispatch are not an account: `unrouted-model.ts` owns them.
     if (isUnrouted) continue;
     const isActive = connection?.is_active ?? quota?.is_active ?? true;
     const accountName = resolveAccountName(
@@ -412,7 +373,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
     const email =
       connection?.email && connection.email.trim() !== accountName ? connection.email.trim() : null;
 
-    // Preserve provider window order for rendering, while computing risk across every window.
     const windows = (subscription?.windows ?? []).map((w) => windowRisk(w, now));
     const rankedWindows = [...windows].sort(compareRisk);
     const worstWindow = rankedWindows[0] ?? null;
@@ -425,9 +385,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
     ];
     const worstPercent = allPercents.length > 0 ? Math.max(...allPercents) : null;
 
-    // Limit-derived claims (exhausted, at risk, healthy, no-limit) require BOTH limit
-    // sources to have answered. While either is still loading the card says "Checking
-    // limits…" instead of inventing an answer from half the data.
     const limitFacts = isAdmin && quotaLoaded;
 
     const isExhausted =
@@ -436,7 +393,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
         Boolean(quota?.exhausted) ||
         operatorBars.some((b) => b.exhausted));
 
-    // Earliest projected limit hit across plan windows (exhausted counts as `now`).
     let earliestHitAt: number | null = isExhausted ? now : null;
     if (limitFacts && earliestHitAt === null) {
       for (const w of windows) {
@@ -535,11 +491,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
   return items;
 }
 
-/**
- * Compute summary strip counts over the board accounts and total range spend.
- * `atRisk` and `failing` use their independent boolean flags so an account that is both
- * exhausted and failing is never hidden when filtering either bucket.
- */
 export function summarizeBoard(
   items: ReadonlyArray<BoardAccount>,
   rangeTotals: Totals,
@@ -593,7 +544,6 @@ export function isWindowChartable(window: Pick<SubscriptionWindow, "window_secon
   return window.window_seconds === null || window.window_seconds >= MIN_CHART_WINDOW_S;
 }
 
-/** Pick the riskiest chartable window (>= 2 days), falling back to the riskiest window overall. */
 export function defaultChartWindowId(windows: ReadonlyArray<WindowRisk>): string | null {
   if (windows.length === 0) return null;
   const ranked = [...windows].sort(compareRisk);
@@ -612,18 +562,9 @@ function shortDateLabel(ms: number): string {
 export type WindowPaceStatus = {
   text: string;
   tone: "neg" | "warn" | "muted" | "faint";
-  /**
-   * Worth a visible line under the bar: the window is exhausted or will run out before it
-   * resets. Everything else stays in the meter (projection tick + accessible name) so a
-   * healthy card is not a stack of identical "on pace for N%" sentences.
-   */
   notable: boolean;
 };
 
-/**
- * Per-window pace/status for the Limits Board. Always an honest answer; `notable` decides
- * whether it is printed or only announced.
- */
 export function windowPaceStatus(risk: WindowRisk, now: number): WindowPaceStatus {
   const { window, pace: p } = risk;
   if (p.state === "exhausted") {
@@ -651,7 +592,6 @@ export function windowPaceStatus(risk: WindowRisk, now: number): WindowPaceStatu
     }
     return { text: "Within limit", tone: "muted", notable: false };
   }
-  // `unknown` state: distinguish reset-in-past, too-young window, and missing reset metadata.
   if (window.resets_at !== null && now >= window.resets_at * 1000) {
     return { text: "Window reset pending refresh", tone: "faint", notable: false };
   }
@@ -661,7 +601,6 @@ export function windowPaceStatus(risk: WindowRisk, now: number): WindowPaceStatu
   return { text: "No reset window reported", tone: "faint", notable: false };
 }
 
-/** Projected % at reset worth drawing as a tick on the meter, or `null`. */
 export function projectionTick(risk: WindowRisk): number | null {
   const { pace: p, window } = risk;
   if (p.state !== "ok" || p.projectedAtReset === null) return null;
@@ -669,10 +608,6 @@ export function projectionTick(risk: WindowRisk): number | null {
   return Math.min(100, p.projectedAtReset);
 }
 
-/**
- * Board sections. Cards are grouped so a row only ever holds cards of the same shape:
- * accounts with limit bars next to each other, accounts without limits next to each other.
- */
 export type BoardGroup = "attention" | "ok" | "untracked" | "inactive";
 
 export const BOARD_GROUP_ORDER: ReadonlyArray<BoardGroup> = [
@@ -701,7 +636,6 @@ export function boardGroupOf(item: Pick<BoardAccount, "status" | "isActive" | "h
   }
 }
 
-/** Split already-sorted board items into ordered, non-empty groups (order preserved). */
 export function groupBoardAccounts(
   items: ReadonlyArray<BoardAccount>,
 ): { group: BoardGroup; items: BoardAccount[] }[] {
@@ -718,15 +652,11 @@ export function groupBoardAccounts(
   }));
 }
 
-/**
- * One plain sentence about failures on this account, or `null` when there is nothing to
- * explain. Shown once per card instead of a second red "Failing" pill.
- */
 export function failureSummary(
   item: Pick<BoardAccount, "refusal" | "totals" | "isFailing" | "status" | "backoffLevel">,
 ): string | null {
   const { requests, errors } = item.totals;
-  if (item.refusal) return null; // the refusal view explains itself
+  if (item.refusal) return null;
   if (errors > 0 && (item.isFailing || item.status === "degraded")) {
     return errors === requests
       ? `All ${compactCount(requests)} requests failed`
@@ -736,5 +666,4 @@ export function failureSummary(
   return null;
 }
 
-/** Re-export `pace` for convenience in board callers without changing `pace.ts`. */
 export { pace, type Pace };

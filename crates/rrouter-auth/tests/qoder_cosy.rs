@@ -1,22 +1,3 @@
-//! Spike: one COSY-signed Qoder request, verified end to end against a mock server.
-//!
-//! The mock holds the RSA **private** key and undoes everything the client does, so a bug in
-//! any single piece fails here instead of at the real `api3.qoder.sh` (which these tests
-//! never contact):
-//!
-//! 1. `Authorization: Bearer COSY.<payload>.<sig>` is split, and `payload` is base64-decoded
-//!    to `{version, requestId, info, cosyVersion, ideVersion}`.
-//! 2. `Cosy-Key` is RSA-decrypted into the AES key, and `info` is AES-CBC-decrypted with it
-//!    (key = IV, PKCS#7), yielding the user id and the device token.
-//! 3. The signature is recomputed over `payload \n cosyKey \n timestamp \n body \n sigPath`
-//!    from the bytes actually received, so a stale or plaintext-body signature fails.
-//! 4. `Cosy-Bodyhash` / `Cosy-Bodylength` must match those same bytes.
-//! 5. The body is de-shuffled through the custom alphabet and must parse as the JSON the
-//!    client built — proving the obfuscation is reversible and nothing was lost.
-//!
-//! The last test tampers with the body after signing and asserts the mock refuses it, so the
-//! checks above cannot silently become vacuous.
-
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex};
 
@@ -36,9 +17,6 @@ use rrouter_auth::qoder::{cosy, encoding, QoderCredentials};
 use rrouter_core::ChatRequest;
 use rrouter_translate::qoder::{self, Frame, QoderAgentDecoder};
 
-/// Test-only RSA key pair. It is a fixture, not a secret: the real COSY public key is
-/// [`cosy::RSA_PUBLIC_KEY_PEM`] and is installed into the mock's counterpart at runtime via
-/// [`cosy::ENV_RSA_PUBLIC_KEY`].
 const TEST_PRIVATE_KEY_PEM: &str = "-----BEGIN PRIVATE KEY-----
 MIICdQIBADANBgkqhkiG9w0BAQEFAASCAl8wggJbAgEAAoGBAM1EGCqcd8r2AiuH
 TLYaSsf+W592nJXtwA2D4bYZ0Ddw08zo91EMgV+2AR0Hpca11cjUWy2Jt4rynjhl
@@ -63,7 +41,6 @@ fn md5_hex(bytes: &[u8]) -> String {
         .collect()
 }
 
-/// What the mock managed to prove about one request.
 #[derive(Debug, Default, Clone)]
 struct Verified {
     user_id: String,
@@ -80,9 +57,6 @@ struct Mock {
     seen: Mutex<Vec<Verified>>,
 }
 
-/// Install the fixture's public half as the signing key. Idempotent, and every test in this
-/// binary sets the same value, so the concurrent default test harness cannot observe a
-/// different key.
 fn install_public_key() -> String {
     let key = PrivateKey::from_pkcs8_pem(TEST_PRIVATE_KEY_PEM).expect("fixture private key");
     let pem = key
@@ -145,8 +119,6 @@ async fn chat(State(mock): State<Arc<Mock>>, headers: HeaderMap, body: Bytes) ->
     }
 }
 
-/// Undo the client's signing. Every failure is a distinct message so a broken piece is
-/// obvious from the test output alone.
 fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, String> {
     let header = |name: &str| -> Result<String, String> {
         headers
@@ -176,7 +148,6 @@ fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, Str
         return Err("payload carries no requestId".into());
     }
 
-    // 2. RSA unwrap the AES key, then AES-decrypt the user blob.
     let cosy_key = header("cosy-key")?;
     let wrapped = base64::engine::general_purpose::STANDARD
         .decode(&cosy_key)
@@ -199,7 +170,6 @@ fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, Str
     let user: Value = serde_json::from_slice(&plaintext)
         .map_err(|e| format!("info plaintext is not json: {e}"))?;
 
-    // 3. The signature covers these exact bytes.
     let timestamp = header("cosy-date")?;
     let sig_path = header("cosy-sigpath")?;
     let mut hasher = md5::Md5::new();
@@ -225,7 +195,6 @@ fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, Str
         ));
     }
 
-    // 4. Body integrity.
     let body_hash = header("cosy-bodyhash")?;
     let digest = md5::Md5::digest(body)
         .iter()
@@ -241,7 +210,6 @@ fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, Str
         return Err(format!("cosy-bodylength {body_length} != {}", body.len()));
     }
 
-    // 5. The obfuscation is reversible and lossless.
     let decoded = encoding::decode_body(body).map_err(|e| format!("body does not decode: {e}"))?;
     let envelope: Value =
         serde_json::from_slice(&decoded).map_err(|e| format!("decoded body is not json: {e}"))?;
@@ -260,7 +228,6 @@ fn verify(mock: &Mock, headers: &HeaderMap, body: &[u8]) -> Result<Verified, Str
     })
 }
 
-/// Three frames, a heartbeat and a comment: the shapes the decoder must tolerate.
 fn sse_body() -> String {
     let chunk = |inner: Value| {
         format!(
@@ -274,7 +241,6 @@ fn sse_body() -> String {
         "model": "auto",
         "choices": [{"index": 0, "delta": {"content": "hello"}}],
     })));
-    // A comment heart beat and a blank data line, both of which must be skipped.
     body.push_str(": ping\n\n");
     body.push_str("data:\n\n");
     body.push_str(&chunk(json!({
@@ -302,8 +268,6 @@ fn credentials() -> QoderCredentials {
     }
 }
 
-/// The envelope the client builds for one prompt, with a catalog block the upstream would
-/// have published.
 fn envelope(model: &str) -> Value {
     let mut req = ChatRequest::new(model);
     req.system = Some("You are qodercli.".into());
@@ -337,7 +301,6 @@ async fn send(url: &str, body: &[u8]) -> reqwest::Response {
         .post(url)
         .header("content-type", "application/json")
         .header("accept", "text/event-stream")
-        // A gzipped body would be validated against its compressed bytes.
         .header("accept-encoding", "identity")
         .body(body.to_vec());
     for (name, value) in headers {
@@ -368,7 +331,6 @@ async fn a_signed_request_round_trips_and_its_stream_decodes() {
     assert_eq!(verified.machine_id, credentials().machine_id);
     assert_eq!(verified.body_length, wire.len());
     assert_eq!(verified.body_hash, md5_hex(&wire));
-    // What the mock de-shuffled is exactly the envelope that was built.
     assert_eq!(verified.envelope, built);
     assert_eq!(verified.envelope["system"], json!("You are qodercli."));
     assert!(
@@ -386,7 +348,6 @@ async fn a_signed_request_round_trips_and_its_stream_decodes() {
 
     let mut decoder = QoderAgentDecoder::new("auto");
     let mut events = Vec::new();
-    // Chunk boundaries inside a frame must not lose anything.
     for chunk in stream.chunks(17) {
         decoder.push(chunk, &mut events).expect("push");
     }
@@ -444,7 +405,6 @@ async fn the_mock_refuses_bytes_the_signature_did_not_cover() {
     let url = qoder::chat_url(&format!("http://{addr}"));
     let built = envelope("auto");
     let wire = encoding::encode_body(&built.to_string().into_bytes());
-    // Sign the real body, then ship a different one: the point of signing.
     let headers = cosy::sign_headers(&wire, &url, &credentials()).expect("sign");
     let mut tampered = wire.clone();
     tampered[0] = if tampered[0] == b'a' { b'b' } else { b'a' };
@@ -458,8 +418,6 @@ async fn the_mock_refuses_bytes_the_signature_did_not_cover() {
     assert_eq!(request.send().await.expect("send").status(), 400);
 }
 
-/// The classifier is the only place that turns an upstream error envelope into a gateway
-/// error; the queue and quota paths are what the dispatcher acts on.
 #[test]
 fn error_envelopes_map_to_the_gateway_contract() {
     let envelope = |body: Value| {
@@ -469,7 +427,6 @@ fn error_envelopes_map_to_the_gateway_contract() {
         )
     };
 
-    // 10605: a capacity signal. Retryable, with the server's own interval.
     let queued = envelope(json!({
         "code": "10605",
         "message": "{\"isQueued\":true,\"queueType\":\"p3\",\"retryAfterSeconds\":42,\"subCode\":\"RESOURCE_LIMIT\"}",
@@ -484,7 +441,6 @@ fn error_envelopes_map_to_the_gateway_contract() {
         other => panic!("expected a retryable queue error, got {other:?}"),
     }
 
-    // 112: quota exhausted, on the gateway's existing 429 path.
     let quota = envelope(json!({"code": "112", "pricingUrl": "https://qoder.com/pricing"}));
     match qoder::classify(&quota) {
         Frame::Failed(rrouter_core::Error::Upstream { status, .. }) => assert_eq!(status, 429),
@@ -496,7 +452,6 @@ fn error_envelopes_map_to_the_gateway_contract() {
         other => panic!("expected a quota error, got {other:?}"),
     }
 
-    // Anything else keeps its own status, and a non-error envelope yields content.
     let broken = envelope(json!({"message": "boom"}));
     match qoder::classify(&broken) {
         Frame::Failed(rrouter_core::Error::Upstream { status, .. }) => assert_eq!(status, 500),
@@ -506,7 +461,6 @@ fn error_envelopes_map_to_the_gateway_contract() {
         qoder::classify(r#"{"statusCodeValue":200,"body":"{\"choices\":[]}"}"#),
         Frame::Payload(_)
     ));
-    // `classify` takes the payload, not the whole `data:` line.
     assert!(matches!(qoder::classify("[DONE]"), Frame::Done));
     assert!(matches!(
         qoder::classify("{\"choices\":[]}"),

@@ -1,19 +1,3 @@
-//! Auto-deploy of the bundled edge relay: platform calls, registration, and the egress
-//! duplicate rule.
-//!
-//! Every HTTP endpoint the deployer talks to is a local axum mock injected through
-//! `PlatformApis` / `PoolApi`, so these tests never reach Cloudflare, Vercel, Netlify or
-//! the internet. What they pin:
-//!
-//! * the exact platform calls a deploy makes (multipart worker upload with a
-//!   `secret_text` binding, Vercel inline deployment, Netlify digest deploy + upload);
-//! * that a missing scope is a loud, typed failure that names the platform and leaks
-//!   neither the platform token nor the relay secret;
-//! * that registration goes through the pool's own JSON contract, reuses the relay's
-//!   existing secret on refresh, and never resends it;
-//! * that an egress address another member already reports is flagged as a duplicate
-//!   bucket — a second script in one account is not a second quota bucket.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,8 +15,6 @@ use rrouter_gateway::egress_deploy::{
 };
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
-
-// ------------------------------------------------------------------ mock server
 
 type Behaviour = Arc<dyn Fn(&str, &str, &HeaderMap, &str) -> (u16, String) + Send + Sync>;
 
@@ -99,8 +81,6 @@ async fn mock_handler(
         .into_response()
 }
 
-/// Start a mock whose behaviour may embed its own base URL (a platform response has to
-/// point the health probe somewhere that answers).
 async fn spawn_mock<F>(behaviour_for_base: F) -> Mock
 where
     F: FnOnce(String) -> Behaviour + Send + 'static,
@@ -129,13 +109,10 @@ fn json_reply(status: u16, body: Value) -> (u16, String) {
     (status, body.to_string())
 }
 
-// ------------------------------------------------------------------ fixtures
-
 const TOKEN: &str = "platform-token-must-not-leak";
 const RELAY_SECRET: &str = "relay-secret-must-not-leak";
 const EGRESS_IP: &str = "203.0.113.44";
 
-/// Serves `/health` for the deployed relay, on the origin the platform hands back.
 async fn relay_mock() -> Mock {
     spawn_mock(|_base| {
         Arc::new(move |_method, uri, headers, _body| {
@@ -166,7 +143,6 @@ async fn relay_mock() -> Mock {
     .await
 }
 
-/// The pool's admin API: upserts, listing for the duplicate check, and the health trigger.
 async fn pool_mock(existing: Vec<Value>) -> Mock {
     let members = Arc::new(Mutex::new(existing));
     spawn_mock(move |_base| {
@@ -357,8 +333,6 @@ fn assert_no_secrets(text: &str) {
     assert!(!text.contains(RELAY_SECRET), "relay secret leaked: {text}");
 }
 
-// ------------------------------------------------------------------ cloudflare
-
 #[tokio::test]
 async fn cloudflare_deploy_uploads_the_bundled_worker_and_registers_the_member() {
     let relay = relay_mock().await;
@@ -395,8 +369,6 @@ async fn cloudflare_deploy_uploads_the_bundled_worker_and_registers_the_member()
     assert!(deployed.created);
     assert_eq!(deployed.duplicate_of, None);
 
-    // The script upload is a multipart module with the relay secret as a secret_text
-    // binding, and the upstream chain as plain text — never a token.
     let upload = cloudflare
         .hits()
         .into_iter()
@@ -432,7 +404,6 @@ async fn cloudflare_deploy_uploads_the_bundled_worker_and_registers_the_member()
     assert!(upload.body.contains("https://api.ovh.example/v1"));
     assert!(upload.body.contains("export default {"));
 
-    // Registration goes through the pool contract and never resends a resolved secret.
     let upsert = pool.find("POST", "/api/egress").expect("pool upsert");
     let body: Value = serde_json::from_str(&upsert.body).expect("upsert json");
     assert_eq!(body["id"], "worker-freellmapi-edge");
@@ -633,8 +604,6 @@ async fn a_relay_that_lost_its_bearer_binding_is_registered_with_a_warning() {
     assert_eq!(upserts, 1, "the member is still visible");
 }
 
-// ------------------------------------------------------------------ vercel
-
 #[tokio::test]
 async fn vercel_deploys_inline_files_and_waits_for_ready() {
     let relay = relay_mock().await;
@@ -696,8 +665,6 @@ async fn vercel_deploys_inline_files_and_waits_for_ready() {
     assert_eq!(body["deploy"]["provider"], "vercel");
     assert_no_secrets(&upsert.body.replace(RELAY_SECRET, "").replace(TOKEN, ""));
 }
-
-// ------------------------------------------------------------------ netlify
 
 #[tokio::test]
 async fn netlify_creates_the_site_clears_the_default_build_and_uploads_by_digest() {
@@ -769,8 +736,6 @@ async fn netlify_creates_the_site_clears_the_default_build_and_uploads_by_digest
     assert_eq!(body["deploy"]["provider"], "netlify");
 }
 
-// ------------------------------------------------------------------ behaviour
-
 #[tokio::test]
 async fn a_platform_that_cannot_be_deployed_fails_before_any_http_call() {
     let pool = PoolApi::new(reqwest::Client::new(), "http://127.0.0.1:1/api", None);
@@ -824,8 +789,6 @@ async fn health_is_retried_while_a_fresh_deployment_propagates() {
     assert_eq!(probe.egress_ip.as_deref(), Some(EGRESS_IP));
     assert_eq!(attempts.load(Ordering::SeqCst), 3);
 }
-
-// ------------------------------------------------------------------ pure helpers
 
 #[test]
 fn the_registration_body_is_the_pools_own_input_type() {

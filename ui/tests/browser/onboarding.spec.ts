@@ -94,8 +94,6 @@ test("a new owner connects a provider, creates a key and verifies the first requ
     await expect(page.getByRole("heading", { name: "Quick start", exact: true })).toBeVisible();
     await expect(page.getByRole("button", { name: /^Choose model/ })).toContainText(model);
 
-    // An operator can verify a different client from a terminal. A successful request on
-    // the previous key must not finish this second setup.
     await page.goto("/app/setup");
     await page.getByRole("button", { name: "Use this account" }).click();
     const secondMint = page.waitForResponse(

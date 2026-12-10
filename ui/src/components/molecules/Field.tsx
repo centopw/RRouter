@@ -16,16 +16,6 @@ type WireableControlProps = {
   invalid?: boolean;
 };
 
-/**
- * Form field wrapper pairing a label, optional/required cues, aside metadata,
- * control wiring (`useId()` for `htmlFor`, `aria-describedby`, `invalid`), and inline
- * error/hint messaging.
- *
- * A bare Input/Textarea/Select (or an atom with an `aria-describ*` surface: Segmented,
- * Toggle) is cloned with the wiring. Anything else — a control plus its Copy button, a
- * native `<input type="color">` — is rendered inside a `role="group"` that carries the
- * label and hint, because the wrapper cannot be addressed by `htmlFor`.
- */
 export function Field({
   label,
   hint,
@@ -74,7 +64,6 @@ export function Field({
       id: controlId,
       "aria-describedby": mergedDescribedBy,
     };
-    // A radiogroup/switch is named by the visible label rather than by `htmlFor`.
     if (isGroupAtom) nextProps["aria-labelledby"] = child.props["aria-labelledby"] ?? labelId;
     if (error) {
       if (isCustomAtom) {

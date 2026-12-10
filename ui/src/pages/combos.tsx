@@ -24,16 +24,13 @@ import { qk, useCombos, useModels } from "../lib/queries";
 import { api, type Combo, type ComboStrategy } from "../lib/api";
 import { canonicalSlug, normalisedPreview } from "../lib/model-name";
 
-/** The rows-per-page choices every table in the app offers. */
 const PAGE_SIZES = [10, 25, 50, 100];
 
-/** The three strategies, in the order the form and the docs read them. */
 const STRATEGIES: Array<{
   id: ComboStrategy;
   label: string;
   badge: string;
   body: string;
-  /** How the delete confirmation names the thing that stops existing. */
   noun: string;
 }> = [
   {
@@ -63,10 +60,6 @@ function strategyOf(combo: Combo): ComboStrategy {
   return combo.strategy ?? "fallback";
 }
 
-/**
- * The candidate chain as one ordered line: `1 model-a → 2 model-b → 3 model-c`, truncated
- * with the full list in the title. No per-step boxes, so every row keeps the table's height.
- */
 function CandidateChain({ combo }: { combo: Combo }) {
   if (combo.models.length === 0) {
     return <span className="block truncate text-small text-faint">no candidates</span>;
@@ -89,10 +82,6 @@ function CandidateChain({ combo }: { combo: Combo }) {
   );
 }
 
-/**
- * What is wrong with the form, if anything. The same rules the API enforces, checked here
- * so the operator sees the problem next to the field rather than as a 400.
- */
 function formProblem(
   name: string,
   models: string[],
@@ -125,7 +114,6 @@ export default function Combos() {
   const [editing, setEditing] = useState(false);
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(PAGE_SIZES[0]!);
-  /** The values the drawer opened with, so `dirty` means "changed since opening". */
   const [opened, setOpened] = useState<{
     name: string;
     chain: string[];
@@ -191,14 +179,11 @@ export default function Combos() {
   }, [editParam, combos.data]);
 
   const save = useMutation({
-    // The name is the record's key: edit mode posts the name the row was opened with, so a
-    // save can only replace that combo, never fork a second one.
     mutationFn: () =>
       api.post<Combo>("/api/combos", {
         name: editing ? opened.name : name.trim(),
         models: chain.filter(Boolean),
         strategy,
-        // Only a smart combo carries a router; the API treats the field as absent otherwise.
         ...(strategy === "smart" ? { router_model: routerModel } : {}),
       }),
     onSuccess: () => {
@@ -233,8 +218,6 @@ export default function Combos() {
     strategy !== opened.strategy ||
     routerModel !== opened.routerModel ||
     !chainUnchanged;
-  // Create must not upsert onto a name that already exists: POST /api/combos replaces the
-  // combo stored under that name, so a typed collision would rewrite a live chain in place.
   const canonical = canonicalSlug(name.trim());
   const clash =
     editing || canonical === ""
@@ -243,17 +226,11 @@ export default function Combos() {
   const nameError = clash
     ? `A combo named “${clash.name}” already exists. Edit it to change its chain.`
     : undefined;
-  // With no loaded list there is nothing to compare against, so saving waits rather than
-  // risking the upsert this check exists to prevent.
   const namesPending = combos.data === undefined;
-  // An errored first load leaves `data` undefined forever unless the reader retries, and the
-  // retry on the page table sits behind this modal — so the drawer names the cause itself.
   const namesFailed = namesPending && combos.isError;
-  // Only a first load is "checking"; a failed load shows the ErrorNote instead.
   const namesChecking = namesPending && !namesFailed;
   const blocked =
     problem !== null || nameError !== undefined || namesPending || save.isPending;
-  // The table is paginated here, so a shrinking list never strands the reader on a dead page.
   const lastPage = Math.max(1, Math.ceil(comboList.length / size));
   const currentPage = Math.min(page, lastPage);
   const pagedCombos = comboList.slice((currentPage - 1) * size, currentPage * size);
@@ -267,7 +244,6 @@ export default function Combos() {
           <span className="min-w-0 truncate font-mono text-small text-fg" title={r.name}>
             {r.name}
           </span>
-          {/* Below sm the strategy and candidates columns are hidden; the step count stays. */}
           <span className="shrink-0 text-caption text-faint tnum sm:hidden">
             {r.models.length} step{r.models.length === 1 ? "" : "s"}
           </span>
@@ -561,10 +537,6 @@ export default function Combos() {
   );
 }
 
-/**
- * The name this form will actually store, when it differs from what was typed: the
- * gateway normalises every combo/alias name, so say so before saving rather than after.
- */
 function NamePreviewHint({ name }: { name: string }) {
   const preview = normalisedPreview(name);
   if (!preview) return null;

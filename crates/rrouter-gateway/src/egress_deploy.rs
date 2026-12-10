@@ -1,29 +1,3 @@
-//! Automatic deployment of the bundled edge relay (`builtin:edge-worker`).
-//!
-//! The relay source is compiled into the binary from `edge/` — one core plus one ~10-line
-//! adapter per platform — so `POST /api/egress/deploy` can push a working relay without
-//! the operator cloning anything. Three platforms are deployable through their HTTP APIs
-//! (Cloudflare Workers, Vercel, Netlify Edge); Deno, VPS and anything else is
-//! "connect an existing URL" only, which is [`PoolApi`]'s onboarding path, not this one.
-//!
-//! Shape of one deploy:
-//!
-//! 1. compose the platform artifact from [`relay_source`];
-//! 2. create or refresh it through the platform API ([`PlatformApis`] — every base URL is
-//!    injectable, which is how the tests run against local mocks and never touch the
-//!    network);
-//! 3. probe the new deployment's `/health`, which self-reports its *egress* address, and
-//!    compare that address with every registered member ([`duplicate_bucket`]) — two
-//!    Workers in one account leave from the same IPv6, so "one more script" is not "one
-//!    more bucket";
-//! 4. register the member through `POST /api/egress` ([`PoolApi::upsert`]), which is the
-//!    public admin contract and the only coupling to the egress store.
-//!
-//! Secrets: the platform token comes from a reference (`env:NAME`, `file:PATH`, or a bare
-//! environment variable) resolved by [`resolve_secret_ref`]; the relay's own bearer is
-//! generated once and handed to the pool as an inline `secret`, which the pool writes
-//! 0600 and reports back only as `secret_ref`. Neither value is ever logged or echoed.
-
 use std::fmt;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -39,7 +13,6 @@ use uuid::Uuid;
 
 use crate::state::AppState;
 
-/// The `source` every bundled relay declares. Also the token the API accepts for it.
 pub const BUILTIN_SOURCE: &str = "builtin:edge-worker";
 
 const RELAY_CORE: &str = include_str!("../../../edge/relay.js");
@@ -47,16 +20,11 @@ const ADAPTER_CLOUDFLARE: &str = include_str!("../../../edge/adapters/cloudflare
 const ADAPTER_VERCEL: &str = include_str!("../../../edge/adapters/vercel.js");
 const ADAPTER_NETLIFY: &str = include_str!("../../../edge/adapters/netlify.js");
 
-/// Cloudflare refuses a script upload without one; dated, not "latest", so a redeploy
-/// years later still runs on the semantics the relay was tested against.
 const CLOUDFLARE_COMPATIBILITY_DATE: &str = "2024-11-01";
 const PLATFORM_TIMEOUT_SECS: u64 = 60;
 const HEALTH_TIMEOUT_SECS: u64 = 15;
 const MAX_ERROR_BODY: usize = 400;
 
-/// Vercel deployment config: the wire path is `/v1/*`, the function lives at
-/// `/api/v1/[...path].js`. `maxDuration` is deliberately not set — its ceiling depends on
-/// the plan, and a value the plan rejects fails the whole deploy.
 const VERCEL_CONFIG: &str = r#"{
   "rewrites": [
     { "source": "/v1/:path*", "destination": "/api/v1/:path*" },
@@ -64,15 +32,9 @@ const VERCEL_CONFIG: &str = r#"{
   ]
 }"#;
 
-/// Netlify's edge function path; the function declares its routes in `export const config`.
 const NETLIFY_FUNCTION_PATH: &str = "/netlify/edge-functions/relay.js";
-/// Vercel's function path (file-based routing).
 const VERCEL_FUNCTION_PATH: &str = "api/v1/[...path].js";
 
-// ------------------------------------------------------------------ platform
-
-/// Where a relay can run. Only the first three are deployable through an API; the rest
-/// are endpoints an operator already owns.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RelayPlatform {
     Cloudflare,
@@ -84,8 +46,6 @@ pub enum RelayPlatform {
 }
 
 impl RelayPlatform {
-    /// Lenient parse: the dashboard sends `cloudflare`, the egress store calls the same
-    /// thing `worker`, and both mean this variant.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "cloudflare" | "cf" | "worker" | "workers" => Some(Self::Cloudflare),
@@ -98,7 +58,6 @@ impl RelayPlatform {
         }
     }
 
-    /// The `deploy.provider` spelling (the platform's own name).
     pub fn as_str(self) -> &'static str {
         match self {
             Self::Cloudflare => "cloudflare",
@@ -110,8 +69,6 @@ impl RelayPlatform {
         }
     }
 
-    /// The egress `kind` spelling: Cloudflare is a generic `worker` there, because that
-    /// column asks what the endpoint *is*, not which vendor hosts it.
     pub fn kind(self) -> &'static str {
         match self {
             Self::Cloudflare => "worker",
@@ -123,13 +80,11 @@ impl RelayPlatform {
         }
     }
 
-    /// Can RRouter create or refresh this endpoint by itself?
     pub fn deployable(self) -> bool {
         matches!(self, Self::Cloudflare | Self::Vercel | Self::Netlify)
     }
 }
 
-/// The composed, deployable artifact for one platform.
 pub fn relay_source(platform: RelayPlatform) -> Option<String> {
     let adapter = match platform {
         RelayPlatform::Cloudflare => ADAPTER_CLOUDFLARE,
@@ -143,9 +98,6 @@ pub fn relay_source(platform: RelayPlatform) -> Option<String> {
     ))
 }
 
-// ------------------------------------------------------------------ secrets
-
-/// A credential that must not appear in a log line, an error body or a `Debug` dump.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Secret(String);
 
@@ -158,8 +110,6 @@ impl Secret {
         &self.0
     }
 
-    /// 128 bits of hex — the relay's `PROXY_KEY`. Generated once per egress and reused on
-    /// refresh through the pool's `secret_ref`.
     pub fn generate() -> Self {
         Self(Uuid::new_v4().simple().to_string())
     }
@@ -171,10 +121,6 @@ impl fmt::Debug for Secret {
     }
 }
 
-/// Resolve a secret reference without ever echoing the value.
-///
-/// Accepted forms, the same grammar the egress store uses for `secret_ref`:
-/// `env:NAME`, `file:PATH`, and a bare `NAME` read as an environment variable.
 pub fn resolve_secret_ref(reference: &str) -> Result<Secret, DeployError> {
     let reference = reference.trim();
     if reference.is_empty() {
@@ -216,10 +162,6 @@ pub fn resolve_secret_ref(reference: &str) -> Result<Secret, DeployError> {
     Ok(Secret::new(value))
 }
 
-// ------------------------------------------------------------------ errors
-
-/// Why a deploy stopped. Every variant becomes an admin `>=400` with a message the
-/// dashboard can show verbatim; a token that lacks scope is never retried silently.
 #[derive(Debug)]
 pub enum DeployError {
     Config(String),
@@ -252,8 +194,6 @@ impl DeployError {
     pub fn status(&self) -> u16 {
         match self {
             Self::Config(_) | Self::Secret(_) => 400,
-            // A scope problem is the operator's to fix; 403 preserves the platform's
-            // refusal, 401 its "not authenticated".
             Self::Auth { status, .. } => {
                 if *status == 403 {
                     403
@@ -267,7 +207,6 @@ impl DeployError {
         }
     }
 
-    /// Stable machine-readable class for the admin error envelope.
     pub fn type_str(&self) -> &'static str {
         match self {
             Self::Config(_) => "egress_deploy_invalid_request",
@@ -337,9 +276,6 @@ impl From<DeployError> for Error {
     }
 }
 
-// ------------------------------------------------------------------ request body
-
-/// One upstream of a relay's fixed chain; `key` overrides the caller's bearer for that hop.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(untagged)]
 pub enum UpstreamSpec {
@@ -374,8 +310,6 @@ impl RelayUpstream {
     }
 }
 
-/// The `UPSTREAMS` binding the relay parses. Empty chain is legal: the relay then serves
-/// only the `x-edge-target` passthrough shape.
 pub fn chain_json(upstreams: &[RelayUpstream]) -> String {
     Value::Array(upstreams.iter().map(RelayUpstream::to_value).collect()).to_string()
 }
@@ -405,8 +339,6 @@ impl From<&UpstreamSpec> for RelayUpstream {
     }
 }
 
-/// The deploy request both the dashboard and a script send. `token_ref` is the vault
-/// reference; `token` is a one-shot inline value for an interactive onboarding.
 #[derive(Debug, Deserialize)]
 struct DeployRequest {
     #[serde(default, alias = "kind", alias = "platform")]
@@ -437,7 +369,6 @@ struct DeployRequest {
     upstreams: Vec<UpstreamSpec>,
     #[serde(default)]
     egress_echo: Option<String>,
-    /// `false` pins the relay to `upstreams` and refuses `x-edge-target`.
     #[serde(default)]
     allow_targets: Option<bool>,
 }
@@ -474,38 +405,26 @@ impl DeployRequest {
     }
 }
 
-// ------------------------------------------------------------------ spec
-
-/// What to deploy, with the credentials already resolved. Built by [`deploy`] from the
-/// request body; the tests build it directly.
 #[derive(Debug, Clone)]
 pub struct DeploySpec {
-    /// Egress id; see [`default_id`].
     pub id: String,
     pub platform: RelayPlatform,
-    /// Platform API token (account authority — belongs in the vault, not in TOML).
     pub token: Secret,
     pub project: String,
-    /// Cloudflare account id, Vercel team, Netlify account slug — platform-dependent.
     pub account_ref: Option<String>,
     pub platforms: Vec<String>,
     pub region_hint: Option<String>,
-    /// Vercel region id (`sin1`, `iad1`); ignored by the other platforms.
     pub region: Option<String>,
     pub mode: String,
     pub max_rps: Option<f64>,
     pub max_rpd: Option<u32>,
     pub upstreams: Vec<RelayUpstream>,
-    /// The relay's bearer secret (`PROXY_KEY`).
     pub secret: Secret,
-    /// Whether the pool needs this secret written; false on a refresh whose `secret_ref`
-    /// already resolves.
     pub secret_is_new: bool,
     pub allow_targets: bool,
     pub egress_echo: Option<String>,
 }
 
-/// The default egress id for a project: stable across refreshes, readable in the UI.
 pub fn default_id(platform: RelayPlatform, project: &str) -> String {
     let slug = slugify(project);
     let slug = if slug.is_empty() { "relay" } else { &slug };
@@ -517,7 +436,6 @@ pub fn default_id(platform: RelayPlatform, project: &str) -> String {
     }
 }
 
-/// Platform-safe name: lowercase alphanumerics joined by single dashes.
 pub fn slugify(raw: &str) -> String {
     let mut out = String::new();
     for ch in raw.chars() {
@@ -535,18 +453,11 @@ pub fn slugify(raw: &str) -> String {
         .to_string()
 }
 
-// ------------------------------------------------------------------ platform clients
-
-/// Every base URL a deploy calls. Production fills these with the vendors' defaults;
-/// the tests point them at local mocks, which is why no deploy test touches the network.
 #[derive(Debug, Clone)]
 pub struct PlatformApis {
     pub cloudflare: String,
     pub vercel: String,
     pub netlify: String,
-    /// Public URL template for a Workers script. Real value is
-    /// `https://{project}.{subdomain}.workers.dev`; injectable because the workers.dev
-    /// hostname cannot be redirected to a mock.
     pub cloudflare_public: String,
 }
 
@@ -561,7 +472,6 @@ impl Default for PlatformApis {
     }
 }
 
-/// How patiently a deploy waits for a platform to finish propagating.
 #[derive(Debug, Clone)]
 pub struct PollPolicy {
     pub interval: Duration,
@@ -579,8 +489,6 @@ impl Default for PollPolicy {
     }
 }
 
-/// The egress pool's own admin API. Registration goes through it rather than the store,
-/// so this module has exactly one coupling to the egress feature: its JSON contract.
 #[derive(Debug, Clone)]
 pub struct PoolApi {
     http: reqwest::Client,
@@ -628,7 +536,6 @@ impl PoolApi {
         Ok((status, text))
     }
 
-    /// `GET /api/egress/{id}` — `None` when the member does not exist yet.
     pub async fn member(&self, id: &str) -> Result<Option<Value>, DeployError> {
         let (status, body) = self
             .exchange(self.request(reqwest::Method::GET, &format!("/egress/{id}")))
@@ -649,8 +556,6 @@ impl PoolApi {
         Ok(Some(value.get("member").cloned().unwrap_or(value)))
     }
 
-    /// `GET /api/egress` — `(id, egress_ip)` for every member, which is all the
-    /// duplicate-bucket check needs.
     pub async fn member_ips(&self) -> Result<Vec<(String, Option<String>)>, DeployError> {
         let (status, body) = self
             .exchange(self.request(reqwest::Method::GET, "/egress"))
@@ -686,8 +591,6 @@ impl PoolApi {
             .collect())
     }
 
-    /// `POST /api/egress` — create or upsert by id. Returns the stored member and whether
-    /// the row was new.
     pub async fn upsert(&self, body: &Value) -> Result<(Value, bool), DeployError> {
         let (status, text) = self
             .exchange(self.request(reqwest::Method::POST, "/egress").json(body))
@@ -709,9 +612,6 @@ impl PoolApi {
         Ok((value.get("member").cloned().unwrap_or(value), created))
     }
 
-    /// `POST /api/egress/health {"id"}` — ask the pool to re-probe one member so the row
-    /// it stores carries this deploy's health. Best effort: a successful deploy must not
-    /// be reported as failed because the follow-up probe was refused.
     pub async fn refresh_health(&self, id: &str) {
         let _ = self
             .exchange(
@@ -722,9 +622,6 @@ impl PoolApi {
     }
 }
 
-// ------------------------------------------------------------------ health
-
-/// What one `/health` probe observed about a relay.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Probe {
     pub ok: bool,
@@ -741,26 +638,18 @@ pub struct Probe {
     pub version: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub configured: Option<bool>,
-    /// The relay honours `x-edge-target` + `x-edge-key`; the dispatcher leases only
-    /// members that advertise it, so this is the capability a deploy must report.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub keys: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
 }
 
-/// The liveness URL for an egress base URL (`…/v1` → `…/health`).
 pub fn health_url(base_url: &str) -> String {
     let trimmed = base_url.trim_end_matches('/');
     let origin = trimmed.strip_suffix("/v1").unwrap_or(trimmed);
     format!("{origin}/health")
 }
 
-/// Is this egress address already claimed by another member?
-///
-/// The single most important guard against vanity scaling: platform egress identity is
-/// per account/region, so a second script in the same account reports the same IPv6 and
-/// adds no quota. Returns the id of the member that already holds the address.
 pub fn duplicate_bucket(ip: Option<&str>, members: &[(String, Option<String>)]) -> Option<String> {
     let ip = ip?.trim();
     if ip.is_empty() {
@@ -772,9 +661,6 @@ pub fn duplicate_bucket(ip: Option<&str>, members: &[(String, Option<String>)]) 
         .map(|(id, _)| id.clone())
 }
 
-// ------------------------------------------------------------------ deployer
-
-/// One successful deploy, before the response envelope is built.
 #[derive(Debug, Clone)]
 pub struct Deployed {
     pub platform: &'static str,
@@ -788,8 +674,6 @@ pub struct Deployed {
 }
 
 impl Deployed {
-    /// The admin response. `member` is the pool's own row, so the UI does not need a
-    /// second round trip to render the deployed egress.
     pub fn body(&self) -> Value {
         json!({
             "deployed": true,
@@ -806,7 +690,6 @@ impl Deployed {
     }
 }
 
-/// Drives one deploy end to end.
 #[derive(Debug, Clone)]
 pub struct Deployer {
     http: reqwest::Client,
@@ -830,7 +713,6 @@ impl Deployer {
         self
     }
 
-    /// Deploy (or refresh) the relay, probe it, and register the egress row.
     pub async fn deploy(&self, spec: &DeploySpec) -> Result<Deployed, DeployError> {
         if !spec.platform.deployable() {
             return Err(DeployError::Config(format!(
@@ -892,9 +774,6 @@ impl Deployer {
         })
     }
 
-    /// `GET <origin>/health` with the relay's bearer. Retried while a fresh deployment
-    /// propagates; the last failure is reported rather than raised, because a relay that
-    /// is deployed but not yet answering is still worth registering.
     pub async fn probe_health(&self, base_url: &str, secret: &Secret) -> Probe {
         let url = health_url(base_url);
         let mut attempt = 0usize;
@@ -946,8 +825,6 @@ impl Deployer {
         }
     }
 
-    // ---------------------------------------------------------- cloudflare
-
     async fn deploy_cloudflare(&self, spec: &DeploySpec) -> Result<Deployment, DeployError> {
         const PLATFORM: &str = "cloudflare";
         let account = spec.account_ref.as_deref().ok_or_else(|| {
@@ -958,8 +835,6 @@ impl Deployer {
         let base = self.apis.cloudflare.trim_end_matches('/');
         let scripts = format!("{base}/accounts/{account}/workers/scripts/{}", spec.project);
 
-        // Resolve the workers.dev subdomain first: an unclaimed subdomain means no public
-        // URL exists at all, and failing here is cheaper than a deployed orphan script.
         let (status, text) = self
             .exchange(
                 PLATFORM,
@@ -969,9 +844,6 @@ impl Deployer {
             )
             .await?;
         if status == 404 {
-            // Cloudflare answers 404 when the account never claimed a workers.dev
-            // subdomain. No public URL can exist, so the deploy stops before uploading an
-            // orphan script.
             return Err(DeployError::Config(
                 "the Cloudflare account has no workers.dev subdomain; claim one once in                  the dashboard (Workers & Pages → Settings)"
                     .into(),
@@ -1039,8 +911,6 @@ impl Deployer {
             });
         }
 
-        // workers.dev only answers once the route is enabled; a refresh repeats this
-        // harmlessly.
         let (status, text) = self
             .exchange(
                 PLATFORM,
@@ -1062,8 +932,6 @@ impl Deployer {
             project: spec.project.clone(),
         })
     }
-
-    // ---------------------------------------------------------- vercel
 
     async fn deploy_vercel(&self, spec: &DeploySpec) -> Result<Deployment, DeployError> {
         const PLATFORM: &str = "vercel";
@@ -1172,8 +1040,6 @@ impl Deployer {
         })
     }
 
-    // ---------------------------------------------------------- netlify
-
     async fn deploy_netlify(&self, spec: &DeploySpec) -> Result<Deployment, DeployError> {
         const PLATFORM: &str = "netlify";
         let base = self.apis.netlify.trim_end_matches('/');
@@ -1188,9 +1054,6 @@ impl Deployer {
             })?
             .to_string();
 
-        // API-created sites default to a `hugo` build command and the first deploy then
-        // fails before the edge function is considered. An empty command means "nothing to
-        // build", which is the truth for this artifact.
         let (status, text) = self
             .exchange(
                 PLATFORM,
@@ -1237,8 +1100,6 @@ impl Deployer {
             })
             .unwrap_or_default();
 
-        // Only the digests the deploy named as missing are uploaded; a refresh of an
-        // unchanged bundle reuses the already-stored blob.
         if required.iter().any(|needed| needed == &digest) {
             let (status, text) = self
                 .exchange(
@@ -1319,8 +1180,6 @@ impl Deployer {
         })
     }
 
-    /// Find the site by name, or create it. A refresh must reuse the same site so the
-    /// hostname (and therefore the egress identity) stays stable.
     async fn netlify_site(&self, base: &str, spec: &DeploySpec) -> Result<Value, DeployError> {
         const PLATFORM: &str = "netlify";
         let mut url = format!("{base}/api/v1/sites?name={}", encode_query(&spec.project));
@@ -1363,8 +1222,6 @@ impl Deployer {
         json_body(PLATFORM, "site creation", status, &text)
     }
 
-    // ---------------------------------------------------------- transport
-
     async fn exchange(
         &self,
         platform: &'static str,
@@ -1384,20 +1241,12 @@ impl Deployer {
     }
 }
 
-/// The public endpoint a platform handed back.
 #[derive(Debug, Clone)]
 struct Deployment {
     base_url: String,
     project: String,
 }
 
-// ------------------------------------------------------------------ helpers
-
-/// The `POST /api/egress` body for a finished deploy.
-///
-/// Public because it is the exact boundary with the egress store: the deploy tests
-/// deserialize it into the store's own `MemberInput`, so a field added here that the pool
-/// does not accept fails a test instead of a deploy.
 pub fn registration_body(spec: &DeploySpec, base_url: &str, project: &str) -> Value {
     let mut body = Map::new();
     body.insert("id".into(), json!(spec.id));
@@ -1405,12 +1254,8 @@ pub fn registration_body(spec: &DeploySpec, base_url: &str, project: &str) -> Va
     body.insert("base_url".into(), json!(base_url));
     body.insert("mode".into(), json!(spec.mode));
     body.insert("enabled".into(), json!(true));
-    // RRouter created this relay from its own bundled source and holds its secret, so it is
-    // trusted by construction - the only way a keyed free account may ride it. A connected
-    // third-party relay registers through the UI and keeps the default (false).
     body.insert("trusted".into(), json!(true));
     if spec.secret_is_new {
-        // The pool writes this 0600 and reports back only `secret_ref`.
         body.insert("secret".into(), json!(spec.secret.expose()));
     }
     if !spec.platforms.is_empty() {
@@ -1534,8 +1379,6 @@ fn platform_error(platform: &'static str, action: &str, status: u16, body: &str)
     }
 }
 
-/// Pull a human sentence out of a platform error body: Cloudflare's `errors[0].message`,
-/// Vercel's `error.message`, Netlify's `message`, or the body itself.
 fn extract_message(body: &str) -> String {
     if let Ok(value) = serde_json::from_str::<Value>(body) {
         if let Some(message) = value
@@ -1563,8 +1406,6 @@ fn truncate(text: &str) -> String {
     }
 }
 
-/// Bare `host[:port]` from a platform becomes `https://`; an explicit scheme is kept, so
-/// a self-hosted deployment can report a plain-http URL.
 fn public_url(value: &str) -> String {
     let value = value.trim().trim_end_matches('/');
     if value.starts_with("http://") || value.starts_with("https://") {
@@ -1595,7 +1436,6 @@ fn encode_query(value: &str) -> String {
     out
 }
 
-/// Base URL of this process's own admin API, used for the registration round trip.
 fn admin_base(config: &crate::config::Config) -> String {
     let host = match config.host {
         std::net::IpAddr::V4(v4) if v4.is_unspecified() => "127.0.0.1".to_string(),
@@ -1606,9 +1446,6 @@ fn admin_base(config: &crate::config::Config) -> String {
     format!("http://{host}:{}/api", config.port)
 }
 
-// ------------------------------------------------------------------ handler
-
-/// `POST /api/egress/deploy` — create or refresh one platform's relay and register it.
 pub async fn deploy(State(state): State<Arc<AppState>>, request: Request) -> Response {
     let body = match axum::body::to_bytes(request.into_body(), 512 * 1024).await {
         Ok(body) => body,
@@ -1662,8 +1499,6 @@ async fn run(state: &AppState, request: DeployRequest) -> Result<Deployed, Deplo
         config.admin_token.clone().map(Secret::new),
     );
 
-    // Reuse the relay's existing bearer on refresh so the deployment keeps the secret the
-    // pool already distributes to dispatchers; mint one only for a new member.
     let existing = pool.member(&id).await?;
     let (secret, secret_is_new) = match existing
         .as_ref()

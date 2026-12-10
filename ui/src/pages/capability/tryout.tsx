@@ -14,15 +14,12 @@ type RunResult = {
   error: string | null;
 };
 
-/** The model a tryout sends when the operator has not edited the field. */
 function initialModel(
   capability: CapabilityName,
   row: CapabilityProvider,
   stored: string | null,
 ): string {
   if (capability === "search") return row.provider;
-  // Rerank and embeddings take a real `provider/model` ref; the provider alone is not a
-  // model the planner can resolve.
   if (stored && (stored === row.provider || stored.startsWith(`${row.provider}/`))) {
     return stored;
   }
@@ -46,7 +43,6 @@ function prettyBody(text: string): string {
   }
 }
 
-/** The gateway's own error line, when the body carries one. */
 function errorMessage(text: string): string | null {
   try {
     const parsed: unknown = JSON.parse(text);
@@ -81,7 +77,6 @@ function storeTryKey(value: string): void {
     if (value) window.sessionStorage.setItem(TRY_KEY_STORAGE, value);
     else window.sessionStorage.removeItem(TRY_KEY_STORAGE);
   } catch {
-    // Storage can be unavailable (private mode); the key simply is not persisted.
   }
 }
 
@@ -93,11 +88,6 @@ function curlFor(path: string, body: Record<string, unknown>): string {
   -d '${payload}'`;
 }
 
-/**
- * Live example for one provider: builds the exact body `/v1` accepts and sends it with the
- * operator's gateway key. The key never leaves sessionStorage and is never logged or
- * copied into the curl snippet.
- */
 export function Tryout({
   capability,
   endpoint,
