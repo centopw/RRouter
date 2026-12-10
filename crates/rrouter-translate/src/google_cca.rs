@@ -1,86 +1,3 @@
-//! Google Code Assist (Cloud Code Assist): the upstream wire the Antigravity desktop
-//! client speaks.
-//!
-//! This is a **provider dialect**, not an inbound one. A client still talks OpenAI Chat,
-//! Anthropic Messages or Responses; the gateway translates that canonical request into
-//! the envelope below and translates the answer back. [`Dialect::GoogleCodeAssist`] exists
-//! so the proxy can name the upstream grammar without exposing a route.
-//!
-//! ```json
-//! {
-//!   "model": "gemini-3-pro",
-//!   "userAgent": "antigravity",
-//!   "requestType": "agent",
-//!   "project": "<cloud project id>",
-//!   "requestId": "agent-<uuid>",
-//!   "request": {
-//!     "contents": [{"role": "user", "parts": [{"text": "hi"}]}],
-//!     "systemInstruction": {"parts": [{"text": "…"}]},
-//!     "generationConfig": {"maxOutputTokens": 4096}
-//!   }
-//! }
-//! ```
-//!
-//! `request` deliberately carries no `model` and no `safetySettings`: neither belongs in
-//! the inner Gemini request, and the Antigravity backend rejects a nested model.
-//!
-//! # `sessionId`
-//!
-//! Cloud Code Assist used to accept an optional top-level `sessionId`, a locally derived
-//! conversation handle that nothing in the canonical request carries and nothing on the
-//! response side reads. Older builds sent one; cloudcode-pa no longer declares the member,
-//! so every model now answers
-//!
-//! ```json
-//! {"error": {"code": 400, "status": "INVALID_ARGUMENT",
-//!   "message": "Invalid JSON payload received. Unknown name \"sessionId\": Cannot find field."}}
-//! ```
-//!
-//! The envelope therefore carries **no** `sessionId`: it is neither built, derived nor
-//! repaired back in. Asserting its absence in [`tests::builds_the_antigravity_envelope`] is
-//! the regression guard — a member this builder never knew as valid may not reappear
-//! without an upstream that declares it.
-//!
-//! # Envelope repair
-//!
-//! The envelope has no optional member today, so [`rejected_fields`] is always empty and
-//! [`without_fields`] removes nothing: the gateway still asks the question, and the answer
-//! is "nothing may be dropped". The machinery stays because it is the only path that may
-//! ever lose a member whose absence still leaves a valid request, and it is gated on
-//! [`DROPPABLE`] rather than on what an upstream happens to name.
-//!
-//! Identity is *not* repairable. `model`, `userAgent`, `requestType`, `project` and
-//! `requestId` are what makes the call this account's call; an envelope without them still
-//! parses, so nothing fails loudly while every later request runs under a partial identity.
-//! An upstream answering `Unknown name "userAgent"` is saying the envelope shape is wrong
-//! for this account or model version — not that `userAgent` is optional. Those names are
-//! kept in the [`REQUIRED`] bucket: [`EnvelopeRejection`] reports them as
-//! [`UnrepairableEnvelope`] so the caller surfaces them, and [`rejected_fields`] — the
-//! repair-only view — reports nothing for such an answer.
-//!
-//! # Account refusals
-//!
-//! A refusal is not always about the request. Google answers a terminated account with
-//! `403` `{"error": {"status": "TOS_VIOLATION", "message": "The service has been disabled
-//! in this account for violation of our Terms of Service."}}` and a not-yet-verified one
-//! with `VALIDATION_REQUIRED` / "Verify your account to continue" — which arrives on
-//! healthy, fully-quota'd accounts. [`refusal`] separates those from ordinary failures so
-//! the gateway can retire a permanently banned account instead of retrying it forever,
-//! and cool a verification-required one down without retiring it.
-//!
-//! # Responses
-//!
-//! Every buffered body and every SSE `data:` payload wraps the Gemini response:
-//! `{"response": {"candidates": …, "usageMetadata": …}, "traceId": "…"}`. Both readers
-//! unwrap `response` and also accept a bare Gemini body, so a mock or a future server that
-//! drops the wrapper still works.
-//!
-//! # Streams
-//!
-//! `streamGenerateContent?alt=sse` emits `data: {json}` frames with no `event:` name.
-//! Text, reasoning (`thought: true`), function calls and usage all arrive incrementally;
-//! the decoder folds them into the canonical [`StreamEvent`] vocabulary.
-
 use std::sync::OnceLock;
 
 use serde_json::{json, Map, Value};
@@ -92,34 +9,13 @@ use rrouter_core::{
     StreamEvent, ToolChoice, Usage,
 };
 
-/// Daily build host. Antigravity desktop points here first.
 pub const DAILY_HOST: &str = "https://daily-cloudcode-pa.googleapis.com";
-/// Production fallback host, used when the daily build transport-fails or answers 5xx.
 pub const PROD_HOST: &str = "https://cloudcode-pa.googleapis.com";
-/// Streaming path, with the SSE selector the endpoint requires.
 pub const STREAM_PATH: &str = "/v1internal:streamGenerateContent?alt=sse";
-/// Buffered path.
 pub const NON_STREAM_PATH: &str = "/v1internal:generateContent";
-/// Product, build string and client id of the wire `User-Agent`. The backend fingerprints
-/// the whole marker, so these stay fixed rather than following this gateway's own version.
-/// Only the host tokens in the marker ([`client_identity`]) describe the machine.
 const USER_AGENT_PRODUCT: &str = "antigravity/hub/2.26.0";
-/// `cl=` component of the marker: the desktop client's build counter.
 const USER_AGENT_CLIENT_ID: &str = "1005016104";
 
-/// The host the Antigravity client declares, as both upstream surfaces observe it.
-///
-/// The backend sees one machine through two different fields: the wire `User-Agent`
-/// carries the `(aidev_client; os_type=…; arch=…; cl=…)` marker, and
-/// `v1internal:loadCodeAssist` / `v1internal:onboardUser` carry `metadata.platform`, a
-/// `ClientMetadata.Platform` enum value. Deriving them from separate places let a single
-/// client announce `os_type=darwin; arch=arm64` on the wire while telling project
-/// discovery `platform: 3` (Linux x64) — two layers of one client disagreeing about the
-/// machine, which is a stronger abuse signal than either value alone.
-///
-/// [`client_identity`] is the single source for both: the marker tokens below and
-/// [`Self::platform`] are resolved together from the same host pair, so they cannot
-/// disagree. Do not derive either value anywhere else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ClientIdentity {
     os_type: &'static str,
@@ -128,24 +24,18 @@ pub struct ClientIdentity {
 }
 
 impl ClientIdentity {
-    /// `os_type=` token of the wire marker: `darwin`, `linux` or `windows`.
     pub const fn os_type(&self) -> &'static str {
         self.os_type
     }
 
-    /// `arch=` token of the wire marker: `x86_64`, `arm64` or `aarch64`.
     pub const fn arch(&self) -> &'static str {
         self.arch
     }
 
-    /// The `ClientMetadata.Platform` value naming the same host as [`Self::os_type`] and
-    /// [`Self::arch`]: 1 macOS x64, 2 macOS arm64, 3 Linux x64, 4 Linux arm64, 5 Windows.
     pub const fn platform(&self) -> i32 {
         self.platform
     }
 
-    /// The wire `User-Agent` for this identity. Product and client id never vary; the
-    /// `os_type=` and `arch=` tokens are the host [`client_identity`] resolved.
     pub fn user_agent(&self) -> String {
         format!(
             "{USER_AGENT_PRODUCT} (aidev_client; os_type={}; arch={}; cl={USER_AGENT_CLIENT_ID})",
@@ -154,43 +44,21 @@ impl ClientIdentity {
     }
 }
 
-/// Identity of the host this build runs on: one read of `std::env::consts` feeding both
-/// the wire marker and the platform enum.
 pub fn client_identity() -> ClientIdentity {
     identity_for(std::env::consts::OS, std::env::consts::ARCH)
 }
 
-/// [`client_identity`]'s wire `User-Agent`, resolved once per process.
-///
-/// The string is sent on every CCA call and every catalogue/discovery request, and it is
-/// a pure function of the host, so it is cached. This replaces the former `USER_AGENT`
-/// constant, which hardcoded the macOS arm64 host and therefore contradicted
-/// [`ClientIdentity::platform`] on every other machine.
 pub fn user_agent() -> &'static str {
     static WIRE: OnceLock<String> = OnceLock::new();
     WIRE.get_or_init(|| client_identity().user_agent())
 }
 
-/// The fallback identity for a host `ClientMetadata.Platform` cannot name: Linux x64.
-///
-/// One documented constant, not a second rule: an unrecognized host (FreeBSD, a 32-bit
-/// ARM Linux, an architecture the enum has no member for) declares the Linux x64 identity
-/// on **both** layers, so it can never end up with a marker and an enum that disagree.
-/// The old `_ => 0` answered a value that is not a member of the enum at all.
 const FALLBACK_IDENTITY: ClientIdentity = ClientIdentity {
     os_type: "linux",
     arch: "x86_64",
     platform: 3,
 };
 
-/// The one table both layers read: host `(OS, ARCH)` → marker tokens and platform code.
-///
-/// Every row names a real `ClientMetadata.Platform` member, so no supported host declares
-/// `0`. macOS keeps the desktop client's own `darwin`/`arm64` vocabulary because that
-/// spelling is the one upstream is known to accept; the other rows spell the Rust host
-/// names (`std::env::consts::OS`/`ARCH`), which is the value the enum is derived from.
-/// Windows has a single enum member and no arch distinction there, so every Windows host
-/// declares the x64 marker with it.
 fn identity_for(os: &'static str, arch: &'static str) -> ClientIdentity {
     match (os, arch) {
         ("macos", "x86_64") => ClientIdentity {
@@ -222,22 +90,15 @@ fn identity_for(os: &'static str, arch: &'static str) -> ClientIdentity {
     }
 }
 
-/// `userAgent` inside the envelope. The desktop client sends the bare product name here
-/// and the long fingerprint only on the wire; the two are not the same string.
 pub const ENVELOPE_USER_AGENT: &str = "antigravity";
-/// `X-Goog-Api-Client` value the Antigravity desktop sends.
 pub const CLIENT_HEADER: &str = "google-cloud-sdk vscode_cloudshelleditor/0.1";
-/// Env override for the daily host (a deployment pin or a test server).
 pub const ENV_DAILY_HOST: &str = "RROUTER_ANTIGRAVITY_DAILY_HOST";
-/// Env override for the production fallback host.
 pub const ENV_PROD_HOST: &str = "RROUTER_ANTIGRAVITY_PROD_HOST";
 
-/// Daily host: the env override wins, then the provider's configured base URL.
 pub fn daily_host(configured_base: &str) -> String {
     env_host(ENV_DAILY_HOST).unwrap_or_else(|| configured_base.trim_end_matches('/').to_string())
 }
 
-/// Production fallback host: the env override wins, else [`PROD_HOST`].
 pub fn prod_host() -> String {
     env_host(ENV_PROD_HOST).unwrap_or_else(|| PROD_HOST.to_string())
 }
@@ -249,7 +110,6 @@ fn env_host(name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
-/// Full URL for one CCA call. `base` is an origin, not a path.
 pub fn endpoint(base: &str, stream: bool) -> String {
     let mut url = String::with_capacity(base.trim_end_matches('/').len() + NON_STREAM_PATH.len());
     url.push_str(base.trim_end_matches('/'));
@@ -257,17 +117,11 @@ pub fn endpoint(base: &str, stream: bool) -> String {
     url
 }
 
-/// Build one envelope with a fresh `agent-<uuid>` request id.
-///
-/// `model` is the resolved model id (the candidate's), and `project` is the credential's
-/// `project_id`. An empty project is a client-visible configuration error, not a panic.
 pub fn build_request(req: &ChatRequest, model: &str, project: &str) -> Result<Value> {
     let request_id = format!("agent-{}", Uuid::new_v4());
     build_request_with(req, model, project, &request_id)
 }
 
-/// [`build_request`] with a caller-supplied request id, for retries that must stay
-/// idempotent and for deterministic tests.
 pub fn build_request_with(
     req: &ChatRequest,
     model: &str,
@@ -385,13 +239,6 @@ fn generation_config(req: &ChatRequest) -> Map<String, Value> {
     config
 }
 
-/// Adapts JSON Schema type unions into Gemini `Schema` proto compatible fields.
-///
-/// Upstream Google Code Assist / Antigravity returns 400 INVALID_ARGUMENT (`Proto field is not
-/// repeating, cannot start list`) when a schema node uses a JSON Schema type union array like
-/// `{"type": ["number", "null"]}` because the proto `Type` enum field is not repeated.
-/// This normalizes type arrays into a single `type` string with `nullable: true` or an `anyOf`
-/// alternative list.
 fn gemini_schema(schema: &mut Value) {
     let Value::Object(map) = schema else {
         return;
@@ -484,61 +331,10 @@ fn gemini_schema(schema: &mut Value) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Envelope repair
-// ---------------------------------------------------------------------------
-
-/// Top-level envelope keys a rejected-field repair may drop, and the whole of that set.
-///
-/// The repair is subtractive and remembered per account: whatever is dropped here is absent
-/// from every later request until the process restarts, with no re-add and no alert. A name
-/// may only be listed when the envelope without it is still a valid request — which is why
-/// the set is **empty**. `sessionId` used to be the sole member; cloudcode-pa now rejects
-/// it with `Unknown name`, so a build that still sent it would pay a rejected round trip on
-/// every account, and listing it here would only repair accounts one probe at a time. The
-/// envelope no longer sends it (see the module docs), and the empty table means the repair
-/// path can never re-introduce or silently strip anything for an upstream that says so.
-///
-/// Identity keys are in [`REQUIRED`] and are never droppable. `request` is deliberately
-/// absent from both: it carries the translated conversation, so dropping a member of it
-/// would answer a different question instead of the same one in an older envelope shape.
 const DROPPABLE: [&str; 0] = [];
 
-/// Top-level keys that make the envelope a valid request for this account.
-///
-/// A `400` naming one of these is not a repair instruction. Dropping it would still produce
-/// an envelope the upstream parses, so the account would keep serving traffic under a
-/// partial identity — the failure this list exists to prevent. The correct reading is that
-/// the envelope shape is wrong for this account or model version, which is what
-/// [`EnvelopeRejection::error`] reports.
 const REQUIRED: [&str; 5] = ["model", "userAgent", "requestType", "project", "requestId"];
 
-/// One `400 INVALID_ARGUMENT`'s verdict on the envelope, split by what repair may do.
-///
-/// Google's protobuf parser answers an undocumented envelope member with
-/// `{"error": {"status": "INVALID_ARGUMENT", "message": "Invalid JSON payload received.
-/// Unknown name \"sessionId\": Cannot find field.", "details": [{"@type":
-/// "type.googleapis.com/google.rpc.BadRequest", "fieldViolations": [{"field": "sessionId",
-/// …}]}]}}`. Both carriers are read because the violation path is sometimes the enclosing
-/// object rather than the offending name.
-///
-/// Two buckets, because the two answers call for opposite actions:
-///
-/// * [`droppable`](Self::droppable) — optional members the upstream does not know. Removing
-///   them yields a valid request, so the resend drops them ([`without_fields`]). Nothing is
-///   in that class today ([`DROPPABLE`] is empty), so the bucket stays empty and every
-///   named field the envelope knows lands in `required`.
-/// * [`required`](Self::required) — identity members the upstream does not know. Removing
-///   them yields a request that still parses but is no longer this account's request, so
-///   nothing in this bucket is ever dropped: [`fields_to_drop`](Self::fields_to_drop) is
-///   empty whenever the bucket is non-empty, and [`error`](Self::error) hands the caller an
-///   [`UnrepairableEnvelope`].
-///
-/// A mixed answer is fatal as a whole: dropping the optional member and resending would
-/// retry the same broken identity, so `required` wins.
-///
-/// Every name under `request` is ignored, in both buckets: a malformed or unrelated `400`
-/// can never make the caller strip part of the conversation.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct EnvelopeRejection {
     droppable: Vec<&'static str>,
@@ -546,8 +342,6 @@ pub struct EnvelopeRejection {
 }
 
 impl EnvelopeRejection {
-    /// Read a `400` body. A body that is not JSON, carries no `error`, or is not an
-    /// `INVALID_ARGUMENT`/`BadRequest` names nothing at all.
     pub fn parse(body: &[u8]) -> Self {
         let mut rejection = Self::default();
         let Ok(value) = serde_json::from_slice::<Value>(body) else {
@@ -592,18 +386,14 @@ impl EnvelopeRejection {
         rejection
     }
 
-    /// Optional members the upstream refused: exactly what the resend may omit.
     pub fn droppable(&self) -> &[&'static str] {
         &self.droppable
     }
 
-    /// Identity members the upstream refused. Non-empty means "do not repair".
     pub fn required(&self) -> &[&'static str] {
         &self.required
     }
 
-    /// The fields a resend may omit. Empty when the answer named an identity member, or
-    /// named nothing this envelope may drop.
     pub fn fields_to_drop(&self) -> &[&'static str] {
         if self.required.is_empty() {
             &self.droppable
@@ -612,20 +402,16 @@ impl EnvelopeRejection {
         }
     }
 
-    /// Whether the body named no member this builder knows about.
     pub fn is_empty(&self) -> bool {
         self.droppable.is_empty() && self.required.is_empty()
     }
 
-    /// The typed failure for an answer that named an identity member, or `None` when the
-    /// answer is repairable (or says nothing).
     pub fn error(&self) -> Option<UnrepairableEnvelope> {
         (!self.required.is_empty()).then(|| UnrepairableEnvelope {
             fields: self.required.clone(),
         })
     }
 
-    /// File one name in the bucket that decides what happens to it next.
     fn note(&mut self, name: &str) {
         if let Some(known) = optional_key(name) {
             push_unique(&mut self.droppable, known);
@@ -635,29 +421,16 @@ impl EnvelopeRejection {
     }
 }
 
-/// A `400` that named an identity field: the envelope is wrong for this account.
-///
-/// This is deliberately not a repair instruction and deliberately not a drop. The caller
-/// must not resend the same envelope with the field removed, because that partial envelope
-/// is accepted: the account would keep serving traffic that no longer identifies it, which
-/// is worse than a visible failure. Surface it — it is the upstream's own answer with the
-/// fields named — and treat the account/model pair as misconfigured until the envelope for
-/// it is fixed. [`EnvelopeRejection::error`] is the only constructor, so nothing can build
-/// one for a repairable answer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct UnrepairableEnvelope {
     fields: Vec<&'static str>,
 }
 
 impl UnrepairableEnvelope {
-    /// The identity fields the upstream refused, in the order the body named them.
     pub fn fields(&self) -> &[&'static str] {
         &self.fields
     }
 
-    /// The upstream's answer, kept as a pass-through `400` so clients see it exactly as the
-    /// gateway already reports an unrepairable `400` — nothing is retried and nothing is
-    /// rewritten.
     pub fn into_error(self) -> Error {
         Error::Upstream {
             provider: "google-antigravity".into(),
@@ -682,24 +455,10 @@ impl std::fmt::Display for UnrepairableEnvelope {
 
 impl std::error::Error for UnrepairableEnvelope {}
 
-/// Top-level envelope fields an upstream rejected **and repair may remove**, in the order
-/// the body named them.
-///
-/// This is the repair-only view of [`EnvelopeRejection`]: identity members (`model`,
-/// `userAgent`, `requestType`, `project`, `requestId`) are reported as empty here and show
-/// up in [`EnvelopeRejection::required`] instead, so a caller that only asks "what may I
-/// drop?" can never strip one. Nothing under `request` is ever reported.
 pub fn rejected_fields(body: &[u8]) -> Vec<&'static str> {
     EnvelopeRejection::parse(body).fields_to_drop().to_vec()
 }
 
-/// The envelope without `fields`, so a resend omits exactly what the upstream refused.
-///
-/// A non-object passes through untouched: there is nothing to repair. Names outside
-/// [`DROPPABLE`] are ignored even when a caller passes them, so the subtractive path has a
-/// second gate: a stale list (the gateway remembers repairs per account in memory) or a
-/// future caller's mistake cannot remove `model`/`userAgent`/`requestType`/`project`/
-/// `requestId`, and `request` itself can never be removed.
 pub fn without_fields(envelope: Value, fields: &[&str]) -> Value {
     let Value::Object(mut envelope) = envelope else {
         return envelope;
@@ -712,16 +471,12 @@ pub fn without_fields(envelope: Value, fields: &[&str]) -> Value {
     Value::Object(envelope)
 }
 
-/// Note `field` when it names a top-level key: `requestId`, `$.requestId` and
-/// `requestId.contents` all name the top-level `requestId`.
 fn named_field(rejection: &mut EnvelopeRejection, field: &str) {
     let path = field.trim().trim_start_matches("$.").trim_matches('"');
     let name = path.split('.').next().unwrap_or_default().trim();
     rejection.note(name);
 }
 
-/// Note fields named in the parser's own wording: `Unknown name "userAgent"` and
-/// `Unknown name userAgent: Cannot find field.`
 fn named_in_text(rejection: &mut EnvelopeRejection, text: &str) {
     const MARKER: &str = "Unknown name";
     let mut rest = text;
@@ -752,16 +507,6 @@ fn push_unique(fields: &mut Vec<&'static str>, field: &'static str) {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Account refusals
-// ---------------------------------------------------------------------------
-
-/// Wording that means the provider retired the account.
-///
-/// Every phrase is long enough that ordinary failure text cannot produce it by accident:
-/// matching on a bare `disabled` or `violation` would retire healthy accounts on a
-/// coincidental word, and a false permanent verdict is far worse than a missed one (the
-/// account keeps working under the status-quo path). Case-insensitive.
 const PERMANENT_PHRASES: [&str; 7] = [
     "has been disabled in this account for violation",
     "service has been disabled in this account",
@@ -772,36 +517,16 @@ const PERMANENT_PHRASES: [&str; 7] = [
     "violation of terms",
 ];
 
-/// Wording that means the account must pass provider verification. This is the one
-/// signal that arrives on a perfectly healthy, fully-quota'd account, so it is matched
-/// before any permanent phrase and can never be classified as one.
 const VERIFICATION_PHRASES: [&str; 1] = ["verify your account to continue"];
 
-/// Google's protobuf `status` enum value for a terms-of-service termination.
 const PERMANENT_STATUS: &str = "TOS_VIOLATION";
-/// Google's protobuf `status` enum value for an account that must be verified.
 const VERIFICATION_STATUS: &str = "VALIDATION_REQUIRED";
 
-/// Classify an upstream answer as a refusal of the *account* rather than of the request.
-///
-/// `http_status` is the status of the enclosing HTTP answer; `None` when the body arrived
-/// inside a `200` (an SSE error frame or a wrapped buffered response), where the body's own
-/// `error.code` is the only status available.
-///
-/// `None` is the status-quo path and the safe default: nothing is classified unless the
-/// body names one of the taxonomy's signals. Two guards keep the classification honest:
-/// a `5xx` or `429` is transient by definition and is never a refusal whatever its
-/// wording, and the verification signal is read before the permanent ones so the healthy
-/// case cannot fall through to "banned".
 pub fn refusal(http_status: Option<u16>, body: &[u8]) -> Option<Refusal> {
     let value: Value = serde_json::from_slice(body).ok()?;
     refusal_in(http_status, &value)
 }
 
-/// The body's own error message, verbatim, for an operator-facing detail line.
-///
-/// Empty when the body is not JSON or carries no message: the refusal classification is
-/// what the caller acts on, and the detail is only ever appositional.
 pub fn refusal_detail(body: &[u8]) -> String {
     serde_json::from_slice::<Value>(body)
         .ok()
@@ -809,8 +534,6 @@ pub fn refusal_detail(body: &[u8]) -> String {
         .unwrap_or_default()
 }
 
-/// [`refusal`] over an already-parsed error, for the response reader and the stream
-/// decoder, which have the error object instead of the raw bytes.
 fn refusal_in(http_status: Option<u16>, value: &Value) -> Option<Refusal> {
     let error = value.get("error").unwrap_or(value);
     let code = http_status.or_else(|| {
@@ -819,8 +542,6 @@ fn refusal_in(http_status: Option<u16>, value: &Value) -> Option<Refusal> {
             .and_then(Value::as_u64)
             .and_then(|code| u16::try_from(code).ok())
     });
-    // Transient by definition: a provider retry or an exhausted quota window can echo any
-    // wording at all, so no phrase in such a body is evidence about the account.
     if matches!(code, Some(429 | 500..=599)) {
         return None;
     }
@@ -851,7 +572,6 @@ fn refusal_in(http_status: Option<u16>, value: &Value) -> Option<Refusal> {
     None
 }
 
-/// The `message` an error object carries, or the bare string body itself.
 fn error_message(value: &Value) -> &str {
     let error = value.get("error").unwrap_or(value);
     match error {
@@ -981,12 +701,6 @@ fn image_part(url: &str, media_type: &Option<String>) -> Value {
     json!({ "fileData": Value::Object(file) })
 }
 
-// ---------------------------------------------------------------------------
-// Response in
-// ---------------------------------------------------------------------------
-
-/// The Gemini payload: the `response` member when the CCA wrapper is present, else the
-/// body itself.
 fn payload(body: &Value) -> &Value {
     body.get("response")
         .filter(|value| value.is_object())
@@ -1018,7 +732,6 @@ fn candidate(body: &Value) -> Option<&Value> {
         .and_then(|candidates| candidates.first())
 }
 
-/// Parse one buffered CCA response into the canonical form.
 pub fn parse_response(body: &Value) -> Result<ChatResponse> {
     let payload = payload(body);
     if let Some(error) = payload.get("error") {
@@ -1132,7 +845,6 @@ fn usage_from(usage: Option<&Value>) -> Usage {
     }
 }
 
-/// Provider label used in the translated error text.
 const PROVIDER: &str = "google code assist";
 
 fn error_from_value(error: &Value) -> Error {
@@ -1140,19 +852,12 @@ fn error_from_value(error: &Value) -> Error {
         "" => "upstream error",
         text => text,
     };
-    // A refusal of the account is not a translation failure: it is the one error class the
-    // gateway must act on (retire the account, or cool it down) rather than pass through.
     if let Some(refusal) = refusal_in(None, error) {
         return Error::account_refused(PROVIDER, refusal, detail);
     }
     Error::Translation(format!("{PROVIDER}: {detail}"))
 }
 
-// ---------------------------------------------------------------------------
-// Streaming in
-// ---------------------------------------------------------------------------
-
-/// Incremental decoder for `streamGenerateContent?alt=sse`.
 #[derive(Debug, Default)]
 pub struct GoogleCcaDecoder {
     codec: SseCodec,
@@ -1199,20 +904,12 @@ impl GoogleCcaDecoder {
             return Ok(());
         }
         let Ok(value) = serde_json::from_str::<Value>(&frame.data) else {
-            return Ok(()); // keep-alive or non-JSON payload
+            return Ok(());
         };
         if let Some(error) = value
             .get("error")
             .or_else(|| value.get("response").and_then(|r| r.get("error")))
         {
-            // A refusal raised from inside the body is the account's lifecycle verdict
-            // arriving after the `200` that opened this stream. Nothing above the decoder
-            // has seen it and nothing can fail over — the client already has the response —
-            // but the gateway must still act on it exactly as it does on a `403` answer:
-            // `Wire::close_with_error` keeps the class and `ResponseStream::commit` benches
-            // the account and retires the row. Returning `Error::account_refused` here is
-            // what carries that verdict across that boundary; a plain `Translation` error
-            // would end the stream and leave a suspended account in rotation.
             return Err(error_from_value(error));
         }
         self.chunk(&value, out);
@@ -1314,10 +1011,6 @@ impl GoogleCcaDecoder {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1357,10 +1050,6 @@ mod tests {
         req
     }
 
-    /// The wire marker is the machine this build runs on, not one fixed host.
-    ///
-    /// The format is pinned rather than the values: a refactor may change which host is
-    /// reported, never the marker shape, and never back to a hardcoded `darwin`.
     #[test]
     fn the_wire_marker_carries_the_resolved_host_tokens() {
         let identity = client_identity();
@@ -1394,8 +1083,6 @@ mod tests {
         assert_eq!(user_agent(), marker, "the cached string is stable");
     }
 
-    /// Every host pair the enum can name resolves to its own platform code and marker,
-    /// so the two layers of the client always describe the same machine.
     #[test]
     fn every_supported_host_has_one_identity() {
         let rows = [
@@ -1426,8 +1113,6 @@ mod tests {
         );
     }
 
-    /// A host the enum cannot name gets the documented fallback on both layers, never the
-    /// `0` that used to stand for "no idea" and is not an enum member at all.
     #[test]
     fn an_unnamed_host_declares_the_documented_fallback() {
         let freebsd = identity_for("freebsd", "x86_64");
@@ -1490,9 +1175,6 @@ mod tests {
         );
     }
 
-    /// Regression: cloudcode-pa rejects `sessionId` with `400 INVALID_ARGUMENT`, so the
-    /// serialized body — not just the in-memory map — must carry no such member, top-level
-    /// or otherwise. The streaming path serializes the same builder, so one body covers it.
     #[test]
     fn the_serialized_envelope_has_no_session_id() {
         let envelope =
@@ -1743,9 +1425,6 @@ mod tests {
 
     #[test]
     fn the_field_this_build_used_to_send_is_no_longer_repairable() {
-        // The exact answer cloudcode-pa gives for `sessionId`. The envelope no longer sends
-        // it, so it is not a member repair may act on: naming it must not put it back on
-        // any later request build, and it must not fail the account either.
         let body = json!({"error": {
             "code": 400,
             "message": "Invalid JSON payload received. Unknown name \"sessionId\": Cannot find field.",
@@ -1994,8 +1673,6 @@ mod tests {
         assert!(err.to_string().contains("quota exhausted"), "{err}");
     }
 
-    /// The three classes the taxonomy distinguishes, read from the same two carriers the
-    /// rest of this module reads: the protobuf `status` enum and the message text.
     #[test]
     fn a_permanent_termination_is_classified_from_status_or_wording() {
         let by_status = json!({
@@ -2011,7 +1688,6 @@ mod tests {
             "the protobuf status alone is enough"
         );
 
-        // Google's real wording, in the shape the account endpoint returns it.
         let by_message = json!({
             "error": {
                 "code": 403,
@@ -2023,7 +1699,6 @@ mod tests {
             refusal(Some(403), by_message.to_string().as_bytes()),
             Some(Refusal::Terminated)
         );
-        // Each phrase is matched case-insensitively.
         let upper = json!({"error": {"message": "YOUR ACCOUNT HAS BEEN SUSPENDED."}});
         assert_eq!(
             refusal(Some(403), upper.to_string().as_bytes()),
@@ -2036,9 +1711,6 @@ mod tests {
         );
     }
 
-    /// Verification-required is recoverable even though it arrives on healthy accounts, and
-    /// it must never be read as a termination — the one false positive that would retire a
-    /// working account.
     #[test]
     fn a_verification_requirement_is_recoverable_and_never_permanent() {
         let by_status = json!({
@@ -2060,8 +1732,6 @@ mod tests {
             refusal(Some(403), by_message.to_string().as_bytes()),
             Some(Refusal::Verification)
         );
-        // The verification signal wins even when the same body also carries phrasing the
-        // permanent list would otherwise match.
         let both = json!({
             "error": {
                 "status": "VALIDATION_REQUIRED",
@@ -2075,8 +1745,6 @@ mod tests {
         );
     }
 
-    /// The status quo: everything else stays an ordinary upstream failure, including the
-    /// transient answers whose bodies can echo arbitrary wording.
     #[test]
     fn ordinary_failures_are_not_refusals() {
         let cases = [
@@ -2088,7 +1756,6 @@ mod tests {
                 Some(500),
                 json!({"error": {"code": 500, "message": "internal error"}}),
             ),
-            // A 5xx that happens to echo the wording is still transient, not a ban.
             (
                 Some(503),
                 json!({"error": {"message": "service has been disabled in this account"}}),
@@ -2112,7 +1779,6 @@ mod tests {
         }
         assert_eq!(refusal(Some(403), b"not json"), None);
         assert_eq!(refusal(Some(403), b""), None);
-        // A bare string body is read too, so a proxy-shaped error still classifies.
         assert_eq!(
             refusal(Some(403), br#""Your account has been suspended""#),
             Some(Refusal::Terminated)
@@ -2129,8 +1795,6 @@ mod tests {
         assert_eq!(refusal_detail(b"not json"), "");
     }
 
-    /// A refusal inside an SSE frame or a wrapped buffered body has no HTTP status of its
-    /// own; the readers must still name it instead of flattening it to a translation error.
     #[test]
     fn a_streamed_refusal_becomes_an_account_refusal() {
         let payload = json!({"error": {"code": 403, "status": "TOS_VIOLATION", "message": "off"}});

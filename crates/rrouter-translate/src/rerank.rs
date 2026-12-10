@@ -1,66 +1,33 @@
-//! Rerank: one canonical request and one canonical result for the hosted APIs that share
-//! a shape.
-//!
-//! Cohere (`POST /v1/rerank`) and Jina (`POST /v1/rerank`) take the same body — `model`,
-//! `query`, `documents`, `top_n`, `return_documents` — and answer with an ordered list of
-//! `{index, relevance_score, document?}`. One canonical form therefore covers both; the
-//! caller owns provider selection and the HTTP call, this module owns the body and the
-//! result.
-//!
-//! Upstream *failures* never reach these functions: they stay `rrouter_core::Error::Upstream`
-//! and are rendered by [`crate::error::upstream_error_body`], which keeps the provider's own
-//! message, code and status instead of flattening them into a generic sentence.
-
 use rrouter_core::{Error, Result};
 use serde_json::{Map, Value};
 
-/// Documents one request may carry. Cohere recommends at most 1,000 in a single request;
-/// the ceiling is enforced here so a client cannot hand a provider an unbounded body.
 pub const MAX_DOCUMENTS: usize = 1000;
 
-/// Highest accepted `top_n`. Asking for more results than a provider could ever rank is a
-/// client bug; a value above the document count is *not* rejected, because both providers
-/// treat it as "return everything" and clients commonly send a fixed `top_n`.
 pub const MAX_TOP_N: u32 = 1000;
 
-/// The canonical rerank request.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RerankRequest {
-    /// Model id the client asked for; the caller has already resolved it to the provider's
-    /// own id, exactly as it does for chat.
     pub model: String,
     pub query: String,
     pub documents: Vec<String>,
-    /// `None` returns every result the provider ranked.
     pub top_n: Option<u32>,
-    /// Ask for the document text in the response. Always sent, because Cohere defaults to
-    /// `false` and Jina to `true`: omitting it would make the answer provider-specific.
     pub return_documents: bool,
 }
 
-/// One ranked document.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RerankResult {
-    /// Position of the document in the *request's* list.
     pub index: u32,
     pub relevance_score: f64,
-    /// Document text, when the provider echoed it back (`return_documents`).
     pub document: Option<String>,
 }
 
-/// What the provider billed, in whichever units it reports.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct RerankUsage {
-    /// Input tokens: Jina's `usage.total_tokens` is its only token figure, Cohere reports
-    /// `usage.billed_units.input_tokens` or `meta.tokens.input_tokens`.
     pub input_tokens: u32,
-    /// Jina's `usage.total_tokens`; zero when the provider does not report a total.
     pub total_tokens: u32,
-    /// Cohere's billing unit; zero for a token-billed provider.
     pub search_units: u32,
 }
 
-/// The canonical rerank response.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RerankResponse {
     pub model: String,
@@ -74,10 +41,6 @@ fn rerank_err(message: impl Into<String>) -> Error {
     Error::Translation(format!("rerank: {}", message.into()))
 }
 
-/// Parse and validate a client's `/v1/rerank` body into the canonical request.
-///
-/// The shape is closed: a field this contract does not model is refused rather than
-/// silently dropped, because a dropped rerank option changes the answer the client gets.
 pub fn parse_request(body: &Value) -> Result<RerankRequest> {
     let Some(object) = body.as_object() else {
         return Err(rerank_err("request body must be a JSON object"));
@@ -111,8 +74,6 @@ pub fn parse_request(body: &Value) -> Result<RerankRequest> {
                     Some(_) => {
                         return Err(rerank_err(format!("documents[{index}] must not be empty")))
                     }
-                    // Document objects belong to each provider's own API; the canonical form
-                    // is text, so an object is a contract error rather than something to guess.
                     None => {
                         return Err(rerank_err(format!(
                             "documents[{index}] must be a string, got {}",
@@ -159,10 +120,6 @@ pub fn parse_request(body: &Value) -> Result<RerankRequest> {
     })
 }
 
-/// Serialize the canonical request into the body both hosts accept.
-///
-/// Cohere v1 and Jina both document `documents` as strings (objects are optional extensions),
-/// so this body is valid at either endpoint without a per-provider branch.
 pub fn build_request(req: &RerankRequest) -> Value {
     let mut body = Map::new();
     body.insert("model".into(), Value::from(req.model.clone()));
@@ -178,12 +135,6 @@ pub fn build_request(req: &RerankRequest) -> Value {
     Value::Object(body)
 }
 
-/// Parse a successful rerank body into the canonical response.
-///
-/// `model` is the id that was requested: Cohere v1 does not echo a model, so the caller's
-/// value is the only truthful answer there. Anything without a `results` array — an OpenAI
-/// chat completion, an HTML page, an empty body — is a typed translation error rather than
-/// an empty result.
 pub fn parse_response(body: &Value, model: &str) -> Result<RerankResponse> {
     let Some(object) = body.as_object() else {
         return Err(rerank_err("response body must be a JSON object"));
@@ -231,8 +182,6 @@ pub fn parse_response(body: &Value, model: &str) -> Result<RerankResponse> {
     })
 }
 
-/// Document text from either family: a bare string (Jina may return one), a `{text}` object
-/// (both families), or nothing when `return_documents` was off.
 fn document_text(value: Option<&Value>) -> Option<String> {
     match value? {
         Value::String(text) if !text.is_empty() => Some(text.clone()),
@@ -245,8 +194,6 @@ fn document_text(value: Option<&Value>) -> Option<String> {
     }
 }
 
-/// Usage from either family: Cohere puts it under `usage` (v2) or `meta` (v1), Jina under
-/// `usage`. Missing numbers are zero, never a guess.
 fn usage_of(object: &Map<String, Value>) -> RerankUsage {
     let usage = object.get("usage").unwrap_or(&Value::Null);
     let meta = object.get("meta").unwrap_or(&Value::Null);
@@ -262,7 +209,6 @@ fn usage_of(object: &Map<String, Value>) -> RerankUsage {
     }
 }
 
-/// A token count: providers send integers, Cohere sometimes sends `192.0`.
 fn count(value: &Value) -> Option<u32> {
     if let Some(n) = value.as_u64() {
         return u32::try_from(n).ok();
@@ -313,7 +259,6 @@ mod tests {
         })
     }
 
-    /// Cohere v1: no `model` in the body, billing under `meta`.
     fn cohere_response() -> Value {
         json!({
             "results": [
@@ -328,7 +273,6 @@ mod tests {
         })
     }
 
-    /// Jina: echoes `model`, billing under `usage.total_tokens`.
     fn jina_response() -> Value {
         json!({
             "model": "jina-reranker-v2-base-multilingual",
@@ -426,7 +370,6 @@ mod tests {
                 "return_documents": true
             })
         );
-        // Exactly the documented fields: no credential, no dialect passthrough.
         let keys: Vec<&str> = body
             .as_object()
             .expect("object")
@@ -451,7 +394,6 @@ mod tests {
         let mut canonical = parse_request(&request()).expect("valid");
         canonical.return_documents = false;
         assert_eq!(build_request(&canonical)["return_documents"], json!(false));
-        // ... and a client that omits it gets the same deterministic value.
         let mut body = request();
         body.as_object_mut()
             .expect("object")
@@ -463,7 +405,6 @@ mod tests {
 
     #[test]
     fn a_top_n_larger_than_the_document_count_is_forwarded() {
-        // Both providers treat it as "return everything", and clients send fixed values.
         let mut body = request();
         body["top_n"] = json!(10);
         let parsed = parse_request(&body).expect("accepted");
@@ -478,7 +419,6 @@ mod tests {
         let parsed = parse_request(&body).expect("valid");
         assert_eq!(parsed.top_n, None);
         assert!(build_request(&parsed).get("top_n").is_none());
-        // `null` is how several SDKs serialize an absent optional; it means the same.
         body["top_n"] = Value::Null;
         assert_eq!(parse_request(&body).expect("valid").top_n, None);
     }

@@ -1,68 +1,37 @@
-//! Web search: one canonical request and result for provider-native search tools.
-//!
-//! The providers routed here run search inside their own model endpoint rather than
-//! exposing a separate search API: Anthropic's Messages API with the `web_search` server
-//! tool, OpenAI's Responses API (also used by Codex and xAI) with the `web_search` tool,
-//! and Gemini's `generateContent` with Google Search grounding. Each answers with a
-//! model-written summary plus citations, so the canonical form is an answer with an
-//! ordered, de-duplicated list of sources.
-//!
-//! Provider selection, credentials, retries and the HTTP call live in the gateway. This
-//! module owns request validation, the provider-specific wire body and response parsing.
-
 use std::collections::{HashMap, HashSet};
 
 use rrouter_core::{Error, Result};
 use serde_json::{json, Map, Value};
 
-/// Citations returned when the client does not ask for a count.
 pub const DEFAULT_MAX_RESULTS: u32 = 5;
-/// Ceiling for one request. The model may have read more pages than this; the extra
-/// citations are dropped instead of sending an unbounded list back to the client.
 pub const MAX_MAX_RESULTS: u32 = 20;
-/// A search query is a sentence, not a document. The limit keeps a client from using
-/// the endpoint as an unbounded prompt relay.
 pub const MAX_QUERY_BYTES: usize = 8 * 1024;
-/// Domain filters above this count are almost always a misconfigured caller.
 const MAX_DOMAINS: usize = 10;
 
-/// Which provider-native search surface a request is sent to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SearchMode {
-    /// Anthropic Messages API with the `web_search` server tool.
     Anthropic,
-    /// OpenAI Responses API with the `web_search` tool (OpenAI, Codex, xAI).
     OpenAiResponses,
-    /// Gemini `generateContent` with the `google_search` tool.
     Gemini,
 }
 
-/// The canonical `/v1/search` request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchRequest {
-    /// Provider id, `provider/model`, alias or combo. `provider` is accepted as an alias
-    /// for this field so clients that only name a provider work unchanged.
     pub model: String,
     pub query: String,
     pub max_results: u32,
-    /// Only the domains the provider should search. Empty means no restriction.
     pub domain_filter: Vec<String>,
 }
 
-/// One cited source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResult {
     pub title: String,
     pub url: String,
     pub snippet: String,
-    /// ISO-8601 page age, when the provider reports one (Anthropic does).
     pub published_at: Option<String>,
-    /// A longer excerpt, when the provider grounds spans of its answer to the source.
     pub content: Option<String>,
 }
 
-/// Token usage reported by the provider. Tool-call fees are not represented here; the
-/// gateway records the tokens it can price and never invents a search fee.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct SearchUsage {
     pub input_tokens: u32,
@@ -70,7 +39,6 @@ pub struct SearchUsage {
     pub cache_read_tokens: u32,
 }
 
-/// The canonical result: the model's answer plus ordered citations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SearchResponse {
     pub answer: String,
@@ -91,11 +59,6 @@ fn search_err(message: impl Into<String>) -> Error {
     Error::Translation(format!("search: {}", message.into()))
 }
 
-/// Parse and validate a `/v1/search` body.
-///
-/// The shape is closed: a field this contract does not model is refused rather than
-/// silently ignored, because a dropped domain filter changes which sources the provider
-/// may use.
 pub fn parse_request(body: &Value) -> Result<SearchRequest> {
     let Some(object) = body.as_object() else {
         return Err(search_err("request body must be a JSON object"));
@@ -232,7 +195,6 @@ fn domain_filter(object: &Map<String, Value>) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// Serialize the canonical request into the body the selected provider accepts.
 pub fn build_request(mode: SearchMode, req: &SearchRequest) -> Value {
     match mode {
         SearchMode::Anthropic => {
@@ -259,13 +221,10 @@ pub fn build_request(mode: SearchMode, req: &SearchRequest) -> Value {
                 "model": req.model,
                 "input": req.query,
                 "tools": [tool],
-                // RRouter never asks the provider to store the response.
                 "store": false,
             })
         }
         SearchMode::Gemini => {
-            // Gemini's Google Search tool has no domain filter field. State the
-            // restriction in the prompt so the client's intent is not silently dropped.
             let text = if req.domain_filter.is_empty() {
                 req.query.clone()
             } else {
@@ -283,10 +242,6 @@ pub fn build_request(mode: SearchMode, req: &SearchRequest) -> Value {
     }
 }
 
-/// Parse a successful provider response into the canonical result.
-///
-/// A body that does not carry the selected provider's response anchor is a translation
-/// error, which the gateway turns into a 502 so the dispatcher can try another account.
 pub fn parse_response(mode: SearchMode, body: &Value) -> Result<SearchResponse> {
     let object = body
         .as_object()
@@ -316,8 +271,6 @@ fn parse_anthropic(object: &Map<String, Value>) -> Result<SearchResponse> {
             }
             Some("web_search_tool_result") => {
                 let Some(items) = block.get("content").and_then(Value::as_array) else {
-                    // `content` is an error object when the tool failed; the answer text
-                    // that follows is still useful, and the failure is not a gateway bug.
                     continue;
                 };
                 for item in items {
@@ -518,8 +471,6 @@ fn parse_gemini(object: &Map<String, Value>) -> Result<SearchResponse> {
         }
     }
 
-    // A support ties a span of the answer to one or more grounding chunks. Use the
-    // supported sentence as the result snippet, one per chunk.
     let mut snippets: HashMap<usize, String> = HashMap::new();
     for support in candidate
         .pointer("/groundingMetadata/groundingSupports")
@@ -613,8 +564,6 @@ fn add_result(
     content: Option<&str>,
 ) {
     let url = url.trim();
-    // Only web URLs. A provider that returns a `data:` or `javascript:` citation is not
-    // handing the client a source, and the gateway will not relay one.
     if !(url.starts_with("https://") || url.starts_with("http://")) {
         return;
     }

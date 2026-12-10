@@ -1,14 +1,6 @@
-//! Normalized reasoning controls shared by every dialect.
-//!
-//! Clients express thinking strength in three shapes: OpenAI `reasoning_effort` (a
-//! string), a unified `reasoning` object (`effort`, `max_tokens`, `enabled`,
-//! `exclude`), or Anthropic `thinking`/`output_config.effort`. Each encoder maps the
-//! canonical [`Reasoning`] to its provider-native field; no dialect reads another's.
-
 use rrouter_core::{Dialect, Error, Reasoning, Result};
 use serde_json::{json, Value};
 
-/// Effort values the unified contract accepts, strongest first.
 pub(crate) const EFFORTS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "none"];
 
 fn parse_err(dialect: Dialect, msg: &str) -> Error {
@@ -41,7 +33,6 @@ fn positive(value: &Value, dialect: Dialect, field: &str) -> Result<Option<u32>>
     }
 }
 
-/// Parse the unified `reasoning` object (OpenAI Chat/Responses shape).
 pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Reasoning>> {
     if value.is_null() {
         return Ok(None);
@@ -82,7 +73,6 @@ pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Rea
     }))
 }
 
-/// Parse OpenAI's `reasoning_effort` string.
 pub(crate) fn parse_effort_field(value: &Value, dialect: Dialect) -> Result<Option<Reasoning>> {
     if value.is_null() {
         return Ok(None);
@@ -95,7 +85,6 @@ pub(crate) fn parse_effort_field(value: &Value, dialect: Dialect) -> Result<Opti
     }))
 }
 
-/// Parse Anthropic `thinking` plus `output_config.effort`.
 pub(crate) fn parse_anthropic(body: &Value) -> Result<Option<Reasoning>> {
     let thinking = body.get("thinking").and_then(Value::as_object);
     let native_effort = body
@@ -122,25 +111,10 @@ pub(crate) fn parse_anthropic(body: &Value) -> Result<Option<Reasoning>> {
         None | Some(Value::Null) => None,
         Some(raw) => effort(raw, Dialect::AnthropicMessages)?,
     };
-    // A client that only sends a budget still has a level: infer it from the share of
-    // `max_tokens`, so a later OpenAI turn can carry `reasoning_effort`.
-    let effort = effort.or_else(|| {
-        let max = body
-            .get("max_tokens")
-            .and_then(Value::as_u64)
-            .filter(|v| *v > 0)?;
-        let budget = u64::from(max_tokens?);
-        let share = budget as f64 / max as f64;
-        Some(
-            match share {
-                s if s < 0.15 => "minimal",
-                s if s < 0.35 => "low",
-                s if s < 0.65 => "medium",
-                s if s < 0.90 => "high",
-                _ => "max",
-            }
-            .to_string(),
-        )
+    let effort = effort.or_else(|| match (max_tokens, enabled) {
+        (Some(budget), _) => Some(effort_for_budget(budget).to_string()),
+        (None, Some(true)) => Some("high".to_string()),
+        _ => None,
     });
     if enabled.is_none() && max_tokens.is_none() && effort.is_none() {
         return Ok(None);
@@ -153,24 +127,62 @@ pub(crate) fn parse_anthropic(body: &Value) -> Result<Option<Reasoning>> {
     }))
 }
 
-/// Whether the client wants thinking on. An absent `enabled` follows the effort.
+fn effort_for_budget(budget: u32) -> &'static str {
+    match budget {
+        0..=2_047 => "low",
+        2_048..=12_287 => "medium",
+        _ => "high",
+    }
+}
+
 pub(crate) fn is_enabled(reasoning: &Reasoning) -> bool {
     reasoning
         .enabled
         .unwrap_or_else(|| reasoning.effort.as_deref() != Some("none"))
 }
 
-/// Effort to send to an OpenAI-shaped provider. `none` disables; `max`/`xhigh` are
-/// OpenAI's own 2026 levels and stay verbatim.
 pub(crate) fn openai_effort(reasoning: &Reasoning) -> Option<String> {
     if !is_enabled(reasoning) {
         return Some("none".to_string());
     }
-    reasoning.effort.clone()
+    reasoning.effort.as_deref().map(|effort| {
+        match effort {
+            "minimal" => "low",
+            "xhigh" | "max" => "high",
+            other => other,
+        }
+        .to_string()
+    })
 }
 
-/// Anthropic requires `1024 <= budget_tokens < max_tokens`. Returns the budget and the
-/// maximum that must be sent so the pair is valid.
+const EFFORT_ORDER: &[&str] = &["none", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+fn effort_rank(effort: &str) -> Option<usize> {
+    EFFORT_ORDER.iter().position(|known| *known == effort)
+}
+
+pub fn published_effort(
+    reasoning: &Reasoning,
+    supported: &[String],
+    mandatory: bool,
+) -> Option<String> {
+    let wanted = if is_enabled(reasoning) {
+        reasoning.effort.as_deref()?
+    } else {
+        "none"
+    };
+    let wanted_rank = effort_rank(wanted)?;
+    if wanted == "none" && !mandatory && supported.iter().any(|level| level == "none") {
+        return Some("none".to_string());
+    }
+    supported
+        .iter()
+        .filter(|level| level.as_str() != "none")
+        .filter_map(|level| Some((effort_rank(level)?, level)))
+        .min_by_key(|(rank, _)| (rank.abs_diff(wanted_rank), usize::MAX - rank))
+        .map(|(_, level)| level.clone())
+}
+
 pub(crate) fn anthropic_budget(
     reasoning: &Reasoning,
     configured: Option<u32>,
@@ -196,7 +208,6 @@ pub(crate) fn anthropic_budget(
     Some((budget, max_tokens))
 }
 
-/// Gemini's budget in thinking tokens, or a Gemini 3 thinking level.
 pub(crate) fn google_thinking(reasoning: &Reasoning, model: &str) -> Value {
     if !is_enabled(reasoning) {
         return if model.contains("gemini-3") {
@@ -268,6 +279,112 @@ mod tests {
         assert_eq!(effort.effort.as_deref(), Some("low"));
     }
 
+    fn anthropic_effort(body: Value) -> Option<String> {
+        parse_anthropic(&body)
+            .expect("parse")
+            .and_then(|reasoning| reasoning.effort)
+    }
+
+    #[test]
+    fn anthropic_effort_follows_the_absolute_budget() {
+        for (budget, max_tokens, want) in [
+            (1_024, 4_096, "low"),
+            (2_047, 4_096, "low"),
+            (2_048, 8_192, "medium"),
+            (8_192, 32_768, "medium"),
+            (12_287, 32_768, "medium"),
+            (12_288, 32_768, "high"),
+            (16_384, 49_152, "high"),
+            (31_999, 32_000, "high"),
+        ] {
+            assert_eq!(
+                anthropic_effort(json!({
+                    "max_tokens": max_tokens,
+                    "thinking": {"type": "enabled", "budget_tokens": budget}
+                }))
+                .as_deref(),
+                Some(want),
+                "budget {budget} / max_tokens {max_tokens}"
+            );
+        }
+        assert_eq!(
+            anthropic_effort(json!({
+                "thinking": {"type": "enabled", "budget_tokens": 16_384}
+            }))
+            .as_deref(),
+            Some("high"),
+            "no max_tokens needed"
+        );
+    }
+
+    #[test]
+    fn anthropic_explicit_effort_beats_the_budget() {
+        assert_eq!(
+            anthropic_effort(json!({
+                "thinking": {"type": "enabled", "budget_tokens": 31_999},
+                "output_config": {"effort": "low"}
+            }))
+            .as_deref(),
+            Some("low")
+        );
+    }
+
+    #[test]
+    fn anthropic_thinking_without_a_budget_defaults_to_high() {
+        for kind in ["adaptive", "enabled"] {
+            assert_eq!(
+                anthropic_effort(json!({"thinking": {"type": kind}})).as_deref(),
+                Some("high"),
+                "{kind}"
+            );
+        }
+        assert_eq!(
+            anthropic_effort(json!({"thinking": {"type": "disabled"}})),
+            None
+        );
+    }
+
+    #[test]
+    fn openai_wire_clamps_effort_to_low_medium_high_none() {
+        for (effort, want) in [
+            ("minimal", "low"),
+            ("low", "low"),
+            ("medium", "medium"),
+            ("high", "high"),
+            ("xhigh", "high"),
+            ("max", "high"),
+        ] {
+            let reasoning = Reasoning {
+                effort: Some(effort.into()),
+                max_tokens: None,
+                enabled: Some(true),
+                exclude: None,
+            };
+            assert_eq!(openai_effort(&reasoning).as_deref(), Some(want), "{effort}");
+        }
+        let off = Reasoning {
+            effort: Some("high".into()),
+            max_tokens: None,
+            enabled: Some(false),
+            exclude: None,
+        };
+        assert_eq!(openai_effort(&off).as_deref(), Some("none"));
+    }
+
+    #[test]
+    fn clamping_the_openai_wire_leaves_anthropic_and_google_uncapped() {
+        let reasoning = Reasoning {
+            effort: Some("max".into()),
+            max_tokens: None,
+            enabled: Some(true),
+            exclude: None,
+        };
+        assert_eq!(openai_effort(&reasoning).as_deref(), Some("high"));
+        assert_eq!(reasoning.effort.as_deref(), Some("max"));
+        let (budget, _) = anthropic_budget(&reasoning, Some(8_192)).expect("budget");
+        assert_eq!(budget, 7_782);
+    }
+
     #[test]
     fn anthropic_budget_stays_below_max_tokens() {
         let reasoning = Reasoning {
@@ -297,5 +414,80 @@ mod tests {
             google_thinking(&reasoning, "gemini-2.5-pro")["thinkingBudget"],
             6_553
         );
+    }
+
+    fn asked(effort: &str) -> Reasoning {
+        Reasoning {
+            effort: Some(effort.to_string()),
+            ..Default::default()
+        }
+    }
+
+    fn levels(list: &[&str]) -> Vec<String> {
+        list.iter().map(|level| (*level).to_string()).collect()
+    }
+
+    #[test]
+    fn published_efforts_pick_the_nearest_supported_level() {
+        let deepseek = levels(&["xhigh", "high", "low", "none"]);
+        assert_eq!(
+            published_effort(&asked("xhigh"), &deepseek, false).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            published_effort(&asked("max"), &deepseek, false).as_deref(),
+            Some("xhigh")
+        );
+        assert_eq!(
+            published_effort(&asked("medium"), &deepseek, false).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            published_effort(&asked("minimal"), &deepseek, false).as_deref(),
+            Some("low")
+        );
+        assert_eq!(
+            published_effort(&asked("none"), &deepseek, false).as_deref(),
+            Some("none")
+        );
+    }
+
+    #[test]
+    fn mandatory_reasoning_never_sends_none() {
+        let glm = levels(&["max", "high", "low"]);
+        assert_eq!(
+            published_effort(&asked("none"), &glm, true).as_deref(),
+            Some("low")
+        );
+        let disabled = Reasoning {
+            enabled: Some(false),
+            ..Default::default()
+        };
+        assert_eq!(
+            published_effort(&disabled, &glm, true).as_deref(),
+            Some("low")
+        );
+        let withnone = levels(&["high", "none"]);
+        assert_eq!(
+            published_effort(&asked("none"), &withnone, true).as_deref(),
+            Some("high")
+        );
+        assert_eq!(
+            published_effort(&asked("low"), &withnone, false).as_deref(),
+            Some("high")
+        );
+    }
+
+    #[test]
+    fn unknown_or_absent_effort_is_left_alone() {
+        assert_eq!(
+            published_effort(&Reasoning::default(), &levels(&["high"]), false),
+            None
+        );
+        assert_eq!(
+            published_effort(&asked("turbo"), &levels(&["high"]), false),
+            None
+        );
+        assert_eq!(published_effort(&asked("high"), &[], false), None);
     }
 }

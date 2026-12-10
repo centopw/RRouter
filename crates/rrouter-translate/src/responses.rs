@@ -1,6 +1,3 @@
-//! [OI] Responses API (`/v1/responses`): JSON bodies and `data:`-framed SSE
-//! with `event:` names, but not Anthropic framing.
-
 use serde_json::{json, Map, Value};
 
 use rrouter_core::sse::{render_openai, SseCodec, SseFrame};
@@ -29,10 +26,6 @@ const KNOWN_KEYS: &[&str] = &[
     "reasoning",
     "reasoning_effort",
 ];
-
-// ---------------------------------------------------------------------------
-// Request in
-// ---------------------------------------------------------------------------
 
 pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     let model = req_str_field(body, "model", D)?;
@@ -158,9 +151,6 @@ fn parse_input(body: &Value) -> Result<Vec<Message>> {
                             out.push(Message { role, parts });
                         }
                     }
-                    // Remote Compaction V2's trigger has no canonical content. The
-                    // same-dialect body keeps it for the upstream; parsing only needs
-                    // to accept it so routing and guardrails can run.
                     "compaction_trigger" => {}
                     other => {
                         return Err(parse_err(
@@ -176,9 +166,6 @@ fn parse_input(body: &Value) -> Result<Vec<Message>> {
     }
 }
 
-/// Deterministic system-prompt accumulation without threading a second return
-/// value through the item loop: a `System` message is appended in place and
-/// `parse_request` folds it into `ChatRequest.system` afterwards.
 fn req_system_extend(out: &mut Vec<Message>, text: String) {
     if text.is_empty() {
         return;
@@ -222,16 +209,10 @@ fn push_part(out: &mut Vec<Message>, role: Role, part: Part) {
     });
 }
 
-/// A tool result and a function call never share a message in Responses.
 fn part_breaks_group(part: &Part) -> bool {
     matches!(part, Part::ToolResult { .. } | Part::ToolUse { .. })
 }
 
-/// Split the request's `tools` into function tools and provider-native tools.
-///
-/// Native tools (`web_search`, `file_search`, `code_interpreter`, `custom`, ...) have
-/// no canonical form. Dropping them silently changes the request, so they are kept
-/// verbatim and re-emitted byte-for-byte when the outbound dialect is Responses.
 fn parse_tools(body: &Value) -> (Vec<ToolDef>, Option<Vec<Value>>) {
     let Some(items) = body.get("tools").and_then(Value::as_array) else {
         return (Vec::new(), None);
@@ -278,13 +259,8 @@ fn parse_tool_choice(v: &Value) -> Option<ToolChoice> {
         })
 }
 
-// ---------------------------------------------------------------------------
-// Request out
-// ---------------------------------------------------------------------------
-
 pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Result<Value> {
     let mut input: Vec<Value> = Vec::with_capacity(req.messages.len());
-    // System messages found inside `messages` fold into `instructions`.
     let mut instructions = req.system.clone().unwrap_or_default();
     for msg in &req.messages {
         if msg.role == Role::System {
@@ -341,14 +317,10 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     body.insert("model".into(), Value::from(req.model.clone()));
     body.insert("input".into(), Value::from(input));
     body.insert("stream".into(), Value::Bool(stream));
-    // The Responses API only returns a response object when it stored it, and codex's
-    // endpoints reject requests that ask for storage ("Store must be set to false").
-    // RRouter never stores upstream state, so this is always false.
     body.insert("store".into(), Value::Bool(false));
     if !instructions.is_empty() {
         body.insert("instructions".into(), Value::from(instructions));
     }
-    // Optional here: the client's value wins, then the provider's configured default.
     if let Some(n) = wire.max_tokens_opt(req.max_tokens) {
         body.insert("max_output_tokens".into(), Value::from(n));
     }
@@ -426,10 +398,6 @@ fn content_out(parts: &[Part], role: Role) -> Result<Vec<Value>> {
     }
     Ok(out)
 }
-
-// ---------------------------------------------------------------------------
-// Response in
-// ---------------------------------------------------------------------------
 
 pub fn parse_response(body: &Value) -> Result<ChatResponse> {
     let id = req_str(body, "id").unwrap_or_default().to_owned();
@@ -527,13 +495,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse> {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Response out
-// ---------------------------------------------------------------------------
-
 pub fn build_response(resp: &ChatResponse) -> Result<Value> {
-    // Output items keep canonical part order: consecutive text parts form one
-    // message item, and each reasoning/tool part is its own item.
     let mut output: Vec<Value> = Vec::with_capacity(resp.parts.len());
     let mut seq = 0usize;
     let mut text: Option<String> = None;
@@ -604,13 +566,8 @@ pub fn build_response(resp: &ChatResponse) -> Result<Value> {
     }))
 }
 
-// ---------------------------------------------------------------------------
-// Streaming in
-// ---------------------------------------------------------------------------
-
 #[derive(Debug)]
 struct Pending {
-    /// Canonical tool index.
     index: u32,
     id: String,
     name: String,
@@ -624,13 +581,10 @@ pub struct ResponsesDecoder {
     sent_start: bool,
     done: bool,
     id: String,
-    /// Item id → canonical tool slot, so args deltas land on the right call.
     items: Vec<(String, Pending)>,
     tool_count: u32,
     usage: Option<Usage>,
     finish: Option<FinishReason>,
-    /// Remote Compaction V2 carries an opaque `compaction` item that the canonical
-    /// model cannot express. Forward it once, exactly as the provider sent it.
     compaction_emitted: bool,
 }
 
@@ -736,9 +690,6 @@ impl ResponsesDecoder {
             }
             "response.completed" => {
                 let inner = v.get("response").unwrap_or(&v);
-                // Some upstreams include the compaction item only in the terminal
-                // response object. Emit it before Done so the client sees exactly one
-                // `response.output_item.done` compaction event.
                 if !self.compaction_emitted {
                     if let Some(item) =
                         inner
@@ -786,9 +737,7 @@ impl ResponsesDecoder {
                 let slot = self.items.len() - 1;
                 self.ensure_started(slot, out);
             }
-            Some("reasoning") => {
-                // Reasoning summaries arrive as deltas; nothing to emit yet.
-            }
+            Some("reasoning") => {}
             _ => {}
         }
     }
@@ -836,10 +785,6 @@ impl ResponsesDecoder {
         });
     }
 }
-
-// ---------------------------------------------------------------------------
-// Streaming out
-// ---------------------------------------------------------------------------
 
 #[derive(Debug)]
 struct OutItem {
@@ -1061,7 +1006,6 @@ impl ResponsesEncoder {
         out.push_str(&render_openai(&frame.to_string(), Some("response.created")));
     }
 
-    /// Start `kind` if it is not already the open item; closes any other one.
     fn ensure_item(&mut self, kind: Open, item_type: &str, output_index: u32, out: &mut String) {
         if self.open == Some(kind) && self.open_item.is_some() {
             return;
@@ -1194,7 +1138,6 @@ mod tests {
         assert_eq!(req.tools.len(), 1, "only function tools are canonical");
         assert_eq!(req.tools[0].name, "lookup");
 
-        // Same dialect: every native tool is re-emitted verbatim.
         let same = build_request(Dialect::OpenAiResponses, &req, false).unwrap();
         let tools = same["tools"].as_array().expect("tools");
         assert_eq!(tools.len(), 3);
@@ -1207,7 +1150,6 @@ mod tests {
             json!({"type": "file_search", "vector_store_ids": ["vs_1"]})
         );
 
-        // Different dialect: nothing the target cannot express is smuggled through.
         let chat = build_request(Dialect::OpenAiChat, &req, false).unwrap();
         assert_eq!(chat["tools"].as_array().expect("tools").len(), 1);
     }

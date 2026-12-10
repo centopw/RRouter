@@ -1,33 +1,14 @@
-//! Provider error bodies rendered back into the client's dialect.
-//!
-//! An upstream failure is the one response a client's *code* branches on: SDKs and
-//! retry policies read `error.type`, `error.code` and `error.param`, not the prose.
-//! Rebuilding the body from a formatted `Display` string throws those away and turns
-//! every provider failure into the same opaque shape. These helpers read the provider's
-//! own fields and re-frame them in the inbound envelope, leaving the HTTP status to the
-//! caller (a `429` stays a `429`, so backoff keeps working).
-
 use rrouter_core::Dialect;
 use serde_json::{json, Map, Value};
 
-/// What a provider's error body said, in either family's shape.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderError {
     pub message: String,
-    /// Provider's own `type` (`invalid_request_error`, `overloaded_error`, …).
     pub kind: Option<String>,
-    /// Provider's own `code` (`context_length_exceeded`, `insufficient_quota`, …).
     pub code: Option<String>,
-    /// Offending parameter, when the provider names one.
     pub param: Option<String>,
 }
 
-/// Read an upstream error body.
-///
-/// OpenAI and Anthropic both put the fields under `error`; some OpenAI-compatible
-/// servers send `{"error": "message"}`, and a few send the object at the top level.
-/// A body with fields but no message still yields the fields (a `code` alone is worth
-/// keeping); `None` means the body carried no error at all.
 pub fn parse_provider_error(payload: &Value) -> Option<ProviderError> {
     let nested = payload.get("error");
     if let Some(Value::String(message)) = nested {
@@ -45,7 +26,6 @@ pub fn parse_provider_error(payload: &Value) -> Option<ProviderError> {
     }
     let text = |key: &str| obj.get(key).and_then(scalar_as_string);
     Some(ProviderError {
-        // OpenAI and Cohere say `message`; Jina says `detail`.
         message: text("message")
             .or_else(|| text("detail"))
             .unwrap_or_default(),
@@ -55,7 +35,6 @@ pub fn parse_provider_error(payload: &Value) -> Option<ProviderError> {
     })
 }
 
-/// A string field, or a number/bool rendered as text: providers use both for `code`.
 fn scalar_as_string(value: &Value) -> Option<String> {
     match value {
         Value::String(s) if !s.is_empty() => Some(s.clone()),
@@ -65,10 +44,6 @@ fn scalar_as_string(value: &Value) -> Option<String> {
     }
 }
 
-/// `(type, code)` a status maps to when the provider said nothing more specific.
-///
-/// These are the standard pairs clients of the inbound dialect already parse, so a
-/// translated failure is indistinguishable from a native one.
 fn status_kind(status: u16) -> (&'static str, &'static str) {
     match status {
         400 => ("invalid_request_error", ""),
@@ -81,8 +56,6 @@ fn status_kind(status: u16) -> (&'static str, &'static str) {
     }
 }
 
-/// Anthropic's `error.type` enum. A provider type outside it would make the client's
-/// exception mapping fall through, so anything unrecognised becomes the status default.
 fn anthropic_kind(status: u16, kind: Option<&str>) -> &'static str {
     match kind {
         Some("invalid_request_error") => "invalid_request_error",
@@ -92,18 +65,12 @@ fn anthropic_kind(status: u16, kind: Option<&str>) -> &'static str {
         Some("rate_limit_error") => "rate_limit_error",
         Some("overloaded_error") => "overloaded_error",
         Some("api_error") => "api_error",
-        // OpenAI's own vocabulary that has an Anthropic counterpart.
         Some("insufficient_quota") => "rate_limit_error",
         Some("server_error") => "api_error",
         _ => status_kind(status).0,
     }
 }
 
-/// Build the client-facing body for a failed upstream call.
-///
-/// `status` is returned to the client unchanged by the caller. `payload` is the parsed
-/// upstream body when the provider answered JSON; `fallback` is what the caller wants
-/// said when it did not (a transport failure, a truncated body, a plain-text error).
 pub fn upstream_error_body(
     inbound: Dialect,
     status: u16,
@@ -240,13 +207,11 @@ mod tests {
 
     #[test]
     fn cohere_and_jina_error_shapes_keep_their_message_and_code() {
-        // Cohere answers `{message, id}` at the top level, with no `error` wrapper.
         let cohere = json!({"message": "invalid api token", "id": "abc"});
         let body = upstream_error_body(Dialect::OpenAiChat, 401, Some(&cohere), "ignored");
         assert_eq!(body["error"]["message"], json!("invalid api token"));
         assert_eq!(body["error"]["type"], json!("authentication_error"));
 
-        // Jina answers `{detail, code, request_id}`.
         let jina = json!({
             "detail": "Invalid API key. Verify your API key.",
             "code": "AUTH_INVALID_API_KEY",

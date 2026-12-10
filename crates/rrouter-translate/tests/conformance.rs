@@ -1,10 +1,3 @@
-//! Cross-dialect conformance: the conversions the proxy actually performs.
-//!
-//! Every case here fails on a real client, not on a style rule: a Claude Code turn
-//! translated to a Chat provider (tool results in the wrong position, `422` on the
-//! output-cap key), an OpenAI client routed to Claude (silent 4k truncation), and a
-//! tool-call stream that must survive a round trip through the Anthropic encoder.
-
 use rrouter_core::sse::render_openai;
 use rrouter_core::{Dialect, FinishReason, Part, Role, StreamEvent, Usage};
 use rrouter_translate::{
@@ -13,17 +6,14 @@ use rrouter_translate::{
 };
 use serde_json::{json, Value};
 
-/// A provider that documents `max_tokens` (Mistral, Together, DeepSeek, Gemini, Ollama …).
 fn max_tokens_profile() -> WireProfile {
     WireProfile::new(MaxTokensKey::MaxTokens, None)
 }
 
-/// OpenAI's own surface: current gpt-5/o-series models reject `max_tokens`.
 fn openai_profile() -> WireProfile {
     WireProfile::new(MaxTokensKey::MaxCompletionTokens, None)
 }
 
-/// Claude's registry entry: 32k default output, as `ProviderSpec` declares.
 fn claude_profile() -> WireProfile {
     WireProfile::new(MaxTokensKey::MaxTokens, Some(32_000))
 }
@@ -52,10 +42,6 @@ fn chat_request() -> Value {
     })
 }
 
-// ---------------------------------------------------------------------------
-// Output cap
-// ---------------------------------------------------------------------------
-
 #[test]
 fn a_max_tokens_provider_never_receives_max_completion_tokens() {
     let req = parse_request(
@@ -68,7 +54,6 @@ fn a_max_tokens_provider_never_receives_max_completion_tokens() {
     )
     .unwrap();
 
-    // Mistral-class: `max_completion_tokens` is an unknown field and the API answers 422.
     let wire = build_request_with(Dialect::OpenAiChat, &req, false, &max_tokens_profile()).unwrap();
     assert_eq!(wire["max_tokens"], json!(128));
     assert!(
@@ -76,7 +61,6 @@ fn a_max_tokens_provider_never_receives_max_completion_tokens() {
         "a max_tokens provider must never see max_completion_tokens: {wire}"
     );
 
-    // OpenAI's surface is the mirror image: `max_tokens` is what it rejects.
     let wire = build_request_with(Dialect::OpenAiChat, &req, false, &openai_profile()).unwrap();
     assert_eq!(wire["max_completion_tokens"], json!(128));
     assert!(wire.get("max_tokens").is_none(), "body: {wire}");
@@ -90,13 +74,10 @@ fn the_provider_default_applies_only_when_the_client_names_no_cap() {
     });
     let req = parse_request(Dialect::OpenAiChat, &body).unwrap();
 
-    // Anthropic requires the field. It used to become a hardcoded 4096, truncating every
-    // translated request that named no cap; Claude's configured default now applies.
     let wire =
         build_request_with(Dialect::AnthropicMessages, &req, false, &claude_profile()).unwrap();
     assert_eq!(wire["max_tokens"], json!(32_000));
 
-    // An explicit client value is never overridden.
     let explicit = parse_request(
         Dialect::OpenAiChat,
         &json!({"model": "gpt-4.1", "max_tokens": 7,
@@ -112,7 +93,6 @@ fn the_provider_default_applies_only_when_the_client_names_no_cap() {
     .unwrap();
     assert_eq!(wire["max_tokens"], json!(7));
 
-    // A provider that declares no default still gets the mandatory field.
     let wire = build_request_with(
         Dialect::AnthropicMessages,
         &req,
@@ -138,12 +118,6 @@ fn the_responses_cap_follows_the_provider_default_too() {
     assert!(wire.get("max_tokens").is_none());
 }
 
-// ---------------------------------------------------------------------------
-// Request round trips
-// ---------------------------------------------------------------------------
-
-/// Thinking effort survives Chat → Anthropic (budget) → Chat (effort), so a harness can
-/// keep one level while the routed model changes dialect.
 #[test]
 fn reasoning_effort_crosses_chat_and_anthropic() {
     let chat = parse_request(
@@ -184,7 +158,6 @@ fn a_client_request_round_trips_through_anthropic_unchanged_on_the_wire() {
     )
     .unwrap();
 
-    // Anthropic shape: system hoisted, flat tools, translated tool_choice and stop.
     assert_eq!(messages["system"], json!("be terse"));
     assert_eq!(messages["max_tokens"], json!(512));
     assert_eq!(messages["stop_sequences"], json!(["END"]));
@@ -195,20 +168,16 @@ fn a_client_request_round_trips_through_anthropic_unchanged_on_the_wire() {
     assert_eq!(messages["tools"][0]["name"], json!("get_weather"));
     assert!(messages["tools"][0].get("function").is_none());
 
-    // Assistant turn: reasoning first, then the call, in canonical order.
     let assistant = &messages["messages"][1]["content"];
     assert_eq!(assistant[0]["type"], json!("thinking"));
     assert_eq!(assistant[0]["thinking"], json!("need the tool"));
     assert_eq!(assistant[1]["type"], json!("tool_use"));
     assert_eq!(assistant[1]["input"], json!({"city": "Hanoi"}));
-    // The tool result rides in the following user turn.
     assert_eq!(
         messages["messages"][2]["content"][0]["type"],
         json!("tool_result")
     );
 
-    // Re-parsing and rebuilding must produce the same bytes the original chat request
-    // would have produced: the cycle is lossless for everything the canonical model holds.
     let second = parse_request(Dialect::AnthropicMessages, &messages).unwrap();
     assert_eq!(second.model, first.model);
     assert_eq!(second.system, first.system);
@@ -258,11 +227,9 @@ fn a_chat_request_round_trips_through_responses_with_only_reported_losses() {
     let chat_direct =
         build_request_with(Dialect::OpenAiChat, &first, false, &max_tokens_profile()).unwrap();
 
-    // Two canonical fields have no Responses spelling at all. They are reported rather
-    // than lost quietly, and everything else must come back byte-identical.
     let mut expected = chat_direct;
     expected.as_object_mut().expect("object").remove("stop");
-    let assistant = 2; // system, user, assistant, tool
+    let assistant = 2;
     expected["messages"][assistant]
         .as_object_mut()
         .expect("assistant message")
@@ -274,8 +241,6 @@ fn a_chat_request_round_trips_through_responses_with_only_reported_losses() {
     );
 }
 
-/// A user turn that mixes prose with a tool result (what Anthropic clients send) must be
-/// written as `tool` *then* `user`, with no empty user message in between.
 #[test]
 fn a_translated_tool_turn_keeps_openais_required_ordering() {
     let canonical = parse_request(
@@ -326,10 +291,6 @@ fn a_translated_tool_turn_keeps_openais_required_ordering() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Response round trips
-// ---------------------------------------------------------------------------
-
 fn chat_response_body() -> Value {
     json!({
         "id": "chatcmpl-9",
@@ -375,7 +336,6 @@ fn a_chat_response_round_trips_through_both_dialects() {
         );
         assert_eq!(reparsed.usage, response.usage, "{dialect}: usage");
 
-        // And back out to the client's dialect: the call identity must survive.
         let client = build_response(Dialect::OpenAiChat, &reparsed).unwrap();
         assert_eq!(client["choices"][0]["finish_reason"], json!("tool_calls"));
         assert_eq!(
@@ -414,11 +374,6 @@ fn reasoning_text_survives_an_anthropic_round_trip() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Streaming: the tool-call sequence must be stable
-// ---------------------------------------------------------------------------
-
-/// Chat SSE for a text-before-tool turn, with the argument JSON split mid-token.
 fn chat_sse() -> String {
     let chunk = |delta: Value, finish: Option<&str>| {
         let mut payload = json!({
@@ -490,7 +445,6 @@ fn a_streamed_tool_call_sequence_is_stable_through_the_anthropic_encoder() {
     let upstream = chat_sse();
     let expected = decode(Dialect::OpenAiChat, upstream.as_bytes(), 0);
 
-    // The fixture must exercise what it claims to.
     assert_eq!(
         expected,
         vec![
@@ -529,12 +483,9 @@ fn a_streamed_tool_call_sequence_is_stable_through_the_anthropic_encoder() {
     let second = encode_all(Dialect::AnthropicMessages, &expected);
     assert_eq!(first, second, "encoding must be deterministic");
 
-    // Byte-semantic stability: decoding the emitted bytes, whole or split at arbitrary
-    // offsets, reconstructs exactly the same canonical event sequence.
     assert_eq!(decode(Dialect::AnthropicMessages, &first, 0), expected);
     assert_eq!(decode(Dialect::AnthropicMessages, &first, 7), expected);
 
-    // The argument fragments the client receives reassemble into the original JSON.
     let joined: String = expected
         .iter()
         .filter_map(|event| match event {
@@ -611,10 +562,6 @@ fn streamed_reasoning_and_usage_survive_a_cycle() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Field portability
-// ---------------------------------------------------------------------------
-
 #[test]
 fn portable_openai_fields_cross_dialects_and_the_rest_are_reported() {
     let body = json!({
@@ -628,13 +575,11 @@ fn portable_openai_fields_cross_dialects_and_the_rest_are_reported() {
     });
     let req = parse_request(Dialect::OpenAiChat, &body).unwrap();
 
-    // Same dialect: everything travels, as before.
     let chat = build_request_with(Dialect::OpenAiChat, &req, false, &openai_profile()).unwrap();
     assert_eq!(chat["service_tier"], json!("flex"));
     assert_eq!(chat["response_format"], json!({"type": "json_object"}));
     assert_eq!(chat["seed"], json!(7));
 
-    // Chat ↔ Responses: the three fields both APIs document under the same name travel.
     let responses =
         build_request_with(Dialect::OpenAiResponses, &req, false, &openai_profile()).unwrap();
     assert_eq!(responses["service_tier"], json!("flex"));
@@ -646,7 +591,6 @@ fn portable_openai_fields_cross_dialects_and_the_rest_are_reported() {
     assert!(responses.get("seed").is_none());
     assert!(responses.get("logprobs").is_none());
 
-    // Nothing is lost silently: the caller can name what did not travel.
     let dropped = dropped_fields(&req, Dialect::OpenAiResponses);
     assert_eq!(
         dropped,
@@ -662,7 +606,6 @@ fn portable_openai_fields_cross_dialects_and_the_rest_are_reported() {
         "nothing is dropped in the dialect that produced the fields"
     );
 
-    // Anthropic has no counterpart for any of them, so all four are reported.
     let dropped = dropped_fields(&req, Dialect::AnthropicMessages);
     assert!(dropped.contains(&"service_tier".to_string()));
     assert!(dropped.contains(&"prompt_cache_key".to_string()));
@@ -696,10 +639,6 @@ fn provider_native_tools_are_reported_when_the_dialect_changes() {
     );
 }
 
-// ---------------------------------------------------------------------------
-// Upstream errors
-// ---------------------------------------------------------------------------
-
 #[test]
 fn an_upstream_error_keeps_its_payload_and_status_envelope() {
     let payload = json!({"error": {
@@ -709,13 +648,11 @@ fn an_upstream_error_keeps_its_payload_and_status_envelope() {
         "code": "unsupported_parameter",
     }});
 
-    // OpenAI-shaped client: status is the caller's, the structured fields are preserved.
     let body = upstream_error_body(Dialect::OpenAiChat, 400, Some(&payload), "ignored");
     assert_eq!(body["error"]["code"], json!("unsupported_parameter"));
     assert_eq!(body["error"]["param"], json!("max_tokens"));
     assert_eq!(body["error"]["type"], json!("invalid_request_error"));
 
-    // Anthropic-shaped client: the same facts, reframed in its envelope.
     let body = upstream_error_body(Dialect::AnthropicMessages, 400, Some(&payload), "ignored");
     assert_eq!(body["type"], json!("error"));
     assert_eq!(body["error"]["type"], json!("invalid_request_error"));
@@ -724,7 +661,6 @@ fn an_upstream_error_keeps_its_payload_and_status_envelope() {
         json!("Unsupported parameter: max_tokens")
     );
 
-    // A provider that answered plain text still yields a typed body.
     let body = upstream_error_body(
         Dialect::OpenAiChat,
         429,
@@ -740,7 +676,6 @@ fn an_upstream_error_keeps_its_payload_and_status_envelope() {
 
 #[test]
 fn a_tool_result_only_turn_is_one_tool_message() {
-    // Guards the ordering fix from the other side: no stray user message.
     let req = parse_request(
         Dialect::OpenAiChat,
         &json!({
@@ -754,8 +689,6 @@ fn a_tool_result_only_turn_is_one_tool_message() {
         }),
     )
     .unwrap();
-    // A tool-only canonical turn (as an Anthropic client produces) must not gain an
-    // empty user message on the way to Chat.
     let mut canonical = req.clone();
     canonical.messages[2].role = Role::User;
     let wire = build_request_with(
