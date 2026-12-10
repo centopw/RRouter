@@ -1,19 +1,11 @@
 import { useMemo, type ReactNode } from "react";
+import { Checkbox } from "../../components/ui";
 import type { Column } from "../../components/table";
 import { ModelIdentityCell, type ModelColumnsOptions } from "./columns";
 import { NameRowMenu, PlayLinkButton, RowMenu, TestButton } from "./rows";
 import { NameIdentity, StaleIdentity, UnifiedStatusCell } from "./table-unified";
 import type { UnifiedRow } from "./unified-rows";
 
-/**
- * One column definition for the union table:
- * - `model`: identity, pricing, context/max, and capabilities
- * - `status`: single HealthBadge-style status pill (Routed / Unavailable / Hidden / Not in preset / Disabled)
- * - `actions`: one uniform `▷` + `⋯` action cell for every row kind (admin only)
- *
- * Per-row group assignment, `/v1` hide/show, and global enable/disable live inside `⋯`
- * so the default board never repeats 20 identical "Ungrouped" selects or twin toggles.
- */
 export function useUnifiedColumns({
   model,
   isAdmin,
@@ -24,18 +16,20 @@ export function useUnifiedColumns({
   onAssignGroup,
   onVisible,
   onHide,
+  selection,
+  onSelect,
 }: {
   model: ModelColumnsOptions;
   isAdmin: boolean;
-  /** A loaded, non-conflicted draft; layout controls are live. */
   editable: boolean;
-  /** A preset exists at all, so group and `/v1` mean something. */
   presetScoped: boolean;
   groups?: Array<{ id: string; name: string; provider?: string }>;
   groupOf: (ref: string) => string;
   onAssignGroup: (ref: string, group: string | null) => void;
   onVisible: (ref: string, visible: boolean) => void;
   onHide: (ref: string) => void;
+  selection?: ReadonlySet<string>;
+  onSelect?: (ref: string, next: boolean) => void;
 }): Array<Column<UnifiedRow>> {
   return useMemo<Array<Column<UnifiedRow>>>(() => {
     const columns: Array<Column<UnifiedRow>> = [];
@@ -46,6 +40,27 @@ export function useUnifiedColumns({
     );
     const movableGroups =
       isAdmin && editable && presetScoped ? model.groups : undefined;
+
+    const selectable = Boolean(selection && onSelect);
+
+    if (selectable) {
+      columns.push({
+        key: "select",
+        title: "Select",
+        srOnlyTitle: true,
+        width: "2.25rem",
+        render: (row) => {
+          if (row.kind !== "model" || row.model === null) return null;
+          return (
+            <Checkbox
+              checked={selection!.has(row.ref)}
+              onChange={(next) => onSelect!(row.ref, next)}
+              ariaLabel={`Select ${row.ref}`}
+            />
+          );
+        },
+      });
+    }
 
     const dim = (row: UnifiedRow, node: ReactNode) =>
       row.kind === "model" && row.model && !row.model.enabled ? (
@@ -74,6 +89,7 @@ export function useUnifiedColumns({
             groups={model.groups}
             groupId={model.groupOf?.(row.model.ref)}
             outcome={model.testResults?.get(row.model.ref)}
+            probe={model.probes?.get(row.model.ref) ?? null}
             rowStatus={row.status}
             customGroupLabel={customGroupLabel}
           />,
@@ -175,6 +191,7 @@ export function useUnifiedColumns({
                 rowStatus={row.status}
                 onEdit={() => model.onEdit(m)}
                 onDelete={() => model.onDelete(m)}
+                onProbe={model.onProbe ? () => model.onProbe!(m) : undefined}
                 onToggle={() => model.onToggle(m)}
                 onHide={hideAction}
                 onShow={showAction}
@@ -203,5 +220,7 @@ export function useUnifiedColumns({
     onAssignGroup,
     onVisible,
     onHide,
+    selection,
+    onSelect,
   ]);
 }

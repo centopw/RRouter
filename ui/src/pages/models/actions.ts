@@ -3,7 +3,6 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { api, type Model, type ModelTest, type SyncResult } from "../../lib/api";
 import { qk } from "../../lib/queries";
 
-/** Inline result recorded on a model row after the operator runs a test completion. */
 export type ModelTestOutcome = {
   ok: boolean;
   status: number;
@@ -12,11 +11,6 @@ export type ModelTestOutcome = {
   at: number;
 };
 
-/**
- * The registry mutations every model row can reach: enable, test, delete a custom row,
- * and sync metadata. One hook so the board and flat table behave identically, and test
- * outcomes stay visible inline on the tested row instead of vanishing in a toast.
- */
 export function useModelActions() {
   const client = useQueryClient();
   const [testResults, setTestResults] = useState<ReadonlyMap<string, ModelTestOutcome>>(
@@ -42,9 +36,6 @@ export function useModelActions() {
     onSuccess: invalidateRegistry,
   });
 
-  // The gateway's disabled list is keyed by bare model id (planner and registry both
-  // compare against the id), so a ref with its provider prefix would store a key that
-  // nothing ever reads back. One id disables that model on every provider.
   const toggle = useMutation({
     mutationFn: (model: Model) =>
       api.put<{ model: string; disabled: boolean }>(
@@ -98,8 +89,6 @@ export function useModelActions() {
   const onToggle = useCallback((model: Model) => toggle.mutate(model), [toggle.mutate]);
   const onSync = useCallback(() => sync.mutate(), [sync.mutate]);
 
-  // Pending ids rather than whole mutation objects: the column list must keep the same
-  // identity while the toolbar is being typed into.
   return {
     sync,
     toggle,

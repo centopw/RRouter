@@ -19,21 +19,10 @@ import { refusalView, type RefusalView } from "../../lib/refusal";
 
 export type ProviderNotice = { tone: "pos" | "neg"; text: string };
 
-/**
- * A provider-level filter: `connected` is every card, `healthy` the ready ones, `attention`
- * those with an account that needs an operator, `disabled` those an operator switched off.
- * Cards are filtered whole, so a card never lists a subset of its accounts.
- */
 export type ProviderFilter = "connected" | "healthy" | "attention" | "disabled";
 
-/**
- * The one-line, plain-language answer to "is this okay?" under a provider name. The
- * sentence states what it is first (accounts, readiness) and appends the single most
- * pressing fact (a limit, a reset, an outage), never a column of codes.
- */
 export type ProviderSentence = {
   text: string;
-  /** `info` is "ready, with a limit worth knowing" — never amber, which means act. */
   tone: "pos" | "info" | "warn" | "neg" | "muted";
 };
 
@@ -89,7 +78,6 @@ export function providerSentence(group: ProviderGroup, isAdmin: boolean): Provid
   };
 }
 
-/** Human sentence for one account, used when the account list is expanded. */
 export function accountSentence(status: AccountStatus, traffic?: AccountTraffic24h): string {
   const usage =
     traffic && traffic.requests > 0
@@ -114,11 +102,6 @@ export type ConnectionTestResult = {
   error?: string;
 };
 
-/**
- * Single source of truth for whether one account can take traffic right now, and why not.
- * Both the provider header readiness readout, KPI summary, each account row, the hover/focus
- * preview, and the connection drawer read from this function so they can never disagree.
- */
 export type AccountStatus =
   | {
       kind: "refusal";
@@ -146,44 +129,23 @@ export type AccountStatus =
       reason: string | null;
     };
 
-/**
- * Grouping is a read projection over the connection list, never a routing entity: the
- * accounts inside a group stay ordinary rows under one provider header, and every provider
- * keeps its own header so two connections are never merged into one row.
- */
 export type ProviderGroup = {
-  /** The provider id, or `custom:<name|id>` for a legacy custom-URL account. */
   key: string;
-  /**
-   * Provider id used for the icon and model links: a custom provider's own id, or the
-   * protocol id a legacy custom-URL account borrows.
-   */
   provider: string | null;
   label: string;
-  /** The provider's shorthand; `null` for a legacy custom-URL account without its own row. */
   code: string | null;
-  /** A first-class operator-defined provider (`ModelProvider.custom`). */
   custom: boolean;
-  /** A pre-identity account still on openai/anthropic with a `base_url_override`. */
   legacyCustom: boolean;
   connections: Connection[];
-  /** Distinct priorities, ascending, with how many accounts sit at each. */
   tiers: Array<{ priority: number; count: number }>;
-  /** Accounts whose `accountStatus().ready` is true right now. */
   ready: number;
-  /** Accounts with `is_active === true`. */
   enabled: number;
-  /** Accounts disabled on purpose by an operator (`!is_active` with no provider refusal). */
   disabled: number;
-  /** Non-disabled accounts expected to be ready (`enabled + refused`). */
   expected: number;
   backoff: number;
   overQuota: number;
-  /** Accounts a provider retired (`refusal` set): out of rotation, and not by an operator. */
   refused: number;
-  /** Worst subscription window in the group; `null` when no account reported one. */
   subscription: { percent: number; resets_at: number | null; reporting: number } | null;
-  /** `"disabled"` when every account in the group was turned off on purpose (never red/amber). */
   state: "healthy" | "degraded" | "down" | "disabled";
 };
 
@@ -202,11 +164,8 @@ export type ProvidersSummary = {
   enabled: number;
   disabled: number;
   refused: number;
-  /** Accounts not disabled on purpose (`total - disabled`). */
   expected: number;
-  /** Accounts needing operator attention (never includes intentionally disabled accounts). */
   attention: number;
-  /** Severe non-ready accounts (backoff, refused, exhausted, no endpoint). */
   severe: number;
   attentionDetail: string;
   tightest: TightestLimitSummary | null;
@@ -217,11 +176,6 @@ export type ProvidersSummary = {
   };
 };
 
-/**
- * The provider each card would get from "Add account": a sign-in provider when it has an
- * OAuth flow, an API-key provider when it takes a key, nothing when this build cannot add
- * one (so the card shows no Add button rather than a dead one).
- */
 export function providerOptions(
   provider: ModelProvider | undefined,
   oauth: OAuthProvider | undefined,
@@ -234,11 +188,6 @@ export function providerOptions(
   return out;
 }
 
-/**
- * PATCH body that replaces the API key of a keyed connection. Absent from the drawer for
- * a sign-in account: its credential is a token pair the gateway rotates itself, and a key
- * pasted over it would make the row lie about how it authenticates.
- */
 export function apiKeyReplacement(key: string): { credentials: { api_key: string } } | null {
   const trimmed = key.trim();
   return trimmed === "" ? null : { credentials: { api_key: trimmed } };
@@ -246,11 +195,6 @@ export function apiKeyReplacement(key: string): { credentials: { api_key: string
 
 export const PLACEHOLDER_LABELS = /^(resource|your-resource|placeholder)$/i;
 
-/**
- * Extra names an operator might type for a provider. The matcher also covers the display
- * name and the id, so this table only holds the words neither of those contains
- * ("google" for Gemini, "chatgpt" for Codex, "microsoft" for Azure, …).
- */
 export const PROVIDER_ALIASES: Record<string, string[]> = {
   claude: ["anthropic"],
   anthropic: ["claude"],
@@ -275,7 +219,6 @@ export const DIALECT_LABELS: Record<string, string> = {
   qoder_agent: "Qoder agent",
 };
 
-/** Wire spelling to the phrase the row shows; the server stores `daily` and friends. */
 export const WINDOW_LABEL: Record<AccountQuotaWindow, string> = {
   daily: "daily",
   weekly: "weekly",
@@ -307,11 +250,6 @@ export const PING_MODES: ReadonlyArray<{ id: QuotaPingMode; label: string; hint:
   },
 ];
 
-/**
- * A legacy keyed OpenAI/Anthropic account pointed at an operator-supplied origin. These
- * rows predate first-class custom providers: they borrow a protocol id and have no row of
- * their own, so this pairing is the only thing that separates them from the real provider.
- */
 export function isCustomConnection(connection: Connection): boolean {
   return (
     connection.auth_type === "api_key" &&
@@ -320,22 +258,16 @@ export function isCustomConnection(connection: Connection): boolean {
   );
 }
 
-/**
- * A legacy custom endpoint is its own source even though it borrows a protocol provider
- * id. A first-class custom provider already has its own id, so it groups by that id.
- */
 export function groupKeyOf(connection: Connection): string {
   return isCustomConnection(connection)
     ? `custom:${connection.name ?? connection.id}`
     : connection.provider;
 }
 
-/** The wire shape a protocol id speaks, as the table names it. */
 export function protocolLabel(protocol: string): string {
   return protocol === "anthropic" ? "Anthropic Messages" : "OpenAI-compatible";
 }
 
-/** The host an override points at, for the account cell. */
 export function hostOf(url: string): string {
   return url
     .replace(/^[a-z][a-z0-9+.-]*:\/\//i, "")
@@ -344,11 +276,6 @@ export function hostOf(url: string): string {
     .replace(/:\d+$/, "");
 }
 
-/**
- * What identifies an account when it carries no operator name: the sign-in's email, the
- * Cloud Code Assist project, and the provider's own OAuth marker. The first one is the
- * placeholder the rename field offers, because it is what the row would read anyway.
- */
 export function derivedIdentifiers(
   connection: Connection,
   display: string,
@@ -362,7 +289,6 @@ export function derivedIdentifiers(
   return parts;
 }
 
-/** Preferred display label for one connection across headers, menus, and confirmations. */
 export function connectionLabel(connection: Connection, display: string): string {
   if (isCustomConnection(connection)) {
     return connection.name ?? `${display} (custom URL)`;
@@ -370,7 +296,6 @@ export function connectionLabel(connection: Connection, display: string): string
   return connection.name ?? derivedIdentifiers(connection, display)[0]?.text ?? display;
 }
 
-/** Human-readable summary of stored credential tokens on a connection. */
 export function credentialShapeOf(connection: Connection): string {
   return [
     connection.auth_type,
@@ -382,7 +307,6 @@ export function credentialShapeOf(connection: Connection): string {
     .join(" · ");
 }
 
-/** An account that cannot route until it names its own resource (a legacy Azure row). */
 export function needsBaseUrlOverride(
   connection: Connection,
   providers?: ModelProvider[],
@@ -393,14 +317,6 @@ export function needsBaseUrlOverride(
   );
 }
 
-/**
- * Why this base URL cannot be saved, or `null`.
- *
- * Mirrors the server, so the form never offers a value the API will refuse: a provider
- * whose manifest host is a placeholder (Azure) needs the deployment's own resource URL,
- * and `RESOURCE` copied from the manifest is refused for every provider because the host
- * cannot resolve.
- */
 export function baseUrlProblem(value: string, required: boolean): string | null {
   const trimmed = value.trim();
   if (trimmed === "") {
@@ -418,13 +334,6 @@ export function baseUrlProblem(value: string, required: boolean): string | null 
   return null;
 }
 
-/**
- * Why this shorthand cannot be saved, or `null`.
- *
- * Mirrors `valid_code` on the server — 1–16 characters of a–z, 0–9, “-”, “_” or “.”, not
- * starting with “.”, not the reserved “rrouter” — plus the instance-wide uniqueness the
- * provider list already answers.
- */
 export function codeProblemFor(
   value: string,
   providers: ModelProvider[],
@@ -440,7 +349,23 @@ export function codeProblemFor(
   return taken ? `already the code of ${taken.display}` : null;
 }
 
-/** Whole number inside `min..=max`; the server clamps, but a silent clamp would hide typos. */
+export function currencyProblem(currency: string, usdRate: string): string | null {
+  const code = currency.trim();
+  if (!/^[A-Za-z0-9]{2,8}$/.test(code)) return "currency: 2–8 letters or digits, e.g. VND";
+  const rate = Number(usdRate.trim());
+  if (usdRate.trim() === "" || !Number.isFinite(rate) || rate <= 0) {
+    return "rate: a number above 0";
+  }
+  if (code.toUpperCase() === "USD" && rate !== 1) return "USD always has rate 1";
+  return null;
+}
+
+export function unitsPerUsd(usdRate: string): string | null {
+  const rate = Number(usdRate.trim());
+  if (!Number.isFinite(rate) || rate <= 0) return null;
+  return String(Math.round((1 / rate) * 1e6) / 1e6);
+}
+
 export function intProblem(value: string, min: number, max: number): string | null {
   const text = value.trim();
   if (text === "") return "required";
@@ -450,13 +375,6 @@ export function intProblem(value: string, min: number, max: number): string | nu
   return null;
 }
 
-/**
- * Why this egress proxy cannot be saved, or `null`.
- *
- * Empty is not an error: the raw URL never comes back to the browser, so an untouched field
- * means "keep the saved one". Clearing is the drawer's own explicit control, which sends an
- * empty value the server reads as a removal.
- */
 export function proxyProblem(value: string): string | null {
   const text = value.trim();
   if (text === "") return null;
@@ -466,7 +384,6 @@ export function proxyProblem(value: string): string | null {
   return null;
 }
 
-/** Optional per-account cap: empty means the free-mode routing default, never zero. */
 export function freeRpmProblem(value: string): string | null {
   const text = value.trim();
   if (text === "") return null;
@@ -475,14 +392,12 @@ export function freeRpmProblem(value: string): string | null {
     : "requests per minute as a whole number, or empty for the document default";
 }
 
-/** Non-negative whole number or empty (unlimited) for operator quota counters. */
 export function countProblem(value: string): string | null {
   const text = value.trim();
   if (text === "") return null;
   return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? null : "whole number only";
 }
 
-/** The protocol and native surface, not a line every API-key provider shares. */
 export function providerMeta(provider: ModelProvider): string {
   const parts: string[] = [];
   const dialect =
@@ -502,7 +417,6 @@ export function providerMeta(provider: ModelProvider): string {
   return parts.join(" · ");
 }
 
-/** Does a provider answer to this search? Display, id and aliases, prefix-matched. */
 export function matchesProvider(
   needle: string,
   provider: { id: string; display: string },
@@ -519,12 +433,10 @@ export function matchesProvider(
   );
 }
 
-/** Both spellings render the same: the spec id and the short alias. */
 export function isAntigravity(id: string): boolean {
   return id === "google-antigravity" || id === "antigravity";
 }
 
-/** Resolve published default URL if a provider manifest declares a non-placeholder host. */
 export function publishedDefaultUrl(provider?: ModelProvider): string | null {
   const own = provider?.base_url?.trim() ?? "";
   if (own !== "") return own;
@@ -535,7 +447,6 @@ export function publishedDefaultUrl(provider?: ModelProvider): string | null {
   return candidate;
 }
 
-/** Friendly display name for subscription and auto-ping provider ids. */
 export function providerLabel(provider: string): string {
   return provider === "claude"
     ? "Claude"
@@ -550,11 +461,6 @@ export function providerLabel(provider: string): string {
             : provider;
 }
 
-/**
- * Share of the tightest limit this account has used this window, or `null` when every
- * counter is unlimited. A bar is a magnitude, so the callers keep the fill neutral until
- * the number itself is a warning.
- */
 export function quotaUsagePercent(row?: AccountQuotaRow): number | null {
   if (!row) return null;
   const ratios = [
@@ -566,13 +472,11 @@ export function quotaUsagePercent(row?: AccountQuotaRow): number | null {
   return Math.min(100, Math.round(Math.max(...ratios) * 100));
 }
 
-/** Worst plan window the provider reported for this account, or `null` when silent. */
 export function subscriptionUsagePercent(row?: AccountSubscription): number | null {
   if (!row || row.windows.length === 0) return null;
   return Math.round(Math.max(...row.windows.map((window) => window.used_percent)));
 }
 
-/** "1h 35m" until the window rolls over; empty when the provider gave no timestamp. */
 export function until(ts: number | null, nowSec = Math.floor(Date.now() / 1000)): string {
   if (!ts) return "";
   const secs = Math.max(0, ts - nowSec);
@@ -661,15 +565,6 @@ function tightestLimitForAccount(
   return best;
 }
 
-/**
- * Standing readiness of one connection: what stops it routing, else whether it is nearing
- * a limit (`Warning`, still ready) or `Healthy`.
- *
- * A provider refusal comes first and reads as its own badge, because it is not the same
- * fact as an operator disable. Live breaker state has no API yet (S1); persisted probe
- * backoff, missing required base URL, exhausted operator quota, and a plan window at the
- * 90% reserve threshold are every signal the page can observe honestly.
- */
 export function accountStatus(
   connection: Connection,
   quota?: AccountQuotaRow,
@@ -780,16 +675,11 @@ export function accountStatus(
   };
 }
 
-/**
- * Whether an account needs operator attention. Intentionally disabled accounts never do,
- * and every account that needs attention carries a non-Healthy status pill.
- */
 export function accountNeedsAttention(_connection: Connection, status: AccountStatus): boolean {
   if (status.kind === "disabled") return false;
   return !status.ready || status.health !== "healthy";
 }
 
-/** Fold 24h usage summary rows by `connection_id` for the Providers 24h column. */
 export function buildTrafficByConnection(
   rows?: ReadonlyArray<UsageSummaryByConnection>,
 ): Map<string, AccountTraffic24h> {
@@ -807,10 +697,6 @@ export function buildTrafficByConnection(
   return map;
 }
 
-/**
- * Pick the cards one summary tile stands for. The whole card is kept, so its sentence and
- * counts still describe every account it has; only which cards are shown changes.
- */
 export function filterProviderGroups(
   groups: ProviderGroup[],
   filter: ProviderFilter,
@@ -824,7 +710,6 @@ export function filterProviderGroups(
   return groups.filter(match[filter]);
 }
 
-/** Pure KPI strip rollup across all visible accounts, limits, and 24h traffic. */
 export function summarizeProviders(
   accounts: Connection[],
   providers?: ModelProvider[],
@@ -929,11 +814,6 @@ export function summarizeProviders(
   };
 }
 
-/**
- * Build one summary entry per provider, first-class custom provider, or legacy custom-URL
- * account in server order (`provider, priority, created_at`). Everything here is a read
- * over queries the page already makes; nothing is routed differently.
- */
 export function buildProviderGroups(
   accounts: Connection[],
   providers?: ModelProvider[],
@@ -960,8 +840,6 @@ export function buildProviderGroups(
     const first = connections[0]!;
     const provider = first.provider;
     const legacyCustom = key.startsWith("custom:");
-    // A legacy row still has the protocol spec (openai/anthropic); a first-class custom
-    // provider has its own row, display name and code.
     const providerRow = providers?.find((row) => row.id === provider);
     const custom = providerRow?.custom === true;
     const label = legacyCustom
@@ -1019,7 +897,6 @@ export function buildProviderGroups(
       key,
       provider,
       label,
-      // The protocol row's shorthand belongs to the real provider, not a legacy custom URL.
       code: legacyCustom ? null : (providerRow?.code ?? null),
       custom,
       legacyCustom,
@@ -1045,7 +922,6 @@ export function buildProviderGroups(
   });
 }
 
-/** Synthesize an unconfigured quota row when the server list omits a connection. */
 export function emptyQuotaRowFor(connection: Connection): AccountQuotaRow {
   return {
     connection_id: connection.id,
@@ -1064,7 +940,6 @@ export function emptyQuotaRowFor(connection: Connection): AccountQuotaRow {
   };
 }
 
-/** Shared invalidation helper for mutations across Providers sub-modules. */
 export function useInvalidateProviders() {
   const client = useQueryClient();
   const refreshTimer = useRef<number | null>(null);
@@ -1085,11 +960,6 @@ export function useInvalidateProviders() {
     void client.invalidateQueries({ queryKey: qk.system });
   }, [client]);
 
-  /**
-   * A new connection's model list is fetched by the gateway in the background, so the
-   * immediate invalidation can land before it exists. One follow-up read picks it up; this
-   * is a single retry, not an interval.
-   */
   const refreshRegistrySoon = useCallback(() => {
     if (refreshTimer.current !== null) {
       window.clearTimeout(refreshTimer.current);
@@ -1104,7 +974,6 @@ export function useInvalidateProviders() {
   return { invalidate, refreshRegistrySoon };
 }
 
-/** Connection test, optimistic toggle, and removal mutations shared on the Providers page. */
 export function useConnectionMutations(onNotice: (notice: ProviderNotice) => void) {
   const client = useQueryClient();
   const { invalidate, refreshRegistrySoon } = useInvalidateProviders();

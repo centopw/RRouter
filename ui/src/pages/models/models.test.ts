@@ -1,10 +1,3 @@
-/**
- * Pure unit tests for the Models screen: price vocabulary, zero-price Free detection,
- * combo aggregate/member formatting, row availability, unified summary counts, and
- * honest empty-state classification.
- *
- * Run with `node --test src/pages/models/models.test.ts`.
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Capabilities, Combo, Model, ModelProvider } from "../../lib/api.ts";
@@ -16,7 +9,7 @@ import {
   summarizeModelKpis,
   type StatusKey,
 } from "./params.ts";
-import { cacheText, dollars, isFree, priceText, rangeText } from "./price.ts";
+import { cacheText, dollars, isFree, priceText, rangeText, tierText } from "./price.ts";
 import {
   codeRef,
   providerCodeOf,
@@ -201,7 +194,6 @@ test("comboIsFree requires every candidate to be priced and zero", () => {
   assert.equal(comboIsFree(freeAgg), true);
   assert.equal(comboPriceText(freeAgg), "Free");
 
-  // Partial pricing coverage: one unpriced candidate could be paid => not free.
   const partialAgg: ComboAggregate = {
     ...freeAgg,
     pricing: { ...freeAgg.pricing!, known: 1, total: 2 },
@@ -212,7 +204,6 @@ test("comboIsFree requires every candidate to be priced and zero", () => {
     "all candidates $0.00 in · $0.00 out /1M (1/2 priced)",
   );
 
-  // Paid range includes candidate range qualifier.
   const paidAgg: ComboAggregate = {
     ...freeAgg,
     pricing: {
@@ -342,7 +333,6 @@ test("rowsFor, summarizeRows, rowIsAvailable and rowIsFree agree across models, 
     routedFree: 3,
   });
 
-  // Free combo omits redundant price text in nameDetail because the row carries FreeBadge.
   const freeComboRow = byRef.get("rrouter/free-chain")!;
   assert.equal(freeComboRow.kind, "combo");
   if (freeComboRow.kind === "combo") {
@@ -414,7 +404,6 @@ test("countActiveFilters counts non-default sheet filters without counting inlin
     }),
     5,
   );
-  // Readers (statusAware: false) never count status as an active filter.
   assert.equal(
     countActiveFilters({
       provider: ALL,
@@ -506,7 +495,6 @@ test("summarizeModelKpis computes real routed, hidden, unrouted, disabled, unava
     notRoutedStatuses: ["hidden", "unrouted", "disabled"],
   });
 
-  // Disabled-only rows never count under unavailable / Needs attention (audit finding 3).
   const disabledOnlyRows = rowsFor({
     models: [routedOk, disabled],
     aliases: [],
@@ -525,4 +513,34 @@ test("summarizeModelKpis computes real routed, hidden, unrouted, disabled, unava
   assert.deepEqual(disabledOnlyKpis.notRoutedStatuses, ["disabled"]);
   assert.equal(disabledOnlyKpis.unavailable, 0);
   assert.deepEqual(disabledOnlyKpis.unavailableStatuses, []);
+});
+
+test("request-priced models show a flat per-call price and are never free", () => {
+  const vilao = { input: 0, output: 0, request: 7 / 26000 };
+  assert.equal(isFree(vilao), false);
+  assert.equal(priceText(vilao), "$0.00027 / req");
+  assert.equal(priceText({ input: 0, output: 0, request: 0.5 }), "$0.50 / req");
+  assert.equal(isFree({ input: 0, output: 0, request: 0 }), true);
+});
+
+test("a token floor and tiers stay visible without changing plain prices", () => {
+  assert.equal(
+    priceText({ input: 0.01, output: 0.05, min_request: 3 / 26000 }),
+    "$0.01 in · $0.05 out /1M · min $0.00012 / req",
+  );
+  const tiered = {
+    input: 0.09,
+    output: 0.3,
+    default_tier: "asap",
+    tiers: {
+      asap: { input: 0.09, output: 0.3 },
+      flex: { input: 0.05, output: 0.15 },
+    },
+  };
+  assert.equal(priceText(tiered), "$0.09 in · $0.30 out /1M (asap)");
+  assert.equal(
+    tierText(tiered),
+    "asap (default): $0.09 in · $0.30 out /1M\nflex: $0.05 in · $0.15 out /1M",
+  );
+  assert.equal(tierText({ input: 1, output: 2 }), null);
 });

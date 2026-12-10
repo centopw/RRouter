@@ -42,13 +42,11 @@ const STATE_TEXT: Record<DraftState, string> = {
 const quietLink =
   "inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
-/** What the preset form is editing; create/edit/duplicate share the same name validation. */
 export type PresetFormState =
   | { kind: "create" }
   | { kind: "edit"; preset: PresetSummary }
   | { kind: "duplicate"; preset: PresetSummary };
 
-/** Default preset first, then alphabetical by name. */
 export function sortPresets(presets: PresetSummary[]): PresetSummary[] {
   return [...presets].sort(
     (a, b) => Number(b.is_default) - Number(a.is_default) || a.name.localeCompare(b.name),
@@ -62,10 +60,6 @@ function submitFormLabel(kind: PresetFormState["kind"] | undefined, pending: boo
   return "Duplicate preset";
 }
 
-/**
- * Shared preset CRUD state & mutations powering both `PresetManagerDrawer` inside
- * `/models` and the standalone `/routing/presets` lifecycle page.
- */
 export function usePresetCrud({
   onCreated,
   onDuplicated,
@@ -239,7 +233,6 @@ export function usePresetCrud({
   };
 }
 
-/** Shared name & description inputs used by both the inline drawer editor and the dialog modal. */
 export function PresetFormFields({
   form,
   name,
@@ -304,7 +297,6 @@ export function PresetFormFields({
   );
 }
 
-/** Standalone modal wrapper around `PresetFormFields` (used on `/routing/presets`). */
 export function PresetFormModal({
   form,
   title,
@@ -373,7 +365,6 @@ export function PresetFormModal({
   );
 }
 
-/** Shared confirmation dialog for promoting a preset to the instance default. */
 export function PresetDefaultDialog({
   target,
   busy,
@@ -417,7 +408,6 @@ export function PresetDefaultDialog({
   );
 }
 
-/** Shared Tier-3 destructive confirmation dialog for deleting a preset. */
 export function PresetDeleteDialog({
   target,
   busy,
@@ -456,7 +446,6 @@ export function PresetDeleteDialog({
   );
 }
 
-/** Shared dirty-draft confirmation modal before switching the active preset in `/models`. */
 function SwitchLayoutConfirmModal({
   open,
   onCancel,
@@ -498,11 +487,6 @@ function SwitchLayoutConfirmModal({
   );
 }
 
-/**
- * The preset line directly under the `/models` page title. Switching and saving happen inline;
- * `Save` appears only when the draft has unsaved changes. Full preset lifecycle management opens
- * `PresetManagerDrawer` without navigating away.
- */
 export function PresetControls({
   presets,
   presetId,
@@ -518,7 +502,6 @@ export function PresetControls({
   presetId: string;
   defaultId: string;
   draft: LayoutDraft;
-  /** An activation or a pending library mutation. */
   busy: boolean;
   onSelect: (id: string) => void;
   onSaveAsNew: () => void;
@@ -724,10 +707,6 @@ export function PresetControls({
   );
 }
 
-/**
- * In-page slide-over drawer for creating, renaming, duplicating, deleting, and
- * setting the default preset directly inside `/models`.
- */
 export function PresetManagerDrawer({
   open,
   onClose,
@@ -1008,16 +987,13 @@ export function PresetManagerDrawer({
   );
 }
 
-/** The one primary action on the page: add a row the registry cannot sync. */
 export function AddMenu({
   onAddCustom,
   onAddAlias,
   onAddCombo,
 }: {
   onAddCustom: () => void;
-  /** Opens the alias editor on this page, so a new alias can be grouped as it is made. */
   onAddAlias: () => void;
-  /** Opens the combo editor on this page, so a new combo can be grouped as it is made. */
   onAddCombo: () => void;
 }) {
   return (
@@ -1064,17 +1040,12 @@ export function AddMenu({
   );
 }
 
-/** What the page needs to create an alias and place it in the active preset draft. */
 export type AliasCreatePayload = {
   alias: string;
   target: string;
   group: string | null;
 };
 
-/**
- * Add → Alias, without leaving the preset. Same draft-assignment flow as `ComboCreateDialog`
- * so a new alias lands in the chosen group without a second step.
- */
 export function AliasCreateDialog({
   groups,
   editable,
@@ -1175,13 +1146,11 @@ export function AliasCreateDialog({
 const menuItem =
   "flex h-8 items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
 
-/** What the page needs to create the combo and place it in the active preset draft. */
 export type ComboCreatePayload = {
   name: string;
   models: string[];
   strategy: ComboStrategy;
   router_model?: string;
-  /** A custom group id, or `null` for the RRouter bucket. */
   group: string | null;
 };
 
@@ -1191,7 +1160,6 @@ const STRATEGY_CHOICES: Array<{ id: ComboStrategy; label: string }> = [
   { id: "smart", label: "Smart · a router model picks the first candidate" },
 ];
 
-/** The API's own rules, checked here so a bad chain is a field message, not a 400. */
 function comboProblem(
   name: string,
   candidates: string[],
@@ -1209,14 +1177,6 @@ function comboProblem(
   return null;
 }
 
-/**
- * Add → Combo, without leaving the preset. The group select writes the same draft entry
- * the row select writes, so the combo lands in that section and saves with the same
- * debounced revisioned PUT — no second assignment step and no second layout writer.
- *
- * The group control is disabled while no editable preset is loaded (no preset, or a
- * conflict); creating the combo itself still works and stays assignable from its row.
- */
 export function ComboCreateDialog({
   models,
   groups,
@@ -1230,7 +1190,6 @@ export function ComboCreateDialog({
   models: Model[];
   groups: Array<{ id: string; name: string }>;
   editable: boolean;
-  /** Why the group control is off, when it is. */
   groupDisabledReason: string | null;
   busy: boolean;
   error: unknown;
@@ -1357,7 +1316,6 @@ export function ComboCreateDialog({
   );
 }
 
-/** Mounted only while open, so its name field starts empty every time. */
 export function SaveAsNewDialog({
   onClose,
   onSubmit,
@@ -1406,7 +1364,6 @@ export function SaveAsNewDialog({
   );
 }
 
-/** The name the gateway will store, when normalising changes what was typed. */
 function NamePreviewHint({ name }: { name: string }) {
   const preview = normalisedPreview(name);
   if (!preview) return null;

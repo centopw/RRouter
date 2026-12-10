@@ -14,7 +14,6 @@ import {
 } from "./params";
 import { providerOptionLabel } from "./provider-labels";
 
-/** The row kinds the one table can hold; `all` is the absence of the `?kind=` filter. */
 export const KINDS = ["all", "models", "aliases", "combos"] as const;
 export type KindKey = (typeof KINDS)[number];
 export const KIND_LABELS: Record<KindKey, string> = {
@@ -33,13 +32,6 @@ const PILL_TRIGGER_REST =
 const PILL_TRIGGER_ACTIVE =
   "border-[var(--color-line-strong)] bg-surface text-fg hover:border-[var(--color-fg)]/40";
 
-/**
- * The unified Models filter bar.
- *
- * Desktop uses one visual vocabulary: search input, pill dropdowns (Provider, Kind, Status),
- * and toggle chips (Free, Custom). On phone viewports (`< 640px`), the bar collapses to
- * search plus a `Filters (n)` button that opens a filter sheet — zero sideways scrolling.
- */
 export function ModelFilters({
   query,
   onQuery,
@@ -66,7 +58,6 @@ export function ModelFilters({
 }: {
   query: string;
   onQuery: (next: string) => void;
-  /** One option per real provider, plus RRouter for aliases/combos when any exist. */
   providers: Array<{ id: string; display: string; code: string }>;
   provider: string;
   onProvider: (next: string) => void;
@@ -74,18 +65,14 @@ export function ModelFilters({
   onKind: (next: KindKey) => void;
   statuses: ReadonlySet<StatusKey>;
   counts: Record<StatusKey, number>;
-  /** The status filter is preset-scoped: members have no preset, so they get no menu. */
   showStatus: boolean;
   onStatus: (next: Set<StatusKey>) => void;
   free: boolean;
   onFree: () => void;
-  /** Free rows matching the other active filters, so the count is visible before clicking. */
   freeCount: number;
-  /** Admins get a direct link to Free mode to discover free models or configure fallback. */
   showFreeModeLink: boolean;
   custom: boolean;
   onCustom: () => void;
-  /** Rows a search found outside the current status filter. */
   outside: number;
   onShowOutside: () => void;
   canClear: boolean;
@@ -115,7 +102,6 @@ export function ModelFilters({
     const next = new Set(statuses);
     if (next.has(status)) next.delete(status);
     else next.add(status);
-    // An empty set would look broken; the last box cannot be cleared by clicking it.
     if (next.size === 0) return;
     onStatus(next);
   };
@@ -368,7 +354,6 @@ export function ModelFilters({
   );
 }
 
-/** Single-select pill dropdown matching `StatusMenu` so every desktop filter shares one style. */
 function PillMenu({
   label,
   activeValue,
@@ -450,7 +435,6 @@ function statusSelectionLabel(statuses: ReadonlySet<StatusKey>): string {
   return `${STATUS_LABELS[first]} +${chosen.length - 1}`;
 }
 
-/** A checkbox menu, not a select: the filter is a set and every change is explicit. */
 function StatusMenu({
   statuses,
   counts,

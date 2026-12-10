@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
 import { CheckCircle, MagnifyingGlass, WarningCircle, X } from "@phosphor-icons/react";
 import { Heading } from "../../components/atoms";
+import { ProbeDialog } from "../../components/model-probe";
 import { ProviderIcon } from "../../components/provider-icon";
 import {
   Badge,
@@ -19,11 +20,12 @@ import {
 import {
   api,
   type Connection,
+  type Model,
   type ModelProvider,
   type OAuthProvider,
 } from "../../lib/api";
 import { ms } from "../../lib/format";
-import { useTeams } from "../../lib/queries";
+import { useModels, useTeams } from "../../lib/queries";
 import {
   baseUrlProblem,
   codeProblemFor,
@@ -106,7 +108,6 @@ export function EmptyTeamProviders({
   );
 }
 
-/** Modal wrapper around ProviderCodesCard for viewing and editing shorthand codes. */
 export function ProviderCodesModal({
   open,
   providers,
@@ -140,11 +141,15 @@ type DraftFields = {
 
 const EMPTY_DRAFT: DraftFields = { name: "", team: "", baseUrl: "" };
 
-/**
- * Pick a provider, enter the credential (API key first, focused), then save and run a
- * live probe right inside the dialog so a bad key is caught in one click instead of on
- * the first client request.
- */
+export function probeTargetsFor(
+  models: Model[] | undefined,
+  provider: string,
+): Array<{ id: string; label: string }> {
+  return (models ?? [])
+    .filter((model) => model.provider === provider)
+    .map((model) => ({ id: model.ref, label: model.display ?? model.id }));
+}
+
 export function AddProviderFlow({
   open,
   initialCustomProtocol,
@@ -159,13 +164,11 @@ export function AddProviderFlow({
 }: {
   open: boolean;
   initialCustomProtocol: "openai" | "anthropic" | null;
-  /** Deep link (`/providers?add=<id>`): open straight on this provider's credential step. */
   initialProvider?: string | null;
   onClose: () => void;
   onChooseOAuth: (provider: OAuthProvider) => void;
   subscriptionProviders: Array<OAuthProvider & { display: string }>;
   keyProviders: ModelProvider[];
-  /** Every provider row, for the connection scope of a subscription sign-in. */
   providers: ModelProvider[];
   onAccountCreated: (connection: Connection) => void;
   onTestRecorded: (result: ConnectionTestResult) => void;
@@ -181,6 +184,8 @@ export function AddProviderFlow({
   const [probeBusy, setProbeBusy] = useState(false);
   const [removeError, setRemoveError] = useState<unknown>(null);
   const probeRunId = useRef(0);
+  const [modelProbe, setModelProbe] = useState(false);
+  const registry = useModels(open && modelProbe);
 
   useEffect(() => {
     setQuery("");
@@ -189,6 +194,7 @@ export function AddProviderFlow({
     setProbeResult(null);
     setProbeBusy(false);
     setRemoveError(null);
+    setModelProbe(false);
     probeRunId.current += 1;
     if (!open) {
       setStep("pick");
@@ -287,7 +293,13 @@ export function AddProviderFlow({
     setRemoveError(null);
   };
 
+  const providerModels = probeTargetsFor(
+    registry.data,
+    created?.connection.provider ?? "",
+  );
+
   return (
+    <>
     <Modal
       onEscapeKeyDown={(event) => {
         if (query !== "") {
@@ -325,8 +337,11 @@ export function AddProviderFlow({
               <Button variant="quiet" onClick={resetToPick}>
                 Add another
               </Button>
+              <Button variant="secondary" onClick={() => setModelProbe(true)}>
+                Test models
+              </Button>
               <Button variant="primary" onClick={onClose}>
-                Done
+                Skip and finish
               </Button>
             </>
           ) : (
@@ -551,9 +566,14 @@ export function AddProviderFlow({
           busy={probeBusy}
           result={probeResult}
           removeError={removeError}
+          onTestModels={() => setModelProbe(true)}
         />
       ) : null}
     </Modal>
+    {modelProbe && created ? (
+      <ProbeDialog models={providerModels} onClose={() => setModelProbe(false)} />
+    ) : null}
+    </>
   );
 }
 
@@ -563,12 +583,14 @@ function AddTestResultPanel({
   busy,
   result,
   removeError,
+  onTestModels,
 }: {
   connection: Connection;
   display: string;
   busy: boolean;
   result: ConnectionTestResult | null;
   removeError: unknown;
+  onTestModels?: () => void;
 }) {
   const accountName = connection.name ?? display;
 
@@ -605,6 +627,20 @@ function AddTestResultPanel({
         <p className="text-caption leading-relaxed text-faint">
           Requests can route through this account now. Credentials stay encrypted on the gateway
           and are never returned by the API.
+          {onTestModels ? (
+            <>
+              {" "}
+              Optional next step:{" "}
+              <button
+                type="button"
+                onClick={onTestModels}
+                className="text-muted underline underline-offset-2 hover:text-fg"
+              >
+                test its models
+              </button>{" "}
+              to measure real context, output and capabilities — skip it and finish anytime.
+            </>
+          ) : null}
         </p>
       </div>
     );
@@ -646,7 +682,6 @@ function ProviderCatalogGrid({
     id: string;
     title: string;
     meta: string;
-    /** `global` = shared account, `team` = a team-owned account, `none` = nothing. */
     scope: ModelProvider["scope"];
     onClick: () => void;
   }>;
@@ -684,7 +719,6 @@ function ProviderCatalogGrid({
   );
 }
 
-/** OpenCode plan reference, folded away so the key input stays first on screen. */
 function OpenCodeGuide({ onCloseDialog }: { onCloseDialog: () => void }) {
   return (
     <details className="rounded-[var(--radius-card)] border border-line bg-surface-2/60">
@@ -746,13 +780,8 @@ function OpenCodeGuide({ onCloseDialog }: { onCloseDialog: () => void }) {
   );
 }
 
-/** A custom provider this form created and is still attaching an account to. */
 type KeptProvider = { id: string; display: string; code: string };
 
-/**
- * `POST /api/models/providers`: an operator-defined provider owns its name, code and endpoint,
- * so the account that follows never has to carry a base URL of its own.
- */
 export function customProviderBody(input: {
   name: string;
   code: string;
@@ -767,10 +796,6 @@ export function customProviderBody(input: {
   };
 }
 
-/**
- * The account for a just-created provider: it names the provider id — never a protocol's —
- * and carries only the key, because the endpoint belongs to the provider row.
- */
 export function customProviderConnectionBody(input: {
   providerId: string;
   name: string;
@@ -811,10 +836,6 @@ function ApiKeyForm({
   const [overrideOpen, setOverrideOpen] = useState(false);
   const [code, setCode] = useState("");
   const [error, setError] = useState<unknown>(null);
-  /**
-   * A provider this form already created for a custom endpoint whose account failed to save.
-   * Kept only when cleanup could not delete it, so a retry reuses it instead of forking.
-   */
   const [keptProvider, setKeptProvider] = useState<KeptProvider | null>(null);
 
   useEffect(() => {
@@ -825,10 +846,8 @@ function ApiKeyForm({
   const selected = providers.find((p) => p.id === (fixedProvider ?? provider));
   const selectedId = selected?.id ?? "";
   useEffect(() => {
-    // A custom endpoint names a provider that does not exist yet: its code starts blank.
     setCode(isCustom ? "" : (providers.find((p) => p.id === selectedId)?.code ?? ""));
     setKeptProvider(null);
-    // `providers` is deliberately not a dependency so a refreshed row cannot wipe the draft.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId, isCustom]);
 
@@ -840,10 +859,8 @@ function ApiKeyForm({
   const publishedDefault = publishedDefaultUrl(selected);
   const effectiveUrl = draft.baseUrl.trim() !== "" ? draft.baseUrl.trim() : publishedDefault;
   const providerName = draft.name.trim();
-  // The kept provider is not "taken": its code is this form's own, still being saved.
   const selfId = isCustom ? (keptProvider?.id ?? null) : (selected?.id ?? null);
   const codeIssue = codeProblemFor(code, providers, selfId);
-  // A code edited on a built-in provider rides along with the save, not a separate button.
   const codeChanged = !isCustom && selected !== undefined && code.trim() !== (selected.code ?? "");
   const needsName = isCustom && providerName === "";
   const needsBaseUrl = isCustom && draft.baseUrl.trim() === "";
@@ -851,8 +868,6 @@ function ApiKeyForm({
   const save = useMutation({
     mutationFn: async (): Promise<Connection> => {
       if (customProtocol !== null) {
-        // A custom endpoint is its own provider: create it first, then attach the key to
-        // that provider. The account names the created id, never a protocol's.
         let row = keptProvider;
         if (row === null) {
           const created = await api.post<ModelProvider>(
@@ -867,7 +882,6 @@ function ApiKeyForm({
           row = { id: created.id, display: created.display ?? providerName, code: code.trim() };
           setKeptProvider(row);
         } else if (code.trim() !== row.code) {
-          // The kept row predates this edit; moving its code keeps refs consistent.
           await api.patch<ModelProvider>(
             `/api/models/providers/${encodeURIComponent(row.id)}`,
             { code: code.trim() },
@@ -886,17 +900,14 @@ function ApiKeyForm({
             }),
           );
         } catch (failure) {
-          // A key that cannot save must not leave a provider with no account behind it.
           try {
             await api.del(`/api/models/providers/${encodeURIComponent(row.id)}`);
             setKeptProvider(null);
           } catch {
-            // The delete refused: keep the row so the retry reuses it instead of forking.
           }
           throw failure;
         }
       }
-      // A code edited here rides along with the save, before the account that will use it.
       if (selected && codeChanged) {
         await api.patch<ModelProvider>(
           `/api/models/providers/${encodeURIComponent(selected.id)}`,
@@ -967,7 +978,6 @@ function ApiKeyForm({
         )}
       </Field>
 
-      {/* API key comes first and takes focus immediately so pasting a key is one gesture. */}
       <Field label="API key" hint="Stored encrypted; tested immediately after saving.">
         <Input
           value={key}
@@ -1167,18 +1177,11 @@ function ApiKeyForm({
   );
 }
 
-/**
- * Every provider's shorthand, editable in place, plus operator-defined providers.
- *
- * A client-facing model ref is `group/code/model`; the code is what makes a ref short
- * without making it ambiguous, so it is unique across compiled and custom providers.
- */
 export function ProviderCodesCard({
   providers,
   embedded = false,
 }: {
   providers: ModelProvider[];
-  /** Inside the codes dialog: no outer card chrome, and no repeated title. */
   embedded?: boolean;
 }) {
   const { invalidate } = useInvalidateProviders();

@@ -16,13 +16,13 @@ import type { Column } from "../../components/table";
 import { DragHandle, DragPreview, SortableLayout, useRowDrag } from "../../components/sortable-list";
 import type { LayoutRow } from "../../components/sortable-list";
 import { compact } from "../../lib/format";
-import type { Model } from "../../lib/api";
+import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
 import { GroupHeading } from "./groups";
 import { ProviderLabelProvider, useProviderLabels } from "./provider-context";
 import { codeRef, providerCodeOf, type ProviderLabelMap } from "./provider-labels";
-import { cacheText, isFree, priceText } from "./price";
+import { cacheText, isFree, priceText, tierText } from "./price";
 import {
   BoardSectionContext,
   FreeBadge,
@@ -53,11 +53,6 @@ import {
   type UnifiedRow,
 } from "./unified-rows";
 
-/**
- * Split contexts so toggling one combo disclosure never re-renders unrelated model rows:
- * `UnifiedRowDataContext` changes only when `/api/models` or `isAdmin` changes;
- * `UnifiedRowExpandedContext` is subscribed only by combo rows and `NameIdentity`.
- */
 type UnifiedRowDataValue = {
   modelByRef: ReadonlyMap<string, Model>;
   isAdmin: boolean;
@@ -80,7 +75,6 @@ export function UnifiedRowProvider({
 }: {
   modelByRef: ReadonlyMap<string, Model>;
   isAdmin?: boolean;
-  /** Display name and ref shorthand for each provider id, shared by every row. */
   providerLabels?: ProviderLabelMap;
   children: ReactNode;
 }) {
@@ -112,7 +106,6 @@ function membersId(ref: string): string {
   return `combo-members-${ref.replace(/[^a-zA-Z0-9_-]/g, "-")}`;
 }
 
-/** Status cell shared by the board and flat table; reads availability from row context. */
 export function UnifiedStatusCell({ row }: { row: UnifiedRow }) {
   const { modelByRef, isAdmin } = useContext(UnifiedRowDataContext);
   const meta = rowStatusMeta(row, modelByRef);
@@ -133,7 +126,6 @@ export function UnifiedStatusCell({ row }: { row: UnifiedRow }) {
   );
 }
 
-/** The registry mutations a model row reaches; the page owns the hooks behind them. */
 export type ModelActions = {
   isAdmin: boolean;
   testTarget: string | null;
@@ -144,7 +136,8 @@ export type ModelActions = {
   onToggle: (model: Model) => void;
   onEdit: (model: Model) => void;
   onDelete: (model: Model) => void;
-  /** Hide/restore is an entry operation; absent on rows the preset never stored. */
+  onProbe?: (model: Model) => void;
+  probes?: ReadonlyMap<string, ProbeRun>;
   onHide: (ref: string) => void;
   onMoveTop?: (ref: string) => void;
   onMoveBottom?: (ref: string) => void;
@@ -152,7 +145,6 @@ export type ModelActions = {
   canMoveBottom?: (ref: string) => boolean;
 };
 
-/** Group and `/v1` are draft writes; absent when no preset is loaded for this caller. */
 export type LayoutControls = {
   editable: boolean;
   groups: Array<DraftGroup & { implicit?: boolean }>;
@@ -161,17 +153,11 @@ export type LayoutControls = {
   onVisible: (ref: string, visible: boolean) => void;
 };
 
-/**
- * Off-screen layout deferral for below-the-fold board sections (`index > 0`, never applied
- * to the initial viewport section or while dragging). Paired with `containIntrinsicSize`
- * so the scrollbar never jumps.
- */
 const DEFER_SECTION_STYLE: CSSProperties = {
   contentVisibility: "auto",
   containIntrinsicSize: "auto none auto 220px",
 };
 
-/** One routed group: heading, drag-orderable table on desktop, cards on a phone. */
 export const BoardSection = memo(function BoardSection({
   group,
   count,
@@ -201,11 +187,8 @@ export const BoardSection = memo(function BoardSection({
   onReorder: (from: string, to: string) => void;
   onHide: (ref: string) => void;
   onMove: (ref: string, delta: number) => void;
-  /** Columns are painted once per page; later groups continue the same table. */
   showHeader?: boolean;
-  /** Defer off-screen paint for below-the-fold sections when drag is inactive. */
   deferLayout?: boolean;
-  /** Optional right-side slot on the section heading (e.g. Groups button on first section). */
   headingAction?: ReactNode;
 }) {
   const displayName = groupDisplayName(group);
@@ -270,11 +253,6 @@ export const BoardSection = memo(function BoardSection({
   );
 });
 
-/**
- * Flat desktop table for non-board views (readers, `Status: all/hidden/disabled/unrouted`).
- * Uses the same `StaticRow` and `ComboMemberList` as the board so multi-line identity cells
- * never clip and combo member disclosures work in every filter state.
- */
 export const FlatTable = memo(function FlatTable({
   caption,
   rows,
@@ -357,8 +335,6 @@ function BoardTable({
     <div className="table-scroll overflow-x-auto" role="region" aria-label={`${label} models`} tabIndex={0}>
       <table className="w-full table-fixed border-separate border-spacing-0 text-body">
         <caption className="sr-only">{label} models</caption>
-        {/* Widths live in a colgroup so a group whose header is visually skipped still
-            lines up with the first group's columns. */}
         <colgroup>
           {drag ? <col style={{ width: "2.25rem" }} /> : null}
           {columns.map((column) => (
@@ -458,7 +434,6 @@ function RowCells({ row, columns }: { row: UnifiedRow; columns: Array<Column<Uni
   );
 }
 
-/** Mounted only for combo rows so model rows never subscribe to `expanded`. */
 function ComboDetailTableRow({ row, span }: { row: ComboRow; span: number }) {
   const open = useContext(UnifiedRowExpandedContext).has(row.ref);
   if (!open) return null;
@@ -531,12 +506,6 @@ function memberStateBadge(state: ComboMember["state"]): ReactNode {
   return <Badge tone="warn">unknown</Badge>;
 }
 
-/**
- * The ordered stored candidates. When `/api/combos` sends `members[]`, every resolved
- * target (including fan-out and version-core matches) renders with its real context,
- * max output, unified `/1M` price (or `Free` badge), and capabilities. Older gateways
- * fall back to joining `models[]` against `modelByRef`.
- */
 function ComboMemberList({ row }: { row: ComboRow }) {
   const { modelByRef, isAdmin } = useContext(UnifiedRowDataContext);
   const headingId = useId();
@@ -656,13 +625,16 @@ function MemberTargetSummary({ target, isAdmin }: { target: Model; isAdmin: bool
       {free ? <FreeBadge linked={isAdmin} /> : null}
       <span className="tnum text-faint">ctx {compact(target.context)}</span>
       <span className="tnum text-faint">max {compact(target.max_output)}</span>
-      {free ? null : <span className="tnum text-faint">{priceText(target.cost)}</span>}
+      {free ? null : (
+        <span className="tnum text-faint" title={tierText(target.cost) ?? undefined}>
+          {priceText(target.cost)}
+        </span>
+      )}
       <CapabilityChips capabilities={target.capabilities} max={2} subject={target.ref} />
     </>
   );
 }
 
-/** Phone rows for a filtered table: one card per row, no drag, no group header. */
 export const UnifiedCards = memo(function UnifiedCards({
   rows,
   actions,
@@ -731,6 +703,8 @@ const UnifiedCard = memo(function UnifiedCard({
         onToggle={actions.onToggle}
         onEdit={actions.onEdit}
         onDelete={actions.onDelete}
+        onProbe={actions.onProbe}
+        probe={actions.probes?.get(row.model.ref) ?? null}
         onHide={hideAction ? () => hideAction() : undefined}
         onShow={showAction ? () => showAction() : undefined}
         rowStatus={row.status}
@@ -805,7 +779,6 @@ const UnifiedCard = memo(function UnifiedCard({
   );
 });
 
-/** The card's half of the combo disclosure: lazy-mounted while collapsed. */
 function CardComboMembers({ row }: { row: ComboRow }) {
   const open = useContext(UnifiedRowExpandedContext).has(row.ref);
   if (!open) return null;

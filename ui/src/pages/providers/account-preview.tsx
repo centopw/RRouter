@@ -13,20 +13,6 @@ import {
   type ConnectionTestResult,
 } from "./types";
 
-/**
- * Account name as a deep-link (`?inspect=<id>`) with a non-modal, non-focus-stealing
- * hover/focus preview scoped to "why is this account (not) ready".
- *
- * Preview contract:
- *   1. Status word and its reason (refusal copy, or the last upstream error).
- *   2. Every limit bar for the account (shared `usage/quota.tsx` QuotaCell).
- *   3. Last test result from this session, if any.
- *   4. Owner (team or shared) and priority.
- *
- * The interaction policy (350 ms hover, keyboard-focus open, Escape/blur close, touch
- * tap navigates, zero controls inside) lives in `components/hover-preview.tsx`; this
- * file only supplies the link label and the panel body.
- */
 export function AccountNameLink({
   connection,
   display,

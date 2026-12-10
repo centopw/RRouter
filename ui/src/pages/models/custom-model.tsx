@@ -8,8 +8,6 @@ import { numeric } from "./rows";
 import { normalisedPreview } from "../../lib/model-name";
 import { providerOptionLabel } from "./provider-labels";
 
-/** The one free-text model field in the app. Mounted only while open, so typing in it
- *  never re-renders the registry table behind the dialog. */
 export function CustomModelModal({
   providers,
   defaultProvider,
@@ -19,7 +17,6 @@ export function CustomModelModal({
 }: {
   providers: ModelProvider[] | undefined;
   defaultProvider: string;
-  /** Present when editing an existing row: it becomes a custom override of that ref. */
   initial?: Model;
   onClose: () => void;
   onSaved: () => void;
@@ -97,8 +94,6 @@ export function CustomModelModal({
                   {providerOptionLabel(p)}
                 </option>
               ))}
-              {/* Editing a row whose provider lost its connection still needs a selected
-                  option; the value never changes while this select is disabled. */}
               {form.provider !== "" && !(providers ?? []).some((p) => p.id === form.provider) ? (
                 <option value={form.provider}>{form.provider} (not connected)</option>
               ) : null}
@@ -182,7 +177,6 @@ export function CustomModelModal({
   );
 }
 
-/** The model id the gateway will store, when normalising changes what was typed. */
 function ModelIdPreview({ id }: { id: string }) {
   const preview = normalisedPreview(id);
   if (!preview) return null;

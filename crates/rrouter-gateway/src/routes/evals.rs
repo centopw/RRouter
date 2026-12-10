@@ -1,35 +1,3 @@
-//! `/api/evals` — suites, cases and runs executed through the gateway's own `/v1` path.
-//!
-//! A run is asynchronous on purpose. Executing a suite is many completions; holding an
-//! HTTP request open for that is how a dashboard request becomes the thing that times out.
-//! `POST /api/evals/runs` records a `pending` run, returns `202`, and a background task
-//! drives it — so the client polls one run's status instead of keeping a connection.
-//!
-//! # How a case is executed
-//!
-//! The runner calls [`crate::proxy::proxy`] in-process with a synthesized
-//! `POST /v1/chat/completions` request. That is the same handler the server mounts on
-//! `/v1`, so a case goes through routing, retries, guardrails, budgets and accounting
-//! exactly like real traffic — evals are not a side channel around the gateway's rules.
-//! The alternative (a raw provider call inside this route) would be a second, divergent
-//! request path, which is why it is not used.
-//!
-//! Two consequences an operator must know:
-//!
-//! * With `RROUTER_REQUIRE_API_KEY=true` the runner needs a key, supplied per run as
-//!   `api_key` in the create body. It is used as the inbound `Authorization` header for
-//!   that run only: never stored, never echoed, and scrubbed from any text written to a
-//!   result. Without a key the case records the gateway's own `missing API key` error.
-//! * A run counts as gateway traffic: it consumes concurrency slots, key budgets and
-//!   usage rows.
-//!
-//! # Bounds
-//!
-//! At most [`MAX_RUNNING`] runs execute at once (a run beyond that waits in `pending`),
-//! each with at most [`RUN_PARALLELISM`] cases in flight, and every case has a
-//! [`CASE_TIMEOUT`] deadline. Nothing here waits forever, and the HTTP API never waits at
-//! all.
-
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
@@ -47,27 +15,16 @@ use uuid::Uuid;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// Runs executing at once, process-wide. A third run waits in `pending`.
 pub const MAX_RUNNING: usize = 2;
-/// Cases one run has in flight. Enough to hide a slow model, small enough that a suite
-/// cannot saturate the gateway's own concurrency budget.
 pub const RUN_PARALLELISM: usize = 4;
-/// Deadline for one case, including routing and retries.
 pub const CASE_TIMEOUT: Duration = Duration::from_secs(90);
-/// Tokens a case may answer with: evals judge a fact, not an essay.
 const CASE_MAX_TOKENS: u32 = 256;
-/// The judge answers one boolean, nothing else.
 const JUDGE_MAX_TOKENS: u32 = 128;
-/// Strict judge instruction; the parser accepts a JSON object only.
 const JUDGE_SYSTEM_PROMPT: &str = "You are an eval judge. Return only JSON {\"pass\":true|false}";
-/// Largest upstream body a case will read before giving up on it.
 const MAX_CASE_BODY: usize = 64 * 1024;
 
-/// Process-wide slots for running suites. Fair, so runs start in creation order.
 static RUNNING_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_RUNNING)));
-
-// ----- views ---------------------------------------------------------------------
 
 fn suite_json(suite: &EvalSuite, cases: usize) -> Value {
     json!({
@@ -126,9 +83,6 @@ fn suite_id(raw: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(raw).map_err(|_| Error::BadRequest("suite id must be a uuid".into()))
 }
 
-// ----- suites --------------------------------------------------------------------
-
-/// `GET /api/evals/suites` — every suite with its case count.
 pub async fn list_suites(State(state): State<Arc<AppState>>) -> Response {
     let suites = match state.store.eval_suites().await {
         Ok(suites) => suites,
@@ -144,7 +98,6 @@ pub async fn list_suites(State(state): State<Arc<AppState>>) -> Response {
     ok_json(json!({ "data": data }))
 }
 
-/// `GET /api/evals/suites/{id}` — the suite, its cases and its recent runs.
 pub async fn get_suite(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let id = match suite_id(&id) {
         Ok(id) => id,
@@ -176,7 +129,6 @@ pub async fn get_suite(State(state): State<Arc<AppState>>, Path(id): Path<String
     }))
 }
 
-/// `POST /api/evals/suites` — `{name, description?, system_prompt?}`.
 pub async fn create_suite(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(value) => value,
@@ -209,8 +161,6 @@ pub async fn create_suite(State(state): State<Arc<AppState>>, body: Body) -> Res
     }
 }
 
-/// `PATCH /api/evals/suites/{id}` — `{name?, description?, system_prompt?}`; `null`
-/// clears a nullable field.
 pub async fn update_suite(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -250,7 +200,6 @@ pub async fn update_suite(
     }
 }
 
-/// `DELETE /api/evals/suites/{id}` — the suite, its cases, runs and results.
 pub async fn delete_suite(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let id = match suite_id(&id) {
         Ok(id) => id,
@@ -263,9 +212,6 @@ pub async fn delete_suite(State(state): State<Arc<AppState>>, Path(id): Path<Str
     }
 }
 
-// ----- cases ---------------------------------------------------------------------
-
-/// `POST /api/evals/suites/{id}/cases` — `{input, expected?, name?}`.
 pub async fn create_case(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -298,8 +244,6 @@ pub async fn create_case(
     }
 }
 
-/// `DELETE /api/evals/suites/{id}/cases/{case_id}` — the suite is only there to scope the
-/// URL; the case id is what is deleted.
 pub async fn delete_case(
     State(state): State<Arc<AppState>>,
     Path((id, case_id)): Path<(String, String)>,
@@ -325,10 +269,6 @@ pub async fn delete_case(
     }
 }
 
-// ----- runs ----------------------------------------------------------------------
-
-/// `POST /api/evals/runs` — `{suite_id, model, judge_model?, api_key?}`, answered with
-/// `202`.
 pub async fn start_run(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(value) => value,
@@ -364,8 +304,6 @@ pub async fn start_run(State(state): State<Arc<AppState>>, body: Body) -> Respon
         Ok(run) => run,
         Err(e) => return admin_error(&e),
     };
-    // The credential is used for this run's internal requests and nothing else: it is not
-    // written, not echoed and not part of the run row.
     let api_key = value
         .get("api_key")
         .and_then(Value::as_str)
@@ -379,7 +317,6 @@ pub async fn start_run(State(state): State<Arc<AppState>>, body: Body) -> Respon
         .into_response()
 }
 
-/// `GET /api/evals/runs[?suite_id=]` — newest first.
 pub async fn list_runs(
     State(state): State<Arc<AppState>>,
     Query(query): Query<Vec<(String, String)>>,
@@ -413,7 +350,6 @@ pub async fn list_runs(
     ok_json(json!({ "data": data }))
 }
 
-/// `GET /api/evals/runs/{id}` — the run, its results and its progress.
 pub async fn get_run(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let Ok(id) = Uuid::parse_str(&id) else {
         return admin_error(&Error::BadRequest("run id must be a uuid".into()));
@@ -438,20 +374,10 @@ pub async fn get_run(State(state): State<Arc<AppState>>, Path(id): Path<String>)
     }))
 }
 
-// ----- runner --------------------------------------------------------------------
-
-/// Fail runs left active by a previous process, once, at startup.
-///
-/// The runner is in-process: a restart drops it, and a run left `running` would be polled
-/// by the dashboard forever. Marking it `failed` with a reason is the honest state, and it
-/// also means a duplicated runner cannot pick the run up later (`start_eval_run` only moves
-/// `pending`).
 pub(crate) fn sweep_orphan_runs(state: &Arc<AppState>) {
     if tokio::runtime::Handle::try_current().is_err() {
-        // A library build with no runtime has no runs to sweep either.
         return;
     }
-    // Runs created at or after this instant belong to the process we are starting.
     let cutoff = crate::now_unix();
     let store = Arc::clone(&state.store);
     tokio::spawn(async move {
@@ -466,7 +392,6 @@ pub(crate) fn sweep_orphan_runs(state: &Arc<AppState>) {
     });
 }
 
-/// One case's outcome, before it becomes a row.
 struct CaseOutcome {
     case_id: Uuid,
     output: Option<String>,
@@ -475,18 +400,13 @@ struct CaseOutcome {
     error: Option<String>,
 }
 
-/// Start the background runner. Returns immediately; the run is driven to completion even
-/// if the client never polls again.
 pub(crate) fn spawn_run(state: Arc<AppState>, run_id: Uuid, api_key: Option<String>) {
     tokio::spawn(async move {
-        // A run beyond `MAX_RUNNING` stays `pending` until a slot frees; the semaphore is
-        // fair, so runs start in the order they were created.
         let Ok(_slot) = RUNNING_SLOTS.clone().acquire_owned().await else {
             return;
         };
         let run = match state.store.start_eval_run(run_id).await {
             Ok(Some(run)) => run,
-            // Not pending any more: another runner owns it (or it was deleted).
             Ok(None) | Err(_) => return,
         };
         let started = Instant::now();
@@ -566,8 +486,6 @@ pub(crate) fn spawn_run(state: Arc<AppState>, run_id: Uuid, api_key: Option<Stri
                         judge.as_deref(),
                     )
                     .await;
-                    // Persist as each case finishes, so a long run is observable and a
-                    // crash leaves the finished cases recorded.
                     let _ = store
                         .insert_eval_result(
                             run_id,
@@ -593,7 +511,6 @@ pub(crate) fn spawn_run(state: Arc<AppState>, run_id: Uuid, api_key: Option<Stri
     });
 }
 
-/// Fold outcomes into the numbers a finished run reports.
 fn summarise(outcomes: &[CaseOutcome], elapsed: Duration) -> EvalSummary {
     let mut summary = EvalSummary {
         cases: outcomes.len(),
@@ -614,7 +531,6 @@ fn summarise(outcomes: &[CaseOutcome], elapsed: Duration) -> EvalSummary {
     summary
 }
 
-/// Run one case through the gateway's own completion handler.
 async fn execute_case(
     state: &Arc<AppState>,
     model: &str,
@@ -645,8 +561,6 @@ async fn execute_case(
         },
     };
 
-    // The run credential must never reach storage: scrub it from anything a provider or
-    // the gateway might have echoed back.
     let output = output.map(|text| scrub(text, api_key));
     error = error.map(|text| scrub(text, api_key));
     let score = match (&error, &case.expected, &output) {
@@ -654,7 +568,6 @@ async fn execute_case(
             Some(judge) => match judge_case(state, judge, expected, output, api_key).await {
                 Ok(pass) => Some(if pass { 1.0 } else { 0.0 }),
                 Err(message) => {
-                    // A judge failure is a case error, never a silent false pass/fail.
                     error = Some(scrub(message, api_key));
                     None
                 }
@@ -676,11 +589,7 @@ async fn execute_case(
     }
 }
 
-/// POST one internal chat body through the gateway and return its JSON response.
-///
-/// Both the case call and the judge call use this path: budgets, routing, retries and
-/// usage accounting see them as ordinary `/v1` traffic.
-async fn gateway_chat(
+pub(crate) async fn gateway_chat(
     state: &Arc<AppState>,
     body: Value,
     api_key: Option<&str>,
@@ -720,9 +629,6 @@ async fn gateway_chat(
     Ok(value)
 }
 
-/// Ask the judge model whether `output` satisfies `criterion`.
-///
-/// A judge failure is returned as a human-readable case error; it never becomes a score.
 async fn judge_case(
     state: &Arc<AppState>,
     judge_model: &str,
@@ -747,8 +653,6 @@ async fn judge_case(
     parse_judge(&text)
 }
 
-/// Parse `{"pass": true|false}` from judge text, tolerating code fences and prose around
-/// the object. Anything else is an error, not a guess.
 fn parse_judge(text: &str) -> Result<bool, String> {
     let text = text.trim();
     let start = text
@@ -768,7 +672,6 @@ fn parse_judge(text: &str) -> Result<bool, String> {
         .ok_or_else(|| "the judge JSON has no boolean pass field".to_string())
 }
 
-/// The assistant text from an OpenAI-chat-shaped body.
 fn response_text(value: &Value) -> Option<String> {
     let choice = value.get("choices")?.get(0)?;
     let content = choice.get("message").and_then(|m| m.get("content"));
@@ -788,7 +691,6 @@ fn response_text(value: &Value) -> Option<String> {
     }
 }
 
-/// Replace the run credential with a marker if it appears in text.
 fn scrub(text: String, api_key: Option<&str>) -> String {
     match api_key {
         Some(key) if !key.is_empty() && text.contains(key) => text.replace(key, "[redacted]"),

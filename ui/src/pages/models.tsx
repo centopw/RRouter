@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { X } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
 import {
   CheckCircle,
@@ -9,6 +10,7 @@ import {
   WarningCircle,
 } from "@phosphor-icons/react";
 import { KpiTile, type KpiTone } from "../components/molecules/KpiTile";
+import { ProbeDialog } from "../components/model-probe";
 import {
   AlertBanner,
   Button,
@@ -31,12 +33,13 @@ import {
   useCombos,
   useCreatePreset,
   useIsAdmin,
+  useLatestProbes,
   useModelProviders,
   useModels,
   usePresetIndex,
   usePresetLayout,
 } from "../lib/queries";
-import { api, type Alias, type Combo, type Model } from "../lib/api";
+import { api, type Alias, type Combo, type Model, type ProbeRun } from "../lib/api";
 import { useModelActions } from "./models/actions";
 import { type ModelColumnsOptions } from "./models/columns";
 import { useUnifiedColumns } from "./models/columns-unified";
@@ -89,22 +92,12 @@ import {
   type UnifiedRow,
 } from "./models/unified-rows";
 
-/**
- * Models: one page, one table.
- *
- * The table is the union of registry models, live aliases, live combos, and preset entries
- * nothing live answers (stale rows). `Status`, `Kind`, `Free`, `Custom`, `Provider` and `q`
- * narrow that one row set; none of them swaps the surface. The preset header edits the draft
- * that group and `/v1` controls write to, and it is shared by every filter, so a save that
- * is still debouncing survives a filter change.
- */
 const KIND_OF_ROW: Record<Exclude<KindKey, "all">, UnifiedRow["kind"]> = {
   models: "model",
   aliases: "alias",
   combos: "combo",
 };
 
-/** Filter ownership, not route membership: a combo containing a model is RRouter's row. */
 function providerOfRow(row: UnifiedRow): string {
   if (row.kind !== "model") return "rrouter";
   if (row.model) return row.model.provider;
@@ -182,8 +175,6 @@ function ModelsKpiRow({
   onSelectStatuses: (next: readonly StatusKey[]) => void;
   onToggleFree: () => void;
 }) {
-  // Needs attention counts ONLY unavailable rows — operator-disabled models are intentional
-  // and must never degrade readiness or turn this tile amber (audit finding 3).
   const attentionCount = kpis.unavailable;
   const attentionTone: KpiTone = attentionCount === 0 ? "pos" : "warn";
 
@@ -316,7 +307,6 @@ export default function Models() {
   const phone = usePhone();
   const reduceMotion = useReducedMotion();
 
-  // ---- URL -------------------------------------------------------------------------
   const {
     params,
     setParams,
@@ -348,8 +338,6 @@ export default function Models() {
     },
   });
 
-  // A pre-unification bookmark (`?view=`, `?ipage=`, `?dpage=`) is rewritten once into the
-  // filter vocabulary instead of keeping two view states that must be reconciled.
   useEffect(() => {
     const next = new URLSearchParams(params);
     if (mapLegacyView(next)) setParams(next, { replace: true });
@@ -368,7 +356,6 @@ export default function Models() {
   const requestedStatus = useMemo(() => statusesOf(params), [params]);
   const size = sizeOf(params);
 
-  // ---- data ------------------------------------------------------------------------
   const models = useModels();
   const providers = useModelProviders();
   const presets = usePresetIndex(isAdmin);
@@ -387,7 +374,6 @@ export default function Models() {
     : null;
   const layout = usePresetLayout(presetId, isAdmin);
   const invalidatePresetList = useCallback(
-    // Only the list: refreshing the open document would reset the saved-at indicator.
     () => void client.invalidateQueries({ queryKey: qk.modelPresets, exact: true }),
     [client],
   );
@@ -418,8 +404,9 @@ export default function Models() {
   const [deleting, setDeleting] = useState<Model | null>(null);
   const [groupsOpen, setGroupsOpen] = useState(false);
   const [undo, setUndo] = useState<{ ref: string } | null>(null);
+  const [probing, setProbing] = useState<Array<{ id: string; label: string }> | null>(null);
+  const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
 
-  // ---- derived rows ----------------------------------------------------------------
   const all = useMemo(
     () =>
       [...(models.data ?? [])].sort(
@@ -444,8 +431,6 @@ export default function Models() {
   const hasPreset = isAdmin && presetId !== null && layout.data !== undefined;
   const presetAware = hasPreset;
   const editable = hasPreset && layoutDraft.state !== "conflict";
-  // The draft seeds from the document in an effect, one render after the query resolves.
-  // Nothing may read or write it before that render, or it would overwrite the stored order.
   const draftReady =
     !hasPreset ||
     layoutDraft.entries.length > 0 ||
@@ -461,8 +446,6 @@ export default function Models() {
     aliasList.length > 0 ||
     comboList.length > 0 ||
     layoutDraft.entries.some((entry) => entry.ref.startsWith("rrouter/"));
-  // A stale `?provider=` (disconnected since the link was copied) falls back to the list.
-  // RRouter is a filter option only while an alias, combo or stored name ref exists.
   const effectiveProvider =
     requestedProvider === ALL ||
     providers.data?.some((provider) => provider.id === requestedProvider) ||
@@ -485,9 +468,6 @@ export default function Models() {
     [all],
   );
 
-  // One union: registry rows, live names at `rrouter/<name>`, then preset entries that no
-  // live row claimed. Everything downstream (filters, groups, `/v1`, hide, reorder) keys on
-  // the row ref, so a name needs no second code path.
   const allRows = useMemo<UnifiedRow[]>(
     () =>
       rowsFor({
@@ -516,8 +496,6 @@ export default function Models() {
   const groupChoices = useMemo(() => {
     const knownProviders = new Set(all.map((model) => model.provider));
     if (hasNames) knownProviders.add("rrouter");
-    // Every stored entry contributes its bucket: an entry whose provider stopped listing
-    // the model still needs a section to render in, badged `unavailable`.
     return effectiveGroups(
       layoutDraft.entries,
       layoutDraft.groups.filter((group) => !group.provider || knownProviders.has(group.provider)),
@@ -536,8 +514,6 @@ export default function Models() {
   const baseFilteredRows = useMemo(() => {
     return allRows.filter((row) => {
       if (requestedKind !== "all" && row.kind !== KIND_OF_ROW[requestedKind]) return false;
-      // A combo containing an Anthropic model is still an RRouter row: provider filters on
-      // ownership, while search is the place a member can reveal its parent.
       if (effectiveProvider !== ALL && providerOfRow(row) !== effectiveProvider) return false;
       if (customOnly && !(row.kind === "model" && row.model?.source === "custom")) {
         return false;
@@ -656,6 +632,35 @@ export default function Models() {
     () => (boardMode ? boardRows : flatRows).slice((page - 1) * size, page * size),
     [boardMode, boardRows, flatRows, page, size],
   );
+
+  const pageModelRefs = useMemo(
+    () =>
+      pageSlice
+        .filter((row) => row.kind === "model" && row.model !== null)
+        .map((row) => row.ref),
+    [pageSlice],
+  );
+  const latestProbes = useLatestProbes(pageModelRefs);
+  const probes = useMemo<ReadonlyMap<string, ProbeRun>>(
+    () => new Map((latestProbes.data?.runs ?? []).map((run) => [run.model, run] as const)),
+    [latestProbes.data],
+  );
+  const probeTargets = useCallback(
+    (refs: readonly string[]) =>
+      refs.flatMap((ref) => {
+        const model = modelByRef.get(ref);
+        return model ? [{ id: model.ref, label: model.display ?? model.id }] : [];
+      }),
+    [modelByRef],
+  );
+  const toggleSelect = useCallback((ref: string, next: boolean) => {
+    setSelected((current) => {
+      const updated = new Set(current);
+      if (next) updated.add(ref);
+      else updated.delete(ref);
+      return updated;
+    });
+  }, []);
   const boardGroups = useMemo(() => {
     const byGroup = new Map<string, UnifiedRow[]>();
     for (const row of pageSlice) {
@@ -677,7 +682,6 @@ export default function Models() {
     return result;
   }, [boardRows, groupOf]);
 
-  // ---- draft behaviour -------------------------------------------------------------
   const newRefKey = useMemo(
     () =>
       allRows
@@ -686,8 +690,6 @@ export default function Models() {
         .join("|"),
     [allRows, entryByRef],
   );
-  // Auto-include is a policy, not a button: an opted-in preset adopts every live row it
-  // never stored — registry, alias or combo — and the debounced save persists them.
   useEffect(() => {
     if (!draftReady || !isAdmin || !hasPreset || !layoutDraft.autoInclude || newRefKey === "") {
       return;
@@ -695,16 +697,12 @@ export default function Models() {
     draftRef.current.adopt(newRefKey.split("|"));
   }, [draftReady, isAdmin, hasPreset, layoutDraft.autoInclude, newRefKey]);
 
-  // Undo is local: hiding is a layout change, so after the debounced save there is nothing
-  // on the server to undo, and a toast surviving a reload would lie.
   useEffect(() => {
     if (!undo) return;
     const timer = window.setTimeout(() => setUndo(null), 8000);
     return () => window.clearTimeout(timer);
   }, [undo]);
 
-  // Stabilized draft callbacks so Shell's 5s health poll, 15s background polls, and search
-  // keystrokes never invalidate column definitions or memoized table rows.
   const assignGroup = useCallback(
     (ref: string, group: string | null) => draftRef.current.assignGroup(ref, group),
     [],
@@ -723,9 +721,6 @@ export default function Models() {
   }, []);
   const hideFor = useCallback((ref: string) => entryByRef.has(ref), [entryByRef]);
 
-  // Add → Combo creates the combo and writes its group in the same draft the row select
-  // writes, so the new row lands in that section without a second step. On a conflicted
-  // draft the group control is disabled and only the combo is created.
   const createCombo = useMutation({
     mutationFn: (payload: ComboCreatePayload) =>
       api.post<Combo>("/api/combos", {
@@ -745,7 +740,6 @@ export default function Models() {
     },
   });
 
-  // Add → Alias mirrors Combo: creates the alias and assigns it to the chosen group.
   const createAlias = useMutation({
     mutationFn: (payload: AliasCreatePayload) =>
       api.post<Alias>("/api/aliases", {
@@ -777,8 +771,6 @@ export default function Models() {
     [groupChoices],
   );
 
-  // Built from the same row set the board renders, so a name that is both an alias and a
-  // combo appears once (alias wins, as in rowsFor) and no candidate is unassignable.
   const groupCandidates = useMemo<GroupCandidate[]>(
     () =>
       allRows.flatMap((row): GroupCandidate[] => {
@@ -886,7 +878,6 @@ export default function Models() {
     [groupRowsById, groupOf],
   );
 
-  // ---- columns and row controls ----------------------------------------------------
   const modelColumnOptions = useMemo<ModelColumnsOptions>(
     () => ({
       isAdmin,
@@ -898,6 +889,11 @@ export default function Models() {
       onToggle: actions.onToggle,
       onEdit: setEditing,
       onDelete: setDeleting,
+      onProbe: (model: Model) =>
+        setProbing([{ id: model.ref, label: model.display ?? model.id }]),
+      probes,
+      selection: selected,
+      onSelect: toggleSelect,
       hide: editable ? hideRow : undefined,
       hideFor,
       onMoveTop: dragEnabled ? onMoveTop : undefined,
@@ -917,6 +913,10 @@ export default function Models() {
       actions.onTest,
       actions.onToggle,
       editable,
+      probeTargets,
+      probes,
+      selected,
+      toggleSelect,
       hideRow,
       hideFor,
       dragEnabled,
@@ -941,6 +941,8 @@ export default function Models() {
     onAssignGroup: assignGroup,
     onVisible: setVisible,
     onHide: hideRow,
+    selection: isAdmin ? selected : undefined,
+    onSelect: isAdmin ? toggleSelect : undefined,
   });
 
   const rowActions = useMemo<ModelActions>(
@@ -954,6 +956,9 @@ export default function Models() {
       onToggle: actions.onToggle,
       onEdit: setEditing,
       onDelete: setDeleting,
+      onProbe: (model: Model) =>
+        setProbing([{ id: model.ref, label: model.display ?? model.id }]),
+      probes,
       onHide: hideRow,
       onMoveTop: dragEnabled ? onMoveTop : undefined,
       onMoveBottom: dragEnabled ? onMoveBottom : undefined,
@@ -968,6 +973,7 @@ export default function Models() {
       actions.removeTarget,
       actions.onTest,
       actions.onToggle,
+      probes,
       hideRow,
       dragEnabled,
       onMoveTop,
@@ -991,7 +997,6 @@ export default function Models() {
     [hasPreset, editable, groupChoices, groupOf, assignGroup, setVisible],
   );
 
-  // ---- states ----------------------------------------------------------------------
   const loading =
     !draftReady ||
     models.isLoading ||
@@ -1389,6 +1394,36 @@ export default function Models() {
             )}
 
             {!loading && total > 0 ? <PaginationBar pagination={pagination} /> : null}
+
+            {isAdmin && selected.size > 0 ? (
+              <div
+                role="region"
+                aria-label="Bulk actions"
+                className="sticky bottom-3 z-[var(--z-popover)] mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-full border border-line-strong bg-surface px-4 py-1.5 shadow-[var(--shadow-popover)]"
+              >
+                <span className="text-small font-semibold text-fg tnum">
+                  {selected.size} selected
+                </span>
+                <div className="flex flex-wrap items-center gap-1.5 border-l border-line pl-2.5">
+                  <Button
+                    variant="primary"
+                    size="sm"
+                    onClick={() => setProbing(probeTargets([...selected]))}
+                  >
+                    Probe capacity &amp; capabilities
+                  </Button>
+                </div>
+                <Button
+                  variant="quiet"
+                  size="sm"
+                  aria-label="Clear selection"
+                  onClick={() => setSelected(new Set())}
+                >
+                  Clear
+                  <X size={12} aria-hidden />
+                </Button>
+              </div>
+            ) : null}
           </Card>
         </UnifiedRowProvider>
       )}
@@ -1421,6 +1456,8 @@ export default function Models() {
           error={createPreset.error}
         />
       ) : null}
+
+      {probing ? <ProbeDialog models={probing} onClose={() => setProbing(null)} /> : null}
 
       {customOpen ? (
         <CustomModelModal

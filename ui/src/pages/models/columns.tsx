@@ -2,8 +2,9 @@ import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Badge, CopyIconButton, cx } from "../../components/ui";
 import { CapabilityChips } from "../../components/capability-chips";
+import { ProbeSummary } from "../../components/model-probe";
 import type { Column } from "../../components/table";
-import type { Model } from "../../lib/api";
+import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
 import { useProviderLabels } from "./provider-context";
@@ -28,10 +29,6 @@ import {
 import { isFree } from "./price";
 import type { RowStatus } from "./unified-rows";
 
-/**
- * The registry row, shared by the sortable board and the flat table: one definition, so a
- * price, a capability or a badge can never drift between the two.
- */
 export type ModelColumnsOptions = {
   isAdmin: boolean;
   testTarget: string | null;
@@ -42,9 +39,11 @@ export type ModelColumnsOptions = {
   onToggle: (model: Model) => void;
   onEdit: (model: Model) => void;
   onDelete: (model: Model) => void;
-  /** Only the board has a preset and a layout; the registry passes none. */
+  onProbe?: (model: Model) => void;
+  probes?: ReadonlyMap<string, ProbeRun>;
+  selection?: ReadonlySet<string>;
+  onSelect?: (ref: string, next: boolean) => void;
   hide?: (ref: string) => void;
-  /** Whether this row can be hidden: an entry must exist in the preset. */
   hideFor?: (ref: string) => boolean;
   onMoveTop?: (ref: string) => void;
   onMoveBottom?: (ref: string) => void;
@@ -55,16 +54,13 @@ export type ModelColumnsOptions = {
   onMoveGroup?: (ref: string, group: string | null) => void;
 };
 
-/**
- * Compact desktop model identity cell. Reads `BoardSectionContext` so provider sections
- * omit the redundant provider chip while flat views and custom groups keep it visible.
- */
 export function ModelIdentityCell({
   model: m,
   isAdmin,
   groups,
   groupId,
   outcome,
+  probe,
   rowStatus,
   customGroupLabel,
 }: {
@@ -73,6 +69,7 @@ export function ModelIdentityCell({
   groups?: Array<DraftGroup & { implicit?: boolean }>;
   groupId?: string;
   outcome?: ModelTestOutcome;
+  probe?: ProbeRun | null;
   rowStatus?: RowStatus;
   customGroupLabel?: string;
 }) {
@@ -82,8 +79,6 @@ export function ModelIdentityCell({
   const otherSpellings = spellingsWithCode(m, groups, groupId, providerLabels);
   const providerCode = (m.code ?? "").trim() || providerCodeOf(providerLabels, m.provider);
   const providerDisplay = providerDisplayOf(providerLabels, m.provider);
-  // Routed/catalog unavailable rows carry `● Unavailable` in the Status column; keep an
-  // inline warning only when the Status column holds another state (e.g. Hidden).
   const showInlineUnavailable =
     m.enabled && !m.available && rowStatus !== "routed" && rowStatus !== "catalog";
 
@@ -106,8 +101,6 @@ export function ModelIdentityCell({
           trigger={
             <span
               className={cx(
-                // Break instead of truncating: long ids are the norm and a clipped
-                // name reads as a different model.
                 "min-w-0 break-all font-mono text-small font-medium",
                 m.enabled ? "text-fg" : "text-faint",
               )}
@@ -148,8 +141,6 @@ export function ModelIdentityCell({
         {showInlineUnavailable ? <AvailabilityBadge linked={isAdmin} /> : null}
         {isFree(m.cost) ? <FreeBadge linked={isAdmin} /> : null}
       </div>
-      {/* The metadata rides here and nowhere else: the table has no separate
-          context, max-output, price or capability columns. */}
       <ModelMetaLine model={m}>
         {reference !== m.ref ? (
           <span className="min-w-0 break-all font-mono text-caption text-faint">
@@ -161,6 +152,7 @@ export function ModelIdentityCell({
         ) : null}
         <CapabilityChips capabilities={m.capabilities} max={2} subject={m.ref} />
         <TestOutcomeInline outcome={outcome} />
+        {probe ? <ProbeSummary run={probe} /> : null}
       </ModelMetaLine>
     </div>
   );
@@ -176,6 +168,8 @@ export function useModelColumns({
   onToggle,
   onEdit,
   onDelete,
+  onProbe,
+  probes,
   hide,
   hideFor,
   onMoveTop,
@@ -200,6 +194,7 @@ export function useModelColumns({
             groups={groups}
             groupId={groupOf?.(m.ref)}
             outcome={testResults?.get(m.ref)}
+            probe={probes?.get(m.ref) ?? null}
           />
         ),
       },
@@ -222,6 +217,7 @@ export function useModelColumns({
               pendingToggle={toggleTarget === m.id}
               onEdit={() => onEdit(m)}
               onDelete={() => onDelete(m)}
+              onProbe={onProbe ? () => onProbe(m) : undefined}
               onToggle={() => onToggle(m)}
               onHide={hide && (!hideFor || hideFor(m.ref)) ? () => hide(m.ref) : undefined}
               onMoveTop={onMoveTop ? () => onMoveTop(m.ref) : undefined}
@@ -238,7 +234,6 @@ export function useModelColumns({
         ),
       },
     ];
-    // A reader sees the registry, not the controls that change it.
     return isAdmin ? list : list.filter((column) => column.key !== "actions");
   }, [
     isAdmin,
@@ -250,6 +245,8 @@ export function useModelColumns({
     onToggle,
     onEdit,
     onDelete,
+    onProbe,
+    probes,
     hide,
     hideFor,
     onMoveTop,

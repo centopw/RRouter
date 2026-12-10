@@ -3,14 +3,6 @@ import type { DraftEntry } from "../../lib/layout-draft";
 import { compact } from "../../lib/format.ts";
 import { isFree, rangeText, type NumberRange } from "./price.ts";
 
-/**
- * One row of the unified Models table. A model is a registry row; an alias or combo is a
- * routable name. Both carry their place in the preset draft, because grouping and
- * `/v1/models` visibility are stored per ref in the same layout document.
- *
- * A model row with `model: null` is an entry whose provider stopped listing it: it stays
- * on the board, dimmed and badged `unavailable`, until the operator removes it.
- */
 export type RowStatus = "routed" | "hidden" | "disabled" | "unrouted" | "catalog";
 
 export type ModelRow = {
@@ -41,7 +33,6 @@ export type ComboRow = {
 
 export type UnifiedRow = ModelRow | AliasRow | ComboRow;
 
-/** `catalog` is the member view: no preset, so only the global enabled flag is known. */
 export function statusOfModel(
   model: Model,
   entry: DraftEntry | undefined,
@@ -59,9 +50,6 @@ export function statusOfName(
   autoInclude: boolean,
 ): RowStatus {
   if (!presetAware) return "catalog";
-  // An alias/combo with no stored entry is still advertised when the preset merges its
-  // live catalog, exactly like a model; calling it unrouted would make the Routed filter
-  // lie about what /v1/models serves.
   if (!entry) return autoInclude ? "routed" : "unrouted";
   return entry.visible ? "routed" : "hidden";
 }
@@ -72,15 +60,10 @@ export const STRATEGY_LABEL: Record<ComboStrategy, string> = {
   smart: "smart",
 };
 
-/** The routable ref every list and preset entry uses for an alias/combo name. */
 export function nameRef(name: string): string {
   return `rrouter/${name}`;
 }
 
-/**
- * Per-member resolution from `combo_meta.rs` (additive wire on `/api/combos`).
- * `Combo` in `lib/api.ts` predates it, so it is read additively with fallback to `models[]`.
- */
 export type ComboMemberState = "exact" | "fanout" | "core" | "disabled" | "unknown";
 
 export type ComboMember = {
@@ -100,10 +83,6 @@ export type ComboPricing = {
   total: number;
 };
 
-/**
- * The fold `/api/combos` sends (`combo_meta.rs`, additive wire). Older gateways omit it,
- * in which case the row shows the candidate count alone rather than borrowing member 1's numbers.
- */
 export type ComboAggregate = {
   context: NumberRange | null;
   max_output: NumberRange | null;
@@ -130,11 +109,6 @@ export function membersOf(combo: Combo): ComboMember[] | null {
   return Array.isArray(members) ? members : null;
 }
 
-/**
- * Qualified token ceiling range for a combo. Never mimics a single model's bare `ctx 256K`:
- * equal bounds say `all candidates`, unequal bounds say `guaranteed … · up to …`, and
- * missing bounds stay `null` so nothing is invented.
- */
 export function qualifiedTokenRange(
   range: NumberRange | null | undefined,
   unit: string,
@@ -149,10 +123,6 @@ export function qualifiedTokenRange(
   return null;
 }
 
-/**
- * Free only when every candidate has a known price and the most expensive one is zero on
- * every published dimension: one unpriced member may route to a paid model, so not free.
- */
 export function comboIsFree(
   aggregate: ComboAggregate | null,
   combo?: Combo,
@@ -171,8 +141,6 @@ export function comboIsFree(
         cacheWriteMax === 0,
     );
   }
-  // Fallback only when an older gateway omits `aggregate`: require every stored candidate
-  // to resolve in the registry with a proven zero price.
   if (!aggregate && combo && combo.models.length > 0 && modelByRef) {
     return combo.models.every((ref) => {
       const m = modelByRef.get(ref);
@@ -182,7 +150,6 @@ export function comboIsFree(
   return false;
 }
 
-/** Qualified candidate price text for a combo; null when free (the badge carries it). */
 export function comboPriceText(aggregate: ComboAggregate | null): string | null {
   if (!aggregate) return null;
   if (comboIsFree(aggregate)) return "Free";
@@ -199,7 +166,6 @@ export function comboPriceText(aggregate: ComboAggregate | null): string | null 
   return pricing.known < pricing.total ? `${base} (${pricing.known}/${pricing.total} priced)` : base;
 }
 
-/** Why a combo cannot route right now, in the row's words; null when it can. */
 export function comboBlocked(aggregate: ComboAggregate | null): string | null {
   if (!aggregate) return null;
   if (aggregate.availability === "no-targets") return "no candidate is connected";
@@ -207,10 +173,6 @@ export function comboBlocked(aggregate: ComboAggregate | null): string | null {
   return null;
 }
 
-/**
- * Capability split for a combo: `guaranteed` (every candidate supports) and `someOnly`
- * (supported by at least one candidate, not all). Both are `null` when unknown.
- */
 export function comboCapabilitySplit(aggregate: ComboAggregate | null): {
   guaranteed: Array<keyof Capabilities>;
   someOnly: Array<keyof Capabilities>;
@@ -236,11 +198,6 @@ export function comboCapabilitySplit(aggregate: ComboAggregate | null): {
   return { guaranteed, someOnly, known: true };
 }
 
-/**
- * The second line of a name row. An alias names its target. A combo states the candidate
- * range the gateway folded (guaranteed floor to best case), never one member's numbers;
- * without the fold it shows the candidate count alone.
- */
 export function nameDetail(row: AliasRow | ComboRow): string {
   if (row.kind === "alias") return `alias → ${row.alias.target}`;
   const n = row.combo.models.length;
@@ -255,10 +212,6 @@ export function nameDetail(row: AliasRow | ComboRow): string {
   return parts.join(" · ");
 }
 
-/**
- * Normalize the synthetic `rrouter` provider bucket to "RRouter names" unless the operator
- * explicitly renamed the group to something else.
- */
 export function groupDisplayName(group: { name: string; provider?: string }): string {
   if (group.provider === "rrouter" && group.name.toLowerCase() === "rrouter") {
     return "RRouter names";
@@ -282,10 +235,6 @@ export type RowStatusMeta = {
   title: string;
 };
 
-/**
- * Single status vocabulary for every Models row, aligned with Usage's HealthBadge tones:
- * Routed / Available (pos) · Unavailable / Hidden (warn) · Not in preset (info) · Disabled (neutral).
- */
 export function rowStatusMeta(
   row: UnifiedRow,
   modelByRef: ReadonlyMap<string, Model>,
@@ -352,10 +301,6 @@ export function rowStatusMeta(
   };
 }
 
-/**
- * Whether a row is proven free: a model priced at zero, an alias whose target is, or a
- * combo whose every candidate is. A row whose price is unknown is never free.
- */
 export function rowIsFree(
   row: UnifiedRow,
   modelByRef: ReadonlyMap<string, Model>,
@@ -365,11 +310,6 @@ export function rowIsFree(
   return comboIsFree(aggregateOf(row.combo), row.combo, modelByRef);
 }
 
-/**
- * Single source of truth for whether a row can actually serve a request right now.
- * Separate from preset visibility (`routed`/`hidden`) so header summaries and row badges
- * can never disagree.
- */
 export function rowIsAvailable(
   row: UnifiedRow,
   modelByRef: ReadonlyMap<string, Model>,
@@ -398,7 +338,6 @@ export type RowsSummary = {
   routedFree: number;
 };
 
-/** One summary pass over the unified row set so subtitle and badges always agree. */
 export function summarizeRows(
   rows: readonly UnifiedRow[],
   modelByRef: ReadonlyMap<string, Model>,
@@ -441,10 +380,6 @@ export type EmptyStateKind =
   | "none_unrouted"
   | "empty";
 
-/**
- * Pure empty-state classifier so filters (`kind`, `free`, `provider`, `custom`, `q`) and
- * API errors never produce a false "This preset has no models" message.
- */
 export function emptyStateKind({
   hasError,
   query,
@@ -486,15 +421,6 @@ export function emptyStateKind({
   return "empty";
 }
 
-/**
- * The one row set of the Models page: registry models, then live aliases and combos at
- * `rrouter/<name>`, then preset entries no live row claimed.
- *
- * `aliases`/`combos` are `undefined` until their list answers. A stored `rrouter/…` ref
- * waits for both, so a name is never mistaken for a stale model mid-load; a registry ref
- * needs only `/api/models`. Names are claimed even when the preset never stored them, so an
- * unseen combo is a live row (and auto-include can adopt it) rather than a stale one.
- */
 export function rowsFor({
   models,
   aliases,
@@ -525,9 +451,6 @@ export function rowsFor({
   }
   for (const alias of aliases ?? []) {
     const ref = nameRef(alias.alias);
-    // One ref renders once. Routing resolves an alias before a combo of the same name
-    // (alias → explicit provider/model → combo), so when a name exists as both, the
-    // alias row owns the ref and the combo row is dropped.
     if (claimed.has(ref)) continue;
     claimed.add(ref);
     const entry = entries.get(ref);
@@ -558,8 +481,6 @@ export function rowsFor({
   for (const entry of entries.values()) {
     if (claimed.has(entry.ref)) continue;
     if (!namesLoaded && entry.ref.startsWith("rrouter/")) continue;
-    // No kind is inferred for a ref nothing live answers: it keeps its stored group and
-    // visibility, and the row copy never claims to know what it was.
     rows.push({
       kind: "model",
       ref: entry.ref,
@@ -571,7 +492,6 @@ export function rowsFor({
   return rows;
 }
 
-/** Search matches the ref, the display name, the owning provider name, or the target. */
 export function matchesSearch(
   row: UnifiedRow,
   query: string,
