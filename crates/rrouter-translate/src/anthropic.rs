@@ -8,8 +8,8 @@ use rrouter_core::{
 
 use crate::{
     capture_extra, finish_from_anthropic, merge_extra, opt_f64, opt_u32, parse_err, parse_stop,
-    req_str, req_str_field, to_json, tool_schema, usage_from_anthropic, usage_to_anthropic,
-    WireProfile,
+    req_str, req_str_field, slot_index, to_json, tool_schema, truncated, usage_from_anthropic,
+    usage_to_anthropic, WireProfile,
 };
 
 const D: Dialect = Dialect::AnthropicMessages;
@@ -498,7 +498,17 @@ fn error_from_value(error: &Value) -> Error {
     if let Some(refusal) = refusal_in(None, error, false) {
         return Error::account_refused(PROVIDER, refusal, detail);
     }
-    Error::Translation(format!("{PROVIDER}: {detail}"))
+    crate::stream_error(PROVIDER, error)
+}
+
+const OPAQUE_TYPE: &str = "anthropic_block";
+
+pub(crate) fn is_anthropic_block(item: &Value) -> bool {
+    item.get("type").and_then(Value::as_str) == Some(OPAQUE_TYPE)
+}
+
+fn opaque_block(op: &str, key: &str, value: Value) -> StreamEvent {
+    StreamEvent::OpaqueItem(json!({"type": OPAQUE_TYPE, "op": op, key: value}))
 }
 
 #[derive(Debug)]
@@ -548,7 +558,9 @@ impl AnthropicDecoder {
         while let Some(frame) = self.codec.finish() {
             self.frame(&frame, out)?;
         }
-        self.emit_done(out);
+        if !self.done {
+            return Err(truncated(PROVIDER));
+        }
         Ok(())
     }
 
@@ -559,7 +571,8 @@ impl AnthropicDecoder {
         let Ok(v) = serde_json::from_str::<Value>(&frame.data) else {
             return Ok(());
         };
-        if let Some(error) = v.get("error") {
+        if v.get("error").is_some_and(|e| !e.is_null()) {
+            let error = v.get("error").unwrap_or(&Value::Null);
             return Err(error_from_value(error));
         }
         let event = frame
@@ -567,6 +580,9 @@ impl AnthropicDecoder {
             .as_deref()
             .or_else(|| req_str(&v, "type"))
             .unwrap_or_default();
+        if event == "error" {
+            return Err(error_from_value(&v));
+        }
         match event {
             "message_start" => {
                 let msg = v.get("message").unwrap_or(&Value::Null);
@@ -578,7 +594,7 @@ impl AnthropicDecoder {
                 self.emit_start(out, model);
             }
             "content_block_start" => {
-                let slot = opt_u32(&v, "index").unwrap_or(0) as usize;
+                let slot = slot_index(PROVIDER, opt_u32(&v, "index").unwrap_or(0))?;
                 let block = v.get("content_block").unwrap_or(&Value::Null);
                 let (kind, entry) = match req_str(block, "type") {
                     Some("tool_use") => {
@@ -620,13 +636,16 @@ impl AnthropicDecoder {
                             },
                         )
                     }
-                    _ => (
-                        BlockKind::Other,
-                        Block {
-                            index: 0,
-                            kind: BlockKind::Other,
-                        },
-                    ),
+                    _ => {
+                        out.push(opaque_block("start", "block", block.clone()));
+                        (
+                            BlockKind::Other,
+                            Block {
+                                index: 0,
+                                kind: BlockKind::Other,
+                            },
+                        )
+                    }
                 };
                 debug_assert!(kind == entry.kind);
                 if self.blocks.len() <= slot {
@@ -659,12 +678,25 @@ impl AnthropicDecoder {
                                 .to_owned(),
                         });
                     }
+                    Some("signature_delta") if block.kind == BlockKind::Thinking => {
+                        if let Some(sig) = req_str(delta, "signature") {
+                            out.push(opaque_block("signature", "signature", Value::from(sig)));
+                        }
+                    }
+                    _ if block.kind == BlockKind::Other => {
+                        out.push(opaque_block("delta", "delta", delta.clone()));
+                    }
                     _ => {}
                 }
             }
             "content_block_stop" => {
                 let slot = opt_u32(&v, "index").unwrap_or(0) as usize;
                 if let Some(entry) = self.blocks.get_mut(slot) {
+                    if entry.as_ref().is_some_and(|b| b.kind == BlockKind::Other) {
+                        out.push(StreamEvent::OpaqueItem(
+                            json!({"type": OPAQUE_TYPE, "op": "stop"}),
+                        ));
+                    }
                     *entry = None;
                 }
             }
@@ -731,7 +763,7 @@ pub struct AnthropicEncoder {
     done: bool,
     next_index: u32,
     open: Option<(u32, BlockKind)>,
-    tool_blocks: Vec<u32>,
+    tool_blocks: std::collections::HashMap<u32, u32>,
 }
 
 impl AnthropicEncoder {
@@ -796,7 +828,11 @@ impl AnthropicEncoder {
                 });
                 out.push_str(&render_anthropic("content_block_delta", &data.to_string()));
             }
-            StreamEvent::OpaqueItem(_) => {}
+            StreamEvent::OpaqueItem(item) => {
+                if is_anthropic_block(item) {
+                    self.write_opaque(item, &mut out);
+                }
+            }
             StreamEvent::Done { reason, usage } => {
                 self.close_all(&mut out);
                 let mut delta = json!({
@@ -837,21 +873,56 @@ impl AnthropicEncoder {
     }
 
     fn tool_block(&self, tool_index: u32) -> Option<u32> {
-        self.tool_blocks
-            .get(tool_index as usize)
-            .copied()
-            .filter(|i| *i != u32::MAX)
+        self.tool_blocks.get(&tool_index).copied()
+    }
+
+    fn write_opaque(&mut self, item: &Value, out: &mut String) {
+        match req_str(item, "op") {
+            Some("signature") => {
+                let Some(signature) = req_str(item, "signature") else {
+                    return;
+                };
+                let idx = self.ensure_block(BlockKind::Thinking, out);
+                let data = json!({
+                    "type": "content_block_delta",
+                    "index": idx,
+                    "delta": {"type": "signature_delta", "signature": signature},
+                });
+                out.push_str(&render_anthropic("content_block_delta", &data.to_string()));
+            }
+            Some("start") => {
+                let Some(block) = item.get("block") else {
+                    return;
+                };
+                self.close_open(out);
+                let idx = self.next_index;
+                self.next_index += 1;
+                let data =
+                    json!({"type": "content_block_start", "index": idx, "content_block": block});
+                out.push_str(&render_anthropic("content_block_start", &data.to_string()));
+                self.open = Some((idx, BlockKind::Other));
+            }
+            Some("delta") => {
+                if let (Some((idx, BlockKind::Other)), Some(delta)) = (self.open, item.get("delta"))
+                {
+                    let data = json!({"type": "content_block_delta", "index": idx, "delta": delta});
+                    out.push_str(&render_anthropic("content_block_delta", &data.to_string()));
+                }
+            }
+            Some("stop") => {
+                if matches!(self.open, Some((_, BlockKind::Other))) {
+                    self.close_open(out);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn write_tool_start(&mut self, tool_index: u32, id: &str, name: &str, out: &mut String) -> u32 {
         self.close_open(out);
         let idx = self.next_index;
         self.next_index += 1;
-        let slot = tool_index as usize;
-        if self.tool_blocks.len() <= slot {
-            self.tool_blocks.resize(slot + 1, u32::MAX);
-        }
-        self.tool_blocks[slot] = idx;
+        self.tool_blocks.insert(tool_index, idx);
         self.open = Some((idx, BlockKind::ToolUse));
         let data = json!({
             "type": "content_block_start",
@@ -1190,7 +1261,7 @@ mod tests {
     }
 
     #[test]
-    fn decoder_finish_emits_done_when_upstream_closes_early() {
+    fn decoder_finish_errors_when_upstream_closes_early() {
         let mut dec = AnthropicDecoder::new("m");
         let mut events = Vec::new();
         dec.push(
@@ -1202,14 +1273,9 @@ mod tests {
             &mut events,
         )
         .unwrap();
-        dec.finish(&mut events).unwrap();
-        assert_eq!(
-            events.last(),
-            Some(&StreamEvent::Done {
-                reason: FinishReason::Stop,
-                usage: Some(Usage::default())
-            })
-        );
+        let err = dec.finish(&mut events).unwrap_err();
+        assert!(err.to_string().contains("ended before completion"));
+        assert!(!events.iter().any(|e| matches!(e, StreamEvent::Done { .. })));
     }
 
     #[test]

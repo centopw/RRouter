@@ -8,10 +8,12 @@ use rrouter_core::{
 
 use crate::{
     capture_extra, finish_from_responses, merge_extra, opt_f64, opt_u32, parse_err, req_str,
-    req_str_field, tool_schema, usage_from_responses, usage_to_responses, WireProfile,
+    req_str_field, slot_limit, stream_error, tool_schema, truncated, usage_from_responses,
+    usage_to_responses, WireProfile, MAX_STREAM_SLOTS,
 };
 
 const D: Dialect = Dialect::OpenAiResponses;
+const PROVIDER: &str = "openai";
 
 const KNOWN_KEYS: &[&str] = &[
     "model",
@@ -599,26 +601,28 @@ impl ResponsesDecoder {
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<StreamEvent>) -> Result<()> {
         self.codec.push(chunk);
         while let Some(frame) = self.codec.next_frame() {
-            self.frame(&frame, out);
+            self.frame(&frame, out)?;
         }
         Ok(())
     }
 
     pub fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<()> {
         while let Some(frame) = self.codec.finish() {
-            self.frame(&frame, out);
+            self.frame(&frame, out)?;
         }
-        self.emit_done(out);
+        if !self.done {
+            return Err(truncated(PROVIDER));
+        }
         Ok(())
     }
 
-    fn frame(&mut self, frame: &SseFrame, out: &mut Vec<StreamEvent>) {
+    fn frame(&mut self, frame: &SseFrame, out: &mut Vec<StreamEvent>) -> Result<()> {
         if frame.is_done() {
             self.emit_done(out);
-            return;
+            return Ok(());
         }
         let Ok(v) = serde_json::from_str::<Value>(&frame.data) else {
-            return;
+            return Ok(());
         };
         let event = frame
             .event
@@ -640,7 +644,7 @@ impl ResponsesDecoder {
                     self.sent_start = true;
                 }
                 if event == "response.output_item.added" {
-                    self.item_added(v.get("item").unwrap_or(&Value::Null), out);
+                    self.item_added(v.get("item").unwrap_or(&Value::Null), out)?;
                 }
             }
             "response.output_text.delta" | "response.refusal.delta" => {
@@ -654,7 +658,9 @@ impl ResponsesDecoder {
                 }
             }
             "response.function_call_arguments.delta" | "response.custom_tool_call_input.delta" => {
-                let Some(slot) = self.slot(&v) else { return };
+                let Some(slot) = self.slot(&v) else {
+                    return Ok(());
+                };
                 self.ensure_started(slot, out);
                 if let Some(t) = req_str(&v, "delta") {
                     out.push(StreamEvent::ToolCallArgsDelta {
@@ -687,6 +693,7 @@ impl ResponsesDecoder {
                 if let Some(u) = inner.get("usage").filter(|u| u.is_object()) {
                     self.usage = Some(usage_from_responses(Some(u)));
                 }
+                self.emit_done(out);
             }
             "response.completed" => {
                 let inner = v.get("response").unwrap_or(&v);
@@ -711,16 +718,24 @@ impl ResponsesDecoder {
                 self.emit_done(out);
             }
             "response.failed" | "error" => {
-                self.finish = Some(FinishReason::Other);
-                self.emit_done(out);
+                let payload = v
+                    .pointer("/response/error")
+                    .filter(|e| e.is_object())
+                    .map(|e| json!({"error": e}))
+                    .unwrap_or_else(|| v.clone());
+                return Err(stream_error(PROVIDER, &payload));
             }
             _ => {}
         }
+        Ok(())
     }
 
-    fn item_added(&mut self, item: &Value, out: &mut Vec<StreamEvent>) {
+    fn item_added(&mut self, item: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
         match req_str(item, "type") {
             Some("function_call") | Some("custom_tool_call") => {
+                if self.items.len() >= MAX_STREAM_SLOTS {
+                    return Err(slot_limit(PROVIDER, "tool call count"));
+                }
                 let index = self.tool_count;
                 self.tool_count += 1;
                 let pending = Pending {
@@ -737,9 +752,9 @@ impl ResponsesDecoder {
                 let slot = self.items.len() - 1;
                 self.ensure_started(slot, out);
             }
-            Some("reasoning") => {}
             _ => {}
         }
+        Ok(())
     }
 
     fn slot(&self, v: &Value) -> Option<usize> {
@@ -811,7 +826,7 @@ pub struct ResponsesEncoder {
     next_output_index: u32,
     open: Option<Open>,
     open_item: Option<OutItem>,
-    tools: Vec<Option<OutItem>>,
+    tools: std::collections::BTreeMap<u32, OutItem>,
 }
 
 impl Open {
@@ -865,11 +880,7 @@ impl ResponsesEncoder {
             }
             StreamEvent::ToolCallStart { index, id, name } => {
                 self.close_item(&mut out);
-                let slot = *index as usize;
-                if self.tools.len() <= slot {
-                    self.tools.resize_with(slot + 1, || None);
-                }
-                if self.tools[slot].is_some() {
+                if self.tools.contains_key(index) {
                     return bytes::Bytes::from(out);
                 }
                 let item = OutItem {
@@ -879,11 +890,14 @@ impl ResponsesEncoder {
                 };
                 self.seq += 1;
                 self.next_output_index += 1;
-                self.tools[slot] = Some(OutItem {
-                    id: id.clone(),
-                    seq: item.seq,
-                    output_index: item.output_index,
-                });
+                self.tools.insert(
+                    *index,
+                    OutItem {
+                        id: id.clone(),
+                        seq: item.seq,
+                        output_index: item.output_index,
+                    },
+                );
                 let frame = self.envelope(
                     "response.output_item.added",
                     item.seq,
@@ -908,7 +922,7 @@ impl ResponsesEncoder {
                 index,
                 partial_json,
             } => {
-                let Some(item) = self.tools.get(*index as usize).and_then(Option::as_ref) else {
+                let Some(item) = self.tools.get(index) else {
                     return bytes::Bytes::from(out);
                 };
                 let frame = self.envelope(
@@ -922,6 +936,7 @@ impl ResponsesEncoder {
                     Some("response.function_call_arguments.delta"),
                 ));
             }
+            StreamEvent::OpaqueItem(item) if crate::anthropic::is_anthropic_block(item) => {}
             StreamEvent::OpaqueItem(item) => {
                 self.close_item(&mut out);
                 let output_index = self.next_output_index;
@@ -939,26 +954,24 @@ impl ResponsesEncoder {
             }
             StreamEvent::Done { reason, usage } => {
                 self.close_item(&mut out);
-                for slot in 0..self.tools.len() {
-                    if let Some(item) = self.tools[slot].take() {
-                        let frame = self.envelope(
-                            "response.output_item.done",
-                            item.seq,
-                            json!({
-                                "output_index": item.output_index,
-                                "item": {
-                                    "type": "function_call",
-                                    "id": item.id,
-                                    "call_id": item.id,
-                                    "status": "completed",
-                                },
-                            }),
-                        );
-                        out.push_str(&render_openai(
-                            &frame.to_string(),
-                            Some("response.output_item.done"),
-                        ));
-                    }
+                for item in std::mem::take(&mut self.tools).into_values() {
+                    let frame = self.envelope(
+                        "response.output_item.done",
+                        item.seq,
+                        json!({
+                            "output_index": item.output_index,
+                            "item": {
+                                "type": "function_call",
+                                "id": item.id,
+                                "call_id": item.id,
+                                "status": "completed",
+                            },
+                        }),
+                    );
+                    out.push_str(&render_openai(
+                        &frame.to_string(),
+                        Some("response.output_item.done"),
+                    ));
                 }
                 let (status, incomplete) = match reason {
                     FinishReason::Length => ("incomplete", Some("max_output_tokens")),

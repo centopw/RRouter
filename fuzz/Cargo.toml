@@ -1,0 +1,57 @@
+[package]
+name = "rrouter-translate-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+rrouter-core = { path = "../crates/rrouter-core" }
+rrouter-translate = { path = "../crates/rrouter-translate" }
+
+[workspace]
+
+[[bin]]
+name = "sse_framer"
+path = "fuzz_targets/sse_framer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "openai_chat_decoder"
+path = "fuzz_targets/openai_chat_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "anthropic_decoder"
+path = "fuzz_targets/anthropic_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "responses_decoder"
+path = "fuzz_targets/responses_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "google_cca_decoder"
+path = "fuzz_targets/google_cca_decoder.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "qoder_decoder"
+path = "fuzz_targets/qoder_decoder.rs"
+test = false
+doc = false
+bench = false
