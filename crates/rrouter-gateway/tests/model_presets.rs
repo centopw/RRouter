@@ -1,12 +1,3 @@
-//! Model presets end to end: the admin library, the per-account active choice, and the
-//! revision-guarded layout write.
-//!
-//! The harness mirrors `tests/teams.rs`: an admin token is configured, so every answer here
-//! comes from a session's role rather than the loopback shortcut. v30 seeds one default
-//! preset, so "Default" is always present; tests that need a different default promote one
-//! through the store, which is also the only way to change it (this API has no route for
-//! that by contract).
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -126,8 +117,6 @@ fn token() -> [(&'static str, &'static str); 1] {
     [("x-admin-token", ADMIN_TOKEN)]
 }
 
-/// A layout document in the shape the store validates: a schema version, the merge flag and
-/// `(provider, id, position)` items.
 fn layout() -> Value {
     json!({
         "schema_version": LAYOUT_SCHEMA_VERSION,
@@ -197,7 +186,6 @@ impl H {
         self.state.auth.code().unwrap_or_default()
     }
 
-    /// Create the owner and return its session cookie.
     async fn setup(&self) -> String {
         let (status, headers, body) = self
             .call(
@@ -240,8 +228,6 @@ impl H {
         cookie_of(&headers).expect("session cookie")
     }
 
-    /// A preset seeded through the store: the API has no route that creates a *default*,
-    /// so promoting one is a store call by design.
     async fn seed(&self, name: &str, make_default: bool) -> uuid::Uuid {
         let preset = self
             .state
@@ -260,8 +246,6 @@ impl H {
     }
 }
 
-/// Preset names, sorted: the store's order is its own business, and a test that depended on
-/// it would fail for a reason unrelated to the API.
 fn names(body: &Value) -> Vec<String> {
     let mut names: Vec<String> = body["data"]
         .as_array()
@@ -296,8 +280,6 @@ async fn an_admin_creates_lists_and_reads_a_preset() {
     assert_eq!(created["layout"], layout(), "the layout round-trips");
     assert_eq!(created["is_default"], json!(false));
 
-    // The list is metadata: names and revisions, not every model on every board. v30's
-    // seeded preset is present from the start.
     let (status, list) = h.get("/api/model-presets", &auth_headers(&owner)).await;
     assert_eq!(status, StatusCode::OK, "{list}");
     assert_eq!(
@@ -356,7 +338,6 @@ async fn a_rename_keeps_the_layout_and_the_revision() {
         "metadata does not bump the layout"
     );
 
-    // `null` clears the description; the name is left alone.
     let (status, cleared) = h
         .patch(
             &format!("/api/model-presets/{id}"),
@@ -414,7 +395,6 @@ async fn a_signed_in_account_activates_its_own_preset() {
     assert_eq!(activated["active_id"], json!(own.to_string()));
     assert_eq!(activated["persisted"], json!(true));
 
-    // The member sees their own choice; the owner and a token caller see the default.
     let (_, mine) = h.get("/api/model-presets", &auth_headers(&member)).await;
     assert_eq!(mine["active_id"], json!(own.to_string()));
     let (_, admins) = h.get("/api/model-presets", &auth_headers(&owner)).await;
@@ -422,14 +402,12 @@ async fn a_signed_in_account_activates_its_own_preset() {
     let (_, token_view) = h.get("/api/model-presets", &token()).await;
     assert_eq!(token_view["active_id"], json!(default.to_string()));
 
-    // Resolved preset for the member is their choice, not the default.
     let (status, resolved) = h
         .get("/api/model-presets/active", &auth_headers(&member))
         .await;
     assert_eq!(status, StatusCode::OK, "{resolved}");
     assert_eq!(resolved["id"], json!(own.to_string()));
 
-    // Activating without a session persists nothing and reports the default.
     let (status, noop) = h
         .post(
             &format!("/api/model-presets/{own}/activate"),
@@ -501,7 +479,6 @@ async fn deleting_the_default_is_refused() {
     let h = harness();
     let owner = h.setup().await;
 
-    // The migration's own preset is the default on a fresh instance.
     let (status, body) = h
         .delete(
             &format!("/api/model-presets/{DEFAULT_MODEL_PRESET_ID}"),
@@ -511,7 +488,6 @@ async fn deleting_the_default_is_refused() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], json!("preset_is_default"));
 
-    // Promotion moves the flag: a newly promoted preset is refused, the old one is not.
     let promoted = h.seed("Promoted", true).await;
     let (status, body) = h
         .delete(&format!("/api/model-presets/{promoted}"), &csrf(&owner))
@@ -519,7 +495,6 @@ async fn deleting_the_default_is_refused() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(body["error"]["code"], json!("preset_is_default"));
 
-    // Still there, still the default.
     let (status, one) = h
         .get(
             &format!("/api/model-presets/{promoted}"),
@@ -567,7 +542,6 @@ async fn a_stale_layout_revision_conflicts_and_writes_nothing() {
         .await;
     let id = created["id"].as_str().expect("id").to_string();
 
-    // Revision 1 is current; a client that edited revision 0 is behind.
     let (status, conflict) = h
         .put(
             &format!("/api/model-presets/{id}/layout"),
@@ -589,7 +563,6 @@ async fn a_stale_layout_revision_conflicts_and_writes_nothing() {
     );
     assert_eq!(unchanged["revision"], json!(1));
 
-    // The current revision is accepted, bumps the revision, and is audited.
     let (status, saved) = h
         .put(
             &format!("/api/model-presets/{id}/layout"),
@@ -632,7 +605,6 @@ async fn a_malformed_layout_is_a_400() {
         );
     }
 
-    // A missing name is the client's error too.
     let (status, body) = h
         .post(
             "/api/model-presets",
@@ -687,7 +659,6 @@ async fn writes_are_admin_only() {
         );
     }
 
-    // Reads stay open to the member.
     let (status, _) = h.get("/api/model-presets", &auth_headers(&member)).await;
     assert_eq!(status, StatusCode::OK);
 }
@@ -788,7 +759,6 @@ async fn an_admin_promotes_a_preset_to_default() {
         "the flag is not a layout edit"
     );
 
-    // Exactly one default, and the index agrees.
     let (_, list) = h.get("/api/model-presets", &auth_headers(&owner)).await;
     assert_eq!(list["default_id"], json!(second));
     let defaults: Vec<&Value> = list["data"]
@@ -800,7 +770,6 @@ async fn an_admin_promotes_a_preset_to_default() {
     assert_eq!(defaults.len(), 1, "one default only: {list}");
     assert_eq!(defaults[0]["id"], json!(second));
 
-    // The migration's preset lost the flag; it is deletable again.
     let (_, previous) = h
         .get(
             &format!("/api/model-presets/{DEFAULT_MODEL_PRESET_ID}"),
@@ -816,8 +785,6 @@ async fn an_admin_promotes_a_preset_to_default() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A caller with no preference resolves to the promoted default; the other preset is
-    // still a listed, non-default row.
     let (_, active) = h.get("/api/model-presets/active", &token()).await;
     assert_eq!(active["id"], json!(second));
     let (status, other) = h
@@ -882,7 +849,6 @@ async fn default_and_activate_are_separate_surfaces() {
         .await;
     let personal = personal["id"].as_str().expect("id").to_string();
 
-    // Admin promotes one preset; the member activates another for themselves.
     let (status, _) = h
         .post(
             &format!("/api/model-presets/{library}/default"),
@@ -902,7 +868,6 @@ async fn default_and_activate_are_separate_surfaces() {
     assert_eq!(status, StatusCode::OK, "{activated}");
     assert_eq!(activated["active_id"], json!(personal));
 
-    // The member keeps their choice; a token caller resolves to the admin default.
     let (_, mine) = h
         .get("/api/model-presets/active", &auth_headers(&member))
         .await;
@@ -918,7 +883,6 @@ async fn default_and_activate_are_separate_surfaces() {
         "the owner has no preference and resolves to the default"
     );
 
-    // The static `/active` read is not shadowed by the `{id}` routes.
     let (status, _) = h
         .get("/api/model-presets/active", &auth_headers(&member))
         .await;
@@ -946,7 +910,6 @@ async fn list_rows_carry_entry_and_visible_counts() {
         .iter()
         .find(|row| row["id"] == json!(id))
         .expect("row");
-    // `layout()` names two items, one of them hidden.
     assert_eq!(row["entry_count"], json!(2), "{row}");
     assert_eq!(row["visible_count"], json!(1), "{row}");
     assert!(
@@ -954,7 +917,6 @@ async fn list_rows_carry_entry_and_visible_counts() {
         "the layout stays off the list row"
     );
 
-    // The seeded default has no explicit items: counts are zero, not missing.
     let seeded = list["data"]
         .as_array()
         .expect("data")
@@ -978,9 +940,6 @@ async fn a_layout_with_future_item_fields_is_accepted() {
         .await;
     let id = created["id"].as_str().expect("id").to_string();
 
-    // Fields the store type may gain later (hide/restore bookkeeping). The route must not
-    // reject them: the document is parsed into the store's own type, so an unknown key is
-    // ignored today and round-trips once the type carries it.
     let mut future = layout();
     future["items"][0]["last_visible_position"] = json!(3);
     future["items"][1]["hidden_at"] = json!(1_760_000_000);
@@ -998,8 +957,325 @@ async fn a_layout_with_future_item_fields_is_accepted() {
         .get(&format!("/api/model-presets/{id}"), &auth_headers(&owner))
         .await;
     assert_eq!(status, StatusCode::OK, "{one}");
-    // The known fields survive the round trip; the future ones appear once the store
-    // type gains them (Agent A's change), which this route needs no change for.
     assert_eq!(one["layout"]["items"][0]["provider"], json!("openai"));
     assert_eq!(one["layout"]["items"][1]["visible"], json!(false));
+}
+
+#[tokio::test]
+async fn deleting_a_providers_last_account_prunes_its_unserved_rows() {
+    let h = harness();
+    let owner = h.setup().await;
+
+    let board = json!({
+        "schema_version": LAYOUT_SCHEMA_VERSION,
+        "auto_include_new": true,
+        "groups": [
+            {"id": "g-main", "name": "main", "visible": true},
+            {"id": "provider:openai", "name": "OpenAI", "provider": "openai", "visible": true},
+        ],
+        "items": [
+            {"provider": "openai", "id": "gpt-4.1", "group": "g-main", "position": 0, "visible": true},
+            {"provider": "openai", "id": "legacy-gone", "group": "provider:openai", "position": 1, "visible": true},
+            {"provider": "claude", "id": "claude-sonnet-4-5", "position": 0, "visible": false},
+        ],
+    });
+    let (status, created) = h
+        .post(
+            "/api/model-presets",
+            json!({"name": "board", "layout": board}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let preset = created["id"].as_str().expect("id").to_string();
+
+    let connect = |name: &'static str| {
+        let h = &h;
+        let owner = owner.clone();
+        async move {
+            let (status, row) = h
+                .post(
+                    "/api/connections",
+                    json!({
+                        "provider": "openai",
+                        "auth_type": "api_key",
+                        "name": name,
+                        "credentials": {
+                            "api_key": "sk-test",
+                            "base_url_override": "http://127.0.0.1:1",
+                        },
+                    }),
+                    &csrf(&owner),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{row}");
+            row["id"].as_str().expect("id").to_string()
+        }
+    };
+    let first = connect("one").await;
+    let second = connect("two").await;
+
+    let (status, body) = h
+        .delete(&format!("/api/connections/{first}"), &csrf(&owner))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, kept) = h
+        .get(
+            &format!("/api/model-presets/{preset}"),
+            &auth_headers(&owner),
+        )
+        .await;
+    assert_eq!(kept["revision"], json!(1), "no layout write: {kept}");
+    assert_eq!(
+        kept["layout"]["items"].as_array().expect("items").len(),
+        3,
+        "{kept}"
+    );
+
+    let (status, body) = h
+        .delete(&format!("/api/connections/{second}"), &csrf(&owner))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, pruned) = h
+        .get(
+            &format!("/api/model-presets/{preset}"),
+            &auth_headers(&owner),
+        )
+        .await;
+    assert_eq!(
+        pruned["revision"],
+        json!(2),
+        "the prune is a revision: {pruned}"
+    );
+    let items = pruned["layout"]["items"].as_array().expect("items");
+    assert_eq!(items.len(), 2, "{pruned}");
+    assert_eq!(items[0]["id"], json!("gpt-4.1"), "a published model stays");
+    assert_eq!(
+        items[0]["position"],
+        json!(0),
+        "positions stay dense: {pruned}"
+    );
+    assert_eq!(items[1]["provider"], json!("claude"));
+    assert_eq!(items[1]["position"], json!(0), "hidden group stays dense");
+    let groups = pruned["layout"]["groups"].as_array().expect("groups");
+    assert!(
+        groups
+            .iter()
+            .any(|group| group["id"] == json!("provider:openai")),
+        "a provider that still publishes models keeps its bucket: {pruned}"
+    );
+}
+
+#[tokio::test]
+async fn deleting_the_last_account_of_a_custom_provider_prunes_its_rows() {
+    let h = harness();
+    let owner = h.setup().await;
+
+    let (status, provider) = h
+        .post(
+            "/api/models/providers",
+            json!({
+                "name": "Acme",
+                "dialect": "openai",
+                "base_url": "http://127.0.0.1:1",
+            }),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{provider}");
+    let id = provider["id"].as_str().expect("id").to_string();
+
+    let (status, created) = h
+        .post(
+            "/api/model-presets",
+            json!({
+                "name": "board",
+                "layout": {
+                    "schema_version": LAYOUT_SCHEMA_VERSION,
+                    "auto_include_new": true,
+                    "groups": [
+                        {"id": format!("provider:{id}"), "name": "Acme", "provider": id, "visible": true},
+                    ],
+                    "items": [
+                        {"provider": id, "id": "alpha", "position": 0, "visible": true},
+                    ],
+                },
+            }),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let preset = created["id"].as_str().expect("id").to_string();
+
+    let connect = |name: &'static str| {
+        let h = &h;
+        let owner = owner.clone();
+        let id = id.clone();
+        async move {
+            let (status, row) = h
+                .post(
+                    "/api/connections",
+                    json!({
+                        "provider": id,
+                        "auth_type": "api_key",
+                        "name": name,
+                        "credentials": {"api_key": "sk-test"},
+                    }),
+                    &csrf(&owner),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{row}");
+            row["id"].as_str().expect("id").to_string()
+        }
+    };
+    let first = connect("one").await;
+    let second = connect("two").await;
+
+    let (status, body) = h
+        .delete(&format!("/api/connections/{first}"), &csrf(&owner))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let (_, kept) = h
+        .get(
+            &format!("/api/model-presets/{preset}"),
+            &auth_headers(&owner),
+        )
+        .await;
+    assert_eq!(
+        kept["layout"]["items"].as_array().expect("items").len(),
+        1,
+        "a second account keeps the row: {kept}"
+    );
+
+    let (status, body) = h
+        .delete(&format!("/api/connections/{second}"), &csrf(&owner))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (_, pruned) = h
+        .get(
+            &format!("/api/model-presets/{preset}"),
+            &auth_headers(&owner),
+        )
+        .await;
+    assert_eq!(pruned["revision"], json!(2), "{pruned}");
+    assert!(
+        pruned["layout"]["items"]
+            .as_array()
+            .expect("items")
+            .is_empty(),
+        "the removed custom provider's row is gone: {pruned}"
+    );
+    assert!(
+        pruned["layout"].get("groups").is_none(),
+        "its bucket went with it: {pruned}"
+    );
+
+    let (status, listed) = h.get("/api/models/providers", &auth_headers(&owner)).await;
+    assert_eq!(status, StatusCode::OK, "{listed}");
+    assert!(
+        listed["data"]
+            .as_array()
+            .expect("data")
+            .iter()
+            .any(|row| row["id"] == json!(id)),
+        "the provider profile still exists: {listed}"
+    );
+}
+
+#[tokio::test]
+async fn a_disconnected_compiled_provider_keeps_its_catalog_rows() {
+    let h = harness();
+    let owner = h.setup().await;
+    let (status, created) = h
+        .post(
+            "/api/model-presets",
+            json!({
+                "name": "board",
+                "layout": {
+                    "schema_version": LAYOUT_SCHEMA_VERSION,
+                    "auto_include_new": true,
+                    "items": [
+                        {"provider": "openai", "id": "gpt-4.1", "position": 0, "visible": true},
+                    ],
+                },
+            }),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let preset = created["id"].as_str().expect("id").to_string();
+
+    let (status, one) = h
+        .get(
+            &format!("/api/model-presets/{preset}"),
+            &auth_headers(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["revision"], json!(1), "nothing was pruned: {one}");
+    assert_eq!(
+        one["layout"]["items"].as_array().expect("items").len(),
+        1,
+        "{one}"
+    );
+}
+
+#[tokio::test]
+async fn reading_prunes_rows_of_a_provider_that_no_longer_exists() {
+    let h = harness();
+    let owner = h.setup().await;
+    let board = LayoutDocument {
+        schema_version: LAYOUT_SCHEMA_VERSION,
+        auto_include_new: true,
+        groups: vec![rrouter_store::LayoutGroup {
+            id: "provider:ghost".into(),
+            name: "Ghost".into(),
+            slug: None,
+            provider: Some("ghost".into()),
+            visible: true,
+            access: None,
+        }],
+        items: vec![
+            rrouter_store::LayoutItem {
+                provider: "ghost".into(),
+                id: "phantom-1".into(),
+                group: Some("provider:ghost".into()),
+                position: 0,
+                visible: true,
+                last_visible_position: None,
+                hidden_at: None,
+            },
+            rrouter_store::LayoutItem {
+                provider: "openai".into(),
+                id: "gpt-4.1".into(),
+                group: None,
+                position: 1,
+                visible: true,
+                last_visible_position: None,
+                hidden_at: None,
+            },
+        ],
+    };
+    let preset = h
+        .state
+        .store
+        .create_model_preset("board", None, &board, "test")
+        .await
+        .expect("create preset");
+    let id = preset.id.to_string();
+
+    let (status, one) = h
+        .get(&format!("/api/model-presets/{id}"), &auth_headers(&owner))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{one}");
+    assert_eq!(one["revision"], json!(2), "the read pruned: {one}");
+    let items = one["layout"]["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{one}");
+    assert_eq!(items[0]["provider"], json!("openai"));
+    assert_eq!(items[0]["position"], json!(0));
+    assert!(
+        one["layout"].get("groups").is_none(),
+        "the ghost bucket went too: {one}"
+    );
 }

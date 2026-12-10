@@ -1,12 +1,3 @@
-//! `/api/connections` — provider credential CRUD and the 1-token probe.
-//!
-//! A connection is owned by a team or shared with the whole instance. Reads are scoped by
-//! the caller ([`super::teams::reader_teams`]): global/admin authority sees every row, a
-//! team account sees only its own team's rows, and a shared row (`team_id IS NULL`) is
-//! visible to global scope alone — a team key must never spend an operator's shared
-//! account, so showing it to a team would be a lie about routing. Mutations are
-//! admin-only at the gate, and `owner_user_id` is attribution, never an access grant.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -22,7 +13,6 @@ use uuid::Uuid;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// A connection as the admin API shows it: booleans, never token material.
 #[derive(serde::Serialize)]
 pub struct ConnectionView {
     pub id: String,
@@ -31,23 +21,13 @@ pub struct ConnectionView {
     pub name: Option<String>,
     pub email: Option<String>,
     pub priority: i32,
-    /// Traffic share for the weighted strategy (`1..=1000`, 100 = even).
     pub weight: u32,
     pub is_active: bool,
-    /// Owning team; `null` means shared/instance-wide (visible to global scope only).
     pub team_id: Option<String>,
-    /// Dashboard attribution: the account that added this connection. Not an access grant.
     pub owner_user_id: Option<String>,
     pub base_url_override: Option<String>,
-    /// This account's egress proxy, masked as `scheme://***@host:port`. The stored URL
-    /// carries `user:pass@`, so it is never echoed; a masked value is still enough to tell
-    /// two proxies on one host apart.
     pub proxy: Option<String>,
-    /// Proactive free-mode request cap, requests per minute; `null` means the account has
-    /// no local cap and only the provider's own 429 paces it.
     pub free_rpm: Option<u32>,
-    /// Cloud project an Antigravity (Cloud Code Assist) sign-in was provisioned with.
-    /// Read from `credentials.extra.project_id`; `None` for every other provider.
     pub project_id: Option<String>,
     pub has_access_token: bool,
     pub has_refresh_token: bool,
@@ -56,8 +36,6 @@ pub struct ConnectionView {
     pub backoff_level: u32,
     pub last_error: Option<String>,
     pub last_error_code: Option<u16>,
-    /// Class token of a provider refusal that retired this account
-    /// (`account_suspended`), or `null` when the account left rotation for another reason.
     pub refusal: Option<String>,
     pub created_at: i64,
     pub updated_at: i64,
@@ -98,11 +76,6 @@ impl From<&Connection> for ConnectionView {
     }
 }
 
-/// Which connections a caller may see: `None` is global/admin authority (every row),
-/// `Some(teams)` is that account's own teams. A shared row is global-only by design.
-///
-/// Shared with `/api/models/providers`, which reports the same scope on a provider so the
-/// dashboard and the connection list can never disagree about what a caller can reach.
 pub(crate) fn in_scope(conn: &Connection, scope: &Option<Vec<Uuid>>) -> bool {
     match scope {
         None => true,
@@ -110,8 +83,6 @@ pub(crate) fn in_scope(conn: &Connection, scope: &Option<Vec<Uuid>>) -> bool {
     }
 }
 
-/// The non-secret facts an audit reader needs about a connection: which row, which
-/// provider, and who can route to it. Credential material is never part of this string.
 fn describe(conn: &Connection) -> String {
     let scope = match conn.team_id {
         Some(team) => format!("team {team}"),
@@ -126,9 +97,6 @@ fn describe(conn: &Connection) -> String {
     )
 }
 
-/// Body fields a PATCH acted on, for the audit row. Only names are listed — a credential
-/// value is never read here — and unknown keys are ignored, so a client cannot smuggle
-/// free text into the trail through a field the route does not honour.
 fn patched_fields(value: &Value) -> String {
     const FIELDS: &[&str] = &[
         "credentials",
@@ -158,11 +126,6 @@ fn patched_fields(value: &Value) -> String {
     }
 }
 
-/// One audit row for a connection mutation.
-///
-/// Best effort by construction: [`super::auth::audit`] logs a failed write and returns
-/// `()`, so auditing can never fail or roll back the mutation it describes. It also
-/// enqueues the webhook fan-out, which is why callers do not touch the outbox directly.
 async fn audit_mutation(
     state: &Arc<AppState>,
     headers: &HeaderMap,
@@ -181,12 +144,6 @@ async fn audit_mutation(
     .await;
 }
 
-/// `GET /api/connections[?provider=&team_id=]` — the caller's visible accounts.
-///
-/// Global authority (admin token, admin key, an admin session, loopback) sees every row.
-/// A signed-in member sees only the rows owned by a team they belong to; a shared
-/// (`team_id IS NULL`) row is deliberately invisible to them, because it is not a
-/// candidate for their keys either.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -201,9 +158,6 @@ pub async fn list(
         .find(|(k, _)| k == "provider")
         .map(|(_, v)| v.as_str())
         .filter(|value| !value.is_empty());
-    // `?team_id=` narrows inside the caller's scope. A team account asking for a team it
-    // does not belong to is refused: silently answering with its own rows would make a
-    // typo look like a permissions bug.
     let requested = match query.iter().find(|(k, _)| k == "team_id") {
         None => None,
         Some((_, raw)) if raw.trim().is_empty() || raw.trim() == "null" => None,
@@ -236,10 +190,6 @@ pub async fn list(
     }
 }
 
-/// `GET /api/connections/{id}` — one visible account, or `404`.
-///
-/// An invisible row answers exactly like a missing one: telling a team that another
-/// team's connection exists is itself a disclosure.
 pub async fn get(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -259,11 +209,6 @@ pub async fn get(
     }
 }
 
-/// Body: `{provider, auth_type, name?, email?, priority?, team_id?, credentials:{…}}`.
-///
-/// `team_id` is nullable: absent or `null` creates the shared/instance-wide account. A
-/// named team must exist (the store answers `404`), and the row is attributed to the
-/// signed-in account that created it when there is one.
 pub async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -290,15 +235,10 @@ pub async fn create(
         Ok(c) => c,
         Err(e) => return admin_error(&e),
     };
-    // A custom provider owns its endpoint; an account for it dispatches there unless the
-    // operator explicitly points this one elsewhere. An empty or absent `base_url_override`
-    // is therefore exactly right for it, not an error.
     let owns_endpoint = state.provider_is_custom(&provider);
     if creds.base_url_override.is_none() {
         creds.base_url_override = state.custom_base_url(&provider);
     }
-    // A provider whose manifest host is a placeholder cannot be saved without a real
-    // resource URL; the message names what to fix and never echoes the credential.
     if let Err(e) = check_override(
         Some(spec),
         creds.base_url_override.as_deref(),
@@ -311,8 +251,6 @@ pub async fn create(
         Ok(team) => team,
         Err(e) => return admin_error(&e),
     };
-    // Attribution only: the actor who added this account. Admin token, admin key and
-    // loopback have no user, so the column stays `NULL` for operator-created rows.
     let owner_user_id = super::auth::current_user(&state, &headers)
         .await
         .map(|user| user.id);
@@ -329,8 +267,6 @@ pub async fn create(
         .await
     {
         Ok(created) => {
-            // The row is committed: audit it now, so a later failure in this handler (a
-            // rejected routing knob) cannot leave a connection that the trail never saw.
             audit_mutation(
                 &state,
                 &headers,
@@ -339,8 +275,6 @@ pub async fn create(
                 &describe(&created),
             )
             .await;
-            // The routing knobs are their own columns, so they are applied after the
-            // row exists; a body that names neither leaves the defaults alone.
             let policy = json!({
                 "priority": value.get("priority").cloned(),
                 "weight": value.get("weight").cloned(),
@@ -352,8 +286,6 @@ pub async fn create(
                     return admin_error(&e);
                 }
             }
-            // List this provider's own models before responding, bounded: the dashboard's
-            // model invalidation then sees the rows, while a slow provider is detached.
             super::models::wait_initial_fetch(Arc::clone(&state), created.id).await;
             match state.store.get_connection(created.id).await {
                 Ok(Some(c)) => {
@@ -371,7 +303,6 @@ pub async fn create(
     }
 }
 
-/// `PATCH /api/connections/:id` with any subset of the create body.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -391,9 +322,6 @@ pub async fn update(
             Ok(p) => p,
             Err(e) => return admin_error(&e),
         };
-        // The merge model cannot express "remove this credential", so validate the value
-        // this request would *leave* on the row: the new one when present, the stored one
-        // otherwise. That is also what keeps a legacy row from being saved still-broken.
         let existing = match state.store.get_connection(uuid).await {
             Ok(Some(connection)) => connection,
             Ok(None) => return admin_error(&Error::NotFound(format!("connection {uuid}"))),
@@ -403,12 +331,8 @@ pub async fn update(
             .base_url_override
             .as_deref()
             .or(existing.credentials.base_url_override.as_deref());
-        // A provider dropped from the registry has no rule to apply; the empty-value check
-        // still runs, so a removed provider's account can be re-keyed but not broken.
         let spec = state.provider_spec(&existing.provider);
         let owns_endpoint = state.provider_is_custom(&existing.provider);
-        // A custom provider's transport lives in the connection; clearing it would send
-        // the account to the compiled protocol's own host.
         if owns_endpoint && effective.is_none() {
             return admin_error(&Error::BadRequest(
                 "a custom provider connection cannot clear its base URL".into(),
@@ -424,9 +348,6 @@ pub async fn update(
     if let Err(e) = apply_patch(&state, uuid, value.clone()).await {
         return admin_error(&e);
     }
-    // Ownership is its own column pair: `team_id: null` hands the account back to the
-    // instance, a uuid moves it to that team, and an absent key leaves it alone.
-    // `owner_user_id` is attribution, so it follows the row rather than the patcher.
     if value.get("team_id").is_some() {
         let team_id = match team_field(&value) {
             Ok(team) => team,
@@ -441,9 +362,6 @@ pub async fn update(
             return admin_error(&e);
         }
     }
-    // A credential or endpoint edit can change which catalogue the account serves.
-    // Refresh before responding so an immediate UI invalidate sees the new rows; name,
-    // team, priority, weight and active-only edits do not pay for a provider call.
     if value.get("credentials").is_some() || value.get("base_url_override").is_some() {
         super::models::wait_initial_fetch(Arc::clone(&state), uuid).await;
     }
@@ -473,7 +391,6 @@ pub async fn remove(
     let Ok(uuid) = Uuid::parse_str(&id) else {
         return admin_error(&Error::BadRequest("connection id must be a uuid".into()));
     };
-    // Read the row before it goes: the audit trail should outlive what it describes.
     let existing = match state.store.get_connection(uuid).await {
         Ok(Some(conn)) => conn,
         Ok(None) => return admin_error(&Error::NotFound(format!("connection {uuid}"))),
@@ -481,6 +398,8 @@ pub async fn remove(
     };
     match state.store.delete_connection(uuid).await {
         Ok(true) => {
+            super::model_presets::sweep_preset_rows(&state, Some(&existing.provider)).await;
+            super::combos::sweep_combo_members(&state, Some(&existing.provider)).await;
             audit_mutation(
                 &state,
                 &headers,
@@ -496,12 +415,6 @@ pub async fn remove(
     }
 }
 
-/// `POST /api/connections/:id/test`: refresh credentials, then ask for one token.
-///
-/// The probe spends the account's own credential, so it follows the same visibility rule
-/// as `GET`: a row outside the caller's scope answers `404`, never a probe. The route is
-/// admin-gated today, which makes that check redundant for the current gates and
-/// load-bearing the moment a team gate widens it.
 pub async fn test(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -534,8 +447,6 @@ pub async fn test(
     let described = describe(&conn);
     let result = probe(&state, spec, conn).await;
     let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
-    // One row per probe, whether it answered or failed. The outcome is the status the
-    // provider gave, never the error body (which can echo the credential).
     let outcome = match &result {
         Ok(status) => format!("probe ok {status}"),
         Err(e) => format!("probe failed {}", e.status()),
@@ -554,7 +465,6 @@ pub async fn test(
             "ok": false,
             "status": e.status(),
             "latency_ms": latency_ms,
-            // A 429 here is the provider guarding its account, not a broken credential.
             "error": if e.status() == 429 {
                 "the provider is rate-limiting this account; retry in a minute".to_string()
             } else {
@@ -575,27 +485,14 @@ async fn probe(
             state.http_for(creds)
         })
         .await?;
-    // The probe is an authenticated call on the account's own credential: leaving from the
-    // gateway's address would be the very inconsistency the account's proxy exists to avoid.
     let http = state.http_for(&creds)?;
-    // The probe must name a model the provider actually serves: sending a
-    // placeholder like "ping" makes every provider answer 400 model_not_found,
-    // which reads as a broken credential. Use the provider's cheapest known model.
     let model = probe_model(state, spec).await;
-    // Qoder is upstream-only *and* needs its catalog and a per-attempt signature, so it
-    // has its own probe: the catalog fetch alone already exercises the credential.
     if spec.default_dialect == rrouter_core::Dialect::QoderAgent {
         return probe_qoder(&http, &conn, &creds, &model, state.request_timeout()).await;
     }
     let mut req = ChatRequest::new(model);
     req.messages.push(Message::text(Role::User, "ping"));
-    // Some providers reject a 1-token completion (minimum output length), so ask for
-    // a small but legal amount.
     req.max_tokens = Some(16);
-    // The probe speaks the provider's own dialect at its own endpoint. Building the
-    // body for Chat and posting it to a Responses URL (codex) is a guaranteed 400.
-    // CCA is upstream-only, so it has no generic body builder: the project and envelope
-    // come from the same helpers the proxy uses.
     let is_cca = spec.default_dialect == rrouter_core::Dialect::GoogleCodeAssist;
     let project = if is_cca {
         Some(
@@ -637,8 +534,6 @@ async fn probe(
         Some(project) => rrouter_translate::google_cca::build_request(&req, &req.model, project)?,
         None => rrouter_translate::build_request(dialect, &req, spec.stream_only)?,
     };
-    // The probe must carry the same fingerprint a real request does, or a healthy
-    // subscription account answers the 429 the fingerprint exists to avoid.
     crate::claude_code::inject_identity(spec, &mut body);
 
     let mut headers = axum::http::HeaderMap::new();
@@ -695,9 +590,6 @@ async fn probe(
         });
     }
     if spec.stream_only {
-        // A stream-only upstream answers 200 before it has produced anything, so a
-        // bare status would report a broken account as healthy. Require the first
-        // chunk to arrive.
         use futures_util::StreamExt as _;
         let mut stream = resp.bytes_stream();
         match stream.next().await {
@@ -724,11 +616,6 @@ async fn probe(
     Ok(status)
 }
 
-/// Probe a Qoder connection: fetch the account's catalog (a signed `GET`), then send one
-/// 1-token completion through the real envelope and require a frame back.
-///
-/// The model is the catalog's own: a probe must not send a key the account cannot serve,
-/// and `model_config` has to be the account's block, exactly as chat does it.
 async fn probe_qoder(
     http: &reqwest::Client,
     conn: &Connection,
@@ -817,8 +704,6 @@ async fn probe_qoder(
             payload: None,
         });
     }
-    // The HTTP status is 200 even for a queued model or a quota block; the peek maps those
-    // to a real error, so a broken account cannot report healthy.
     use futures_util::StreamExt as _;
     let mut stream = crate::proxy::qoder_stream(response).await?;
     match stream.next().await {
@@ -839,13 +724,6 @@ async fn probe_qoder(
     }
 }
 
-/// A model this provider can serve, for connectivity probes.
-///
-/// Candidate ids come from the catalog plus every registry row for the provider (a
-/// synced or operator row may know a model the built-in snapshot does not). Retired
-/// families are excluded, then the order is: known price (cheapest first), small family,
-/// newest version, id. A probe must never spend an expensive model's minimum output or
-/// land on a model the provider has retired.
 async fn probe_model(state: &AppState, spec: &rrouter_auth::ProviderSpec) -> String {
     let rows = state.store.list_models().await.unwrap_or_default();
     let vendor = rrouter_router::catalog::models_dev_provider(spec.id);
@@ -856,9 +734,6 @@ async fn probe_model(state: &AppState, spec: &rrouter_auth::ProviderSpec) -> Str
         .filter(|m| m.provider == spec.id)
         .map(|m| m.id)
         .collect();
-    // A synced models.dev row describes a model; it does not prove this account can call
-    // it. Keep those ids only when nothing proven exists, so a probe cannot fail on a
-    // model the provider never listed.
     let mut proven: std::collections::BTreeSet<String> = candidates.clone();
     let mut unusable: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
     for row in &rows {
@@ -883,8 +758,6 @@ async fn probe_model(state: &AppState, spec: &rrouter_auth::ProviderSpec) -> Str
     if candidates.is_empty() {
         return spec.id.to_string();
     }
-    // Cheapest published input rate for a candidate; the provider's own row wins over
-    // the models.dev vendor row of the same id.
     let rate = |id: &str| -> Option<f64> {
         let mut best: Option<(u8, f64)> = None;
         for row in rows.iter().filter(|r| r.model == id) {
@@ -917,8 +790,6 @@ async fn probe_model(state: &AppState, spec: &rrouter_auth::ProviderSpec) -> Str
         .unwrap_or_else(|| spec.id.to_string())
 }
 
-/// Probe order: cheapest known price, then the smaller family, then the newest version,
-/// then the id. Pure so the rule is testable without a provider.
 fn order_probe_candidates(ids: &mut [String], rate: impl Fn(&str) -> Option<f64>) {
     ids.sort_by(|a, b| {
         let (ra, rb) = (rate(a), rate(b));
@@ -944,7 +815,6 @@ fn default_auth_type(spec: &rrouter_auth::ProviderSpec) -> &'static str {
     }
 }
 
-/// Fields an admin may write, minus the ones that live in their own columns.
 async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Error> {
     let Some(conn) = state.store.get_connection(id).await? else {
         return Err(Error::NotFound(format!("connection {id}")));
@@ -960,18 +830,12 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
         has_patch = true;
     }
     if let Some(proxy) = proxy_field(&value)? {
-        // The merge cannot remove a field, so a clear travels as the empty string and
-        // `merge_into` stores "no proxy" for it.
         patch.proxy_url = Some(proxy.unwrap_or_default());
         has_patch = true;
     }
     if has_patch {
-        // `email` is mirrored into the credentials blob's display label.
         state.store.merge_credentials(id, patch).await?;
     }
-    // Routing knobs live in their own columns. `priority` orders candidates and
-    // `weight` shares traffic inside an equal-priority group; the store clamps the
-    // weight to 1..=1000, so an out-of-range value is bounded rather than refused.
     if let Some(priority) = value.get("priority").and_then(Value::as_i64) {
         let priority = i32::try_from(priority)
             .map_err(|_| Error::BadRequest("priority must fit in 32 bits".into()))?;
@@ -985,8 +849,6 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
     }
     if let Some(active) = value.get("is_active").and_then(Value::as_bool) {
         state.store.set_connection_active(id, active).await?;
-        // Re-enabling also clears backoff: the operator just asked for this account
-        // to be used, so the breaker must not keep skipping it.
         if active && conn.backoff_level > 0 {
             state
                 .store
@@ -994,8 +856,6 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
                 .await?;
         }
     }
-    // The operator's label lives in its own column. `null` or a blank string clears it;
-    // the store trims and bounds it, so the audit row can name the field regardless.
     if let Some(raw) = value.get("name") {
         let name = match raw {
             Value::Null => None,
@@ -1010,10 +870,6 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
             .update_connection_status(id, conn.backoff_level, Some(error), None)
             .await?;
     }
-    // Free-mode membership is a credential-blob field a patch cannot express (a `bool` has
-    // no "unchanged", and `free_rpm: null` must clear the cap), so it is written by its own
-    // store verb. `free_mode`/`free_rpm` are read from the body's top level first, then
-    // from `credentials`, so both spellings reach the same verb.
     let free_mode = match field_at(&value, "free_mode") {
         None => None,
         Some(raw) => Some(free_mode_of(raw)?),
@@ -1032,7 +888,6 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
     Ok(())
 }
 
-/// Extract the writable credential fields from a create body.
 pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
     let mut out = match value.get("credentials").filter(|v| v.is_object()) {
         Some(creds) => credentials_patch(creds)?,
@@ -1041,8 +896,6 @@ pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
     if let Some(email) = super::models::str_field(value, "email") {
         out.account_label = Some(email);
     }
-    // A create may name the proxy and the free-mode knobs beside `priority` instead of
-    // inside `credentials`; both spellings mean the same credential fields.
     if let Some(proxy) = proxy_field(value)? {
         out.proxy_url = proxy;
     }
@@ -1052,8 +905,6 @@ pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
     if let Some(free_rpm) = free_rpm_field(value)? {
         out.free_rpm = free_rpm;
     }
-    // The empty string is the merge's clear marker; a new row has nothing to clear, so it
-    // must not store a blank proxy the admin view would then report as absent anyway.
     if out
         .proxy_url
         .as_deref()
@@ -1064,20 +915,6 @@ pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
     Ok(out)
 }
 
-/// Credential fields present in `credentials`: only these are merged, so a PATCH never
-/// wipes tokens it did not mention.
-/// Validate the base URL a connection would save with.
-///
-/// Two rules, both `400`: the provider's own rule ([`rrouter_auth::validate_base_url_override`]
-/// refuses a placeholder host, including one an operator pasted from the manifest), and the
-/// gateway's refusal of an explicitly empty value — an empty base URL would send every
-/// request to the origin root, and the credential-merge model has no way to express "remove
-/// this field", so the honest answer is a message rather than a silently unusable row.
-///
-/// `provider_owns_endpoint` is the caller's statement that the provider (not the account)
-/// names the address. Then an empty value is not a mistake: the route already replaced it
-/// with the provider's own base URL, and refusing the body would make a custom provider's
-/// account demand a field it does not need.
 fn check_override(
     spec: Option<&rrouter_auth::ProviderSpec>,
     effective: Option<&str>,
@@ -1130,7 +967,6 @@ fn credentials_patch(value: &Value) -> Result<Credentials, Error> {
     Ok(c)
 }
 
-/// `team_id` from a body: a uuid, or absent/`null`/empty for the shared account.
 fn team_field(value: &Value) -> Result<Option<Uuid>, Error> {
     match value.get("team_id") {
         None | Some(Value::Null) => Ok(None),
@@ -1146,22 +982,12 @@ fn string_or_none(v: &Value) -> Option<String> {
     v.as_str().map(|s| s.to_string()).filter(|s| !s.is_empty())
 }
 
-/// The first `name` in a connection body: top level, else inside `credentials`.
-///
-/// The dashboard's simple editor writes routing knobs beside `priority`; the free-mode
-/// importer writes them with the credential. Both name the same field, and reading both
-/// keeps a body written either way from being silently half-applied.
 fn field_at<'a>(value: &'a Value, name: &str) -> Option<&'a Value> {
     value
         .get(name)
         .or_else(|| value.get("credentials").and_then(|creds| creds.get(name)))
 }
 
-/// A proxy URL from a body: `Some(Some(url))` sets it, `Some(None)` clears it (`null` or
-/// an empty string), `None` means the body did not mention a proxy at all.
-///
-/// The three states are the point: an update must be able to remove a proxy, and "absent"
-/// must not be read as "clear" or every unrelated PATCH would drop the account's egress.
 fn proxy_field(value: &Value) -> Result<Option<Option<String>>, Error> {
     match field_at(value, "proxy").or_else(|| field_at(value, "proxy_url")) {
         None => Ok(None),
@@ -1169,7 +995,6 @@ fn proxy_field(value: &Value) -> Result<Option<Option<String>>, Error> {
     }
 }
 
-/// One credential-object proxy value; the empty string is the merge's clear marker.
 fn proxy_patch(raw: &Value) -> Result<Option<String>, Error> {
     Ok(Some(proxy_choice(raw)?.unwrap_or_default()))
 }
@@ -1190,7 +1015,6 @@ fn free_mode_of(raw: &Value) -> Result<bool, Error> {
         .ok_or_else(|| Error::BadRequest("free_mode must be a boolean".into()))
 }
 
-/// `free_rpm` with the same three states as [`proxy_field`]: `Some(None)` removes the cap.
 fn free_rpm_field(value: &Value) -> Result<Option<Option<u32>>, Error> {
     match field_at(value, "free_rpm") {
         None => Ok(None),
@@ -1218,8 +1042,6 @@ fn rpm_of(raw: &Value) -> Result<Option<u32>, Error> {
 mod tests {
     use super::*;
 
-    /// The probe never picks a retired model and prefers the cheapest current family;
-    /// with no prices it falls back to family size, then version.
     #[test]
     fn probe_order_skips_retired_and_prefers_cheap_current_models() {
         let mut ids = vec![
@@ -1240,7 +1062,6 @@ mod tests {
             "retired gone, cheap family first, newest version inside a family"
         );
 
-        // A published price outranks family class.
         order_probe_candidates(&mut ids, |id| match id {
             "claude-opus-4-1" => Some(1.0),
             "claude-haiku-4-5" => Some(2.0),
@@ -1319,8 +1140,6 @@ mod tests {
         assert!(encoded.contains("\"project_id\":\"proj-antigravity\""));
         assert!(!encoded.contains("SECRET"));
 
-        // Providers without a project serialize the field as null, which the UI treats
-        // as "no project line".
         conn.provider = "openai".into();
         conn.credentials.extra.clear();
         let view = ConnectionView::from(&conn);
@@ -1334,9 +1153,6 @@ mod tests {
         assert!(patch.access_token.is_none());
     }
 
-    /// Regression: the probe used to send the literal model "ping", so every provider
-    /// answered 400 model_not_found and the dashboard showed a healthy credential as
-    /// broken. The probe must name a model the provider actually serves.
     #[test]
     fn probe_uses_a_real_model_for_the_provider() {
         let catalog = rrouter_router::Catalog::builtin();
@@ -1390,8 +1206,6 @@ mod tests {
         })
     }
 
-    /// `probe_model` must never select a non-chat (`systemone`) model or any model the
-    /// live catalog marked unusable, even when its published price is 0.
     #[tokio::test]
     async fn probe_model_skips_non_chat_systemone_and_unusable_models() {
         let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
@@ -1444,7 +1258,6 @@ mod tests {
                 .await
                 .expect("upsert");
         }
-        // Explicitly flagged unusable in caps must also be skipped even at $0.
         store
             .upsert_model(&rrouter_store::ModelRow {
                 provider: "opencode".into(),
@@ -1466,7 +1279,6 @@ mod tests {
             "must skip jev-1.13-free (systemone), responses-only, and usable:false"
         );
 
-        // Once a zero-cost chat-completions model is present, it wins over paid chat models.
         let pickle = &crate::models_registry::parse_models(&json!({
             "data": [{
                 "id": "big-pickle",
@@ -1495,8 +1307,6 @@ mod tests {
         assert_eq!(probe_model(&state, spec).await, "big-pickle");
     }
 
-    /// `probe()` must send `x-opencode-session` (matching `proxy::opencode_session`) for
-    /// both `opencode` and `opencode-go`, and never probe with a `systemone` model.
     #[tokio::test]
     async fn probe_sends_x_opencode_session_for_opencode_and_opencode_go() {
         for provider in ["opencode", "opencode-go"] {
@@ -1519,7 +1329,6 @@ mod tests {
                 .await
                 .expect("connection");
 
-            // Seed both a non-chat systemone model and a valid chat model.
             for item in crate::models_registry::parse_models(&json!({
                 "data": [
                     {

@@ -1,25 +1,4 @@
-//! `/api/model-presets` — the global preset library and each account's active choice.
-//!
-//! A preset is a named layout document (the dashboard's model board). Presets are global
-//! and admin-managed; *which* preset a person is looking at is a per-account preference, so
-//! activation lives on the session router (any signed-in account, CSRF-checked) while
-//! create/edit/delete/layout stay admin-only. The *default* flag is library configuration,
-//! so promoting a preset is admin-only too; the store demotes the previous default in the
-//! same transaction. A caller with no dashboard session (admin
-//! token, admin key, loopback) has no preference to store and resolves to the default.
-//!
-//! Hiding a model is a *view* concern: saving a layout never touches `disabled_models`, so
-//! the routing surface is unchanged by anything on this page. Metadata edits never bump the
-//! layout revision, and a layout write is guarded by the revision the client edited, so two
-//! tabs cannot silently overwrite each other.
-//!
-//! Store contract (v30): `list_model_presets`, `get_model_preset`, `default_model_preset`,
-//! `active_model_preset`, `create_model_preset`, `update_model_preset_meta`,
-//! `update_model_preset_layout`, `delete_model_preset`, `duplicate_model_preset`,
-//! `set_default_model_preset`, `set_active_model_preset`. Every mutation takes the acting account's label so the
-//! snapshot history records who wrote a revision; this module passes the same label it puts
-//! in the audit trail.
-
+use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -35,7 +14,134 @@ use super::auth::{actor, audit, current_user};
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// One preset as the API returns it, with `is_default` taken from the stored flag.
+const PRUNE_ACTOR: &str = "system:preset-prune";
+
+pub(crate) fn serves_without_connection(provider: &str) -> bool {
+    rrouter_router::free_mode::supports_anonymous_free(provider)
+}
+
+pub(crate) async fn preset_universe(state: &AppState) -> Option<HashSet<(String, String)>> {
+    let mut pairs = HashSet::new();
+    for info in state.catalog.all() {
+        pairs.insert((info.provider, info.id));
+    }
+    match state.store.list_models().await {
+        Ok(rows) => {
+            for row in rows {
+                if row.source == crate::models_registry::SOURCE_CUSTOM {
+                    pairs.insert((row.provider, row.model));
+                }
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "reading model rows for a preset sweep failed; keeping boards as stored");
+            return None;
+        }
+    }
+    match state.store.list_aliases().await {
+        Ok(aliases) => {
+            for alias in aliases {
+                pairs.insert(("rrouter".to_string(), alias.alias));
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "reading aliases for a preset sweep failed; keeping boards as stored");
+            return None;
+        }
+    }
+    match state.store.list_combos().await {
+        Ok(combos) => {
+            for combo in combos {
+                pairs.insert(("rrouter".to_string(), combo.name));
+            }
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "reading combos for a preset sweep failed; keeping boards as stored");
+            return None;
+        }
+    }
+    Some(pairs)
+}
+
+pub(crate) async fn sweep_preset_rows(state: &AppState, only: Option<&str>) {
+    let presets = match state.store.list_model_presets().await {
+        Ok(presets) => presets,
+        Err(e) => {
+            tracing::warn!(error = %e, "reading presets for a sweep failed; serving as stored");
+            return;
+        }
+    };
+    let connections = match state.store.list_connections(None).await {
+        Ok(connections) => connections,
+        Err(e) => {
+            tracing::warn!(error = %e, "reading connections for a sweep failed; serving as stored");
+            return;
+        }
+    };
+    let connected: HashSet<&str> = connections
+        .iter()
+        .map(|conn| conn.provider.as_str())
+        .collect();
+    let mut candidates: HashSet<String> = HashSet::new();
+    for preset in &presets {
+        for item in &preset.layout.items {
+            let provider = item.provider.trim();
+            if only.is_some_and(|want| want != provider) {
+                continue;
+            }
+            if connected.contains(provider) || serves_without_connection(provider) {
+                continue;
+            }
+            candidates.insert(provider.to_string());
+        }
+    }
+    if candidates.is_empty() {
+        return;
+    }
+    let Some(universe) = preset_universe(state).await else {
+        return;
+    };
+    let mut entries: HashSet<(String, String)> = HashSet::new();
+    for preset in &presets {
+        for item in &preset.layout.items {
+            let provider = item.provider.trim();
+            if !candidates.contains(provider) {
+                continue;
+            }
+            let pair = (provider.to_string(), item.id.trim().to_string());
+            if !universe.contains(&pair) {
+                entries.insert(pair);
+            }
+        }
+    }
+    let live_providers: HashSet<&str> = universe
+        .iter()
+        .map(|(provider, _)| provider.as_str())
+        .collect();
+    let gone: HashSet<String> = candidates
+        .iter()
+        .filter(|provider| !live_providers.contains(provider.as_str()))
+        .cloned()
+        .collect();
+    if entries.is_empty() && gone.is_empty() {
+        return;
+    }
+    match state
+        .store
+        .prune_preset_entries(&entries, &gone, PRUNE_ACTOR)
+        .await
+    {
+        Ok(changed) if !changed.is_empty() => tracing::info!(
+            entries = entries.len(),
+            providers = gone.len(),
+            presets = changed.len(),
+            "pruned preset rows no provider can serve"
+        ),
+        Ok(_) => {}
+        Err(e) => tracing::warn!(error = %e, "pruning unserved preset rows failed"),
+    }
+}
+
 fn preset_json(preset: &ModelPreset) -> Result<Value, Error> {
     let mut value = serde_json::to_value(preset)?;
     if let Some(object) = value.as_object_mut() {
@@ -44,12 +150,6 @@ fn preset_json(preset: &ModelPreset) -> Result<Value, Error> {
     Ok(value)
 }
 
-/// The list row: the same object without the layout document — a picker needs names,
-/// revisions and the size of each board, not every model on every board.
-///
-/// `entry_count` is every item in the document and `visible_count` the active ones, so a
-/// selector can say "3 hidden" without loading each layout. Both are `0` for a document
-/// with no explicit items (the seeded default merges the live catalog instead).
 fn metadata_json(preset: &ModelPreset) -> Result<Value, Error> {
     let mut value = preset_json(preset)?;
     let entry_count = preset.layout.items.len();
@@ -67,7 +167,6 @@ fn metadata_json(preset: &ModelPreset) -> Result<Value, Error> {
     Ok(value)
 }
 
-/// A preset error with a stable machine code; `/api` bodies are plain `{"error":{…}}`.
 fn fail(status: StatusCode, code: &str, message: &str) -> Response {
     let kind = match status {
         StatusCode::NOT_FOUND => "not_found_error",
@@ -82,8 +181,6 @@ fn fail(status: StatusCode, code: &str, message: &str) -> Response {
         .into_response()
 }
 
-/// `409 preset_conflict`: the client's `revision` is stale, and the body names the revision
-/// it must re-read. Nothing is written on this path.
 fn conflict(current_revision: i64) -> Response {
     (
         StatusCode::CONFLICT,
@@ -99,10 +196,6 @@ fn conflict(current_revision: i64) -> Response {
         .into_response()
 }
 
-/// A path id, or a 404 naming what the client sent (never a nil UUID it did not).
-///
-/// The `Response` is boxed, like [`super::body_json`]: a `Response` is far larger than the
-/// success type, and this is not a hot path.
 fn id_or_404(raw: &str) -> Result<Uuid, Box<Response>> {
     Uuid::parse_str(raw).map_err(|_| {
         Box::new(fail(
@@ -125,12 +218,6 @@ fn bad_request(message: &str) -> Response {
     fail(StatusCode::BAD_REQUEST, "invalid_request", message)
 }
 
-/// `layout` from a create body: absent means the compatibility default (empty items,
-/// `auto_include_new`), invalid is a 400 naming the field.
-///
-/// The document is deserialized into the store's own type, so a field the store gains
-/// later (`last_visible_position`, `hidden_at`, …) needs no change here: serde ignores an
-/// unknown key today and round-trips it through GET and PUT once the type carries it.
 fn layout_field(value: &Value) -> Result<LayoutDocument, Box<Response>> {
     match value.get("layout") {
         None | Some(Value::Null) => Ok(LayoutDocument::default()),
@@ -142,9 +229,6 @@ fn layout_field(value: &Value) -> Result<LayoutDocument, Box<Response>> {
                     &format!("layout is not a valid layout document: {e}"),
                 ))
             })?;
-            // The version is a compatibility fact, not a shape the client can choose: a
-            // document this build cannot read is a client error with a name, not a blank
-            // store message.
             if document.schema_version != rrouter_store::LAYOUT_SCHEMA_VERSION {
                 return Err(Box::new(fail(
                     StatusCode::BAD_REQUEST,
@@ -160,9 +244,9 @@ fn layout_field(value: &Value) -> Result<LayoutDocument, Box<Response>> {
     }
 }
 
-/// `GET /api/model-presets` — metadata for every preset, plus the caller's active id.
 pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let user = current_user(&state, &headers).await;
+    sweep_preset_rows(&state, None).await;
     let presets = match state.store.list_model_presets().await {
         Ok(presets) => presets,
         Err(e) => return admin_error(&e),
@@ -177,8 +261,6 @@ pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
         .await
     {
         Ok(active) => Some(active.id),
-        // A database with no default is a storage problem, not an empty list: the store
-        // already says so, and pretending the list is empty would hide it.
         Err(Error::Store(_)) if default_id.is_none() => default_id,
         Err(e) => return admin_error(&e),
     };
@@ -197,9 +279,9 @@ pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
     }))
 }
 
-/// `GET /api/model-presets/active` — the preset this caller is looking at, resolved.
 pub async fn active(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let user = current_user(&state, &headers).await;
+    sweep_preset_rows(&state, None).await;
     match state
         .store
         .active_model_preset(user.as_ref().map(|user| user.id))
@@ -213,12 +295,12 @@ pub async fn active(State(state): State<Arc<AppState>>, headers: HeaderMap) -> R
     }
 }
 
-/// `GET /api/model-presets/{id}` — one preset, layout included.
 pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let id = match id_or_404(&id) {
         Ok(id) => id,
         Err(response) => return *response,
     };
+    sweep_preset_rows(&state, None).await;
     match state.store.get_model_preset(id).await {
         Ok(Some(preset)) => match preset_json(&preset) {
             Ok(value) => ok_json(value),
@@ -229,7 +311,6 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
     }
 }
 
-/// `POST /api/model-presets` — create a preset; admin only.
 pub async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -272,10 +353,6 @@ pub async fn create(
     }
 }
 
-/// `PATCH /api/model-presets/{id}` — rename/re-describe; admin only.
-///
-/// An absent field is left alone, `null` clears the description, a string replaces it.
-/// Neither touches the layout or its revision.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -328,10 +405,6 @@ pub async fn update(
     }
 }
 
-/// `DELETE /api/model-presets/{id}` — admin only; the default preset is refused.
-///
-/// The refusal is checked here, before the delete, so the client gets a stable
-/// `preset_is_default` code instead of a general bad request from the store.
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -373,7 +446,6 @@ pub async fn remove(
     }
 }
 
-/// `POST /api/model-presets/{id}/duplicate` — copy the layout under a new name; admin only.
 pub async fn duplicate(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -416,12 +488,6 @@ pub async fn duplicate(
     }
 }
 
-/// `POST /api/model-presets/{id}/activate` — this account's choice; session-scoped.
-///
-/// A dashboard session stores the preference. A token/key/loopback caller has no account to
-/// store it on, so the call is a no-op that reports the default — the preset such a caller
-/// already resolves to. Admin authority is not needed: this changes one preference, not the
-/// library.
 pub async fn activate(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -469,10 +535,6 @@ pub async fn activate(
     }
 }
 
-/// `PUT /api/model-presets/{id}/layout` — replace the board; admin only.
-///
-/// `revision` is the revision the client edited. A mismatch is `409 preset_conflict` with
-/// the current revision and **no write**, so two tabs cannot silently overwrite each other.
 pub async fn save_layout(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -524,11 +586,6 @@ pub async fn save_layout(
     }
 }
 
-/// `PUT /api/model-groups/{group_id}/access` — who may use a free-form group's alias.
-///
-/// Body: `{ "all": true }` clears the restriction, or `{ "all": false, "teams": [...],
-/// "keys": [...], "users": [...] }` restricts it to those identities. Operates on the
-/// instance default preset, because that is the document `/v1/models` and routing read.
 pub async fn set_group_access(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -585,7 +642,6 @@ pub async fn set_group_access(
     }
 }
 
-/// Decode the access body. `all: true` (or a null body) means everyone.
 fn group_access_field(value: &Value) -> Result<Option<rrouter_store::GroupAccess>, Box<Response>> {
     if value.is_null() {
         return Ok(None);
@@ -623,12 +679,6 @@ fn group_access_field(value: &Value) -> Result<Option<rrouter_store::GroupAccess
     }))
 }
 
-/// `POST /api/model-presets/{id}/default` — promote a preset to the instance default.
-///
-/// Admin-only, like the rest of the library: the default is what a caller with no
-/// dashboard preference (an admin token, a gateway key, loopback) resolves to. The store
-/// demotes the previous default in the same transaction, so exactly one row carries the
-/// flag; a layout revision is untouched because the flag is not part of the document.
 pub async fn set_default(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
