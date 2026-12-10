@@ -13,7 +13,7 @@ use crate::free_mode::{
     is_anonymous_connection, supports_anonymous_free, FreeRotation, ANONYMOUS_CONNECTION,
     SOURCE_PUBLIC_CATALOG,
 };
-use crate::policy::{candidate_allowed, DataCollection, ProviderPolicy};
+use crate::policy::{candidate_allowed, DataCollection, ProviderPolicy, ProviderSort};
 
 fn provider_dialect(provider: &str) -> Dialect {
     rrouter_auth::registry::get(provider).map_or(Dialect::OpenAiChat, |spec| spec.default_dialect)
@@ -356,6 +356,147 @@ impl<'a> PlanRequest<'a> {
             default_group: None,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ContextFit<'a> {
+    pub prompt_tokens: u64,
+    pub max_tokens: Option<u64>,
+    pub models: &'a [String],
+}
+
+pub const CONTEXT_LENGTH_EXCEEDED: &str = "context_length_exceeded";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextLengthExceeded {
+    pub prompt_tokens: u64,
+    pub max_tokens: u64,
+    pub required: u64,
+    pub largest_window: u32,
+    pub largest_model: String,
+}
+
+impl ContextLengthExceeded {
+    pub fn error(&self) -> Error {
+        Error::BadRequest(self.to_string())
+    }
+}
+
+impl std::fmt::Display for ContextLengthExceeded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{CONTEXT_LENGTH_EXCEEDED}: the prompt is about {} tokens plus {} requested output              tokens ({} tokens total), which no eligible candidate can fit; the largest known              window is {} tokens ({})",
+            self.prompt_tokens, self.max_tokens, self.required, self.largest_window,
+            self.largest_model
+        )
+    }
+}
+
+pub fn request_models(body: &serde_json::Value) -> Result<Vec<String>> {
+    let Some(value) = body.get("models") else {
+        return Ok(Vec::new());
+    };
+    if value.is_null() {
+        return Ok(Vec::new());
+    }
+    let Some(items) = value.as_array() else {
+        return Err(Error::BadRequest(
+            "models must be an array of model ids".to_string(),
+        ));
+    };
+    let mut out = Vec::with_capacity(items.len());
+    for item in items {
+        let Some(text) = item.as_str() else {
+            return Err(Error::BadRequest(
+                "models must contain only model ids".to_string(),
+            ));
+        };
+        let text = text.trim();
+        if !text.is_empty() && !out.iter().any(|seen: &String| seen == text) {
+            out.push(text.to_string());
+        }
+    }
+    Ok(out)
+}
+
+pub fn requested_max_tokens(body: &serde_json::Value) -> Option<u64> {
+    ["max_tokens", "max_completion_tokens", "max_output_tokens"]
+        .iter()
+        .find_map(|key| body.get(*key).and_then(serde_json::Value::as_u64))
+        .filter(|tokens| *tokens > 0)
+}
+
+pub fn estimate_prompt_tokens(body: &serde_json::Value) -> u64 {
+    ["system", "messages", "tools", "tool_choice", "prompt"]
+        .iter()
+        .filter_map(|key| body.get(*key))
+        .map(json_chars)
+        .sum::<u64>()
+        .div_ceil(4)
+}
+
+fn json_chars(value: &serde_json::Value) -> u64 {
+    match value {
+        serde_json::Value::String(text) => text.chars().count() as u64,
+        serde_json::Value::Array(items) => items.iter().map(json_chars).sum(),
+        serde_json::Value::Object(fields) => fields
+            .iter()
+            .map(|(key, value)| key.chars().count() as u64 + json_chars(value))
+            .sum(),
+        serde_json::Value::Number(number) => number.to_string().len() as u64,
+        serde_json::Value::Bool(_) => 1,
+        serde_json::Value::Null => 0,
+    }
+}
+
+pub async fn context_windows(store: &Store) -> Result<HashMap<(String, String), u32>> {
+    let mut out = HashMap::new();
+    for row in store.list_models().await? {
+        if let Some(window) = row.context.filter(|window| *window > 0) {
+            out.insert((row.provider, row.model), window);
+        }
+    }
+    Ok(out)
+}
+
+pub fn retain_by_context(
+    plan: &mut Plan,
+    windows: &HashMap<(String, String), u32>,
+    prompt_tokens: u64,
+    max_tokens: u64,
+) -> std::result::Result<(), ContextLengthExceeded> {
+    let required = prompt_tokens + max_tokens;
+    if required == 0 || windows.is_empty() {
+        return Ok(());
+    }
+    let mut largest: Option<(u32, String)> = None;
+    let mut keep: Vec<Candidate> = Vec::with_capacity(plan.candidates.len());
+    for candidate in plan.candidates.drain(..) {
+        match windows.get(&(candidate.provider.clone(), candidate.model.clone())) {
+            Some(window) if u64::from(*window) < required => {
+                if largest.as_ref().is_none_or(|(best, _)| *window > *best) {
+                    largest = Some((
+                        *window,
+                        format!("{}/{}", candidate.provider, candidate.model),
+                    ));
+                }
+            }
+            _ => keep.push(candidate),
+        }
+    }
+    plan.candidates = keep;
+    if !plan.candidates.is_empty() {
+        return Ok(());
+    }
+    let (largest_window, largest_model) = largest.unwrap_or_default();
+    Err(ContextLengthExceeded {
+        prompt_tokens,
+        max_tokens,
+        required,
+        largest_window,
+        largest_model,
+    })
 }
 
 pub struct Planner {
@@ -795,6 +936,9 @@ impl Planner {
         }
 
         if let Some(policy) = req.policy {
+            if let Some(sort) = policy.sort {
+                candidates = sort_candidates(store, candidates, sort).await;
+            }
             if !policy.order.is_empty() {
                 candidates.sort_by_key(|c| (c.priority, policy.order_position(&c.provider)));
             }
@@ -818,6 +962,69 @@ impl Planner {
             stream,
             route,
         })
+    }
+
+    pub async fn plan_fitted(
+        &self,
+        catalog: &Catalog,
+        store: &Store,
+        req: PlanRequest<'_>,
+        fit: ContextFit<'_>,
+        capacity: Option<&CapacityHints>,
+        reserve_percent: f64,
+    ) -> Result<Plan> {
+        let max_tokens = fit.max_tokens.unwrap_or(0);
+        let windows = if fit.prompt_tokens + max_tokens == 0 {
+            HashMap::new()
+        } else {
+            context_windows(store).await?
+        };
+        let mut chain: Vec<&str> = Vec::with_capacity(fit.models.len() + 1);
+        chain.push(req.model);
+        for model in fit.models {
+            if !chain.contains(&model.as_str()) {
+                chain.push(model.as_str());
+            }
+        }
+        let mut context_failure: Option<ContextLengthExceeded> = None;
+        let mut primary_error: Option<Error> = None;
+        for (index, model) in chain.iter().enumerate() {
+            let mut attempt = req;
+            attempt.model = *model;
+            match self
+                .plan_with_capacity(catalog, store, attempt, capacity, reserve_percent)
+                .await
+            {
+                Ok(mut plan) => {
+                    match retain_by_context(&mut plan, &windows, fit.prompt_tokens, max_tokens) {
+                        Ok(()) => {
+                            if index > 0 {
+                                plan.route.push(RouteStep::Fallback {
+                                    from: chain[index - 1].to_string(),
+                                    to: (*model).to_string(),
+                                    reason: "context window",
+                                });
+                            }
+                            return Ok(plan);
+                        }
+                        Err(failure) => context_failure = Some(failure),
+                    }
+                }
+                Err(err @ Error::NoRoute { .. }) => {
+                    if index == 0 {
+                        primary_error = Some(err);
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+        match context_failure {
+            Some(failure) => Err(failure.error()),
+            None => Err(primary_error.unwrap_or_else(|| Error::NoRoute {
+                model: req.model.to_string(),
+                detail: "no model in the request's fallback chain could be planned".to_string(),
+            })),
+        }
     }
 
     fn next_offset(&self) -> u64 {
@@ -1506,6 +1713,81 @@ async fn cheapest_order(store: &Store, candidates: Vec<Candidate>) -> Vec<Candid
             .then_with(|| price_order(*price_a, *price_b))
     });
     priced.into_iter().map(|(_, candidate)| candidate).collect()
+}
+
+async fn sort_candidates(
+    store: &Store,
+    candidates: Vec<Candidate>,
+    sort: ProviderSort,
+) -> Vec<Candidate> {
+    let metrics: Vec<Option<f64>> = match sort {
+        ProviderSort::Price => {
+            let mut seen: HashMap<(&str, &str), Option<f64>> =
+                HashMap::with_capacity(candidates.len());
+            let mut aligned = Vec::with_capacity(candidates.len());
+            for candidate in &candidates {
+                let key = (candidate.provider.as_str(), candidate.model.as_str());
+                let price = match seen.get(&key) {
+                    Some(price) => *price,
+                    None => {
+                        let price = target_price(store, key.0, key.1).await;
+                        seen.insert(key, price);
+                        price
+                    }
+                };
+                aligned.push(price);
+            }
+            aligned
+        }
+        ProviderSort::Latency => {
+            let latencies = store.connection_latencies().await.unwrap_or_default();
+            candidates
+                .iter()
+                .map(|candidate| latencies.get(&candidate.connection).copied())
+                .collect()
+        }
+        ProviderSort::Throughput => {
+            let throughput = throughput_metrics(store).await;
+            candidates
+                .iter()
+                .map(|candidate| {
+                    throughput
+                        .get(&(candidate.provider.clone(), candidate.model.clone()))
+                        .map(|tokens_per_sec| -tokens_per_sec)
+                })
+                .collect()
+        }
+    };
+    let mut rows: Vec<(Option<f64>, Candidate)> = metrics.into_iter().zip(candidates).collect();
+    rows.sort_by(|(left_metric, left), (right_metric, right)| {
+        left.priority
+            .cmp(&right.priority)
+            .then_with(|| price_order(*left_metric, *right_metric))
+    });
+    rows.into_iter().map(|(_, candidate)| candidate).collect()
+}
+
+async fn throughput_metrics(store: &Store) -> HashMap<(String, String), f64> {
+    let since = now_unix() - 3600;
+    let Ok(buckets) = store.usage_series_by_model(since, 3600).await else {
+        return HashMap::new();
+    };
+    let mut totals: HashMap<(String, String), (u64, u64, u64)> = HashMap::new();
+    for bucket in buckets {
+        let entry = totals
+            .entry((bucket.provider, bucket.model))
+            .or_insert((0, 0, 0));
+        entry.0 += bucket.requests;
+        entry.1 += bucket.output_tokens;
+        entry.2 += u64::from(bucket.avg_latency_ms) * bucket.requests;
+    }
+    totals
+        .into_iter()
+        .filter_map(|(key, (requests, output, elapsed_ms))| {
+            (requests > 0 && elapsed_ms > 0 && output > 0)
+                .then(|| (key, output as f64 * 1000.0 / elapsed_ms as f64))
+        })
+        .collect()
 }
 
 fn price_order(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {

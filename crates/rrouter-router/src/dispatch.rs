@@ -7,6 +7,8 @@ use uuid::Uuid;
 
 use crate::breaker::{Breaker, ProbeTicket};
 use crate::candidate::{Candidate, Plan};
+pub(crate) use crate::retry::retry_after;
+use crate::retry::{FailurePolicy, RetryAction};
 
 pub(crate) const MAX_SKIP_WAIT: Duration = Duration::from_secs(2);
 pub const DEFAULT_MAX_ATTEMPTS: usize = 4;
@@ -66,6 +68,13 @@ fn clock_fraction() -> f64 {
         .unwrap_or(0.5)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Verdict {
+    Stop,
+    Retry(Duration),
+    Failover,
+}
+
 #[derive(Debug)]
 pub struct AttemptOutcome<T> {
     pub candidate: Candidate,
@@ -75,7 +84,8 @@ pub struct AttemptOutcome<T> {
 pub struct Dispatcher {
     pub(crate) breaker: Arc<Breaker>,
     max_attempts: usize,
-    pub(crate) retry: RetryPolicy,
+    retry: std::sync::RwLock<RetryPolicy>,
+    failure: FailurePolicy,
     hedge: Option<Duration>,
 }
 
@@ -84,7 +94,8 @@ impl Dispatcher {
         Self {
             breaker: Arc::new(breaker),
             max_attempts: DEFAULT_MAX_ATTEMPTS,
-            retry: RetryPolicy::default(),
+            retry: std::sync::RwLock::new(RetryPolicy::default()),
+            failure: FailurePolicy::default(),
             hedge: None,
         }
     }
@@ -93,7 +104,8 @@ impl Dispatcher {
         Self {
             breaker,
             max_attempts: DEFAULT_MAX_ATTEMPTS,
-            retry: RetryPolicy::default(),
+            retry: std::sync::RwLock::new(RetryPolicy::default()),
+            failure: FailurePolicy::default(),
             hedge: None,
         }
     }
@@ -117,15 +129,70 @@ impl Dispatcher {
     }
 
     pub fn with_retry_policy(mut self, retry: RetryPolicy) -> Self {
-        self.retry = RetryPolicy {
+        self.retry = std::sync::RwLock::new(RetryPolicy {
+            attempts: retry.attempts.min(MAX_RETRY_ATTEMPTS),
+            ..retry
+        });
+        self
+    }
+
+    pub fn retry_policy(&self) -> RetryPolicy {
+        self.retry.read().map(|policy| *policy).unwrap_or_default()
+    }
+
+    pub fn set_retry_budget(&self, budget: Option<Duration>) {
+        if let Ok(mut policy) = self.retry.write() {
+            policy.budget = budget;
+        }
+    }
+
+    pub fn set_retry_policy(&self, retry: RetryPolicy) {
+        let clamped = RetryPolicy {
             attempts: retry.attempts.min(MAX_RETRY_ATTEMPTS),
             ..retry
         };
+        if let Ok(mut policy) = self.retry.write() {
+            *policy = clamped;
+        }
+    }
+
+    pub fn with_failure_policy(mut self, failure: FailurePolicy) -> Self {
+        self.failure = failure;
         self
+    }
+
+    pub fn failure_policy(&self) -> &FailurePolicy {
+        &self.failure
     }
 
     pub fn breaker(&self) -> &Breaker {
         &self.breaker
+    }
+
+    pub(crate) fn verdict(
+        &self,
+        err: &Error,
+        provider: Option<&str>,
+        retries: usize,
+        sends: usize,
+        deadline: Option<Instant>,
+    ) -> Verdict {
+        match self.failure.action(err, provider) {
+            RetryAction::Stop => Verdict::Stop,
+            RetryAction::Failover => Verdict::Failover,
+            RetryAction::RetrySame => {
+                let retry = self.retry_policy();
+                if retries >= retry.attempts || sends >= self.max_attempts {
+                    return Verdict::Failover;
+                }
+                let wait = retry.delay(retries, retry_after(err), clock_fraction());
+                if within_budget(deadline, wait) {
+                    Verdict::Retry(wait)
+                } else {
+                    Verdict::Failover
+                }
+            }
+        }
     }
 
     pub fn max_attempts(&self) -> usize {
@@ -137,7 +204,7 @@ impl Dispatcher {
         F: Fn(Candidate) -> Fut,
         Fut: Future<Output = Result<T>>,
     {
-        let deadline = self.retry.deadline();
+        let deadline = self.retry_policy().deadline();
         let (mut order, earliest) = self.attempt_order(plan).await;
         if order.is_empty() {
             return Err(blocked_plan(plan, earliest));
@@ -192,24 +259,24 @@ impl Dispatcher {
                             result: Ok(resp),
                         });
                     }
-                    Err(err) if !err.is_retryable_upstream() => {
-                        claim.succeed(&candidate.model);
-                        return Ok(AttemptOutcome {
-                            candidate,
-                            result: Err(err),
-                        });
-                    }
-                    Err(err) => {
-                        if let Some(wait) = retry_wait(
-                            &self.retry,
-                            &err,
-                            retries,
-                            sends,
-                            self.max_attempts,
-                            deadline,
-                        ) {
+                    Err(err) => match self.verdict(
+                        &err,
+                        Some(&candidate.provider),
+                        retries,
+                        sends,
+                        deadline,
+                    ) {
+                        Verdict::Stop => {
+                            claim.succeed(&candidate.model);
+                            return Ok(AttemptOutcome {
+                                candidate,
+                                result: Err(err),
+                            });
+                        }
+                        Verdict::Retry(wait) => {
                             tracing::debug!(
                                 connection = %candidate.connection,
+                                class = ?self.failure.class_of(&err),
                                 retry = retries + 1,
                                 wait_ms = wait.as_millis() as u64,
                                 "retrying candidate after transient upstream failure"
@@ -218,16 +285,18 @@ impl Dispatcher {
                             retries += 1;
                             continue;
                         }
-                        claim.disarm();
-                        self.breaker.record_failure_for(
-                            candidate.connection,
-                            &candidate.model,
-                            status_of(&err),
-                            retry_after(&err),
-                        );
-                        last = Some(err);
-                        break;
-                    }
+                        Verdict::Failover => {
+                            claim.disarm();
+                            self.breaker.record_failure_for(
+                                candidate.connection,
+                                &candidate.model,
+                                status_of(&err),
+                                retry_after(&err),
+                            );
+                            last = Some(err);
+                            break;
+                        }
+                    },
                 }
             }
         }
@@ -310,25 +379,27 @@ impl Dispatcher {
                             result: Ok(resp),
                         })
                     }
-                    Err(err) if !err.is_retryable_upstream() => {
-                        p_claim.succeed(&primary.model);
-                        drop(h_claim);
-                        Some(AttemptOutcome {
-                            candidate: primary,
-                            result: Err(err),
-                        })
-                    }
-                    Err(err) => {
-                        p_claim.disarm();
-                        self.breaker.record_failure_for(
-                            primary.connection,
-                            &primary.model,
-                            status_of(&err),
-                            retry_after(&err),
-                        );
-                        let result = hedge_fut.await;
-                        self.settle_hedge(secondary, &mut h_claim, result, last)
-                    }
+                    Err(err) => match self.failure.action(&err, Some(&primary.provider)) {
+                        RetryAction::Stop => {
+                            p_claim.succeed(&primary.model);
+                            drop(h_claim);
+                            Some(AttemptOutcome {
+                                candidate: primary,
+                                result: Err(err),
+                            })
+                        }
+                        _ => {
+                            p_claim.disarm();
+                            self.breaker.record_failure_for(
+                                primary.connection,
+                                &primary.model,
+                                status_of(&err),
+                                retry_after(&err),
+                            );
+                            let result = hedge_fut.await;
+                            self.settle_hedge(secondary, &mut h_claim, result, last)
+                        }
+                    },
                 };
             }
             return match result {
@@ -340,25 +411,27 @@ impl Dispatcher {
                         result: Ok(resp),
                     })
                 }
-                Err(err) if !err.is_retryable_upstream() => {
-                    h_claim.succeed(&secondary.model);
-                    drop(p_claim);
-                    Some(AttemptOutcome {
-                        candidate: secondary,
-                        result: Err(err),
-                    })
-                }
-                Err(err) => {
-                    h_claim.disarm();
-                    self.breaker.record_failure_for(
-                        secondary.connection,
-                        &secondary.model,
-                        status_of(&err),
-                        retry_after(&err),
-                    );
-                    let result = primary_fut.await;
-                    self.settle_hedge(primary, &mut p_claim, result, last)
-                }
+                Err(err) => match self.failure.action(&err, Some(&secondary.provider)) {
+                    RetryAction::Stop => {
+                        h_claim.succeed(&secondary.model);
+                        drop(p_claim);
+                        Some(AttemptOutcome {
+                            candidate: secondary,
+                            result: Err(err),
+                        })
+                    }
+                    _ => {
+                        h_claim.disarm();
+                        self.breaker.record_failure_for(
+                            secondary.connection,
+                            &secondary.model,
+                            status_of(&err),
+                            retry_after(&err),
+                        );
+                        let result = primary_fut.await;
+                        self.settle_hedge(primary, &mut p_claim, result, last)
+                    }
+                },
             };
         };
 
@@ -372,27 +445,29 @@ impl Dispatcher {
                     result: Ok(resp),
                 })
             }
-            Err(err) if !err.is_retryable_upstream() => {
-                p_claim.succeed(&primary.model);
-                drop(h_claim);
-                Some(AttemptOutcome {
-                    candidate: primary,
-                    result: Err(err),
-                })
-            }
-            Err(err) => {
-                p_claim.disarm();
-                self.breaker.record_failure_for(
-                    primary.connection,
-                    &primary.model,
-                    status_of(&err),
-                    retry_after(&err),
-                );
-                *last = Some(err);
-                drop(h_claim);
-                order.push_front(b);
-                None
-            }
+            Err(err) => match self.failure.action(&err, Some(&primary.provider)) {
+                RetryAction::Stop => {
+                    p_claim.succeed(&primary.model);
+                    drop(h_claim);
+                    Some(AttemptOutcome {
+                        candidate: primary,
+                        result: Err(err),
+                    })
+                }
+                _ => {
+                    p_claim.disarm();
+                    self.breaker.record_failure_for(
+                        primary.connection,
+                        &primary.model,
+                        status_of(&err),
+                        retry_after(&err),
+                    );
+                    *last = Some(err);
+                    drop(h_claim);
+                    order.push_front(b);
+                    None
+                }
+            },
         }
     }
 
@@ -411,24 +486,26 @@ impl Dispatcher {
                     result: Ok(resp),
                 })
             }
-            Err(err) if !err.is_retryable_upstream() => {
-                claim.succeed(&candidate.model);
-                Some(AttemptOutcome {
-                    candidate,
-                    result: Err(err),
-                })
-            }
-            Err(err) => {
-                claim.disarm();
-                self.breaker.record_failure_for(
-                    candidate.connection,
-                    &candidate.model,
-                    status_of(&err),
-                    retry_after(&err),
-                );
-                *last = Some(err);
-                None
-            }
+            Err(err) => match self.failure.action(&err, Some(&candidate.provider)) {
+                RetryAction::Stop => {
+                    claim.succeed(&candidate.model);
+                    Some(AttemptOutcome {
+                        candidate,
+                        result: Err(err),
+                    })
+                }
+                _ => {
+                    claim.disarm();
+                    self.breaker.record_failure_for(
+                        candidate.connection,
+                        &candidate.model,
+                        status_of(&err),
+                        retry_after(&err),
+                    );
+                    *last = Some(err);
+                    None
+                }
+            },
         }
     }
 
@@ -583,47 +660,12 @@ fn within_budget(deadline: Option<Instant>, wait: Duration) -> bool {
         .is_some_and(|at| at <= deadline)
 }
 
-pub(crate) fn retry_wait(
-    retry: &RetryPolicy,
-    err: &Error,
-    retries: usize,
-    sends: usize,
-    max_attempts: usize,
-    deadline: Option<Instant>,
-) -> Option<Duration> {
-    if retries >= retry.attempts || sends >= max_attempts {
-        return None;
-    }
-    if err.is_rate_limited() {
-        return None;
-    }
-    if err.refusal().is_some() {
-        return None;
-    }
-    let wait = retry.delay(retries, retry_after(err), clock_fraction());
-    within_budget(deadline, wait).then_some(wait)
-}
-
 pub(crate) fn status_of(err: &Error) -> u16 {
     match err {
         Error::Upstream { status, .. } => *status,
         Error::Timeout(_) | Error::Transport(_) => 0,
         _ => err.upstream_status(),
     }
-}
-
-pub(crate) fn retry_after(err: &Error) -> Option<Duration> {
-    let Error::Upstream { payload, .. } = err else {
-        return None;
-    };
-    let value = payload.as_ref()?.get("retry_after")?;
-    if let Some(secs) = value.as_f64() {
-        return Duration::try_from_secs_f64(secs.max(0.0)).ok();
-    }
-    value
-        .as_str()
-        .and_then(|s| s.trim().parse::<u64>().ok())
-        .map(Duration::from_secs)
 }
 
 #[cfg(test)]
@@ -703,5 +745,77 @@ mod tests {
             breaker.claim_at(conn, later2).is_err(),
             "a stale guard must not release a newer episode's probe"
         );
+    }
+
+    #[test]
+    fn retry_policy_can_be_retuned_at_runtime() {
+        let dispatcher = Dispatcher::new(Breaker::new()).with_retry_policy(RetryPolicy {
+            attempts: 2,
+            base: Duration::from_millis(5),
+            max: Duration::from_millis(10),
+            budget: Some(Duration::from_secs(60)),
+        });
+        dispatcher.set_retry_budget(Some(Duration::from_secs(1)));
+        assert_eq!(
+            dispatcher.retry_policy().budget,
+            Some(Duration::from_secs(1)),
+            "a reload rewrites the budget the next request reads"
+        );
+        assert_eq!(dispatcher.retry_policy().attempts, 2);
+
+        dispatcher.set_retry_policy(RetryPolicy {
+            attempts: 99,
+            base: Duration::from_millis(5),
+            max: Duration::from_millis(10),
+            budget: None,
+        });
+        assert_eq!(dispatcher.retry_policy().attempts, MAX_RETRY_ATTEMPTS);
+        assert_eq!(dispatcher.retry_policy().budget, None);
+    }
+
+    #[tokio::test]
+    async fn a_reloaded_budget_bounds_the_next_request() {
+        let dispatcher = Dispatcher::new(Breaker::new())
+            .with_max_attempts(2)
+            .with_retry_policy(RetryPolicy {
+                attempts: 1,
+                base: Duration::from_secs(5),
+                max: Duration::from_secs(5),
+                budget: Some(Duration::from_secs(60)),
+            });
+        dispatcher.set_retry_budget(Some(Duration::from_millis(500)));
+
+        let plan = Plan {
+            model: "m".into(),
+            candidates: vec![Candidate {
+                provider: "p".into(),
+                model: "m".into(),
+                connection: Uuid::new_v4(),
+                priority: 0,
+                dialect: rrouter_core::Dialect::OpenAiChat,
+            }],
+            stream: false,
+            route: Vec::new(),
+        };
+        let seen = std::sync::atomic::AtomicUsize::new(0);
+        let started = Instant::now();
+        let result = dispatcher
+            .run(&plan, |_candidate| async {
+                seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                Err::<(), Error>(Error::Upstream {
+                    provider: "p".into(),
+                    status: 503,
+                    body: String::new(),
+                    payload: None,
+                })
+            })
+            .await;
+        assert!(result.is_err());
+        assert_eq!(
+            seen.load(std::sync::atomic::Ordering::SeqCst),
+            1,
+            "the 5 s backoff no longer fits the reloaded 500 ms budget"
+        );
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 }

@@ -11,7 +11,7 @@ use rrouter_core::{Error, Result};
 
 use crate::breaker::{Breaker, ProbeTicket};
 use crate::candidate::Candidate;
-use crate::dispatch::{no_route, retry_after, retry_wait, status_of};
+use crate::dispatch::{no_route, retry_after, status_of, Verdict};
 use crate::Dispatcher;
 
 pub type ByteStream = BoxStream<'static, Result<Bytes>>;
@@ -59,7 +59,7 @@ impl Dispatcher {
         F: Fn(Candidate) -> Fut,
         Fut: Future<Output = Result<ByteStream>>,
     {
-        let deadline = self.retry.deadline();
+        let deadline = self.retry_policy().deadline();
         let (mut order, earliest) = self.attempt_order(plan).await;
         if order.is_empty() {
             return Err(crate::dispatch::blocked_plan(plan, earliest));
@@ -92,19 +92,18 @@ impl Dispatcher {
                         );
                         return Ok((candidate, Box::pin(committed), verdict));
                     }
-                    Err(err) if !err.is_retryable_upstream() => {
-                        claim.succeed(&candidate.model);
-                        return Err(err);
-                    }
-                    Err(err) => {
-                        if let Some(wait) = retry_wait(
-                            &self.retry,
-                            &err,
-                            retries,
-                            sends,
-                            self.max_attempts(),
-                            deadline,
-                        ) {
+                    Err(err) => match self.verdict(
+                        &err,
+                        Some(&candidate.provider),
+                        retries,
+                        sends,
+                        deadline,
+                    ) {
+                        Verdict::Stop => {
+                            claim.succeed(&candidate.model);
+                            return Err(err);
+                        }
+                        Verdict::Retry(wait) => {
                             tracing::debug!(
                                 connection = %candidate.connection,
                                 retry = retries + 1,
@@ -115,16 +114,18 @@ impl Dispatcher {
                             retries += 1;
                             continue;
                         }
-                        claim.disarm();
-                        self.breaker.record_failure_for(
-                            candidate.connection,
-                            &candidate.model,
-                            status_of(&err),
-                            retry_after(&err),
-                        );
-                        last = Some(err);
-                        break;
-                    }
+                        Verdict::Failover => {
+                            claim.disarm();
+                            self.breaker.record_failure_for(
+                                candidate.connection,
+                                &candidate.model,
+                                status_of(&err),
+                                retry_after(&err),
+                            );
+                            last = Some(err);
+                            break;
+                        }
+                    },
                 }
             }
         }

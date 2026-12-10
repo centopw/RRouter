@@ -31,6 +31,11 @@ pub enum RouteStep {
         name: String,
         target: String,
     },
+    Fallback {
+        from: String,
+        to: String,
+        reason: &'static str,
+    },
 }
 
 impl RouteStep {
@@ -42,6 +47,9 @@ impl RouteStep {
                 models,
             } => format!("combo {name} ({strategy}): {}", models.join(", ")),
             Self::Alias { name, target } => format!("alias {name} -> {target}"),
+            Self::Fallback { from, to, reason } => {
+                format!("fallback {from} -> {to} ({reason})")
+            }
         }
     }
 }

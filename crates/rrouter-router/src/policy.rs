@@ -10,6 +10,51 @@ pub enum DataCollection {
     Deny,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProviderSort {
+    Price,
+    Throughput,
+    Latency,
+}
+
+impl ProviderSort {
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "price" => Some(Self::Price),
+            "throughput" => Some(Self::Throughput),
+            "latency" => Some(Self::Latency),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Price => "price",
+            Self::Throughput => "throughput",
+            Self::Latency => "latency",
+        }
+    }
+}
+
+pub const PROVIDER_KEYS: &[&str] = &[
+    "order",
+    "only",
+    "ignore",
+    "allow_fallbacks",
+    "data_collection",
+    "zdr",
+    "quantizations",
+    "max_price",
+    "require_parameters",
+    "sort",
+];
+
+pub const PROVIDER_KEYS_UNSUPPORTED: &[&str] = &[
+    "preferred_max_latency",
+    "preferred_min_throughput",
+    "enforce_distillable_text",
+];
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ProviderPolicy {
     pub order: Vec<String>,
@@ -21,6 +66,7 @@ pub struct ProviderPolicy {
     pub quantizations: Vec<String>,
     pub max_price_per_million: Option<f64>,
     pub require_parameters: bool,
+    pub sort: Option<ProviderSort>,
 }
 
 impl ProviderPolicy {
@@ -36,6 +82,7 @@ impl ProviderPolicy {
                 "provider must be an object of routing preferences".to_string(),
             ));
         };
+        reject_unknown_keys(obj)?;
         let data_collection = match optional_str(obj, "data_collection")? {
             None => None,
             Some("allow") => Some(DataCollection::Allow),
@@ -74,6 +121,7 @@ impl ProviderPolicy {
             quantizations: quantizations(obj, "quantizations")?,
             max_price_per_million,
             require_parameters: boolean(obj, "require_parameters")?.unwrap_or(false),
+            sort: parse_sort(obj)?,
         }))
     }
 
@@ -126,6 +174,9 @@ impl ProviderPolicy {
         if let Some(require_parameters) = over.require_parameters {
             self.require_parameters = require_parameters;
         }
+        if over.sort.is_some() {
+            self.sort = over.sort;
+        }
         self
     }
 
@@ -148,6 +199,7 @@ struct HeaderFields {
     quantizations: Vec<String>,
     max_price_per_million: Option<f64>,
     require_parameters: Option<bool>,
+    sort: Option<ProviderSort>,
 }
 
 impl HeaderFields {
@@ -162,6 +214,7 @@ impl HeaderFields {
             quantizations: self.quantizations,
             max_price_per_million: self.max_price_per_million,
             require_parameters: self.require_parameters.unwrap_or(false),
+            sort: self.sort,
         }
     }
 }
@@ -220,6 +273,14 @@ where
         fields.require_parameters = Some(parse_bool(raw, "x-rrouter-require-parameters")?);
         any = true;
     }
+    if let Some(raw) = header("x-rrouter-provider-sort") {
+        fields.sort = Some(ProviderSort::parse(raw).ok_or_else(|| {
+            Error::BadRequest(format!(
+                "x-rrouter-provider-sort must be one of price, throughput or latency, not {raw:?}"
+            ))
+        })?);
+        any = true;
+    }
     Ok(any.then_some(fields))
 }
 
@@ -253,6 +314,63 @@ pub fn candidate_allowed(allowed: &[String], provider: &str, model: &str) -> boo
             None => entry == model,
         }
     })
+}
+
+fn reject_unknown_keys(obj: &Map<String, Value>) -> Result<()> {
+    for key in obj.keys() {
+        if PROVIDER_KEYS.contains(&key.as_str()) {
+            continue;
+        }
+        if PROVIDER_KEYS_UNSUPPORTED.contains(&key.as_str()) {
+            return Err(Error::BadRequest(format!(
+                "provider.{key} is not supported by RRouter; supported provider preferences are {}",
+                PROVIDER_KEYS.join(", ")
+            )));
+        }
+        return Err(Error::BadRequest(format!(
+            "provider has unknown key {key:?}; supported provider preferences are {}",
+            PROVIDER_KEYS.join(", ")
+        )));
+    }
+    Ok(())
+}
+
+fn parse_sort(obj: &Map<String, Value>) -> Result<Option<ProviderSort>> {
+    match obj.get("sort") {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(raw)) => {
+            let value = ProviderSort::parse(raw).ok_or_else(|| {
+                Error::BadRequest(format!(
+                    "provider.sort must be one of price, throughput or latency, not {raw:?}"
+                ))
+            })?;
+            Ok(Some(value))
+        }
+        Some(Value::Object(inner)) => {
+            for key in inner.keys() {
+                if key != "by" {
+                    return Err(Error::BadRequest(format!(
+                        "provider.sort.{key} is not supported by RRouter"
+                    )));
+                }
+            }
+            match inner.get("by") {
+                None | Some(Value::Null) => Ok(None),
+                Some(Value::String(raw)) => ProviderSort::parse(raw).map(Some).ok_or_else(|| {
+                    Error::BadRequest(format!(
+                        "provider.sort.by must be one of price, throughput or latency, not \
+                             {raw:?}"
+                    ))
+                }),
+                Some(_) => Err(Error::BadRequest(
+                    "provider.sort.by must be a string".to_string(),
+                )),
+            }
+        }
+        Some(_) => Err(Error::BadRequest(
+            "provider.sort must be a string or {by}".to_string(),
+        )),
+    }
 }
 
 fn strings(obj: &Map<String, Value>, key: &str) -> Result<Vec<String>> {
@@ -398,6 +516,34 @@ mod tests {
         assert_eq!(policy.quantizations, ["fp16", "int8"]);
         assert_eq!(policy.max_price_per_million, Some(4.0));
         assert!(policy.require_parameters);
+        assert_eq!(policy.sort, Some(ProviderSort::Throughput));
+    }
+
+    #[test]
+    fn sort_accepts_object_form_and_rejects_bad_values() {
+        let policy = ProviderPolicy::from_body(&json!({"provider": {"sort": {"by": "price"}}}))
+            .unwrap()
+            .unwrap();
+        assert_eq!(policy.sort, Some(ProviderSort::Price));
+        let err = ProviderPolicy::from_body(&json!({"provider": {"sort": "vibes"}})).unwrap_err();
+        assert_eq!(err.status(), 400);
+        let err = ProviderPolicy::from_body(
+            &json!({"provider": {"sort": {"by": "price", "partition": "x"}}}),
+        )
+        .unwrap_err();
+        assert_eq!(err.status(), 400);
+    }
+
+    #[test]
+    fn unknown_provider_keys_are_refused_instead_of_ignored() {
+        let err = ProviderPolicy::from_body(&json!({"provider": {"sortt": "price"}})).unwrap_err();
+        assert_eq!(err.status(), 400);
+        let message = err.to_string();
+        assert!(message.contains("unknown key \"sortt\""), "{message}");
+        let err = ProviderPolicy::from_body(&json!({"provider": {"preferred_max_latency": 2}}))
+            .unwrap_err();
+        assert_eq!(err.status(), 400);
+        assert!(err.to_string().contains("not supported"), "{}", err);
     }
 
     #[test]
