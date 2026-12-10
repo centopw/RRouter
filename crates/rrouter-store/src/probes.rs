@@ -136,46 +136,57 @@ fn check_results(results: &Value) -> Result<()> {
 
 impl Store {
     pub async fn create_probe_run(&self, model: &str, kinds: &[String]) -> Result<ProbeRun> {
-        let run = ProbeRun {
-            id: Uuid::new_v4(),
-            model: check_model(model)?,
-            kinds: check_kinds(kinds)?,
-            status: ProbeRunStatus::Running,
-            results: Value::Array(Vec::new()),
-            detected: None,
-            error: None,
-            created_at: now(),
-            finished_at: None,
-        };
-        self.conn()
-            .execute(
-                "INSERT INTO probe_runs \
+        let model_owned = model.to_string();
+        let kinds_owned = kinds.to_vec();
+        crate::store::db(self, move |s| -> Result<ProbeRun> {
+            let model = model_owned.as_str();
+            let kinds = kinds_owned.as_slice();
+
+            let run = ProbeRun {
+                id: Uuid::new_v4(),
+                model: check_model(model)?,
+                kinds: check_kinds(kinds)?,
+                status: ProbeRunStatus::Running,
+                results: Value::Array(Vec::new()),
+                detected: None,
+                error: None,
+                created_at: now(),
+                finished_at: None,
+            };
+            s.conn()
+                .execute(
+                    "INSERT INTO probe_runs \
                  (id, model, kinds, status, results, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    run.id.to_string(),
-                    run.model,
-                    serde_json::to_string(&run.kinds)
-                        .map_err(|e| Error::Store(format!("encode probe kinds: {e}")))?,
-                    run.status.as_str(),
-                    serde_json::to_string(&run.results)
-                        .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
-                    run.created_at
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(run)
+                    params![
+                        run.id.to_string(),
+                        run.model,
+                        serde_json::to_string(&run.kinds)
+                            .map_err(|e| Error::Store(format!("encode probe kinds: {e}")))?,
+                        run.status.as_str(),
+                        serde_json::to_string(&run.results)
+                            .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
+                        run.created_at
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(run)
+        })
+        .await
     }
 
     pub async fn probe_run(&self, id: Uuid) -> Result<Option<ProbeRun>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {RUN_COLUMNS} FROM probe_runs WHERE id = ?1"),
-                params![id.to_string()],
-                row_to_run,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<Option<ProbeRun>> {
+            s.conn()
+                .query_row(
+                    &format!("SELECT {RUN_COLUMNS} FROM probe_runs WHERE id = ?1"),
+                    params![id.to_string()],
+                    row_to_run,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn update_probe_run_results(
@@ -183,23 +194,29 @@ impl Store {
         id: Uuid,
         results: &Value,
     ) -> Result<Option<ProbeRun>> {
-        check_results(results)?;
-        let n = self
-            .conn()
-            .execute(
-                "UPDATE probe_runs SET results = ?2 WHERE id = ?1 AND status = ?3",
-                params![
-                    id.to_string(),
-                    serde_json::to_string(results)
-                        .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
-                    ProbeRunStatus::Running.as_str()
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        self.probe_run(id).await
+        let results_owned = results.clone();
+        crate::store::db_async(self, move |s| async move {
+            let results = &results_owned;
+
+            check_results(results)?;
+            let n = s
+                .conn()
+                .execute(
+                    "UPDATE probe_runs SET results = ?2 WHERE id = ?1 AND status = ?3",
+                    params![
+                        id.to_string(),
+                        serde_json::to_string(results)
+                            .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
+                        ProbeRunStatus::Running.as_str()
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            s.probe_run(id).await
+        })
+        .await
     }
 
     pub async fn finish_probe_run(
@@ -210,81 +227,103 @@ impl Store {
         detected: Option<&Value>,
         error: Option<&str>,
     ) -> Result<Option<ProbeRun>> {
-        if status == ProbeRunStatus::Running {
-            return Err(Error::BadRequest(
-                "a probe run cannot be finished as running".into(),
-            ));
-        }
-        check_results(results)?;
-        let detected = detected
-            .map(|value| {
-                serde_json::to_string(value)
-                    .map_err(|e| Error::Store(format!("encode detected facts: {e}")))
-            })
-            .transpose()?;
-        let n = self
-            .conn()
-            .execute(
-                "UPDATE probe_runs SET status = ?2, results = ?3, detected = ?4, error = ?5, \
+        let results_owned = results.clone();
+        let detected_owned = detected.cloned();
+        let error_owned = error.map(str::to_owned);
+        crate::store::db_async(self, move |s| async move {
+            let results = &results_owned;
+            let detected = detected_owned.as_ref();
+            let error = error_owned.as_deref();
+
+            if status == ProbeRunStatus::Running {
+                return Err(Error::BadRequest(
+                    "a probe run cannot be finished as running".into(),
+                ));
+            }
+            check_results(results)?;
+            let detected = detected
+                .map(|value| {
+                    serde_json::to_string(value)
+                        .map_err(|e| Error::Store(format!("encode detected facts: {e}")))
+                })
+                .transpose()?;
+            let n = s
+                .conn()
+                .execute(
+                    "UPDATE probe_runs SET status = ?2, results = ?3, detected = ?4, error = ?5, \
                  finished_at = ?6 WHERE id = ?1 AND status = ?7",
-                params![
-                    id.to_string(),
-                    status.as_str(),
-                    serde_json::to_string(results)
-                        .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
-                    detected,
-                    error,
-                    now(),
-                    ProbeRunStatus::Running.as_str()
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        self.probe_run(id).await
+                    params![
+                        id.to_string(),
+                        status.as_str(),
+                        serde_json::to_string(results)
+                            .map_err(|e| Error::Store(format!("encode probe results: {e}")))?,
+                        detected,
+                        error,
+                        now(),
+                        ProbeRunStatus::Running.as_str()
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            s.probe_run(id).await
+        })
+        .await
     }
 
     pub async fn latest_probe_runs(&self, models: &[String]) -> Result<Vec<ProbeRun>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {RUN_COLUMNS} FROM probe_runs WHERE model = ?1 \
+        let models_owned = models.to_vec();
+        crate::store::db(self, move |s| -> Result<Vec<ProbeRun>> {
+            let models = models_owned.as_slice();
+
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {RUN_COLUMNS} FROM probe_runs WHERE model = ?1 \
                  ORDER BY created_at DESC, rowid DESC LIMIT 1"
-            ))
-            .map_err(migrations::db_err)?;
-        let mut runs = Vec::new();
-        for model in models {
-            let run = stmt
-                .query_row(params![model.trim()], row_to_run)
-                .optional()
+                ))
                 .map_err(migrations::db_err)?;
-            if let Some(run) = run {
-                runs.push(run);
+            let mut runs = Vec::new();
+            for model in models {
+                let run = stmt
+                    .query_row(params![model.trim()], row_to_run)
+                    .optional()
+                    .map_err(migrations::db_err)?;
+                if let Some(run) = run {
+                    runs.push(run);
+                }
             }
-        }
-        runs.sort_by(|a, b| {
-            b.created_at
-                .cmp(&a.created_at)
-                .then_with(|| b.id.to_string().cmp(&a.id.to_string()))
-        });
-        Ok(runs)
+            runs.sort_by(|a, b| {
+                b.created_at
+                    .cmp(&a.created_at)
+                    .then_with(|| b.id.to_string().cmp(&a.id.to_string()))
+            });
+            Ok(runs)
+        })
+        .await
     }
 
     pub async fn fail_orphan_probe_runs(&self, cutoff: i64, reason: &str) -> Result<usize> {
-        self.conn()
-            .execute(
-                "UPDATE probe_runs SET status = ?1, error = ?2, finished_at = ?3 \
+        let reason_owned = reason.to_string();
+        crate::store::db(self, move |s| -> Result<usize> {
+            let reason = reason_owned.as_str();
+
+            s.conn()
+                .execute(
+                    "UPDATE probe_runs SET status = ?1, error = ?2, finished_at = ?3 \
                  WHERE status = ?4 AND created_at < ?5",
-                params![
-                    ProbeRunStatus::Failed.as_str(),
-                    reason,
-                    now(),
-                    ProbeRunStatus::Running.as_str(),
-                    cutoff
-                ],
-            )
-            .map_err(migrations::db_err)
+                    params![
+                        ProbeRunStatus::Failed.as_str(),
+                        reason,
+                        now(),
+                        ProbeRunStatus::Running.as_str(),
+                        cutoff
+                    ],
+                )
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 }
 

@@ -257,69 +257,91 @@ impl Store {
         if self.eval_suite_by_name(&name).await?.is_some() {
             return Err(Error::BadRequest("that suite name is already taken".into()));
         }
-        let stamp = now();
-        let suite = EvalSuite {
-            id: Uuid::new_v4(),
-            name,
-            description: description
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .map(str::to_string),
-            system_prompt: check_system_prompt(system_prompt)?,
-            created_at: stamp,
-            updated_at: stamp,
-        };
-        self.conn()
-            .execute(
-                "INSERT INTO eval_suites \
+        let name_owned = name.to_string();
+        let description_owned = description.map(str::to_owned);
+        let system_prompt_owned = system_prompt.map(str::to_owned);
+        crate::store::db(self, move |s| -> Result<EvalSuite> {
+            let name = name_owned.as_str();
+            let description = description_owned.as_deref();
+            let system_prompt = system_prompt_owned.as_deref();
+
+            let stamp = now();
+            let suite = EvalSuite {
+                id: Uuid::new_v4(),
+                name: name.to_string(),
+                description: description
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_string),
+                system_prompt: check_system_prompt(system_prompt)?,
+                created_at: stamp,
+                updated_at: stamp,
+            };
+            s.conn()
+                .execute(
+                    "INSERT INTO eval_suites \
                  (id, name, description, system_prompt, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    suite.id.to_string(),
-                    suite.name,
-                    suite.description,
-                    suite.system_prompt,
-                    suite.created_at,
-                    suite.updated_at
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(suite)
+                    params![
+                        suite.id.to_string(),
+                        suite.name,
+                        suite.description,
+                        suite.system_prompt,
+                        suite.created_at,
+                        suite.updated_at
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(suite)
+        })
+        .await
     }
 
     pub async fn eval_suites(&self) -> Result<Vec<EvalSuite>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {SUITE_COLUMNS} FROM eval_suites ORDER BY name ASC"
-            ))
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map([], row_to_suite)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+        crate::store::db(self, move |s| -> Result<Vec<EvalSuite>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {SUITE_COLUMNS} FROM eval_suites ORDER BY name ASC"
+                ))
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map([], row_to_suite)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn eval_suite(&self, id: Uuid) -> Result<Option<EvalSuite>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE id = ?1"),
-                params![id.to_string()],
-                row_to_suite,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
+            s.conn()
+                .query_row(
+                    &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE id = ?1"),
+                    params![id.to_string()],
+                    row_to_suite,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn eval_suite_by_name(&self, name: &str) -> Result<Option<EvalSuite>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE name = ?1"),
-                params![name.trim()],
-                row_to_suite,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        let name_owned = name.to_string();
+        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
+            let name = name_owned.as_str();
+
+            s.conn()
+                .query_row(
+                    &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE name = ?1"),
+                    params![name.trim()],
+                    row_to_suite,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn update_eval_suite(
@@ -341,55 +363,65 @@ impl Store {
             }
             suite.name = name;
         }
-        if let Some(description) = description {
-            suite.description = description
-                .map(str::trim)
-                .filter(|d| !d.is_empty())
-                .map(str::to_string);
-        }
-        if let Some(system_prompt) = system_prompt {
-            suite.system_prompt = check_system_prompt(system_prompt)?;
-        }
-        suite.updated_at = now();
-        self.conn()
-            .execute(
-                "UPDATE eval_suites SET name = ?2, description = ?3, system_prompt = ?4, \
+        let description_owned = description.map(|v| v.map(str::to_owned));
+        let system_prompt_owned = system_prompt.map(|v| v.map(str::to_owned));
+        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
+            let description = description_owned.as_ref().map(|v| v.as_deref());
+            let system_prompt = system_prompt_owned.as_ref().map(|v| v.as_deref());
+
+            if let Some(description) = description {
+                suite.description = description
+                    .map(str::trim)
+                    .filter(|d| !d.is_empty())
+                    .map(str::to_string);
+            }
+            if let Some(system_prompt) = system_prompt {
+                suite.system_prompt = check_system_prompt(system_prompt)?;
+            }
+            suite.updated_at = now();
+            s.conn()
+                .execute(
+                    "UPDATE eval_suites SET name = ?2, description = ?3, system_prompt = ?4, \
                  updated_at = ?5 WHERE id = ?1",
-                params![
-                    id.to_string(),
-                    suite.name,
-                    suite.description,
-                    suite.system_prompt,
-                    suite.updated_at
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(Some(suite))
+                    params![
+                        id.to_string(),
+                        suite.name,
+                        suite.description,
+                        suite.system_prompt,
+                        suite.updated_at
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(Some(suite))
+        })
+        .await
     }
 
     pub async fn delete_eval_suite(&self, id: Uuid) -> Result<bool> {
-        let mut conn = self.conn();
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-            .map_err(migrations::db_err)?;
-        let suite = id.to_string();
-        let n = tx
-            .execute("DELETE FROM eval_suites WHERE id = ?1", params![suite])
-            .map_err(migrations::db_err)?;
-        if n == 0 {
-            return Ok(false);
-        }
-        tx.execute(
+        crate::store::db(self, move |s| ->Result<bool> {
+            let mut conn = s.conn();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(migrations::db_err)?;
+            let suite = id.to_string();
+            let n = tx
+                .execute("DELETE FROM eval_suites WHERE id = ?1", params![suite])
+                .map_err(migrations::db_err)?;
+            if n == 0 {
+                return Ok(false);
+            }
+            tx.execute(
             "DELETE FROM eval_results WHERE run_id IN (SELECT id FROM eval_runs WHERE suite_id = ?1)",
             params![suite],
         )
         .map_err(migrations::db_err)?;
-        tx.execute("DELETE FROM eval_runs WHERE suite_id = ?1", params![suite])
-            .map_err(migrations::db_err)?;
-        tx.execute("DELETE FROM eval_cases WHERE suite_id = ?1", params![suite])
-            .map_err(migrations::db_err)?;
-        tx.commit().map_err(migrations::db_err)?;
-        Ok(true)
+            tx.execute("DELETE FROM eval_runs WHERE suite_id = ?1", params![suite])
+                .map_err(migrations::db_err)?;
+            tx.execute("DELETE FROM eval_cases WHERE suite_id = ?1", params![suite])
+                .map_err(migrations::db_err)?;
+            tx.commit().map_err(migrations::db_err)?;
+            Ok(true)
+        }).await
     }
 
     pub async fn create_eval_case(
@@ -403,77 +435,96 @@ impl Store {
             return Err(Error::NotFound(format!("suite {suite_id}")));
         }
         let count = self.eval_case_count(suite_id).await?;
-        if count >= MAX_EVAL_CASES {
-            return Err(Error::BadRequest(format!(
-                "a suite is limited to {MAX_EVAL_CASES} cases"
-            )));
-        }
-        let case = EvalCase {
-            id: Uuid::new_v4(),
-            suite_id,
-            name: name
-                .map(str::trim)
-                .filter(|n| !n.is_empty())
-                .map(str::to_string),
-            input: check_text(input, "input")?,
-            expected: match expected {
-                None => None,
-                Some(raw) if raw.trim().is_empty() => None,
-                Some(raw) => Some(check_text(raw, "expectation")?),
-            },
-            created_at: now(),
-        };
-        self.conn()
-            .execute(
-                "INSERT INTO eval_cases (id, suite_id, name, input, expected, created_at) \
+        let name_owned = name.map(str::to_owned);
+        let input_owned = input.to_string();
+        let expected_owned = expected.map(str::to_owned);
+        crate::store::db(self, move |s| -> Result<EvalCase> {
+            let name = name_owned.as_deref();
+            let input = input_owned.as_str();
+            let expected = expected_owned.as_deref();
+
+            if count >= MAX_EVAL_CASES {
+                return Err(Error::BadRequest(format!(
+                    "a suite is limited to {MAX_EVAL_CASES} cases"
+                )));
+            }
+            let case = EvalCase {
+                id: Uuid::new_v4(),
+                suite_id,
+                name: name
+                    .map(str::trim)
+                    .filter(|n| !n.is_empty())
+                    .map(str::to_string),
+                input: check_text(input, "input")?,
+                expected: match expected {
+                    None => None,
+                    Some(raw) if raw.trim().is_empty() => None,
+                    Some(raw) => Some(check_text(raw, "expectation")?),
+                },
+                created_at: now(),
+            };
+            s.conn()
+                .execute(
+                    "INSERT INTO eval_cases (id, suite_id, name, input, expected, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    case.id.to_string(),
-                    suite_id.to_string(),
-                    case.name,
-                    case.input,
-                    case.expected,
-                    case.created_at
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(case)
+                    params![
+                        case.id.to_string(),
+                        suite_id.to_string(),
+                        case.name,
+                        case.input,
+                        case.expected,
+                        case.created_at
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(case)
+        })
+        .await
     }
 
     pub async fn eval_cases(&self, suite_id: Uuid) -> Result<Vec<EvalCase>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {CASE_COLUMNS} FROM eval_cases WHERE suite_id = ?1 \
+        crate::store::db(self, move |s| -> Result<Vec<EvalCase>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {CASE_COLUMNS} FROM eval_cases WHERE suite_id = ?1 \
                  ORDER BY created_at ASC, rowid ASC"
-            ))
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map(params![suite_id.to_string()], row_to_case)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+                ))
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map(params![suite_id.to_string()], row_to_case)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn eval_case_count(&self, suite_id: Uuid) -> Result<usize> {
-        self.conn()
-            .query_row(
-                "SELECT count(*) FROM eval_cases WHERE suite_id = ?1",
-                params![suite_id.to_string()],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n as usize)
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<usize> {
+            s.conn()
+                .query_row(
+                    "SELECT count(*) FROM eval_cases WHERE suite_id = ?1",
+                    params![suite_id.to_string()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n as usize)
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn delete_eval_case(&self, id: Uuid) -> Result<bool> {
-        let n = self
-            .conn()
-            .execute(
-                "DELETE FROM eval_cases WHERE id = ?1",
-                params![id.to_string()],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(n > 0)
+        crate::store::db(self, move |s| -> Result<bool> {
+            let n = s
+                .conn()
+                .execute(
+                    "DELETE FROM eval_cases WHERE id = ?1",
+                    params![id.to_string()],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(n > 0)
+        })
+        .await
     }
 
     pub async fn create_eval_run(
@@ -485,144 +536,167 @@ impl Store {
         if self.eval_suite(suite_id).await?.is_none() {
             return Err(Error::NotFound(format!("suite {suite_id}")));
         }
-        let model = model.trim();
-        if model.is_empty() {
-            return Err(Error::BadRequest("a model is required".into()));
-        }
-        if model.chars().count() > MAX_EVAL_MODEL {
-            return Err(Error::BadRequest(format!(
-                "a model reference is limited to {MAX_EVAL_MODEL} characters"
-            )));
-        }
-        let judge_model = match judge_model {
-            None => None,
-            Some(raw) => {
-                let judge = raw.trim();
-                if judge.is_empty() {
-                    return Err(Error::BadRequest("judge_model must not be empty".into()));
-                }
-                if judge.chars().count() > MAX_EVAL_MODEL {
-                    return Err(Error::BadRequest(format!(
-                        "a judge model reference is limited to {MAX_EVAL_MODEL} characters"
-                    )));
-                }
-                Some(judge.to_string())
+        let model_owned = model.to_string();
+        let judge_model_owned = judge_model.map(str::to_owned);
+        crate::store::db(self, move |s| -> Result<EvalRun> {
+            let model = model_owned.as_str();
+            let judge_model = judge_model_owned.as_deref();
+
+            let model = model.trim();
+            if model.is_empty() {
+                return Err(Error::BadRequest("a model is required".into()));
             }
-        };
-        let run = EvalRun {
-            id: Uuid::new_v4(),
-            suite_id,
-            model: model.to_string(),
-            judge_model,
-            status: EvalRunStatus::Pending,
-            created_at: now(),
-            completed_at: None,
-            summary: None,
-        };
-        self.conn()
-            .execute(
-                "INSERT INTO eval_runs \
+            if model.chars().count() > MAX_EVAL_MODEL {
+                return Err(Error::BadRequest(format!(
+                    "a model reference is limited to {MAX_EVAL_MODEL} characters"
+                )));
+            }
+            let judge_model = match judge_model {
+                None => None,
+                Some(raw) => {
+                    let judge = raw.trim();
+                    if judge.is_empty() {
+                        return Err(Error::BadRequest("judge_model must not be empty".into()));
+                    }
+                    if judge.chars().count() > MAX_EVAL_MODEL {
+                        return Err(Error::BadRequest(format!(
+                            "a judge model reference is limited to {MAX_EVAL_MODEL} characters"
+                        )));
+                    }
+                    Some(judge.to_string())
+                }
+            };
+            let run = EvalRun {
+                id: Uuid::new_v4(),
+                suite_id,
+                model: model.to_string(),
+                judge_model,
+                status: EvalRunStatus::Pending,
+                created_at: now(),
+                completed_at: None,
+                summary: None,
+            };
+            s.conn()
+                .execute(
+                    "INSERT INTO eval_runs \
                  (id, suite_id, model, judge_model, status, created_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    run.id.to_string(),
-                    suite_id.to_string(),
-                    run.model,
-                    run.judge_model,
-                    run.status.as_str(),
-                    run.created_at
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(run)
+                    params![
+                        run.id.to_string(),
+                        suite_id.to_string(),
+                        run.model,
+                        run.judge_model,
+                        run.status.as_str(),
+                        run.created_at
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(run)
+        })
+        .await
     }
 
     pub async fn eval_runs(&self, suite_id: Option<Uuid>, limit: usize) -> Result<Vec<EvalRun>> {
-        let conn = self.conn();
-        let limit = limit.clamp(1, EVAL_RUN_PAGE) as i64;
-        let mut out = Vec::new();
-        match suite_id {
-            None => {
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT {RUN_COLUMNS} FROM eval_runs ORDER BY created_at DESC LIMIT ?1"
-                    ))
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![limit], row_to_run)
-                    .map_err(migrations::db_err)?;
-                for row in rows {
-                    out.push(row.map_err(migrations::db_err)?);
+        crate::store::db(self, move |s| -> Result<Vec<EvalRun>> {
+            let conn = s.conn();
+            let limit = limit.clamp(1, EVAL_RUN_PAGE) as i64;
+            let mut out = Vec::new();
+            match suite_id {
+                None => {
+                    let mut stmt = conn
+                        .prepare(&format!(
+                            "SELECT {RUN_COLUMNS} FROM eval_runs ORDER BY created_at DESC LIMIT ?1"
+                        ))
+                        .map_err(migrations::db_err)?;
+                    let rows = stmt
+                        .query_map(params![limit], row_to_run)
+                        .map_err(migrations::db_err)?;
+                    for row in rows {
+                        out.push(row.map_err(migrations::db_err)?);
+                    }
                 }
-            }
-            Some(suite) => {
-                let mut stmt = conn
-                    .prepare(&format!(
-                        "SELECT {RUN_COLUMNS} FROM eval_runs WHERE suite_id = ?1 \
+                Some(suite) => {
+                    let mut stmt = conn
+                        .prepare(&format!(
+                            "SELECT {RUN_COLUMNS} FROM eval_runs WHERE suite_id = ?1 \
                          ORDER BY created_at DESC LIMIT ?2"
-                    ))
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![suite.to_string(), limit], row_to_run)
-                    .map_err(migrations::db_err)?;
-                for row in rows {
-                    out.push(row.map_err(migrations::db_err)?);
+                        ))
+                        .map_err(migrations::db_err)?;
+                    let rows = stmt
+                        .query_map(params![suite.to_string(), limit], row_to_run)
+                        .map_err(migrations::db_err)?;
+                    for row in rows {
+                        out.push(row.map_err(migrations::db_err)?);
+                    }
                 }
             }
-        }
-        Ok(out)
+            Ok(out)
+        })
+        .await
     }
 
     pub async fn eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {RUN_COLUMNS} FROM eval_runs WHERE id = ?1"),
-                params![id.to_string()],
-                row_to_run,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<Option<EvalRun>> {
+            s.conn()
+                .query_row(
+                    &format!("SELECT {RUN_COLUMNS} FROM eval_runs WHERE id = ?1"),
+                    params![id.to_string()],
+                    row_to_run,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn start_eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
-        let n = self
-            .conn()
-            .execute(
-                "UPDATE eval_runs SET status = ?2 WHERE id = ?1 AND status = ?3",
-                params![
-                    id.to_string(),
-                    EvalRunStatus::Running.as_str(),
-                    EvalRunStatus::Pending.as_str()
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        if n == 0 {
-            return Ok(None);
-        }
-        self.eval_run(id).await
+        crate::store::db_async(self, move |s| async move {
+            let n = s
+                .conn()
+                .execute(
+                    "UPDATE eval_runs SET status = ?2 WHERE id = ?1 AND status = ?3",
+                    params![
+                        id.to_string(),
+                        EvalRunStatus::Running.as_str(),
+                        EvalRunStatus::Pending.as_str()
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            if n == 0 {
+                return Ok(None);
+            }
+            s.eval_run(id).await
+        })
+        .await
     }
 
     pub async fn fail_orphan_eval_runs(&self, cutoff: i64, reason: &str) -> Result<usize> {
-        let summary = EvalSummary {
-            cases: 0,
-            errors: 1,
-            error: Some(reason.to_string()),
-            ..EvalSummary::default()
-        };
-        self.conn()
-            .execute(
-                "UPDATE eval_runs SET status = ?1, completed_at = ?2, summary = ?3 \
+        let reason_owned = reason.to_string();
+        crate::store::db(self, move |s| -> Result<usize> {
+            let reason = reason_owned.as_str();
+
+            let summary = EvalSummary {
+                cases: 0,
+                errors: 1,
+                error: Some(reason.to_string()),
+                ..EvalSummary::default()
+            };
+            s.conn()
+                .execute(
+                    "UPDATE eval_runs SET status = ?1, completed_at = ?2, summary = ?3 \
                  WHERE status IN (?4, ?5) AND created_at < ?6",
-                params![
-                    EvalRunStatus::Failed.as_str(),
-                    now(),
-                    summary.to_json().to_string(),
-                    EvalRunStatus::Pending.as_str(),
-                    EvalRunStatus::Running.as_str(),
-                    cutoff
-                ],
-            )
-            .map_err(migrations::db_err)
+                    params![
+                        EvalRunStatus::Failed.as_str(),
+                        now(),
+                        summary.to_json().to_string(),
+                        EvalRunStatus::Pending.as_str(),
+                        EvalRunStatus::Running.as_str(),
+                        cutoff
+                    ],
+                )
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn insert_eval_result(
@@ -634,9 +708,15 @@ impl Store {
         latency_ms: Option<u32>,
         error: Option<&str>,
     ) -> Result<EvalResult> {
-        let id = Uuid::new_v4();
-        let created_at = now();
-        self.conn()
+        let output_owned = output.map(str::to_owned);
+        let error_owned = error.map(str::to_owned);
+        crate::store::db(self, move |s| -> Result<EvalResult> {
+            let output = output_owned.as_deref();
+            let error = error_owned.as_deref();
+
+            let id = Uuid::new_v4();
+            let created_at = now();
+            s.conn()
             .execute(
                 "INSERT INTO eval_results (id, run_id, case_id, output, score, latency_ms, error, \
                  created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -652,18 +732,20 @@ impl Store {
                 ],
             )
             .map_err(migrations::db_err)?;
-        Ok(EvalResult {
-            id,
-            run_id,
-            case_id,
-            case_name: None,
-            case_input: String::new(),
-            output: output.map(str::to_string),
-            score,
-            latency_ms,
-            error: error.map(str::to_string),
-            created_at,
+            Ok(EvalResult {
+                id,
+                run_id,
+                case_id,
+                case_name: None,
+                case_input: String::new(),
+                output: output.map(str::to_string),
+                score,
+                latency_ms,
+                error: error.map(str::to_string),
+                created_at,
+            })
         })
+        .await
     }
 
     pub async fn complete_eval_run(
@@ -672,58 +754,67 @@ impl Store {
         status: EvalRunStatus,
         summary: EvalSummary,
     ) -> Result<Option<EvalRun>> {
-        let updated = {
-            let mut conn = self.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let n = tx
-                .execute(
-                    "UPDATE eval_runs SET status = ?2, completed_at = ?3, summary = ?4 \
+        crate::store::db_async(self, move |s| async move {
+            let updated = {
+                let mut conn = s.conn();
+                let tx = conn
+                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                    .map_err(migrations::db_err)?;
+                let n = tx
+                    .execute(
+                        "UPDATE eval_runs SET status = ?2, completed_at = ?3, summary = ?4 \
                      WHERE id = ?1 AND status IN (?5, ?6)",
-                    params![
-                        id.to_string(),
-                        status.as_str(),
-                        now(),
-                        summary.to_json().to_string(),
-                        EvalRunStatus::Pending.as_str(),
-                        EvalRunStatus::Running.as_str()
-                    ],
-                )
-                .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
-            n > 0
-        };
-        if !updated {
-            return Ok(None);
-        }
-        self.eval_run(id).await
+                        params![
+                            id.to_string(),
+                            status.as_str(),
+                            now(),
+                            summary.to_json().to_string(),
+                            EvalRunStatus::Pending.as_str(),
+                            EvalRunStatus::Running.as_str()
+                        ],
+                    )
+                    .map_err(migrations::db_err)?;
+                tx.commit().map_err(migrations::db_err)?;
+                n > 0
+            };
+            if !updated {
+                return Ok(None);
+            }
+            s.eval_run(id).await
+        })
+        .await
     }
 
     pub async fn eval_results(&self, run_id: Uuid) -> Result<Vec<EvalResult>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(
-                "SELECT r.id, r.run_id, r.case_id, c.name, c.input, r.output, r.score, \
+        crate::store::db(self, move |s| -> Result<Vec<EvalResult>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT r.id, r.run_id, r.case_id, c.name, c.input, r.output, r.score, \
                         r.latency_ms, r.error, r.created_at \
                  FROM eval_results r JOIN eval_cases c ON c.id = r.case_id \
                  WHERE r.run_id = ?1 ORDER BY c.created_at ASC, c.rowid ASC",
-            )
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map(params![run_id.to_string()], row_to_result)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+                )
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map(params![run_id.to_string()], row_to_result)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn eval_result_count(&self, run_id: Uuid) -> Result<usize> {
-        self.conn()
-            .query_row(
-                "SELECT count(*) FROM eval_results WHERE run_id = ?1",
-                params![run_id.to_string()],
-                |r| r.get::<_, i64>(0),
-            )
-            .map(|n| n as usize)
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<usize> {
+            s.conn()
+                .query_row(
+                    "SELECT count(*) FROM eval_results WHERE run_id = ?1",
+                    params![run_id.to_string()],
+                    |r| r.get::<_, i64>(0),
+                )
+                .map(|n| n as usize)
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 }
