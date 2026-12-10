@@ -95,7 +95,12 @@ pub fn build_response(dialect: Dialect, resp: &ChatResponse) -> Result<Value> {
     }
 }
 
-pub enum StreamDecoder {
+pub struct StreamDecoder {
+    kind: DecoderKind,
+    pending: Option<Error>,
+}
+
+enum DecoderKind {
     OpenAiChat(OpenAiChatDecoder),
     Anthropic(AnthropicDecoder),
     Responses(ResponsesDecoder),
@@ -105,40 +110,57 @@ pub enum StreamDecoder {
 
 impl StreamDecoder {
     pub fn new(dialect: Dialect, model: &str) -> Self {
-        match dialect {
-            Dialect::OpenAiChat => Self::OpenAiChat(OpenAiChatDecoder::new(model)),
-            Dialect::AnthropicMessages => Self::Anthropic(AnthropicDecoder::new(model)),
-            Dialect::OpenAiResponses => Self::Responses(ResponsesDecoder::new(model)),
-            Dialect::OpenAiEmbeddings => Self::OpenAiChat(OpenAiChatDecoder::new(model)),
+        let kind = match dialect {
+            Dialect::OpenAiChat => DecoderKind::OpenAiChat(OpenAiChatDecoder::new(model)),
+            Dialect::AnthropicMessages => DecoderKind::Anthropic(AnthropicDecoder::new(model)),
+            Dialect::OpenAiResponses => DecoderKind::Responses(ResponsesDecoder::new(model)),
+            Dialect::OpenAiEmbeddings => DecoderKind::OpenAiChat(OpenAiChatDecoder::new(model)),
             Dialect::GoogleCodeAssist => {
-                Self::GoogleCodeAssist(google_cca::GoogleCcaDecoder::new(model))
+                DecoderKind::GoogleCodeAssist(google_cca::GoogleCcaDecoder::new(model))
             }
-            Dialect::QoderAgent => Self::QoderAgent(qoder::QoderAgentDecoder::new(model)),
+            Dialect::QoderAgent => DecoderKind::QoderAgent(qoder::QoderAgentDecoder::new(model)),
+        };
+        Self {
+            kind,
+            pending: None,
         }
     }
 
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>> {
-        let mut out = Vec::new();
-        match self {
-            Self::OpenAiChat(d) => d.push(chunk, &mut out)?,
-            Self::Anthropic(d) => d.push(chunk, &mut out)?,
-            Self::Responses(d) => d.push(chunk, &mut out)?,
-            Self::GoogleCodeAssist(d) => d.push(chunk, &mut out)?,
-            Self::QoderAgent(d) => d.push(chunk, &mut out)?,
+        if let Some(error) = self.pending.take() {
+            return Err(error);
         }
-        Ok(out)
+        let mut out = Vec::new();
+        let result = match &mut self.kind {
+            DecoderKind::OpenAiChat(d) => d.push(chunk, &mut out),
+            DecoderKind::Anthropic(d) => d.push(chunk, &mut out),
+            DecoderKind::Responses(d) => d.push(chunk, &mut out),
+            DecoderKind::GoogleCodeAssist(d) => d.push(chunk, &mut out),
+            DecoderKind::QoderAgent(d) => d.push(chunk, &mut out),
+        };
+        match result {
+            Ok(()) => Ok(out),
+            Err(error) if out.is_empty() => Err(error),
+            Err(error) => {
+                self.pending = Some(error);
+                Ok(out)
+            }
+        }
     }
 
     pub fn finish(&mut self) -> Result<Vec<StreamEvent>> {
-        let mut out = Vec::new();
-        match self {
-            Self::OpenAiChat(d) => d.finish(&mut out)?,
-            Self::Anthropic(d) => d.finish(&mut out)?,
-            Self::Responses(d) => d.finish(&mut out)?,
-            Self::GoogleCodeAssist(d) => d.finish(&mut out)?,
-            Self::QoderAgent(d) => d.finish(&mut out)?,
+        if let Some(error) = self.pending.take() {
+            return Err(error);
         }
-        Ok(out)
+        let mut out = Vec::new();
+        let result = match &mut self.kind {
+            DecoderKind::OpenAiChat(d) => d.finish(&mut out),
+            DecoderKind::Anthropic(d) => d.finish(&mut out),
+            DecoderKind::Responses(d) => d.finish(&mut out),
+            DecoderKind::GoogleCodeAssist(d) => d.finish(&mut out),
+            DecoderKind::QoderAgent(d) => d.finish(&mut out),
+        };
+        result.map(|()| out)
     }
 }
 
@@ -168,6 +190,55 @@ impl StreamEncoder {
             Self::Responses(e) => e.encode(ev),
         };
         Ok(out)
+    }
+}
+
+pub(crate) const MAX_STREAM_SLOTS: usize = 128;
+
+pub(crate) fn slot_index(provider: &str, index: u32) -> Result<usize> {
+    let index = index as usize;
+    if index < MAX_STREAM_SLOTS {
+        Ok(index)
+    } else {
+        Err(slot_limit(provider, &format!("index {index}")))
+    }
+}
+
+pub(crate) fn slot_limit(provider: &str, what: &str) -> Error {
+    Error::Transport(format!(
+        "{provider}: stream {what} exceeds the limit of {MAX_STREAM_SLOTS} tool calls or blocks"
+    ))
+}
+
+pub(crate) fn truncated(provider: &str) -> Error {
+    Error::Transport(format!(
+        "{provider}: upstream stream ended before completion"
+    ))
+}
+
+pub(crate) fn stream_error(provider: &str, payload: &Value) -> Error {
+    let parsed = parse_provider_error(payload);
+    let message = parsed
+        .as_ref()
+        .map(|e| e.message.clone())
+        .filter(|m| !m.is_empty())
+        .unwrap_or_else(|| "upstream error".to_owned());
+    let status = [
+        payload.get("status"),
+        payload.get("error").and_then(|e| e.get("status")),
+        payload.get("error").and_then(|e| e.get("code")),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(Value::as_u64)
+    .filter(|s| (400..=599).contains(s))
+    .find_map(|s| u16::try_from(s).ok())
+    .unwrap_or(502);
+    Error::Upstream {
+        provider: provider.to_owned(),
+        status,
+        body: message,
+        payload: Some(payload.clone()),
     }
 }
 
@@ -556,7 +627,8 @@ mod tests {
             "model": "gpt-4o",
             "choices": [{"index": 0, "delta": {"content": text}}]
         });
-        let frame = rrouter_core::sse::render_openai(&payload.to_string(), None);
+        let mut frame = rrouter_core::sse::render_openai(&payload.to_string(), None);
+        frame.push_str("data: [DONE]\n\n");
         assert!(
             frame.len() > 300,
             "frame should exceed 300 bytes: {}",

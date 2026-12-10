@@ -348,7 +348,8 @@ impl QoderAgentDecoder {
             Frame::Payload(payload) => self.inner.push_value(&payload, out),
             Frame::Done => {
                 self.done = true;
-                self.inner.finish(out)
+                self.inner.complete(out);
+                Ok(())
             }
             Frame::Failed(error) => Err(error),
         }

@@ -1,0 +1,8 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc bd79f42d19b7f0141b8cab7ebc1bbb14a994204ac3d1711d8a46265f79fee2a5 # shrinks to stream = "data: {\"choices\":[{\"delta\":{\"content\":\"\"}}],\"id\":\"c1\"}\n\ndata: [DONE]\n\ndata: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"function\":{\"arguments\":\"{}\",\"name\":\"f\"},\"id\":\"a\",\"index\":128}]}}]}\n\n", cuts = [56]
+cc e6dd7f052db257e6854d8e15e24e63d4e5dc413d4b616d70aa2f710f33f1867c # shrinks to stream = "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"end_turn\"},\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\nevent: content_block_start\ndata: {\"content_block\":{\"signature\":\"\",\"thinking\":\"\",\"type\":\"thinking\"},\"index\":128,\"type\":\"content_block_start\"}\n\n", cuts = [167]

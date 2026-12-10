@@ -9,11 +9,13 @@ use rrouter_core::{
 use crate::{
     arguments_to_string, arguments_value, capture_extra, finish_from_openai, merge_extra,
     openai_tool_choice_value, opt_f64, opt_u32, parse_arguments, parse_err,
-    parse_openai_tool_choice, parse_stop, req_str, req_str_field, tool_schema, usage_from_openai,
-    usage_to_openai, WireProfile,
+    parse_openai_tool_choice, parse_stop, req_str, req_str_field, slot_index, slot_limit,
+    stream_error, tool_schema, truncated, usage_from_openai, usage_to_openai, WireProfile,
+    MAX_STREAM_SLOTS,
 };
 
 const D: Dialect = Dialect::OpenAiChat;
+const PROVIDER: &str = "openai";
 
 const KNOWN_KEYS: &[&str] = &[
     "model",
@@ -529,6 +531,7 @@ pub fn build_response(resp: &ChatResponse) -> Result<Value> {
 
 #[derive(Debug, Default)]
 struct CallSlot {
+    upstream: Option<u32>,
     id: String,
     name: String,
     started: bool,
@@ -566,8 +569,15 @@ impl OpenAiChatDecoder {
         while let Some(frame) = self.codec.finish() {
             self.frame(&frame, out)?;
         }
+        if !self.done && self.finish.is_none() {
+            return Err(truncated(PROVIDER));
+        }
         self.emit_done(out);
         Ok(())
+    }
+
+    pub(crate) fn complete(&mut self, out: &mut Vec<StreamEvent>) {
+        self.emit_done(out);
     }
 
     fn frame(&mut self, frame: &SseFrame, out: &mut Vec<StreamEvent>) -> Result<()> {
@@ -585,7 +595,42 @@ impl OpenAiChatDecoder {
         self.chunk(v, out)
     }
 
+    fn call_slot(&mut self, upstream: Option<u32>, id: &str) -> Result<usize> {
+        if let Some(index) = upstream {
+            slot_index(PROVIDER, index)?;
+        }
+        let idless_at = |slots: &[CallSlot], index: u32| {
+            slots
+                .iter()
+                .rposition(|s| s.upstream == Some(index) && s.id.is_empty())
+        };
+        let found = if !id.is_empty() {
+            self.slots
+                .iter()
+                .rposition(|s| s.id == id)
+                .or_else(|| upstream.and_then(|i| idless_at(&self.slots, i)))
+        } else if let Some(index) = upstream {
+            self.slots.iter().rposition(|s| s.upstream == Some(index))
+        } else {
+            self.slots.len().checked_sub(1)
+        };
+        if let Some(pos) = found {
+            return Ok(pos);
+        }
+        if self.slots.len() >= MAX_STREAM_SLOTS {
+            return Err(slot_limit(PROVIDER, "tool call count"));
+        }
+        self.slots.push(CallSlot {
+            upstream,
+            ..CallSlot::default()
+        });
+        Ok(self.slots.len() - 1)
+    }
+
     fn chunk(&mut self, v: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
+        if v.get("error").is_some_and(|e| !e.is_null()) {
+            return Err(stream_error(PROVIDER, v));
+        }
         if !self.sent_start {
             self.sent_start = true;
             self.id = req_str(v, "id").unwrap_or_default().to_owned();
@@ -620,8 +665,8 @@ impl OpenAiChatDecoder {
                     }
                 }
                 if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
-                    for (pos, call) in calls.iter().enumerate() {
-                        let index = opt_u32(call, "index").unwrap_or(pos as u32);
+                    for call in calls {
+                        let upstream = opt_u32(call, "index");
                         let func = call.get("function");
                         let id = req_str(call, "id").unwrap_or_default();
                         let name = func.and_then(|f| req_str(f, "name")).unwrap_or_default();
@@ -630,10 +675,8 @@ impl OpenAiChatDecoder {
                             .map(arguments_to_string)
                             .unwrap_or_default();
 
-                        let idx = index as usize;
-                        if self.slots.len() <= idx {
-                            self.slots.resize_with(idx + 1, CallSlot::default);
-                        }
+                        let idx = self.call_slot(upstream, id)?;
+                        let index = idx as u32;
                         let slot = &mut self.slots[idx];
                         if !id.is_empty() {
                             slot.id = id.to_owned();

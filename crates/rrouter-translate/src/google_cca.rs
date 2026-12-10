@@ -855,7 +855,7 @@ fn error_from_value(error: &Value) -> Error {
     if let Some(refusal) = refusal_in(None, error) {
         return Error::account_refused(PROVIDER, refusal, detail);
     }
-    Error::Translation(format!("{PROVIDER}: {detail}"))
+    crate::stream_error(PROVIDER, error)
 }
 
 #[derive(Debug, Default)]
@@ -890,6 +890,9 @@ impl GoogleCcaDecoder {
     pub fn finish(&mut self, out: &mut Vec<StreamEvent>) -> Result<()> {
         while let Some(frame) = self.codec.finish() {
             self.frame(&frame, out)?;
+        }
+        if !self.done && self.finish.is_none() {
+            return Err(crate::truncated(PROVIDER));
         }
         self.emit_done(out);
         Ok(())
