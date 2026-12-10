@@ -1,37 +1,24 @@
-//! Caveman: append a terse-output style instruction to an inbound chat body.
-//!
-//! This is a prompt directive, not a body transform: the caller's full prompt stays in
-//! place and only the response-style guidance is added. The same instruction is aimed at
-//! every level, so injection is idempotent, and every path is fail-open — an unexpected
-//! body shape is left untouched instead of failing the request.
-
 use rrouter_core::Dialect;
 use serde_json::{json, Value};
 
-/// Line shared by every level. Finding it means an instruction is already in the body,
-/// so a second copy is never added (even after the operator changes the level).
 const MARKER: &str = "Keep code, paths, commands, error text, URLs and identifiers verbatim.";
 
-/// Terse but grammatical: filler, hedging and pleasantries go.
 pub const LITE: &str = "Response style: terse. Drop filler, hedging and pleasantries; lead with the answer. \
 Keep code, paths, commands, error text, URLs and identifiers verbatim. \
 Keep security warnings, irreversible-action confirmations and ordered multi-step sequences in normal prose. \
 Answer in the user's language.";
 
-/// Maximum signal per word: articles and filler go, fragments allowed.
 pub const FULL: &str = "Response style: maximum signal, minimum words. Drop articles and filler; sentence fragments allowed. \
 Shape: [thing] [action] [reason]. [next step]. \
 Keep code, paths, commands, error text, URLs and identifiers verbatim. \
 Keep security warnings, irreversible-action confirmations and ordered multi-step sequences in normal prose. \
 Answer in the user's language.";
 
-/// Telegraphic: conjunctions and filler go, one word when one word is enough.
 pub const ULTRA: &str = "Response style: telegraphic. One word when one word suffices; strip conjunctions and filler. \
 Keep code, paths, commands, error text, URLs and identifiers verbatim. \
 Keep security warnings, irreversible-action confirmations and ordered multi-step sequences in normal prose. \
 Answer in the user's language.";
 
-/// How terse the injected instruction asks the model to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum Level {
@@ -41,7 +28,6 @@ pub enum Level {
 }
 
 impl Level {
-    /// Parse a stored level name. Unknown names are rejected, never defaulted.
     pub fn parse(s: &str) -> Option<Level> {
         match s {
             "lite" => Some(Level::Lite),
@@ -60,7 +46,6 @@ impl Level {
     }
 }
 
-/// The terse-style instruction for one level.
 pub fn prompt(level: Level) -> &'static str {
     match level {
         Level::Lite => LITE,
@@ -69,22 +54,16 @@ pub fn prompt(level: Level) -> &'static str {
     }
 }
 
-/// Add the instruction to a raw wire body. Returns true when it changed the body.
-///
-/// Fail-open: an unknown/unsupported shape returns false and never panics.
 pub fn inject(body: &mut Value, dialect: Dialect, level: Level) -> bool {
     let text = prompt(level);
     match dialect {
         Dialect::OpenAiChat => chat(body, text),
         Dialect::OpenAiResponses => responses(body, text),
         Dialect::AnthropicMessages => anthropic(body, text),
-        // No chat turn to steer.
         Dialect::OpenAiEmbeddings | Dialect::GoogleCodeAssist | Dialect::QoderAgent => false,
     }
 }
 
-/// OpenAI Chat Completions: the instruction joins the first system message, or opens a
-/// new one when the request has none. User and assistant turns are never touched.
 fn chat(body: &mut Value, text: &str) -> bool {
     let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) else {
         return false;
@@ -119,7 +98,6 @@ fn chat(body: &mut Value, text: &str) -> bool {
     }
 }
 
-/// OpenAI Responses: the instruction joins `instructions`, created when absent.
 fn responses(body: &mut Value, text: &str) -> bool {
     let Some(root) = body.as_object_mut() else {
         return false;
@@ -145,7 +123,6 @@ fn responses(body: &mut Value, text: &str) -> bool {
     true
 }
 
-/// Anthropic Messages: the instruction joins `system`, as text either way it is shaped.
 fn anthropic(body: &mut Value, text: &str) -> bool {
     let Some(root) = body.as_object_mut() else {
         return false;
@@ -188,7 +165,6 @@ fn has_marker(value: Option<&Value>) -> bool {
     value.is_some_and(carries_text)
 }
 
-/// Whether a wire value already carries the instruction, whatever its shape.
 fn carries_text(value: &Value) -> bool {
     match value {
         Value::String(text) => text.contains(MARKER),
@@ -318,7 +294,6 @@ mod tests {
         let mut body = json!({"messages": [{"role": "system", "content": "be terse"}]});
         assert!(inject(&mut body, Dialect::OpenAiChat, Level::Full));
         assert!(!inject(&mut body, Dialect::OpenAiChat, Level::Full));
-        // A level change must not stack a second instruction either.
         assert!(!inject(&mut body, Dialect::OpenAiChat, Level::Ultra));
         let content = system_content(&body);
         assert_eq!(content.matches(MARKER).count(), 1);

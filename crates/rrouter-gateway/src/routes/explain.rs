@@ -1,14 +1,3 @@
-//! `POST /api/route/explain` — the plan the proxy would execute, without sending it.
-//!
-//! This is the answer to "why did that request go there?" and to "what would happen if
-//! I changed the model string / provider preference / plan window?". It runs the same
-//! planner, strategy, policy, quota and subscription-capacity inputs as a live request.
-//! It is admin-scoped: candidate connections and their plan headroom are operator
-//! topology, not a tenant's data.
-//!
-//! The endpoint never performs provider I/O: subscription hints come from the same
-//! cached snapshots the request path reads.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -23,10 +12,6 @@ use rrouter_router::PlanRequest;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// `POST /api/route/explain` with at least `{"model": "..."}`.
-///
-/// Optional `stream` and the same `provider` object / `x-rrouter-*` headers a chat
-/// request accepts are honoured, so the plan can be compared before a client changes.
 pub async fn explain(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -87,8 +72,6 @@ pub async fn explain(
             json!({
                 "provider": candidate.provider,
                 "model": candidate.model,
-                // Anonymous keyless candidates carry the nil UUID internally; expose the
-                // absence of a stored connection instead of leaking that sentinel.
                 "connection_id": rrouter_router::free_mode::logged_connection_id(candidate.connection),
                 "priority": candidate.priority,
                 "dialect": candidate.dialect.as_str(),

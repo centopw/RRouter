@@ -1,26 +1,3 @@
-//! The egress pool: named relay endpoints a free-mode call may leave *through*.
-//!
-//! Free-tier quotas are enforced per source IP, so a single deployment competes with
-//! itself for one bucket. A pool member is one more legitimate deployment with its own
-//! address; this module owns the members, their learned rate ceilings, their health, the
-//! bucket identity they report, and the selection a dispatch uses.
-//!
-//! # Model
-//!
-//! * [`EgressSpec`] is the operator-visible description (config file or admin API).
-//! * [`EgressPool`] is the live registry: counters, breaker, health, rotation cursor.
-//! * [`EgressLease`] is one granted send: the URL and bearer a free-mode attempt uses.
-//!
-//! Selection is **bucket-aware**: a member whose `/health` reports the same egress IP as
-//! another member is a duplicate bucket — it adds platform reach, never capacity — and is
-//! kept as warm standby behind every distinct-bucket member. `max_rps`/`max_rpd` are
-//! enforced here, before the send, so the gateway stops at its own estimate instead of
-//! learning the upstream's 429. Three consecutive `429`/`5xx`/transport failures quarantine
-//! a member for [`QUARANTINE_SECS`]; after that window it is retried.
-//!
-//! The pool only ever carries free-mode traffic: `proxy.rs` consults it when the attempt is
-//! a free send, so a paid route can never ride a relay.
-
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -31,27 +8,14 @@ use axum::http::{header, HeaderMap, HeaderValue};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-/// A member at its configured request budget is skipped; a 429/5xx send counts against
-/// the breaker.
 pub const BREAKER_THRESHOLD: u32 = 3;
-/// How long a tripped member is skipped before it is retried. Long enough to let a
-/// per-minute upstream window refill, short enough that one bad deployment heals itself.
 pub const QUARANTINE_SECS: i64 = 60;
-/// A relay that rejects RRouter's own credential (401/403 `edge_relay_*`) is a
-/// configuration error, not a transient one: it is skipped long enough for an operator or
-/// a token rotation to fix it, and its sends fall back direct instead of benching accounts.
 pub const AUTH_QUARANTINE_SECS: i64 = 900;
-/// Members one pool may hold. Well past any hand-written pool, small enough that a health
-/// round stays cheap.
 pub const MAX_MEMBERS: usize = 128;
-/// Health probes answer from an edge function, so a slow one is a broken one.
 const HEALTH_TIMEOUT: Duration = Duration::from_secs(5);
-/// Request windows: one minute for `max_rps`, one UTC-ish day for `max_rpd`.
 const MINUTE: i64 = 60;
 const DAY: i64 = 86_400;
 
-/// Where a member runs. Informational: the pool behaviour is identical, the value is what
-/// lets the dashboard explain a bucket (two Workers in one account share an address).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EgressKind {
@@ -95,9 +59,6 @@ impl std::fmt::Display for EgressKind {
     }
 }
 
-/// How a member expects a request: `passthrough` forwards the bytes it is given to its own
-/// upstream chain (the bundled worker); `rewrite` means the member's base URL already
-/// speaks the provider's OpenAI-compatible path.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EgressMode {
@@ -123,8 +84,6 @@ impl EgressMode {
     }
 }
 
-/// How RRouter would create/refresh this member. Present only for deployed members; a
-/// connected existing relay has none.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressDeploy {
@@ -133,14 +92,12 @@ pub struct EgressDeploy {
     pub account_ref: Option<String>,
     #[serde(default)]
     pub project: Option<String>,
-    /// Vault reference for the platform token. Never a token.
     #[serde(default)]
     pub token_ref: Option<String>,
     #[serde(default)]
     pub source: Option<String>,
 }
 
-/// One ownership-visible deployment block: no platform token reference leaves the process.
 #[derive(Debug, Clone, Serialize)]
 pub struct EgressDeployView {
     pub provider: String,
@@ -168,11 +125,6 @@ fn default_visibility() -> String {
     "private".to_string()
 }
 
-/// The persisted/configured description of one pool member.
-///
-/// This is the `[[egress.pool]]` entry (the config file is JSON, so the shape is
-/// `{"egress":{"pool":[…]}}`) and the row the admin API stores. It never contains a
-/// secret: `secret_ref` names an environment variable or a file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct EgressSpec {
@@ -182,29 +134,22 @@ pub struct EgressSpec {
     pub base_url: String,
     #[serde(default)]
     pub secret_ref: Option<String>,
-    /// Providers this member can reach. Empty means "every provider".
     #[serde(default)]
     pub platforms: Vec<String>,
     #[serde(default)]
     pub mode: EgressMode,
-    /// Learned ceiling, requests per second. `2.0` is 2 rps; a 2-req/min upstream is
-    /// `0.0333`.
     #[serde(default)]
     pub max_rps: Option<f64>,
-    /// Learned daily ceiling, requests per day.
     #[serde(default)]
     pub max_rpd: Option<u32>,
     #[serde(default)]
     pub region_hint: Option<String>,
     #[serde(default = "default_true")]
     pub enabled: bool,
-    /// The operator vouches for this relay: RRouter deployed it, or an admin granted it.
-    /// Only a trusted member may receive a keyed free account's credential.
     #[serde(default)]
     pub trusted: bool,
     #[serde(default)]
     pub deploy: Option<EgressDeploy>,
-    /// Reserved for the shared pool phase: which account contributed this member.
     #[serde(default)]
     pub owner_ref: Option<String>,
     #[serde(default = "default_visibility")]
@@ -212,7 +157,6 @@ pub struct EgressSpec {
 }
 
 impl EgressSpec {
-    /// Reject a member the dispatcher could not use, naming the offending field.
     pub fn validate(&self) -> Result<(), String> {
         validate_id(&self.id)?;
         let url = reqwest::Url::parse(self.base_url.trim())
@@ -283,8 +227,6 @@ fn validate_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-// ------------------------------------------------------------------- live members
-
 #[derive(Debug, Default)]
 struct Windows {
     minute_start: i64,
@@ -296,18 +238,14 @@ struct Windows {
 #[derive(Debug)]
 struct Member {
     spec: EgressSpec,
-    /// Resolved from `secret_ref` (or written to a `0600` file on onboarding). Never
-    /// serialised.
     secret: Option<String>,
     ok_count: u64,
     fail_count: u64,
     consecutive_failures: u32,
     last_error: Option<String>,
-    /// Unix seconds; `0` means healthy.
     quarantined_until: i64,
     windows: Windows,
     last_used: i64,
-    /// `/health` results.
     health_ok: Option<bool>,
     checked_at: Option<i64>,
     egress_ip: Option<String>,
@@ -315,7 +253,6 @@ struct Member {
     latency_ms: Option<u64>,
     health_error: Option<String>,
     duplicate_bucket: bool,
-    /// `/health` reports that this relay carries a per-request upstream key.
     keys: bool,
 }
 
@@ -361,13 +298,10 @@ impl Member {
         if self.quarantined_until > now {
             return true;
         }
-        // An expired quarantine is cleared lazily, so the next send is the probe.
         self.quarantined_until = 0;
         false
     }
 
-    /// Below both configured ceilings. Counts the *current* window, never the learned
-    /// ceiling: the point is to stop at the estimate, not to invent a second one.
     fn under_limits(&mut self, now: i64) -> bool {
         self.recount(now);
         if let Some(rps) = self.spec.max_rps {
@@ -391,8 +325,6 @@ impl Member {
         self.last_used = now;
     }
 
-    /// A keyed free account may ride this member only when the operator trusted it and the
-    /// credential would not cross plaintext (`https`). `keys` is checked by the caller.
     fn keyed_allowed(&self) -> bool {
         self.spec.trusted
             && self
@@ -419,12 +351,9 @@ impl Member {
         self.last_error = None;
         self.quarantined_until = 0;
         self.health_ok = Some(true);
-        // A send is stronger evidence than a probe, but it does not refresh `checked_at`.
         let _ = now;
     }
 
-    /// Record one failed send. `status == None` is a transport failure (the relay never
-    /// answered), which counts like a 5xx.
     fn fail(&mut self, now: i64, status: Option<u16>, message: &str) {
         self.fail_count = self.fail_count.saturating_add(1);
         self.last_error = Some(message.to_string());
@@ -484,12 +413,10 @@ impl Member {
     }
 }
 
-/// One member as the API reports it. No secret, ever.
 #[derive(Debug, Clone, Serialize)]
 pub struct MemberView {
     pub id: String,
     pub kind: EgressKind,
-    /// Alias of `kind`, accepted by the dashboard stub.
     pub platform: String,
     pub base_url: String,
     pub secret_ref: Option<String>,
@@ -497,8 +424,6 @@ pub struct MemberView {
     pub region_hint: Option<String>,
     pub mode: EgressMode,
     pub enabled: bool,
-    /// Trusted member (deployed by RRouter or explicitly granted). Keyed free accounts
-    /// may only ride trusted, https, key-capable members.
     pub trusted: bool,
     pub max_rps: Option<f64>,
     pub max_rpd: Option<u32>,
@@ -516,14 +441,12 @@ pub struct MemberView {
     pub health: HealthView,
 }
 
-/// Requests counted in the current windows.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct UsageView {
     pub rps: u32,
     pub rpd: u32,
 }
 
-/// The last `/health` answer, distinct from dispatch errors.
 #[derive(Debug, Clone, Serialize)]
 pub struct HealthView {
     pub ok: Option<bool>,
@@ -532,12 +455,9 @@ pub struct HealthView {
     pub colo: Option<String>,
     pub latency_ms: Option<u64>,
     pub last_error: Option<String>,
-    /// The relay honours a per-request account key (`x-edge-key`). Only then may a
-    /// keyed free-mode account ride the member; keyless sends do not need it.
     pub keys: bool,
 }
 
-/// Pool-level counts for the dashboard header ("6 egresses, 5 healthy, 4 distinct IPs").
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct PoolSummary {
     pub total: usize,
@@ -549,7 +469,6 @@ pub struct PoolSummary {
     pub distinct_ips: usize,
 }
 
-/// One granted send. Cloned out of the pool so no lock is held across the request.
 #[derive(Debug, Clone)]
 pub struct EgressLease {
     pub id: String,
@@ -560,18 +479,10 @@ pub struct EgressLease {
 }
 
 impl EgressLease {
-    /// The OpenAI-compatible chat endpoint of this member.
     pub fn chat_url(&self) -> String {
         format!("{}/chat/completions", self.base_url.trim_end_matches('/'))
     }
 
-    /// Headers for one relayed send to `target`, carrying the attempt's own upstream
-    /// credential (`credential`, already `Bearer …`) when it has one.
-    ///
-    /// The member's secret authenticates RRouter to the relay; `x-edge-target` names the
-    /// provider the dispatcher selected and `x-edge-key` carries the attempt credential
-    /// that must reach it. The key never appears in a log or capture: only this request
-    /// builder sees it.
     pub fn request_headers(&self, target: &str, credential: Option<&str>) -> HeaderMap {
         let mut headers = self.headers();
         if let Ok(value) = HeaderValue::from_str(target) {
@@ -585,8 +496,6 @@ impl EgressLease {
         headers
     }
 
-    /// The relay's own bearer, JSON, and a recognisable user agent. Provider credentials
-    /// deliberately stay home: the relay uses its own.
     pub fn headers(&self) -> HeaderMap {
         let mut headers = HeaderMap::new();
         if let Some(secret) = self.secret.as_deref().filter(|s| !s.is_empty()) {
@@ -606,15 +515,12 @@ impl EgressLease {
     }
 }
 
-// ------------------------------------------------------------------------- pool
-
 #[derive(Debug, Default)]
 struct PoolState {
     members: Vec<Member>,
     cursor: usize,
 }
 
-/// The live registry. Cloneable only by `Arc` at the call site; every read is one lock.
 #[derive(Debug)]
 pub struct EgressPool {
     state: RwLock<PoolState>,
@@ -631,17 +537,10 @@ impl Default for EgressPool {
 }
 
 impl EgressPool {
-    /// An empty, non-persistent pool (tests and `ConfigSnapshot::new` without a data dir).
     pub fn empty() -> Self {
         Self::default()
     }
 
-    /// Build the pool for a resolved configuration: the persisted admin pool when one
-    /// exists, otherwise the config-file (or `RROUTER_EGRESS_POOL`) declarations.
-    ///
-    /// The admin pool wins as a whole rather than merging by id: once an operator has
-    /// edited the pool from the dashboard, the file's entries are the seed it started
-    /// from, not a second source of truth that could resurrect a deleted member.
     pub fn seeded(config: &crate::config::Config) -> Self {
         let pool = Self {
             state: RwLock::new(PoolState::default()),
@@ -652,15 +551,11 @@ impl EgressPool {
             Ok(None) => match specs_from_env() {
                 Ok(specs) => specs,
                 Err(error) => {
-                    // Startup already validated the file; a second read that fails is a
-                    // race (the file was removed), not a reason to refuse to boot.
                     tracing::warn!(error = %error, "egress pool seed unavailable");
                     Vec::new()
                 }
             },
             Err(error) => {
-                // A persisted pool that cannot be parsed must not silently erase the
-                // operator's members into an empty (but "successful") pool.
                 tracing::warn!(error = %error, "persisted egress pool unreadable; using file seeds");
                 match specs_from_env() {
                     Ok(specs) => specs,
@@ -687,9 +582,6 @@ impl EgressPool {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Seed members without persisting (a seed is not an edit). Unresolved secrets are
-    /// kept as a dispatch-visible error instead of dropping the member: the operator can
-    /// still see it and fix the reference.
     fn install(&self, specs: Vec<EgressSpec>) {
         let now = crate::now_unix();
         let mut state = self.write();
@@ -729,7 +621,6 @@ impl EgressPool {
         self.read().members.is_empty()
     }
 
-    /// Every member, ordered by id.
     pub fn list(&self) -> Vec<MemberView> {
         let mut views: Vec<MemberView> = self.read().members.iter().map(Member::view).collect();
         views.sort_by(|a, b| a.id.cmp(&b.id));
@@ -775,10 +666,6 @@ impl EgressPool {
         summary
     }
 
-    /// Create or update one member. Returns the view and whether the row is new.
-    ///
-    /// A supplied inline `secret` is written to a `0600` file next to the database and
-    /// only the resulting `file:…` reference is persisted or returned.
     pub fn apply(&self, input: MemberInput, now: i64) -> Result<(MemberView, bool), String> {
         let existing_id = input.id.clone().filter(|id| !id.trim().is_empty());
         let mut state = self.write();
@@ -807,7 +694,6 @@ impl EgressPool {
             created = true;
         }
         if created && state.members.iter().any(|m| m.spec.id == spec.id) {
-            // A derived id must not silently overwrite an unrelated member.
             spec.id = format!("{}-{}", spec.id, short_uuid());
         }
         if let Some(platforms) = input.platforms {
@@ -845,13 +731,9 @@ impl EgressPool {
             spec.visibility = visibility;
         }
 
-        // A secret can arrive inline (onboarding), as a reference, or not at all (patch
-        // that leaves the credential alone).
         let mut secret = None;
         if let Some(raw) = input.secret.filter(|raw| !raw.trim().is_empty()) {
             let reference = self.store_secret(&spec.id, raw.trim())?;
-            // A pool with no data dir (a hand-built test pool) keeps the credential in
-            // memory only; there is nothing to point `secret_ref` at.
             spec.secret_ref = (!reference.is_empty()).then_some(reference);
             secret = Some(raw.trim().to_string());
         } else if let Some(reference) = input.secret_ref {
@@ -914,10 +796,6 @@ impl EgressPool {
         true
     }
 
-    /// Delete the `0600` credential this pool wrote for `spec`, when it is ours.
-    ///
-    /// An operator-supplied `file:` reference is left alone: the pool may read it, but it
-    /// does not own it.
     fn remove_own_secret(&self, spec: &EgressSpec) {
         let Some(dir) = self.data_dir.as_ref() else {
             return;
@@ -939,21 +817,6 @@ impl EgressPool {
         }
     }
 
-    /// Pick a member for one free-mode send and count the send against its windows.
-    ///
-    /// Bucket-aware: a member flagged `duplicate_bucket` is chosen only when every
-    /// eligible member is a duplicate, because it cannot add capacity. Rotation is by
-    /// cursor over the ordered eligible list, which spreads consecutive requests across
-    /// distinct buckets instead of draining the first one.
-    ///
-    /// A member is eligible only after a `/health` probe that advertises `keys`: the relay
-    /// must forward the selected upstream (`x-edge-target`) and the attempt's own
-    /// credential (`x-edge-key`), and must never substitute its own bearer. An unplanned
-    /// relay is an unusable one — the send stays direct instead of losing the key.
-    ///
-    /// `keyed` marks a send that carries a real free-mode account credential. Only a
-    /// **trusted** member reached over **https** may receive it; an untrusted or
-    /// plaintext member serves keyless/public traffic only.
     pub fn acquire(&self, provider: &str, keyed: bool, now: i64) -> Option<EgressLease> {
         let mut state = self.write();
         if state.members.is_empty() {
@@ -967,8 +830,6 @@ impl EgressPool {
             if !member.keys {
                 continue;
             }
-            // The relay contract authenticates RRouter with the member's secret. Without
-            // one, every send would be a 401 — never lease it.
             if !member
                 .secret
                 .as_deref()
@@ -987,8 +848,6 @@ impl EgressPool {
         if eligible.is_empty() {
             return None;
         }
-        // Primary buckets first, then least recently used; `bucket()` keeps same-address
-        // members adjacent so the rotation alternates between distinct addresses.
         eligible.sort_by(|left, right| {
             let a = &state.members[*left];
             let b = &state.members[*right];
@@ -1020,16 +879,12 @@ impl EgressPool {
         })
     }
 
-    /// One successful send: the member is reachable and its breaker closes.
     pub fn record_success(&self, id: &str, now: i64) {
         if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
             member.succeed(now);
         }
     }
 
-    /// The relay itself refused RRouter (a 401/403 `edge_relay_*` answer): the member's
-    /// secret is wrong, missing, or no longer accepted. Quarantine it immediately and drop
-    /// its capability — `/health` is unauthenticated, so a probe cannot prove the bearer.
     pub fn record_refusal(&self, id: &str, now: i64) {
         if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
             member.fail_count = member.fail_count.saturating_add(1);
@@ -1050,18 +905,12 @@ impl EgressPool {
         }
     }
 
-    /// One failed send, with the upstream status (`None` = transport failure). Only
-    /// `429`/`5xx`/transport count toward the quarantine threshold.
     pub fn record_failure(&self, id: &str, status: Option<u16>, message: &str, now: i64) {
         if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
             member.fail(now, status, message);
         }
     }
 
-    /// Probe `/health` for `ids` (all members when `None`) and report the refreshed list.
-    ///
-    /// The probe is the only source of the reported egress IP, and the duplicate-bucket
-    /// flag is recomputed across the whole pool after every round.
     pub async fn probe(
         &self,
         http: &reqwest::Client,
@@ -1177,8 +1026,6 @@ impl EgressPool {
         }
     }
 
-    /// Members sharing a reported egress IP are one bucket: the second one cannot add
-    /// capacity, so it is kept as standby rather than counted twice.
     fn recompute_duplicates(&self) {
         let mut state = self.write();
         let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
@@ -1195,8 +1042,6 @@ impl EgressPool {
         }
     }
 
-    /// Write the pool where the next process start will find it. Best effort: an
-    /// unwritable data dir must not fail the admin request that changed the pool.
     fn persist(&self) {
         let Some(dir) = self.data_dir.as_ref() else {
             return;
@@ -1208,10 +1053,8 @@ impl EgressPool {
         }
     }
 
-    /// Write an inline onboarding secret to a `0600` file and return its reference.
     fn store_secret(&self, id: &str, secret: &str) -> Result<String, String> {
         let Some(dir) = self.data_dir.as_ref() else {
-            // No data dir (a test pool built by hand): keep the secret in memory only.
             return Ok(String::new());
         };
         let secrets = dir.join("egress-secrets");
@@ -1255,7 +1098,6 @@ impl EgressSpec {
     }
 }
 
-/// The admin API's create/patch body. Every field is optional so one type serves both.
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct MemberInput {
@@ -1265,10 +1107,8 @@ pub struct MemberInput {
     pub kind: Option<EgressKind>,
     #[serde(default)]
     pub base_url: Option<String>,
-    /// Inline credential (onboarding). Stored as a `0600` file, never echoed.
     #[serde(default)]
     pub secret: Option<String>,
-    /// `env:NAME`, `file:PATH`, or a bare environment variable name.
     #[serde(default)]
     pub secret_ref: Option<String>,
     #[serde(default)]
@@ -1283,7 +1123,6 @@ pub struct MemberInput {
     pub max_rpd: Option<u32>,
     #[serde(default)]
     pub enabled: Option<bool>,
-    /// Grant or revoke trust. Audited by the admin API when it changes.
     #[serde(default)]
     pub trusted: Option<bool>,
     #[serde(default)]
@@ -1292,7 +1131,6 @@ pub struct MemberInput {
     pub owner_ref: Option<String>,
     #[serde(default)]
     pub visibility: Option<String>,
-    /// Accepted and ignored: an upsert is already the deployer's refresh path.
     #[serde(default)]
     pub replace: Option<bool>,
 }
@@ -1324,9 +1162,6 @@ fn short_uuid() -> String {
     uuid::Uuid::new_v4().to_string()[..8].to_string()
 }
 
-/// `secret_ref` forms: `file:PATH` reads the file, `env:NAME` (or a bare name) reads the
-/// environment. Inline secret material belongs only in the POST body, never in a
-/// persisted spec.
 pub fn resolve_secret_ref(reference: &str) -> Result<String, String> {
     let reference = reference.trim();
     if let Some(path) = reference.strip_prefix("file:") {
@@ -1345,8 +1180,6 @@ pub fn resolve_secret_ref(reference: &str) -> Result<String, String> {
         .ok_or_else(|| format!("secret_ref {reference:?}: environment variable {name} is not set"))
 }
 
-// -------------------------------------------------------------------- config seed
-
 const PERSIST_FILE: &str = "egress.json";
 
 fn read_persisted(data_dir: &Path) -> Result<Option<Vec<EgressSpec>>, String> {
@@ -1361,8 +1194,6 @@ fn read_persisted(data_dir: &Path) -> Result<Option<Vec<EgressSpec>>, String> {
     parse_pool(&value).map(Some)
 }
 
-/// Parse the pool shape: the config form (`{"pool":[…]}`), the persisted form
-/// (`{"version":1,"members":[…]}`), or a bare array.
 pub fn parse_pool(value: &Value) -> Result<Vec<EgressSpec>, String> {
     let pool = value
         .get("pool")
@@ -1390,8 +1221,6 @@ pub fn parse_pool(value: &Value) -> Result<Vec<EgressSpec>, String> {
     Ok(specs)
 }
 
-/// Declarations from `RROUTER_EGRESS_POOL` (a JSON array or `{"pool":[…]}`), else the
-/// `egress` block of the file `RROUTER_CONFIG` names.
 fn specs_from_env() -> Result<Vec<EgressSpec>, String> {
     if let Ok(raw) = std::env::var("RROUTER_EGRESS_POOL") {
         let value: Value =
@@ -1431,9 +1260,6 @@ fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
     std::fs::rename(&temp, path)
 }
 
-// ------------------------------------------------------------------------ health
-
-/// The relay's own liveness endpoint: `base_url` minus its `/v1` suffix, plus `/health`.
 fn health_url(base_url: &str) -> String {
     let mut root = base_url.trim().trim_end_matches('/');
     if let Some(stripped) = root.strip_suffix("/v1") {
@@ -1442,32 +1268,19 @@ fn health_url(base_url: &str) -> String {
     format!("{root}/health")
 }
 
-/// Whether the relay advertises per-request key passthrough **and** accepts the selected
-/// target. Both are required: with `ALLOW_TARGETS=0` a relay ignores `x-edge-target`, falls
-/// back to its fixed chain entry, and would forward its own `PROXY_KEY` upstream instead of
-/// `x-edge-key`. A failed probe clears the flag, so a member that stopped answering never
-/// carries an account credential.
 fn key_capability(body: &Value) -> bool {
     let keys = ["keys", "key_passthrough", "key_forwarding"]
         .iter()
         .find_map(|name| body.get(*name).and_then(Value::as_bool))
         .unwrap_or(false);
-    // A relay with no PROXY_KEY configured (`configured:false`) cannot authenticate us,
-    // whatever its open /health says.
     let configured = body
         .get("configured")
         .and_then(Value::as_bool)
         .unwrap_or(true);
-    // Relays that predate the field are treated as target-capable; an explicit false is
-    // the relay saying it ignores the header.
     let targets = body.get("targets").and_then(Value::as_bool).unwrap_or(true);
     keys && targets && configured
 }
 
-/// True when a non-2xx answer came from the relay itself, not from the upstream it
-/// forwards to. The bundled relay answers its own refusals with an `edge_relay_*` type
-/// (`edge_relay_unauthorized`, `edge_relay_unconfigured`, ...); an upstream 401 passes the
-/// provider's own error shape through and must stay charged to the account.
 pub fn is_relay_refusal(status: u16, body: &[u8]) -> bool {
     if !matches!(status, 401 | 403 | 503) {
         return false;
@@ -1520,9 +1333,6 @@ mod tests {
         member
     }
 
-    /// The relay contract in one place: the member's secret authenticates the hop, the
-    /// selected provider travels in `x-edge-target`, and the attempt's own credential in
-    /// `x-edge-key` — never in the relay's `authorization`.
     #[test]
     fn relay_headers_carry_target_and_attempt_credential() {
         let headers =
@@ -1575,8 +1385,6 @@ mod tests {
             503,
             br#"{"error":{"type":"edge_relay_unconfigured"}}"#
         ));
-        // An upstream refusal passes the provider's own shape through: it is the
-        // account's answer and must stay charged to the account.
         assert!(!is_relay_refusal(
             401,
             br#"{"error":{"type":"invalid_api_key"}}"#

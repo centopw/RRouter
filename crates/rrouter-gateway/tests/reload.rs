@@ -1,5 +1,3 @@
-//! Config hot reload through `AppState`: file re-read, atomic swap, restart-only fields.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,8 +18,6 @@ fn temp_dir(tag: &str) -> support::TempDir {
     support::TempDir::new(&format!("reload-{tag}"))
 }
 
-/// A live config whose only non-default field is the data directory, so a file can match it
-/// exactly (an empty file would otherwise differ on `data_dir` and be restart-only).
 fn live_config(dir: &Path) -> Config {
     let data_dir = dir.to_string_lossy().into_owned();
     let env = move |name: &str| (name == "RROUTER_DATA_DIR").then(|| data_dir.clone());
@@ -80,7 +76,6 @@ fn reload_from_file_applies_a_strategy_without_restart() {
     );
     assert_eq!(outcome.config.strategy, Strategy::Weighted);
 
-    // The next reload reads the file again, not a cached parse.
     write_config(&file, &dir, "priority");
     let outcome = state.reload_from(&file, &no_env).expect("reload back");
     assert!(outcome.applied);
@@ -192,7 +187,6 @@ fn a_reload_swaps_the_concurrency_cap_and_keeps_permits() {
     drop(first);
     assert!(matches!(state.try_slot(), Slot::Granted(Some(_))));
 
-    // Back to unlimited without restarting.
     let mut off = candidate.clone();
     off.max_concurrency = 0;
     assert!(state.apply_reload(&off).applied);

@@ -13,7 +13,6 @@ const ICON_TONES: Record<KpiTone, string> = {
   neutral: "bg-surface-2 text-muted",
 };
 
-/** Tinted 36×36 (32×32 on narrow viewports) leading icon badge for `KpiTile`. */
 export function KpiIcon({ tone = "info", children }: { tone?: KpiTone; children: ReactNode }) {
   return (
     <span
@@ -29,33 +28,19 @@ export function KpiIcon({ tone = "info", children }: { tone?: KpiTone; children:
 }
 
 export type KpiTileProps = {
-  /** Short muted label above the KPI value. */
   label: string;
-  /** Primary KPI readout, rendered with the `--text-kpi` token (`text-kpi`). */
   value: ReactNode;
-  /** Quiet inline suffix beside `value` (e.g. `"/ 7"`, `"req"`, `"of 29"`). */
   suffix?: ReactNode;
-  /** Optional supporting line below the value/meter. */
   detail?: ReactNode;
-  /** Optional leading icon rendered inside `KpiIcon`. */
   icon?: ReactNode;
-  /** Semantic tone for the icon badge (defaults to `"info"`). */
   tone?: KpiTone;
-  /** Optional progress bar / `Meter` rendered between the value and detail line. */
   meter?: ReactNode;
-  /** Optional right-aligned visual beside the detail line (e.g. a sparkline). */
   aside?: ReactNode;
-  /** Optional click handler to make the tile act as a quick-filter control. */
   onClick?: () => void;
-  /** Marks the tile as active when used as a filter button. */
   active?: boolean;
   className?: string;
 };
 
-/**
- * Summary KPI tile shared across Usage Overview, Providers, and Models.
- * Uses the `--text-kpi` type token (`text-kpi`) and tabular numerals (`tnum`).
- */
 export function KpiTile({
   label,
   value,

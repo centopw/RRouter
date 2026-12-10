@@ -1,10 +1,3 @@
-//! Embeds `ui/dist` into the binary.
-//!
-//! The dashboard is built with Vite (`npm run build` in `ui/`), which is a separate
-//! toolchain. This build script keeps the Rust build honest either way: when the dist
-//! directory is missing (fresh clone, CI without node) the crate compiles with an empty
-//! asset table and the gateway keeps serving its built-in shell.
-
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 
@@ -52,7 +45,6 @@ fn collect(dir: &Path, out: &mut Vec<PathBuf>) {
     }
 }
 
-/// Content types for the files Vite actually emits; anything else is served as bytes.
 fn content_type(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {
         "html" => "text/html; charset=utf-8",

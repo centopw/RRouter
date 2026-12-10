@@ -61,33 +61,38 @@ need() {
 
 need cargo
 need python3
+need node
 
 if [ "$CLEAN" -eq 1 ] && [ "$QUICK" -eq 1 ]; then
   fail "--clean cannot be combined with --quick (the binary is removed)"
 fi
 if [ "$CLEAN" -eq 1 ]; then
-  step "0/9 clean build output"
+  step "0/10 clean build output"
   run "cargo clean" cargo clean
   pass "target/ removed"
 fi
 
-step "1/9 formatting"
+step "1/10 formatting"
 run "rustfmt check" cargo fmt --all --check
 pass "cargo fmt --all --check"
 
-step "2/9 lints (workspace, all targets, all features)"
+step "2/10 lints (workspace, all targets, all features)"
 run "clippy" cargo clippy --workspace --all-targets --all-features -- -D warnings
 pass "clippy -D warnings"
 
-step "3/9 test suite"
+step "3/10 no comments"
+run "no comments in Rust or dashboard TypeScript" python3 scripts/no-comments.py --check
+pass "no comments in Rust sources or dashboard TypeScript"
+
+step "4/10 test suite"
 run "cargo test" cargo test --workspace --locked
 pass "workspace tests"
 
 if [ "$NO_UI" -eq 1 ]; then
-  step "4/9 dashboard (skipped: --no-ui)"
+  step "5/10 dashboard (skipped: --no-ui)"
   printf '  \033[33mSKIP\033[0m using the committed ui/dist\n'
 else
-  step "4/9 dashboard (unit tests + production assets)"
+  step "5/10 dashboard (unit tests + production assets)"
   need npm
   if [ ! -d ui/node_modules ]; then
     run "npm ci" npm --prefix ui ci --no-audit --no-fund
@@ -98,17 +103,17 @@ else
 fi
 
 if [ "$QUICK" -eq 1 ]; then
-  step "5/9 release build (skipped: --quick)"
+  step "6/10 release build (skipped: --quick)"
   if [ ! -x "$BIN" ]; then
     fail "--quick needs an existing $BIN"
   fi
 else
-  step "5/9 release build"
+  step "6/10 release build"
   run "release build" cargo build --release --locked
   pass "binary $(du -h "$BIN" | cut -f1)"
 fi
 
-step "6/9 config hardening (the binary must refuse)"
+step "7/10 config hardening (the binary must refuse)"
 TMP_DATA=$(mktemp -d)
 trap 'rm -rf "$TMP_DATA"' EXIT
 out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_CORS_ORIGINS='*' "$BIN" 2>&1 || true)
@@ -121,15 +126,15 @@ grep -q "requires RROUTER_ADMIN_TOKEN" <<<"$out" ||
   fail "remote admin without a token was not refused: ${out:0:200}"
 pass "wildcard CORS, unguarded remote bind and tokenless remote admin refused"
 
-step "7/9 surface map"
+step "8/10 surface map"
 run "surface map" ./scripts/test-surface-map.sh
 pass "dashboard routes, handlers and coverage map"
 
 if [ "$QUICK" -eq 1 ]; then
-  step "8/9 live smokes (skipped: --quick)"
-  step "9/9 backup/restore drill (skipped: --quick)"
+  step "9/10 live smokes (skipped: --quick)"
+  step "10/10 backup/restore drill (skipped: --quick)"
 else
-  step "8/9 live end-to-end (mock upstream + real binary)"
+  step "9/10 live end-to-end (mock upstream + real binary)"
   run "e2e smoke" python3 scripts/e2e_smoke.py
   run "oauth smoke" python3 scripts/oauth_smoke.py
   # Free mode is its own contract: import, discovery, and the reserved refs, asserted
@@ -141,7 +146,7 @@ else
   fi
   pass "live gateway workflows"
 
-  step "9/9 backup/restore drill"
+  step "10/10 backup/restore drill"
   run "restore drill" python3 scripts/backup_restore_smoke.py
   pass "snapshot restores credentials and settings"
 fi

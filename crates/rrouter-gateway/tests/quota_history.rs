@@ -1,7 +1,3 @@
-//! `GET /api/accounts/usage/{id}/history` end to end: one daily point per day of the
-//! window, the max percent seen that day, and the admin gate of the sibling
-//! `/api/accounts/usage` route.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -134,7 +130,6 @@ impl H {
         (status, out)
     }
 
-    /// The owner account and its session cookie.
     async fn setup(&self) -> String {
         let (status, headers, body) = self
             .call(
@@ -158,7 +153,6 @@ impl H {
             .expect("owner cookie")
     }
 
-    /// Invite and sign up a member, returning their session cookie.
     async fn member(&self, owner: &str) -> String {
         let csrf = [("cookie", owner), ("x-rrouter-csrf", "1")];
         let (status, body) = self
@@ -208,7 +202,6 @@ async fn history_groups_by_day_and_keeps_the_daily_max() {
     let now = rrouter_gateway::now_unix();
     let today = (now / 86_400) * 86_400;
     let yesterday = today - 86_400;
-    // Two samples today, one yesterday: the endpoint must keep the larger one per day.
     for (used, at) in [
         (10.0, today + 60),
         (42.5, today + 3_600),
@@ -220,7 +213,6 @@ async fn history_groups_by_day_and_keeps_the_daily_max() {
             .await
             .expect("sample");
     }
-    // A different window and another account must not leak into this series.
     h.state
         .store
         .insert_quota_ping_sample(id, "weekly", 99.0, None, today + 120)
@@ -246,14 +238,12 @@ async fn history_groups_by_day_and_keeps_the_daily_max() {
 #[tokio::test]
 async fn usage_list_keeps_accounts_it_must_not_fetch() {
     let h = harness();
-    // An inactive OAuth account: the background pass skips it, the page still needs it.
     let retired = h.account().await;
     h.state
         .store
         .set_connection_active(retired, false)
         .await
         .expect("deactivate");
-    // An API-key account on a supported provider has no plan windows but keeps its row.
     let keyed = h
         .state
         .store
@@ -269,7 +259,6 @@ async fn usage_list_keeps_accounts_it_must_not_fetch() {
         .await
         .expect("key connection")
         .id;
-    // A provider without a usage endpoint never appears.
     h.state
         .store
         .create_connection(
@@ -312,19 +301,16 @@ async fn history_is_an_admin_read() {
     let id = h.account().await;
     let uri = format!("/api/accounts/usage/{id}/history?window=five_hour");
 
-    // A signed-in member holds a real account but no admin authority.
     let owner = h.setup().await;
     let member = h.member(&owner).await;
     let (status, body) = h.get(&uri, &[("cookie", &member)]).await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
 
-    // `window` is required: a chart cannot know which series to draw without it.
     let (status, body) = h
         .get(&format!("/api/accounts/usage/{id}/history"), &ADMIN)
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-    // An unknown account answers like the sibling usage route: 404, not an empty list.
     let (status, body) = h
         .get(
             &format!(

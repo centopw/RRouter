@@ -19,7 +19,6 @@ export const test = base.extend<{ gateway: Gateway; operator: Page }>({
       env: {
         PATH: process.env.PATH, RUST_LOG: "info", RROUTER_HOST: "127.0.0.1",
         RROUTER_PORT: "0", RROUTER_DATA_DIR: dir, RROUTER_ADMIN_TOKEN: "browser-fixture",
-        // Only the loopback gateway and test providers should receive fixture traffic.
         HTTPS_PROXY: "http://127.0.0.1:1", HTTP_PROXY: "http://127.0.0.1:1", NO_PROXY: "127.0.0.1,localhost",
       },
       stdio: ["ignore", "pipe", "pipe"],

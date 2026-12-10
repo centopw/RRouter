@@ -1,9 +1,3 @@
-//! Webhook endpoints and the delivery outbox at the store layer: validation, idempotent
-//! enqueue, the claim/complete/fail state machine, leases, and pruning.
-//!
-//! The HTTP surface and the signed delivery live in `rrouter-gateway/tests/webhooks.rs`;
-//! this file is about the invariants the worker depends on.
-
 use rrouter_store::{OutboxStatus, Store, WebhookPatch, DELIVERY_LEASE_SECS};
 use tokio::runtime::Runtime;
 
@@ -144,7 +138,6 @@ fn endpoint_round_trips_and_validates_its_input() {
         assert_eq!(patched.updated_at, Some(200));
         assert_eq!(patched.created_at, 100);
 
-        // A partial edit cannot produce an invalid endpoint.
         assert!(store
             .update_webhook(
                 row.id,
@@ -279,8 +272,6 @@ fn claim_leases_and_complete_settles_once() {
             .expect("claim")
             .is_empty());
 
-        // A crash while delivering is reclaimable once the lease expires, and the retry
-        // still counts as an attempt.
         assert_eq!(
             store
                 .recover_stale_events(100 + DELIVERY_LEASE_SECS)
@@ -416,7 +407,6 @@ fn an_unmatched_event_is_terminal_and_never_counted_as_delivered() {
             Some("no enabled subscriber for this event type")
         );
 
-        // Terminal: never retried, but pruned like any other finished row.
         assert!(store
             .claim_due_events(100_000, 8)
             .await

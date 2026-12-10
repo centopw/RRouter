@@ -115,13 +115,10 @@ export function ModelsSection({
   const [providerFilter, setProviderFilter] = useState<string | null>(null);
   const [showUnusable, setShowUnusable] = useState(false);
 
-  // The free-mode wire names only compiled providers; the catalog supplies a custom
-  // provider's display name and ref code so this list matches the Models page.
   const providers = useModelProviders();
   const labeled = useMemo(() => withProviderLabels(models, providers.data), [models, providers.data]);
   const buckets = useMemo(() => partitionModels(labeled), [labeled]);
 
-  // If the chosen provider disappears after a refresh, reset cleanly to all providers.
   const activeProvider =
     providerFilter !== null && buckets.providers.some((entry) => entry.id === providerFilter)
       ? providerFilter
@@ -242,7 +239,6 @@ export function ModelsSection({
         </div>
       ) : (
         <>
-          {/* Desktop table */}
           <div className="hidden overflow-x-auto border-t border-rule md:block">
             <table className="w-full border-collapse text-left">
               <thead>
@@ -353,7 +349,6 @@ export function ModelsSection({
             </table>
           </div>
 
-          {/* Mobile card list */}
           <ul className="divide-y divide-rule border-t border-rule md:hidden">
             {visible.map((row) => {
               const key = modelKey(row);

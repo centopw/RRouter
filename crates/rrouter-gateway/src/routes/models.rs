@@ -1,5 +1,3 @@
-//! `/v1/models`, the model registry admin routes, and the alias / disabled-model routes.
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -19,19 +17,13 @@ use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::models_registry::{self, SOURCE_CUSTOM, SOURCE_UPSTREAM};
 use crate::state::{AppState, Caller};
 
-/// One `/v1/models` entry before preset grouping: the id, who owns it, and the registry
-/// row that describes its limits and capabilities.
 struct ListedModel {
     id: String,
     provider: String,
     meta: Option<models_registry::ModelItem>,
-    /// Present for combos: the per-member target sets and the aggregate they fold to.
     combo: Option<ComboMetadata>,
 }
 
-/// Models a client can actually call: the registry (already limited to connected
-/// providers) plus aliases and combos. Group grants filter both explicit groups and
-/// their models; implicit provider buckets stay open.
 pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let caller = match state.authenticate(&headers).await {
         Ok(caller) => caller,
@@ -39,9 +31,6 @@ pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap)
             return crate::error::error_response(Dialect::OpenAiChat, &e);
         }
     };
-    // Every enabled provider row is advertised, so a caller can pin the exact provider.
-    // A bare id served by several providers appears once per provider, which is what the
-    // Models board shows too.
     let registry = match models_registry::list(&state).await {
         Ok(items) => items,
         Err(e) => return admin_error(&e),
@@ -75,8 +64,6 @@ pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap)
         })
         .collect();
 
-    // Names the gateway owns are not registry rows. An alias that collides with a real
-    // model id keeps the model's routing and metadata.
     for alias in &snapshot.aliases {
         if known_ids.contains(alias.alias.as_str()) {
             continue;
@@ -88,12 +75,6 @@ pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap)
             combo: None,
         });
     }
-    // A combo whose name equals a registry id is advertised as the combo, because that is
-    // what routing serves for that name; the registry row stays reachable as
-    // `provider/id`. An alias outranks a combo (routing resolves the alias first), so a
-    // colliding combo is not advertised a second time; it stays reachable as
-    // `combo:<name>`. Aliases win even where the alias entry itself is skipped because a
-    // registry row already spells the id.
     let alias_names: BTreeSet<&str> = snapshot
         .aliases
         .iter()
@@ -123,13 +104,6 @@ fn without_display(mut meta: models_registry::ModelItem) -> models_registry::Mod
     meta
 }
 
-/// Apply the default preset's groups and visibility to the flat `/v1/models` list.
-///
-/// The OpenAI shape stays a flat `data` array. Grouping is additive metadata: every entry
-/// gains `group` (a group id) and the response gains an ordered `groups` array. The
-/// default preset is the discovery policy: an item explicitly hidden is omitted, a group
-/// toggled off is omitted with its models, and `auto_include_new: false` drops models the
-/// preset never named. Routing is unaffected; hidden models still serve requests by name.
 async fn grouped_models(
     state: &AppState,
     created: i64,
@@ -150,8 +124,6 @@ async fn grouped_models(
         .iter()
         .filter_map(|group| group.provider.as_deref().map(|p| (p, group.id.as_str())))
         .collect();
-    // A group grant scopes discovery: its models and bucket disappear for callers that
-    // do not match. Implicit provider buckets have no grant and stay open.
     let denied: HashSet<&str> = explicit_groups
         .iter()
         .filter(|group| {
@@ -174,9 +146,6 @@ async fn grouped_models(
         })
         .unwrap_or_default();
 
-    // A model joins its explicit group, else the explicit provider bucket, else an
-    // implicit provider bucket. Items and groups hidden from discovery are dropped here,
-    // before ordering, so they cannot contribute an empty section.
     let mut resolved: Vec<(String, String, String, u32)> = Vec::with_capacity(models.len());
     let mut used_groups: HashSet<String> = HashSet::new();
     let mut implicit: Vec<&str> = Vec::new();
@@ -225,8 +194,6 @@ async fn grouped_models(
         resolved.push((id.clone(), provider.clone(), group, position));
     }
 
-    // Explicit groups keep their stored order; implicit provider buckets follow in
-    // first-seen order. Only groups with a listed model are advertised.
     let mut group_order: Vec<(String, String, Option<String>, Option<String>)> = Vec::new();
     for group in explicit_groups {
         if !used_groups.contains(&group.id) {
@@ -285,8 +252,6 @@ async fn grouped_models(
             })
         })
         .collect();
-    // Keyed by provider too: the same id on two providers carries its own limits and
-    // capabilities, and the advertised ref is pinned to one of them.
     let meta_by_ref: HashMap<(&str, &str), &models_registry::ModelItem> = models
         .iter()
         .filter_map(|model| {
@@ -325,10 +290,6 @@ async fn grouped_models(
                     None,
                     Some(provider.as_str()),
                 ));
-                // A provider bucket advertises the provider's shorthand. A free-form
-                // group namespaces the ref with its stable slug and still pins the
-                // provider: `slug/code/model` leaves no ambiguity when several providers
-                // serve the same id, and renaming `name` never breaks clients.
                 let code = state.provider_code(&provider);
                 let qualifier = if source.is_some() {
                     code
@@ -352,8 +313,6 @@ async fn grouped_models(
     (data, groups)
 }
 
-/// The OpenAI model object plus the additive capability metadata clients use to pick a
-/// model. Unknown fields are omitted, never invented.
 fn model_json(
     id: &str,
     bare: Option<&str>,
@@ -365,7 +324,6 @@ fn model_json(
 ) -> Value {
     let mut object = Map::new();
     object.insert("id".into(), Value::String(id.to_string()));
-    // The bare id remains available to clients that need it, without a second request.
     if let Some(bare) = bare {
         object.insert("model".into(), Value::String(bare.to_string()));
     }
@@ -375,7 +333,6 @@ fn model_json(
     if let Some(group) = group {
         object.insert("group".into(), Value::String(group.to_string()));
     }
-    // Additive for combos only; OpenAI-compatible clients ignore unknown keys.
     if let Some(combo) = combo {
         object.insert("members".into(), combo.members_json());
         object.insert("aggregate".into(), combo.aggregate_json());
@@ -398,17 +355,12 @@ fn model_json(
         );
     }
     let caps = meta.capabilities;
-    // A combo with an unresolved or empty target set advertises no capability block at
-    // all, exactly as before the metadata rework: the members are not all known, so no
-    // flag can be promised and no modality list can be stated.
     let combo_unknown = combo.is_some_and(|combo| {
         combo
             .aggregate
             .as_ref()
             .is_none_or(|aggregate| aggregate.guaranteed_capabilities.is_none())
     });
-    // Modalities are emitted only when something is actually known. A bare upstream id
-    // with no limits and no modality flag must not claim text-only or audio support.
     if !combo_unknown
         && (meta.context.is_some()
             || meta.max_output.is_some()
@@ -488,11 +440,6 @@ fn model_json(
     Value::Object(object)
 }
 
-/// `GET /v1/models/{id}`: the OpenAI model object for a routable `id` or `provider/id`.
-///
-/// Routable means the registry lists the model for a provider connected right now and
-/// the model is not disabled; aliases and combos are routable names the gateway owns.
-/// Anything else is the OpenAI 404 `model_not_found`, never a guess.
 pub async fn get_model(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -523,8 +470,6 @@ pub async fn get_model(
     }
 }
 
-/// What `GET /v1/models/{id}` resolved to: owner, advertised id, bare id, metadata,
-/// and — for a combo — the per-member target sets plus the aggregate.
 type RoutedModel = (
     String,
     String,
@@ -533,16 +478,11 @@ type RoutedModel = (
     Option<ComboMetadata>,
 );
 
-/// Which provider owns `reference` and what the gateway knows about the model, when it
-/// can route the name. A free-form group prefix (`main/model`) resolves through the
-/// default preset; a registered provider prefix stays authoritative.
 async fn routable_model(
     state: &AppState,
     reference: &str,
     caller: &Caller,
 ) -> rrouter_core::Result<Option<RoutedModel>> {
-    // `provider/id` only splits when the prefix names a provider (id or shorthand): ids
-    // such as `meta-llama/Llama-3-70B` carry a slash of their own.
     let (provider, bare) = match reference.split_once('/') {
         Some((prefix, rest)) => match state.provider_by_ref(prefix) {
             Some(provider) => (Some(provider), rest),
@@ -553,8 +493,6 @@ async fn routable_model(
     let snapshot = RegistrySnapshot::load(state).await?;
     let index = snapshot.index();
 
-    // Routing prefers a gateway-owned name over a registry row with the same spelling
-    // (`Planner::targets`): alias first, then combo, then the registry grammar.
     if let Some(alias) = snapshot
         .aliases
         .iter()
@@ -598,9 +536,6 @@ async fn routable_model(
         )));
     }
 
-    // A free-form group namespaces the ref: `group/provider/model`. The provider segment
-    // is required (id or shorthand), so a group with members from several providers can
-    // never be ambiguous.
     if provider.is_none() {
         if let Some((head, rest)) = reference.split_once('/') {
             if let Some((segment, id)) = rest.split_once('/') {
@@ -649,16 +584,8 @@ async fn routable_model(
     Ok(None)
 }
 
-/// How long a connection create/update waits for the provider's model list before
-/// detaching the fetch. Long enough for a normal catalogue, short enough that a slow
-/// provider does not hold the admin response hostage.
 pub const INITIAL_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
 
-/// Fetch a connection's models once, for a caller that already owns a task.
-///
-/// The registry lists a provider's real catalog without an extra click; a provider that
-/// cannot enumerate (codex) or a failed fetch is logged and otherwise ignored — the
-/// catalog rows remain.
 pub async fn initial_fetch(state: Arc<AppState>, id: Uuid) {
     let Ok(Some(conn)) = state.store.get_connection(id).await else {
         return;
@@ -674,15 +601,10 @@ pub async fn initial_fetch(state: Arc<AppState>, id: Uuid) {
     }
 }
 
-/// Spawn [`initial_fetch`]; the returned handle is awaitable or droppable.
 pub fn spawn_initial_fetch(state: Arc<AppState>, id: Uuid) -> tokio::task::JoinHandle<()> {
     tokio::spawn(initial_fetch(state, id))
 }
 
-/// Await the initial fetch for at most `bound`.
-///
-/// A timed-out handle is dropped, which detaches (not aborts) the spawned task: the
-/// catalogue still lands a moment later and the admin request returns now.
 pub async fn wait_initial_fetch_within(state: Arc<AppState>, id: Uuid, bound: std::time::Duration) {
     let handle = spawn_initial_fetch(state, id);
     if tokio::time::timeout(bound, handle).await.is_err() {
@@ -693,7 +615,6 @@ pub async fn wait_initial_fetch_within(state: Arc<AppState>, id: Uuid, bound: st
     }
 }
 
-/// The production bound for connection create/update and OAuth completion.
 pub async fn wait_initial_fetch(state: Arc<AppState>, id: Uuid) {
     wait_initial_fetch_within(state, id, INITIAL_FETCH_TIMEOUT).await;
 }
@@ -711,12 +632,10 @@ pub async fn list_aliases(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `POST /api/aliases` with `{alias, target}`.
 pub async fn create_alias(State(state): State<Arc<AppState>>, body: Body) -> Response {
     upsert_alias(&state, body).await
 }
 
-/// `PUT /api/aliases` with `{alias, target}`.
 pub async fn update_alias(State(state): State<Arc<AppState>>, body: Body) -> Response {
     upsert_alias(&state, body).await
 }
@@ -730,9 +649,6 @@ async fn upsert_alias(state: &AppState, body: Body) -> Response {
     else {
         return admin_error(&Error::BadRequest("alias and target are required".into()));
     };
-    // A name has one owner and routing resolves the alias first. A name an alias already
-    // holds stays an alias (the upsert updates its target), but a fresh alias must not
-    // take a name a combo owns.
     let existing = match state.store.alias_target(&alias).await {
         Ok(existing) => existing.is_some(),
         Err(e) => return admin_error(&e),
@@ -754,7 +670,6 @@ async fn upsert_alias(state: &AppState, body: Body) -> Response {
     }
 }
 
-/// `DELETE /api/aliases?alias=x` (or `{alias}` in the body).
 pub async fn delete_alias(
     State(state): State<Arc<AppState>>,
     req: axum::extract::Request,
@@ -796,16 +711,6 @@ async fn set_disabled(state: &AppState, model: &str, disabled: bool) -> Response
     }
 }
 
-// ----- model registry --------------------------------------------------------------
-
-/// Compute `(reference, also_matches)` for one registry row against the default preset
-/// layout.
-///
-/// - A model in a free-form group gets canonical `<slug>/<code>/<id>`, with its other
-///   accepted spellings (`<slug>/<provider>/<id>`, legacy `<name>/...` when renamed,
-///   `<code>/<id>`, `<provider>/<id>`, and bare `<id>`) in `also_matches`.
-/// - An ungrouped / provider-bucket model gets canonical `<provider>/<id>`, with
-///   `<code>/<id>` (when different) and bare `<id>` in `also_matches`.
 fn canonical_refs_for(
     item: &models_registry::ModelItem,
     layout: Option<&rrouter_store::LayoutDocument>,
@@ -852,10 +757,6 @@ fn canonical_refs_for(
     (canonical, also_matches)
 }
 
-/// `GET /api/models`: the merged registry, sorted by `provider`, then `id`.
-///
-/// Each row preserves `"ref"` (`provider/id`, the layout item key) and adds `"reference"`
-/// (the canonical callable ref) plus `"also_matches"` (the other accepted spellings).
 pub async fn registry_list(State(state): State<Arc<AppState>>) -> Response {
     let layout = state
         .store
@@ -884,15 +785,6 @@ pub async fn registry_list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `GET /api/models/providers`: every routable provider, with whether it has an active
-/// connection and whether it can enumerate its own models.
-/// A copy-pasteable origin for the provider's base-URL field, or `None` when the manifest
-/// declares no usable host.
-///
-/// For a placeholder manifest (`RESOURCE.openai.azure.com`) the first host label becomes
-/// `<resource>`, so the example shows the *shape* to fill in instead of a value that the
-/// save validation would refuse. Only the origin is returned: an override is an origin and
-/// the gateway grafts the provider's endpoint path onto it (see `proxy::endpoint`).
 fn base_url_example(spec: &rrouter_auth::ProviderSpec) -> Option<String> {
     let (scheme, rest) = spec.base_url.split_once("://")?;
     let authority = rest.split(['/', '?', '#']).next()?;
@@ -910,11 +802,6 @@ fn base_url_example(spec: &rrouter_auth::ProviderSpec) -> Option<String> {
     Some(format!("{scheme}://{host}"))
 }
 
-/// `GET /api/models/providers` — the provider catalog with this caller's reach.
-///
-/// `has_connection` and `scope` are computed from the connections the caller may see, so a
-/// team account is never told that another team (or the instance) has an account it cannot
-/// use. For global authority the answer is the whole instance, exactly as before.
 pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let scope = match super::teams::reader_teams(&state, &headers).await {
         Ok(scope) => scope,
@@ -937,21 +824,18 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
     }
     let mut data: Vec<Value> = rrouter_auth::all()
         .map(|spec| {
+            let (currency, usd_rate) = state.provider_currency(spec.id);
             json!({
+                "currency": currency,
+                "usd_rate": usd_rate,
                 "id": spec.id,
                 "display": spec.display,
-                // How this provider authenticates, so the dashboard can offer
-                // "subscription" and "API key" as separate paths instead of guessing.
                 "kind": match spec.kind {
                     rrouter_auth::ProviderKind::OAuth => "oauth",
                     rrouter_auth::ProviderKind::ApiKey => "api_key",
                     rrouter_auth::ProviderKind::Local => "local",
                 },
                 "has_connection": active.contains(spec.id),
-                // `global` = a shared instance account the caller can see (serves
-                // non-team keys); `team` = only a team-owned account is reachable;
-                // `none` = nothing. A team account never sees a shared row, so it can
-                // never be told `global` from the instance's own accounts.
                 "scope": if shared.contains(spec.id) {
                     "global"
                 } else if active.contains(spec.id) {
@@ -962,28 +846,17 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
                 "listed": models_registry::can_list(spec.id),
                 "code": state.provider_code(spec.id),
                 "custom": false,
-                // The wire the provider speaks natively. The picker shows this instead
-                // of repeating "lists its models" for every API-key provider.
                 "dialect": spec.default_dialect.as_str(),
-                // Provider-native server compaction. Anthropic exposes it inside
-                // `/v1/messages` (beta header + context_management/compaction); OpenAI
-                // exposes `/responses/compact`. Codex's subscription backend does not.
                 "compaction": match spec.id {
                     "openai" => Some("openai_responses"),
                     "anthropic" | "claude" => Some("anthropic_messages"),
                     _ => None,
                 },
-                // A provider whose manifest host is a placeholder (Azure OpenAI's
-                // `RESOURCE.openai.azure.com`) cannot route until the connection supplies
-                // its own resource URL, so the dashboard must ask for one.
                 "requires_base_url_override": spec.base_url_requires_override,
                 "base_url_example": base_url_example(spec),
             })
         })
         .collect();
-    // Operator-defined providers are part of the same catalog: same id namespace, same
-    // connection rules, same refs. They carry their own transport instead of a compiled
-    // one, which the dashboard shows as `custom`.
     let customs: Vec<_> = state
         .providers
         .read()
@@ -992,6 +865,8 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
     for profile in customs {
         let has_connection = active.contains(&profile.provider);
         data.push(json!({
+            "currency": profile.currency,
+            "usd_rate": profile.usd_rate,
             "id": profile.provider,
             "display": profile.display,
             "kind": "api_key",
@@ -1008,7 +883,6 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
             "custom": true,
             "dialect": profile.dialect,
             "compaction": null,
-            // A custom provider's base URL is the provider's own; accounts inherit it.
             "requires_base_url_override": false,
             "base_url": profile.base_url,
             "base_url_example": profile.base_url,
@@ -1018,7 +892,6 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
     ok_json(json!({ "data": data }))
 }
 
-/// `POST /api/models/sync`: replace every `synced` row from models.dev.
 pub async fn sync(State(state): State<Arc<AppState>>) -> Response {
     match models_registry::sync(&state).await {
         Ok((models, providers, synced_at)) => ok_json(json!({
@@ -1031,8 +904,6 @@ pub async fn sync(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `POST /api/models/fetch` with `{connection_id}`: store the provider's own model list
-/// as `upstream` rows.
 pub async fn fetch(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -1056,7 +927,6 @@ pub async fn fetch(State(state): State<Arc<AppState>>, body: Body) -> Response {
         )));
     };
     if !models_registry::can_list(&conn.provider) {
-        // Contract: 400 plus an explanation the UI can show next to the disabled button.
         return admin_error(&Error::BadRequest(format!(
             "{} has no model list endpoint; add models with POST /api/models/custom",
             conn.provider
@@ -1079,12 +949,8 @@ async fn fetch_upstream(
             state.http_for(creds)
         })
         .await?;
-    // The catalogue is per account, so it leaves through that account's own address: a
-    // list request from the gateway's address would contradict every chat request.
     let http = state.http_for(&creds)?;
 
-    // Google Antigravity publishes no `GET /models`: its catalogue is a project-scoped
-    // `POST /v1internal:fetchAvailableModels` on the production Cloud Code Assist host.
     if spec.id == rrouter_auth::antigravity::PROVIDER_ID {
         let project = rrouter_auth::antigravity::project_id(&creds).ok_or_else(|| {
             Error::BadRequest(
@@ -1123,8 +989,6 @@ async fn fetch_upstream(
         return store_fetched(state, conn, status, items).await;
     }
 
-    // Qoder's catalogue is a COSY-signed, per-account `GET`; it is also the only source of
-    // the `model_config` block every envelope must carry.
     if spec.id == rrouter_auth::qoder::PROVIDER_ID {
         let signer = rrouter_auth::qoder::resolve(&http, &creds).await?;
         let base = creds
@@ -1168,14 +1032,10 @@ async fn fetch_upstream(
 
     let base = creds.base_url_override.as_deref().unwrap_or(spec.base_url);
     let mut url = match (creds.base_url_override.as_deref(), spec.models_url) {
-        // An override points at a different deployment, so its catalogue wins.
         (Some(_), _) => models_registry::models_url(base),
         (None, Some(explicit)) => explicit.to_string(),
         (None, None) => models_registry::models_url(base),
     };
-    // Anthropic's list paginates (default 20). Asking for the maximum page once avoids a
-    // "latest models missing" list without implementing cursor paging this endpoint does
-    // not need for its other providers.
     if matches!(conn.provider.as_str(), "claude" | "anthropic") && !url.contains('?') {
         url.push_str("?limit=1000");
     }
@@ -1207,11 +1067,6 @@ async fn fetch_upstream(
     store_fetched(state, conn, status, models_registry::parse_models(&body)).await
 }
 
-/// `POST <prod>/v1internal:fetchAvailableModels` with the account's Cloud project.
-///
-/// Kept independent of `AppState` so the request shape and parser are testable against a
-/// mock host. `quotaInfo` is parsed past (the registry has no quota column); ids and
-/// `displayName` become upstream rows.
 async fn fetch_cca_models(
     http: &reqwest::Client,
     base: &str,
@@ -1257,7 +1112,6 @@ async fn fetch_cca_models(
     Ok((status, rrouter_auth::antigravity::available_models(&body)))
 }
 
-/// Persist one connection's fetched catalogue as `upstream` rows and echo the result.
 async fn store_fetched(
     state: &AppState,
     conn: &Connection,
@@ -1277,6 +1131,11 @@ async fn store_fetched(
         .iter()
         .filter(|item| !known.contains(&(conn.provider.clone(), item.id.clone())))
         .count();
+    let usd_per_unit = state
+        .store
+        .provider_profile(&conn.provider)
+        .await?
+        .map_or(1.0, |profile| profile.usd_rate);
     for item in &items {
         state
             .store
@@ -1287,7 +1146,10 @@ async fn store_fetched(
                 context: item.context,
                 max_output: item.max_output,
                 caps: item.caps.clone(),
-                cost: item.cost.clone(),
+                cost: item
+                    .cost
+                    .as_ref()
+                    .map(|cost| models_registry::cost_to_usd(cost, usd_per_unit)),
                 source: SOURCE_UPSTREAM.to_string(),
                 updated_at: 0,
             })
@@ -1303,7 +1165,6 @@ async fn store_fetched(
     }))
 }
 
-/// `POST /api/models/custom`: upsert one operator-defined row.
 pub async fn custom(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -1313,9 +1174,6 @@ pub async fn custom(State(state): State<Arc<AppState>>, body: Body) -> Response 
     else {
         return admin_error(&Error::BadRequest("provider and id are required".into()));
     };
-    // The id is a path segment of every ref that names this row, so it is stored in its
-    // canonical spelling whatever an operator typed (`My Model` -> `my-model`); the
-    // provider is a registry key and stays exactly as named.
     let id = rrouter_store::canonical_name(&id);
     if id.is_empty() {
         return admin_error(&Error::BadRequest(
@@ -1345,7 +1203,6 @@ pub async fn custom(State(state): State<Arc<AppState>>, body: Body) -> Response 
     }
 }
 
-/// `DELETE /api/models/custom?provider=…&id=…`: only a `custom` row may be removed this way.
 pub async fn delete_custom(
     State(state): State<Arc<AppState>>,
     Query(query): Query<Vec<(String, String)>>,
@@ -1367,8 +1224,6 @@ pub async fn delete_custom(
     }
 }
 
-/// `POST /api/models/test` with `{model}`: one real 16-token completion through the
-/// planner and dispatcher the proxy uses.
 pub async fn test(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -1378,8 +1233,6 @@ pub async fn test(State(state): State<Arc<AppState>>, body: Body) -> Response {
         return admin_error(&Error::BadRequest("model is required".into()));
     };
     let started = Instant::now();
-    // Same entry point a client call takes, so "test" cannot pass on a code path the
-    // proxy never runs (it did once: the probe bypassed forced streaming).
     let mut request = ChatRequest::new(model.clone());
     request.messages.push(Message::text(Role::User, "ping"));
     request.max_tokens = Some(16);
@@ -1399,7 +1252,6 @@ pub async fn test(State(state): State<Arc<AppState>>, body: Body) -> Response {
     }
 }
 
-/// A failed probe is still an HTTP 200: the UI renders both outcomes.
 fn test_failure(error: &Error, started: Instant) -> Response {
     ok_json(json!({
         "ok": false,
@@ -1425,7 +1277,6 @@ fn reply_text(response: &ChatResponse) -> String {
         .join("")
 }
 
-/// Request headers for one outbound provider call, auth included.
 fn provider_headers(
     spec: &ProviderSpec,
     creds: &rrouter_auth::Credentials,
@@ -1450,8 +1301,6 @@ fn transport_error(e: reqwest::Error) -> Error {
     }
 }
 
-/// The nine known capability keys the body stated; absent keys fall through to the row
-/// this one overlays.
 fn capabilities_from(value: &Value) -> Value {
     const KEYS: [&str; 9] = [
         "vision",
@@ -1491,7 +1340,6 @@ pub(crate) fn str_field(value: &Value, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
-/// Minimal `?k=v&k2=v2` reader, percent-decoding `%XX` sequences.
 pub(crate) fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;
@@ -1542,8 +1390,6 @@ mod tests {
         assert_eq!(query_param("x=1", "alias"), None);
     }
 
-    /// The CCA catalogue is a project-scoped POST, not `GET /models`: the request must
-    /// carry the Bearer token and `{project}`, and the `models` map keys become ids.
     #[tokio::test]
     async fn cca_fetch_posts_the_project_and_parses_the_catalogue() {
         let server = wiremock::MockServer::start().await;
@@ -1589,8 +1435,6 @@ mod tests {
         );
     }
 
-    /// A rejected catalogue is an upstream error the dashboard can show, and it never
-    /// carries the access token in the message.
     #[tokio::test]
     async fn cca_fetch_reports_upstream_rejection() {
         let server = wiremock::MockServer::start().await;
@@ -1649,9 +1493,6 @@ mod tests {
         })
     }
 
-    /// `store_fetched` persists live catalog pricing (including zero-cost models like
-    /// OpenCode's `big-pickle` and OpenRouter's `:free` models) while preserving existing
-    /// synced prices for providers whose `/models` response carries no pricing.
     #[tokio::test]
     async fn store_fetched_persists_live_pricing_and_keeps_unpriced_providers_unchanged() {
         let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
@@ -1666,8 +1507,6 @@ mod tests {
             .await
             .expect("opencode connection");
 
-        // Seed a synced price for an unpriced upstream entry to prove `cost: None`
-        // preserves existing pricing (via coalesce) instead of wiping it.
         store
             .upsert_model(&ModelRow {
                 provider: "opencode".into(),

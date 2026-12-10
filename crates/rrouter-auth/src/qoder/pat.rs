@@ -1,20 +1,3 @@
-//! Personal access token (`pt-…`) → job token (`jt-…`) exchange.
-//!
-//! A `pt-` PAT cannot sign COSY requests directly, so it is exchanged once per process for
-//! a short-lived job token. Two endpoints are involved, neither of them COSY-signed:
-//!
-//! 1. `POST {openapi}/api/v1/jobToken/exchange` with `{"personal_token": "pt-…"}` answers
-//!    `{"token": "jt-…", "refresh_token"?, "expires_at"|"expires_in"?}`.
-//! 2. `GET {openapi}/api/v1/userinfo` with `Authorization: Bearer <jt-…>` answers the
-//!    account record; its `id` / `userId` / `user_id` is the `Cosy-User` value signing
-//!    needs. When that call fails the connection's `credentials.extra.user_id` is used.
-//!
-//! The resolved credential is cached per (PAT, openapi origin). A cached entry is reused
-//! until it is within [`REFRESH_BUFFER`] of its expiry, so normal traffic never blocks on
-//! the exchange; concurrent first requests share one flight instead of each exchanging.
-//! Neither the PAT nor the job token is logged, echoed in errors or persisted: they live
-//! only in this process's cache and in the connection's existing `api_key` column.
-
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -28,28 +11,16 @@ use rrouter_core::{Error, Result};
 use super::cosy::{self, QoderCredentials};
 use super::{PAT_PREFIX, PROVIDER_ID};
 
-/// Origin hosting the exchange and userinfo endpoints for the default (international)
-/// region. A CN deployment points [`resolve_at`] at `https://openapi.qoder.com.cn`.
 pub const OPENAPI_BASE: &str = "https://openapi.qoder.sh";
 
-/// The client the reference implementation presents to the exchange. The endpoint is not
-/// COSY-signed, but the impersonation headers are still part of the contract.
 const USER_AGENT: &str = "qodercli/1.0.0";
 
-/// How long a job token is reused before it is exchanged again. The response usually
-/// carries [`expires_at`](https://en.wikipedia.org/wiki/ISO_8601); this is the fallback for
-/// a response that carries no expiry at all.
 const DEFAULT_TTL: Duration = Duration::from_secs(24 * 60 * 60);
 
-/// Re-exchange once the cached token is this close to expiring, so a request never has to
-/// fail on a job token that expires between the cache check and the upstream call.
 const REFRESH_BUFFER: Duration = Duration::from_secs(5 * 60);
 
-/// Deadline for one exchange or userinfo call.
 const TIMEOUT: Duration = Duration::from_secs(15);
 
-/// One resolved PAT: the job token, the account's user id, and when the token stops being
-/// usable.
 #[derive(Debug, Clone)]
 struct Resolved {
     token: String,
@@ -57,11 +28,6 @@ struct Resolved {
     expires: Instant,
 }
 
-/// Resolve a connection's COSY-signable credential.
-///
-/// A `dt-` device token is returned unchanged (and costs no network call). A `pt-` PAT is
-/// exchanged for a job token, and its user id is resolved from `userinfo` with
-/// `credentials.extra.user_id` as the fallback when that call fails.
 pub async fn resolve(
     http: &reqwest::Client,
     source: &crate::credentials::Credentials,
@@ -69,11 +35,6 @@ pub async fn resolve(
     resolve_at(http, source, OPENAPI_BASE).await
 }
 
-/// [`resolve`] against an explicit openapi origin.
-///
-/// The origin is part of the cache identity, so the same PAT used against two regions
-/// (intl and CN) never shares a job token. Tests use this to point at a mock; it is also
-/// the hook a CN deployment needs.
 pub async fn resolve_at(
     http: &reqwest::Client,
     source: &crate::credentials::Credentials,
@@ -85,8 +46,6 @@ pub async fn resolve_at(
     }
     let resolved = resolve_pat(http, &parsed.token, &parsed.user_id, openapi_base).await?;
     let machine_id = if parsed.machine_id.is_empty() {
-        // A PAT-only connection has no user id until userinfo answers, so the machine id
-        // could not be derived by `cosy::signer`; derive it now that the id is known.
         cosy::derive_machine_id(&resolved.user_id)
     } else {
         parsed.machine_id
@@ -100,7 +59,6 @@ pub async fn resolve_at(
     })
 }
 
-/// Resolve one PAT to a job token plus user id, through the cache and one shared flight.
 async fn resolve_pat(
     http: &reqwest::Client,
     pat: &str,
@@ -111,8 +69,6 @@ async fn resolve_pat(
     if let Some(hit) = fresh(&key) {
         return Ok(hit);
     }
-    // Every concurrent caller for this (PAT, origin) waits on the same flight, so exactly
-    // one exchange goes out; the others read the value it stores.
     let flight = flight(&key);
     let _guard = flight.lock().await;
     if let Some(hit) = fresh(&key) {
@@ -145,8 +101,6 @@ struct Exchanged {
     expires: Instant,
 }
 
-/// One exchange. The request carries the PAT in the body only; neither the response body
-/// nor this error ever echoes a token.
 async fn exchange(http: &reqwest::Client, pat: &str, openapi_base: &str) -> Result<Exchanged> {
     let url = format!("{}/api/v1/jobToken/exchange", trim(openapi_base));
     let response = http
@@ -174,8 +128,6 @@ async fn exchange(http: &reqwest::Client, pat: &str, openapi_base: &str) -> Resu
         .await
         .map_err(|e| Error::Transport(format!("qoder job-token exchange body: {e}")))?;
     if !status.is_success() {
-        // The upstream body is deliberately not forwarded: it is not needed to diagnose a
-        // refused PAT, and a mistyped token in the request must not come back anywhere.
         return Err(Error::Upstream {
             provider: PROVIDER_ID.into(),
             status: status.as_u16(),
@@ -201,8 +153,6 @@ async fn exchange(http: &reqwest::Client, pat: &str, openapi_base: &str) -> Resu
     })
 }
 
-/// The account's user id for a job token, or `None` on any failure (the caller falls back
-/// to the connection's stored id).
 async fn user_info(http: &reqwest::Client, token: &str, openapi_base: &str) -> Option<String> {
     let url = format!("{}/api/v1/userinfo", trim(openapi_base));
     let response = http
@@ -226,11 +176,6 @@ async fn user_info(http: &reqwest::Client, token: &str, openapi_base: &str) -> O
         .map(str::to_string)
 }
 
-/// Absolute expiry of an exchange response.
-///
-/// `expires_at` is RFC 3339 (or unix seconds); `expires_in` is milliseconds, matching the
-/// reference client's `Date.now() + expires_in`. A response with neither gets
-/// [`DEFAULT_TTL`].
 fn expiry(payload: &Value) -> Instant {
     if let Some(at) = payload.get("expires_at").and_then(unix_of) {
         let now = unix_now();
@@ -244,12 +189,8 @@ fn expiry(payload: &Value) -> Instant {
     Instant::now() + DEFAULT_TTL
 }
 
-/// Unix seconds from a number (seconds, or milliseconds when implausibly large) or from an
-/// RFC 3339 string.
 fn unix_of(value: &Value) -> Option<i64> {
     if let Some(number) = value.as_i64() {
-        // A millisecond stamp is ~1000x a seconds stamp; 10^11 seconds is year 5138, so
-        // anything larger is a millisecond value.
         return Some(if number > 100_000_000_000 {
             number / 1_000
         } else {
@@ -259,8 +200,6 @@ fn unix_of(value: &Value) -> Option<i64> {
     parse_rfc3339(value.as_str()?)
 }
 
-/// Minimal RFC 3339 (`2026-04-08T18:59:59Z`); an explicit offset is parsed as UTC, which is
-/// only used to decide when to re-exchange.
 fn parse_rfc3339(raw: &str) -> Option<i64> {
     let bytes = raw.as_bytes();
     if bytes.len() < 19 {
@@ -275,7 +214,6 @@ fn parse_rfc3339(raw: &str) -> Option<i64> {
     Some(days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second)
 }
 
-/// Days since 1970-01-01 (H. Hinnant).
 fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     let y = if month <= 2 { year - 1 } else { year };
     let era = y.div_euclid(400);
@@ -297,7 +235,6 @@ fn trim(base: &str) -> &str {
     base.trim().trim_end_matches('/')
 }
 
-/// Cache identity: one entry per (PAT, origin). The PAT is hashed, never stored as a key.
 fn cache_key(openapi_base: &str, pat: &str) -> String {
     let mut hash = Sha256::new();
     hash.update(trim(openapi_base).as_bytes());
@@ -343,7 +280,6 @@ fn flights() -> &'static Flights {
     &FLIGHTS
 }
 
-/// The lock one (PAT, origin) resolves under.
 fn flight(key: &str) -> Arc<AsyncMutex<()>> {
     Arc::clone(
         flights()

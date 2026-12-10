@@ -2,7 +2,6 @@ import { Check, Copy } from "@phosphor-icons/react";
 import { cx } from "../../lib/cx";
 import { useCopy } from "./useCopy";
 
-/** A small, icon-only clipboard action that sits next to a selectable value. */
 export function CopyIconButton({
   value,
   label = "Copy",
@@ -32,7 +31,6 @@ export function CopyIconButton({
           <Copy size={13} aria-hidden />
         )}
       </button>
-      {/* The label swap is not announced; this is the only cue for a screen reader. */}
       <span role="status" aria-live="polite" className="sr-only">
         {done ? "Copied to clipboard" : ""}
       </span>

@@ -1,41 +1,25 @@
-//! PKCE (RFC 7636) primitives and authorization-URL construction.
-//!
-//! The verifier is 32 bytes of CSPRNG output, base64url-encoded without padding
-//! (43 chars, inside the RFC's 43–128 range); the challenge is `SHA-256(verifier)`
-//! base64url-encoded. Both are byte-exact requirements of the providers, so the
-//! encoding here is exercised by tests against the RFC's own example vector.
-
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use rand::RngCore;
 use sha2::{Digest, Sha256};
 
-/// A fresh code verifier: 32 random bytes, base64url, no padding.
 pub fn generate_verifier() -> String {
     let mut bytes = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// `BASE64URL(SHA256(ASCII(verifier)))`, per RFC 7636 §4.2.
 pub fn challenge_for(verifier: &str) -> String {
     let digest = Sha256::digest(verifier.as_bytes());
     URL_SAFE_NO_PAD.encode(digest)
 }
 
-/// A fresh CSRF `state` value: 24 random bytes, base64url.
 pub fn generate_state() -> String {
     let mut bytes = [0u8; 24];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// OpenRouter's authorize URL.
-///
-/// OpenRouter is PKCE-shaped but not RFC 6749-shaped: it takes `callback_url` instead
-/// of `redirect_uri`, has no client id or scope, and returns an API key rather than an
-/// access token. The verifier is still required, so a code shown on screen (headless
-/// mode) cannot be redeemed by anyone else.
 pub fn openrouter_authorize_url(
     authorize_url: &str,
     callback_url: &str,
@@ -71,12 +55,6 @@ pub fn openrouter_authorize_url(
     format!("{authorize_url}{sep}{query}")
 }
 
-/// Build the provider's authorization URL.
-///
-/// `extra_params` are filtered so a provider-specific parameter can never collide
-/// with a security-critical one. Dropping the collision (rather than appending a
-/// duplicate) matters because RFC 6749 does not define which of two repeated query
-/// parameters an authorization server honours.
 #[allow(clippy::too_many_arguments)]
 pub fn authorize_url(
     authorize_url: &str,
@@ -123,9 +101,6 @@ pub fn authorize_url(
     format!("{authorize_url}{sep}{query}")
 }
 
-/// Minimal RFC 3986 query-component encoding. `application/x-www-form-urlencoded`
-/// would encode a space as `+`, which OAuth scopes use as the separator; providers
-/// expect `%20` there.
 fn percent_encode(value: &str) -> String {
     let mut out = String::with_capacity(value.len());
     for byte in value.bytes() {
@@ -143,7 +118,6 @@ fn percent_encode(value: &str) -> String {
 mod tests {
     use super::*;
 
-    /// RFC 7636 Appendix B test vector.
     #[test]
     fn matches_the_rfc_test_vector() {
         let verifier = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
@@ -200,8 +174,6 @@ mod tests {
             "REAL_CHALLENGE",
             &[("state", "attacker"), ("code_challenge", "attacker")],
         );
-        // A colliding extra param is dropped entirely: a repeated query parameter
-        // has no defined winner, so it must never be emitted.
         assert_eq!(url.matches("state=").count(), 1, "{url}");
         assert!(url.contains("state=REAL_STATE"));
         assert_eq!(url.matches("code_challenge=").count(), 1, "{url}");

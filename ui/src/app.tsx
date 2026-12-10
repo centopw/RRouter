@@ -26,11 +26,6 @@ function savedFlag(key: string) {
   }
 }
 
-/**
- * Every path the navigation can reach, and whether a member's navigation reaches it too.
- * Built from both nav variants so an admin-only page can be recognised without a second
- * source of truth; the unknown-path default is "not admin-only".
- */
 const ROUTE_ACCESS = (() => {
   const paths = (isAdmin: boolean) => {
     const found = new Set<string>();
@@ -50,7 +45,6 @@ const ROUTE_ACCESS = (() => {
   return access;
 })();
 
-/** True when only the administrator's navigation reaches this path. */
 function needsAdministrator(pathname: string): boolean {
   let match: string | null = null;
   for (const path of ROUTE_ACCESS.keys()) {
@@ -133,10 +127,7 @@ export function Shell() {
 
   useEffect(() => {
     mainRef.current?.scrollTo(0, 0);
-    // A dialog that survived the navigation keeps focus; do not pull it out.
     if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-    // The routed subtree is re-keyed by pathname, so PageHeader focuses the new h1
-    // itself. Pages without one (404, redirect landing) get the main region instead.
     const frame = requestAnimationFrame(() => {
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (mainRef.current?.querySelector('h1[tabindex="-1"]')) return;
@@ -145,9 +136,6 @@ export function Shell() {
     return () => cancelAnimationFrame(frame);
   }, [pathname]);
 
-  // `RequireAdmin` sends a member from an admin-only page to /activity. Notice that
-  // bounce so the replacement page can say why; a guard that passes router state (see
-  // `adminRequiredState`) is preferred and short-circuits this.
   useEffect(() => {
     const from = previousPath.current;
     previousPath.current = pathname;
@@ -193,7 +181,6 @@ export function Shell() {
   function dismissNotice() {
     setBounced(false);
     if (isAdminRequiredState(location.state)) {
-      // Drop the reason from this history entry so a dismiss sticks across a reload.
       navigate(`${pathname}${location.search}${location.hash}`, { replace: true, state: null });
     }
   }
@@ -202,7 +189,6 @@ export function Shell() {
     try {
       localStorage.setItem(SIDEBAR_COLLAPSED, collapsed ? "0" : "1");
     } catch {
-      // Keep the user's choice for this visit when storage is unavailable.
     }
     setCollapsed(!collapsed);
   }

@@ -1,9 +1,3 @@
-//! `/api/accounts/quotas` — per-account limits and the spend of their current window.
-//!
-//! Usage is aggregated from the `usage` table at read time, so a quota needs no counter
-//! to reset and survives a restart. The planner skips exhausted accounts; this API is
-//! how an operator sees and edits them.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,12 +14,9 @@ use uuid::Uuid;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// One account's quota and the spend it is measured against. A connection without a
-/// quota row reads as the default daily window with unlimited limits.
 struct Row {
     connection: Connection,
     window: BudgetWindow,
-    /// Start of the current budget window; `null` for `total`, which never resets.
     window_start: Option<i64>,
     max_requests: u64,
     max_tokens: u64,
@@ -56,8 +47,6 @@ impl Row {
     }
 }
 
-/// Aggregate every connection with its quota, using one grouped query for the quota
-/// windows and one for the default daily window of unquoted accounts.
 async fn rows(state: &AppState) -> rrouter_core::Result<Vec<Row>> {
     let store = &state.store;
     let connections = store.list_connections(None).await?;
@@ -99,9 +88,6 @@ async fn rows(state: &AppState) -> rrouter_core::Result<Vec<Row>> {
         .collect())
 }
 
-/// `GET /api/accounts/usage` — subscription windows reported by the provider (Claude's
-/// 5-hour/weekly buckets, Codex's primary/secondary windows). Read-only: these are the
-/// plan's limits, not operator quotas.
 pub async fn usage(State(state): State<Arc<AppState>>) -> Response {
     match crate::provider_usage::list(&state).await {
         Ok(value) => ok_json(value),
@@ -109,11 +95,6 @@ pub async fn usage(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `GET /api/accounts/usage/{id}/history?window=<window_id>` — the sampled curve of one
-/// subscription window: at most 31 daily points, each the max percent seen that day.
-///
-/// Samples are written by the background refresh, so a day with no sample is a gap, not
-/// a zero. Admin-only with the rest of `/api/accounts/usage`.
 pub async fn usage_history(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -138,9 +119,6 @@ pub async fn usage_history(
         Err(e) => return admin_error(&e),
     }
     let now = crate::now_unix();
-    // The window's own span when the provider has reported `(resets_at, window_seconds)`.
-    // A window with no known span (`extra`) or one never sampled falls back to the oldest
-    // horizon a daily chart shows.
     let window = crate::provider_usage::cached(id).and_then(|usage| {
         usage
             .windows
@@ -179,8 +157,6 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `PUT /api/accounts/quotas/{id}` — any subset of `window`, `max_requests`,
-/// `max_tokens`, `max_cost_micros`; omitted fields keep their stored value.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -246,7 +222,6 @@ pub async fn update(
     }
 }
 
-/// `DELETE /api/accounts/quotas/{id}` — back to unlimited; idempotent.
 pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let id = match Uuid::parse_str(&id) {
         Ok(id) => id,

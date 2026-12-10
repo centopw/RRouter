@@ -58,11 +58,6 @@ type Node = {
 const clamp = (value: number, low: number, high: number) =>
   Math.min(high, Math.max(low, value));
 
-/**
- * Initial positions avoid one big ring: small sets orbit the hub, larger sets sit in
- * two rails so a provider card never lands on top of its neighbour. The operator can
- * move every card afterwards; a stored position wins over this layout.
- */
 function initialLayout(providers: string[], width: number): Record<string, Point> {
   const result: Record<string, Point> = {};
   const count = providers.length;
@@ -78,8 +73,6 @@ function initialLayout(providers: string[], width: number): Record<string, Point
     return result;
   }
   if (width > 0 && width < 640) {
-    // Phones put the hub at the top and fan two rails below it; a ring at this width
-    // would push cards off the canvas and overlap the centre.
     const split = Math.ceil(count / 2);
     providers.forEach((provider, index) => {
       const left = index < split;
@@ -164,14 +157,6 @@ function usePageVisible(): boolean {
   return visible;
 }
 
-/**
- * The routing map is a real, persistent canvas: every provider card can be dragged or
- * nudged with the keyboard, and the layout is saved per browser. Edges are drawn from
- * the live event stream, so a quiet provider stays visible without pretending it moved.
- *
- * Mounted directly at `/routing/topology` without props (self-fetching live telemetry)
- * or embedded inside Activity with shared query data.
- */
 export function LiveRoutingCard({
   events,
   providers,
@@ -183,17 +168,12 @@ export function LiveRoutingCard({
   standalone,
 }: {
   events?: UsageEvent[];
-  /** Providers with an active connection, so a quiet account still appears. */
   providers?: string[];
   loading?: boolean;
-  /** The telemetry query's error. A non-null value means the feed is down, not idle. */
   error?: unknown;
   onRetry?: () => void;
-  /** The usage feed itself failed, so the map and its counts are the last known snapshot. */
   stale?: boolean;
-  /** How many events `events` may contain; the header labels the counts as a sample. */
   sampleLimit?: number;
-  /** Expands canvas height and renders a PageHeader when mounted as a full page. */
   standalone?: boolean;
 } = {}) {
   if (events === undefined || providers === undefined) {
@@ -213,7 +193,6 @@ export function LiveRoutingCard({
   );
 }
 
-/** The standalone route's event cap: `/api/usage?limit=200` returns at most this many rows. */
 const STANDALONE_SAMPLE_LIMIT = 200;
 
 function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
@@ -226,8 +205,6 @@ function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
       : (live.data ?? []).map((event) => event.provider);
     return [...new Set(seen)].sort();
   }, [isAdmin, connections.data, live.data]);
-  // Two queries feed this screen; either one failing means the map is not showing live
-  // state, so both are surfaced rather than rendered as "no traffic".
   const failure: unknown = live.isError
     ? (live.error ?? "The usage feed request failed.")
     : isAdmin && connections.isError
@@ -393,7 +370,6 @@ function LiveRoutingCanvas({
     setBrandState(latestFailed ? "failover" : "dispatch");
     const timer = window.setTimeout(() => setBrandState("idle"), 1_100);
     return () => window.clearTimeout(timer);
-    // eventKey changes for a new event; liveEvent/latestFailed are derived from it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [eventKey]);
 
@@ -411,19 +387,10 @@ function LiveRoutingCanvas({
   ).length;
   const latestTs = nodes.reduce((latest, node) => Math.max(latest, node.lastTs), 0);
   const active = activeCount > 0;
-  // A failed poll must never read as an idle gateway: the header says the feed is down and
-  // the canvas keeps the last known map, labelled, rather than the "no traffic" copy.
-  // Callers pass `q.isError ? q.error : null`, so a passed null means the fetch succeeded:
-  // only a non-null error is a failure.
   const failed = error != null;
-  // Which query failed decides the wording: a dead usage feed leaves a stale map, while a
-  // failed provider list only means some quiet providers may be missing from it.
   const usageDown = failed && stale === true;
   const connectionsDown = failed && !usageDown;
   const staleMap = usageDown && nodes.length > 0;
-  // The query returns at most `sampleLimit` rows, newest first. At the cap the totals are a
-  // lower bound ("200+"), never the whole 15-minute window. A passed null means "no cap",
-  // the same as leaving the prop out.
   const saturated = sampleLimit != null && events.length >= sampleLimit;
   const sampleLabel =
     sampleLimit != null && saturated
@@ -458,7 +425,6 @@ function LiveRoutingCanvas({
         if (Object.keys(keep).length === 0) localStorage.removeItem(storageKey);
         else localStorage.setItem(storageKey, JSON.stringify(keep));
       } catch {
-        // Private mode or a full quota: dragging still works for this visit.
       }
     }, 250);
     return () => window.clearTimeout(timer);
@@ -470,7 +436,6 @@ function LiveRoutingCanvas({
     try {
       localStorage.removeItem(storageKey);
     } catch {
-      // Storage is optional; the in-memory state is enough.
     }
   };
 
@@ -498,7 +463,6 @@ function LiveRoutingCanvas({
     const rect = canvas.getBoundingClientRect();
     const narrowCanvas = canvasSize.width > 0 && canvasSize.width < 640;
     const halfWidth = Math.min(44, ((narrowCanvas ? 80 : 84) / rect.width) * 100);
-    // 63px is the card's rendered height: the usage track added a row below the text.
     const halfHeight = Math.min(36, (32 / rect.height) * 100);
     const x = ((event.clientX + drag.dx) / rect.width) * 100;
     const y = ((event.clientY + drag.dy) / rect.height) * 100;
@@ -519,7 +483,6 @@ function LiveRoutingCanvas({
     try {
       event.currentTarget.releasePointerCapture(event.pointerId);
     } catch {
-      // The pointer already left the element; nothing to release.
     }
   };
 
@@ -784,8 +747,6 @@ function LiveRoutingCanvas({
                 }
               >
                 <div className="flex items-center gap-2 px-2.5 pt-2">
-                  {/* Active providers read from the tile itself: the mark sits on a
-                      tinted, outlined chip instead of a detached status dot. */}
                   <span
                     className={cx(
                       "grid h-7 w-7 shrink-0 place-items-center rounded-lg border",

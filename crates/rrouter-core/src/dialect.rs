@@ -1,33 +1,17 @@
 use serde::{Deserialize, Serialize};
 
-/// Wire protocol used on a given side of the proxy.
-///
-/// Inbound: shape the client (Claude Code, Codex CLI, Cline, Cursor, ...) speaks.
-/// Upstream: shape the provider's HTTP API expects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Dialect {
-    /// OpenAI Chat Completions (`/v1/chat/completions`).
     OpenAiChat,
-    /// OpenAI Responses API (`/v1/responses`).
     OpenAiResponses,
-    /// Anthropic Messages API (`/v1/messages`).
     AnthropicMessages,
-    /// OpenAI Embeddings (`/v1/embeddings`).
     OpenAiEmbeddings,
-    /// Google Code Assist (`/v1internal:generateContent`), the upstream-only wire used
-    /// by the Antigravity desktop client. Never an inbound route: [`Self::from_path`]
-    /// does not yield it.
     GoogleCodeAssist,
-    /// Qoder's agent endpoint (`/algo/api/v2/service/pro/sse/agent_chat_generation`),
-    /// the upstream-only wire qodercli speaks. `POST` is a COSY-signed, obfuscated
-    /// envelope and the answer is a `{statusCodeValue, body}` SSE wrapper. Never an
-    /// inbound route: [`Self::from_path`] does not yield it.
     QoderAgent,
 }
 
 impl Dialect {
-    /// Dialect implied by the inbound HTTP path.
     pub fn from_path(path: &str) -> Option<Self> {
         let path = path.split('?').next().unwrap_or(path);
         match path {
@@ -50,7 +34,6 @@ impl Dialect {
         }
     }
 
-    /// True when the dialect streams as Anthropic-style named SSE events.
     pub const fn is_event_framed(self) -> bool {
         matches!(self, Self::AnthropicMessages)
     }

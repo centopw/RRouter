@@ -1,16 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 
-/**
- * Typed client-side feature flags backed by compile-time defaults and safe
- * `localStorage` overrides.
- */
 export const FLAGS_STORAGE_KEY = "rrouter:flags";
 const FLAGS_CHANGE_EVENT = "rrouter:flags-changed";
 
 export const DEFAULT_FLAGS = {
-  /** In-page `PresetManagerDrawer` inside `/models`. */
   presetManagerDrawer: true,
-  /** Quick Actions section inside the `⌘K` Command Palette. */
   commandPaletteActions: true,
 } as const;
 
@@ -23,9 +17,6 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-/**
- * Build an isolated typed flag store with `localStorage` persistence and reactive React hooks.
- */
 export function createFlagStore<T extends FlagMap>(storageKey: string, defaults: T) {
   type Key = keyof T & string;
   type Overrides = Partial<Record<Key, boolean>>;
@@ -60,7 +51,6 @@ export function createFlagStore<T extends FlagMap>(storageKey: string, defaults:
       }
       window.dispatchEvent(new CustomEvent(FLAGS_CHANGE_EVENT, { detail: { storageKey } }));
     } catch {
-      // Storage may be blocked in private browsing; callers still get default behavior.
     }
   };
 
@@ -142,7 +132,6 @@ export const clearFlag = defaultStore.clear;
 export const resetFlags = defaultStore.reset;
 export const subscribeFlags = defaultStore.subscribe;
 
-/** Read a single feature flag reactively, reflecting localStorage & same-tab updates. */
 export function useFeatureFlag(key: FeatureFlagKey, override?: boolean): boolean {
   const [value, setValue] = useState<boolean>(() =>
     override !== undefined ? override : getFlag(key),
@@ -160,7 +149,6 @@ export function useFeatureFlag(key: FeatureFlagKey, override?: boolean): boolean
   return value;
 }
 
-/** Read and mutate all default feature flags reactively. */
 export function useFeatureFlags() {
   const [flags, setFlags] = useState<FeatureFlags>(() => getFlags());
 

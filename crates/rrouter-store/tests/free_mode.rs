@@ -1,15 +1,8 @@
-//! Free-mode persistence: the discovery cache and the single imported document.
-//!
-//! These pin the two properties the routing and import paths lean on — a re-discovery
-//! replaces a row in place (never a second row per model) and the stored document survives
-//! a reopen unchanged — so a later schema or SQL change cannot quietly break idempotency.
-
 use rrouter_store::{FreeModel, Store};
 use serde_json::{json, Value};
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
-/// One runtime for the binary; the store calls are async wrappers over a sync mutex.
 fn rt() -> &'static Runtime {
     static RT: std::sync::LazyLock<Runtime> = std::sync::LazyLock::new(|| {
         tokio::runtime::Builder::new_current_thread()
@@ -132,7 +125,6 @@ fn the_document_round_trips_verbatim_and_clears_with_discovery() {
         "version": 1,
         "routing": {"enabled": true, "per_account_rpm": 10},
         "providers": [{"provider": "openrouter", "accounts": [{"label": "a", "proxy": "p1"}]}],
-        // A key this build does not read must survive a re-save untouched.
         "future_field": {"nested": [1, 2, 3]}
     });
     let routing = json!({"enabled": true, "prefer": "spread", "max_attempts": 8});
@@ -146,7 +138,6 @@ fn the_document_round_trips_verbatim_and_clears_with_discovery() {
     assert_eq!(stored.document, document);
     assert_eq!(stored.routing, routing);
 
-    // Saving again replaces the row rather than adding one: `free_mode` holds exactly one.
     let routing = json!({"enabled": false, "prefer": "cheapest", "max_attempts": 4});
     rt().block_on(store.save_free_mode_config(&document, &routing))
         .expect("re-save");

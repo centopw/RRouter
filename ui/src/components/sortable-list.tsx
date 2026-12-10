@@ -28,22 +28,11 @@ import { Badge, Button, EmptyState, cx } from "./ui";
 import type { Column } from "./table";
 import type { Model } from "../lib/api";
 
-/**
- * The sortable face of a preset layout.
- *
- * dnd-kit owns the drag: pointer, touch (delayed, so a scroll swipe is not a drag) and
- * keyboard (space to lift, arrows to move, space to drop, escape to cancel) sensors all
- * feed one `onReorder(ref, overRef)`. Rows are real table rows so the registry columns and
- * the sticky actions cell keep working; dnd-kit needs a ref per row, which the shared
- * `DataTable` cannot hand out.
- */
 
-/** A row is a registry model, or an entry whose model no connection lists (unavailable). */
 export type LayoutRow = {
   ref: string;
   model: Model | null;
   visible: boolean;
-  /** Registry models the preset has never stored. */
   isNew: boolean;
 };
 
@@ -61,7 +50,6 @@ export type RowDrag = {
   style: CSSProperties;
 };
 
-/** The per-row drag state, shared by the table and the phone cards. */
 export function useRowDrag(ref: string, reducedMotion: boolean): RowDrag {
   const { attributes, listeners, setNodeRef, setActivatorNodeRef, transform, transition, isDragging } =
     useSortable({ id: ref });
@@ -73,7 +61,6 @@ export function useRowDrag(ref: string, reducedMotion: boolean): RowDrag {
     isDragging,
     style: {
       transform: CSS.Translate.toString(transform),
-      // The lift animation is the one thing that moves on its own; drop it for reduced motion.
       transition: reducedMotion ? undefined : transition,
     },
   };
@@ -90,7 +77,6 @@ export function SortableLayout({
   rows: LayoutRow[];
   onReorder: (from: string, to: string) => void;
   reducedMotion: boolean;
-  /** What the drag preview shows; the list itself renders from `children`. */
   overlay: (row: LayoutRow) => ReactNode;
   empty?: ReactNode;
   children: ReactNode;
@@ -117,7 +103,6 @@ export function SortableLayout({
           : `${active.id} went back to its place.`,
       onDragCancel: ({ active }) => `Cancelled; ${active.id} stayed where it was.`,
     }),
-    // `position` closes over rows, so rows is the only dependency that matters.
     [rows],
   );
 
@@ -150,7 +135,6 @@ export function SortableLayout({
   );
 }
 
-/** The drag preview for both list shapes. */
 export function DragPreview({ row }: { row: LayoutRow }) {
   return (
     <div className="flex items-center gap-2 rounded-[var(--radius-card)] border border-line-strong bg-surface px-3 py-2 shadow-[var(--shadow-popover)]">
@@ -165,7 +149,6 @@ export function DragPreview({ row }: { row: LayoutRow }) {
   );
 }
 
-/** The handle: a 28 px target that is the only drag activator, so row clicks still work. */
 export function DragHandle({
   label,
   drag,
@@ -190,7 +173,6 @@ export function DragHandle({
   );
 }
 
-/** Desktop active list: the registry columns plus a leading handle column. */
 export function SortableTable({
   rows,
   columns,
@@ -350,7 +332,6 @@ function SortableTableRow({
   );
 }
 
-/** Phone active list: one card per model, drag from the handle only. */
 export function SortableCards({
   rows,
   onReorder,
@@ -365,9 +346,7 @@ export function SortableCards({
   reducedMotion: boolean;
   canHide: boolean;
   onHide: (ref: string) => void;
-  /** The card body the page already knows how to draw for a model. */
   render: (model: Model) => ReactNode;
-  /** What an empty card list says; the table already takes one, so cards must too. */
   empty?: ReactNode;
 }) {
   return (
@@ -448,7 +427,6 @@ function SortableCard({
   );
 }
 
-/** Inactive rows: compact, no columns, one restore each plus a bulk action. */
 export function InactiveList({
   rows,
   onRestore,

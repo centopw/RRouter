@@ -19,7 +19,6 @@ export function CopyButton({
       <Button variant="quiet" disabled={disabled} onClick={() => copy(value)} className={className}>
         {done ? "Copied" : label}
       </Button>
-      {/* The label swap is not announced; this is the only cue for a screen reader. */}
       <span role="status" aria-live="polite" className="sr-only">
         {done ? "Copied to clipboard" : ""}
       </span>

@@ -35,22 +35,15 @@ function intLimitProblem(value: string): string | null {
   return null;
 }
 
-/**
- * Configure a key before it exists; the plaintext is revealed inside this drawer once.
- * Shared by the API-keys page and Quick start so both flows configure the same fields.
- */
 export function CreateKeyModal({
   onClose,
   onCreated,
 }: {
   onClose: () => void;
-  /** Called with the minted key when the operator finishes the success drawer. */
   onCreated: (created: NewKey) => void;
 }) {
   const client = useQueryClient();
   const formRef = useRef<HTMLDivElement>(null);
-  // The failure is rendered above the footer button, so this is where focus lands when a
-  // submit fails — the operator reads the reason instead of pressing Create again.
   const failureRef = useRef<HTMLDivElement>(null);
   const [name, setName] = useState("");
   const [scope, setScope] = useState<KeyScope>("inference");
@@ -72,13 +65,11 @@ export function CreateKeyModal({
   const [submitted, setSubmitted] = useState(false);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<unknown>(null);
-  // Preserved after POST /api/keys succeeds so a PATCH retry never mints a duplicate key.
   const [minted, setMinted] = useState<NewKey | null>(null);
   const [created, setCreated] = useState<NewKey | null>(null);
 
   useEffect(() => {
     if (!failure) return;
-    // Focus after paint so the note exists and the footer is where the button was pressed.
     const frame = window.requestAnimationFrame(() => failureRef.current?.focus());
     return () => window.cancelAnimationFrame(frame);
   }, [failure]);
@@ -133,8 +124,6 @@ export function CreateKeyModal({
         budget_tokens: tokens.trim() === "" ? 0 : Number(tokens.trim()),
         budget_window: reset,
         allowed_models: models.length > 0 ? models : null,
-        // Guardrails are a separate policy document; a fresh key has none, so the toggle
-        // is applied with the same PATCH as the limits.
         guardrails: redact ? { blocked: [], scan_output: false, redact_pii: true } : null,
         budget_micros: "micros" in budgetParsed ? budgetParsed.micros : 0,
       };
@@ -159,8 +148,6 @@ export function CreateKeyModal({
         title="Key created"
         open
         onClose={finish}
-        // The secret exists only in this panel: Escape, X and the scrim now ask before
-        // discarding it. Done goes straight through `finish`, so it never prompts.
         dirty
         description="Copy it now — the secret is stored hashed and won't be shown again."
         footer={
@@ -195,14 +182,10 @@ export function CreateKeyModal({
       title="Create API key"
       open
       onClose={minted ? finish : onClose}
-      // Once the POST succeeded the plaintext exists only in the banner below: dismissing it
-      // would discard the one-time secret, so that state asks first too.
       dirty={minted !== null}
       description="Limits are optional; empty means unlimited. The key is minted only when you create it."
       footer={({ requestClose }) => (
         <>
-          {/* The reason a submit failed sits where the button was pressed, not at the
-              bottom of an overflow-auto body. Focus moves here from the effect above. */}
           {failure ? (
             <div ref={failureRef} tabIndex={-1} className="w-full">
               <ErrorNote error={failure} />

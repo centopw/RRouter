@@ -1,6 +1,3 @@
-//! `/v1/search` end to end: the real axum app over `oneshot`, talking to a real mock
-//! upstream through `base_url_override` — the same path a connected provider takes.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -21,9 +18,6 @@ use tower::ServiceExt;
 
 mod support;
 
-// ------------------------------------------------------------------------- mock upstream
-
-/// One recorded upstream request: path, JSON body, headers.
 type Recorded = (String, Value, Vec<(String, String)>);
 
 #[derive(Clone)]
@@ -33,7 +27,6 @@ struct Mock {
 
 struct MockInner {
     hits: AtomicUsize,
-    /// One entry per request, in order.
     seen: Mutex<Vec<Recorded>>,
     replies: Mutex<Vec<(u16, Value)>>,
     url: String,
@@ -53,8 +46,6 @@ impl Mock {
                 url: format!("http://{addr}"),
             }),
         };
-        // A fallback handler accepts every provider path: Messages, Responses and Gemini's
-        // model-scoped generateContent path.
         let router = Router::new().fallback(handle).with_state(mock.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -115,8 +106,6 @@ async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
     let status = StatusCode::from_u16(reply.0).unwrap_or(StatusCode::OK);
     (status, Json(reply.1)).into_response()
 }
-
-// ----------------------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -206,7 +195,6 @@ fn harness(require_api_key: bool) -> Harness {
 }
 
 impl Harness {
-    /// One connection for `provider`, pointed at `mock`, with an explicit priority.
     async fn connect_with(&self, provider: &str, mock: &Mock, priority: i32, creds: Credentials) {
         let creds = Credentials {
             base_url_override: Some(mock.url()),
@@ -239,7 +227,6 @@ impl Harness {
         .await;
     }
 
-    /// OAuth providers authenticate with the access token, not the API-key field.
     async fn connect_oauth(&self, provider: &str, mock: &Mock, priority: i32, access_token: &str) {
         self.connect_with(
             provider,
@@ -309,8 +296,6 @@ impl Harness {
             .expect("usage")
     }
 }
-
-// ---------------------------------------------------------------------------- fixtures
 
 fn request(model: &str) -> Value {
     json!({
@@ -427,8 +412,6 @@ fn gemini_ok() -> Value {
     })
 }
 
-// ------------------------------------------------------------------------------- tests
-
 #[tokio::test]
 async fn claude_search_returns_citations_and_records_usage() {
     let mock = Mock::start(vec![(200, anthropic_ok())]).await;
@@ -467,7 +450,6 @@ async fn claude_search_returns_citations_and_records_usage() {
     assert_eq!(body["usage"]["output_tokens"], json!(40));
     assert_eq!(body["usage"]["llm_tokens"], json!(160));
 
-    // The provider saw the Messages body at its native path, with the OAuth token.
     let seen = mock.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(seen[0].0, "/v1/messages");
@@ -486,8 +468,6 @@ async fn claude_search_returns_citations_and_records_usage() {
         Some("Bearer oauth-token")
     );
 
-    // One row, the search endpoint named, tokens recorded and priced as far as the
-    // registry can price them (the test store has no price rows, so zero).
     let rows = h.usage().await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].endpoint.as_deref(), Some("/v1/search"));
@@ -582,7 +562,6 @@ async fn a_bare_model_routes_to_a_search_capable_provider() {
     let openai = Mock::start(vec![(200, openai_ok())]).await;
     let github = Mock::start(vec![(200, openai_ok())]).await;
     let h = harness(false);
-    // Both providers can serve gpt-4.1, but only OpenAI has native web search.
     h.connect("openai", &openai, 0, "sk-secret").await;
     h.connect("github", &github, 1, "gh-token").await;
 
@@ -723,13 +702,8 @@ async fn search_model_discovery_lists_only_connected_search_providers() {
     assert_eq!(data[0]["default_model"], json!("claude-sonnet-4-5"));
 }
 
-/// `capability_defaults` is process-global, so the two tests that store and reset it must
-/// not overlap: without this lock the fallback test observes the capabilities test's
-/// default and its "no default" case answers 200 instead of 400.
 static SETTINGS_DEFAULTS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// The dashboard's search page names neither a model nor a provider: the stored default
-/// is the routed ref, and its provider expansion still fills in the native search model.
 #[tokio::test]
 async fn a_missing_model_falls_back_to_the_stored_search_default() {
     let _defaults = SETTINGS_DEFAULTS.lock().await;
@@ -764,8 +738,6 @@ async fn a_missing_model_falls_back_to_the_stored_search_default() {
     );
 }
 
-/// `GET /api/capabilities` is the dashboard's read: search providers carry the model they
-/// would use, the account count is active-only, and the stored defaults are echoed.
 #[tokio::test]
 async fn capabilities_lists_providers_and_echoes_the_stored_defaults() {
     let _defaults = SETTINGS_DEFAULTS.lock().await;

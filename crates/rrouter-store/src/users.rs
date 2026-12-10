@@ -1,13 +1,3 @@
-//! Dashboard users: identity, sessions, recovery codes and invitations.
-//!
-//! This is deliberately separate from gateway API keys. `/v1` traffic authenticates with
-//! keys; the dashboard and the admin API authenticate a *person*. The admin token and
-//! admin keys keep working for automation and break-glass access.
-//!
-//! Password hashes are argon2id (random salt, PHC string). Session cookies, recovery
-//! codes and invitation tokens are stored as SHA-256 hex only: a copy of the database
-//! cannot be replayed as a live session or an unused code.
-
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use argon2::password_hash::rand_core::OsRng;
@@ -23,7 +13,6 @@ use rrouter_core::{Error, Result};
 use crate::migrations;
 use crate::store::Store;
 
-/// What a dashboard user may do. Enforced by the gateway's admin gate.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserRole {
     Admin,
@@ -40,7 +29,6 @@ impl UserRole {
         }
     }
 
-    /// Strict parse for client input.
     pub fn parse(raw: &str) -> Option<Self> {
         match raw {
             "admin" => Some(Self::Admin),
@@ -50,19 +38,15 @@ impl UserRole {
         }
     }
 
-    /// Lenient read for stored values; anything unknown is the least privileged role.
     pub fn from_stored(raw: &str) -> Self {
         Self::parse(raw).unwrap_or(Self::Viewer)
     }
 }
 
-/// One dashboard account. `password_hash` stays in the table and is never part of this
-/// type, so a handler cannot leak it by serialising a user by accident.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct User {
     pub id: Uuid,
     pub name: String,
-    /// Always lowercased; the unique index is the case-insensitive rule.
     pub email: String,
     pub role: UserRole,
     pub is_owner: bool,
@@ -77,27 +61,18 @@ impl User {
     }
 }
 
-/// One live session row. The hash never leaves the gateway.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
     pub token_hash: String,
     pub created_at: i64,
     pub expires_at: i64,
-    /// Address that created the session, bounded to 64 characters; `None` for rows
-    /// written before schema v28 or by callers that pass no metadata.
     pub ip: Option<String>,
-    /// Raw `User-Agent` bounded to 512 characters. The API derives a short label from
-    /// it at read time; this stays raw so the label can improve without a migration.
     pub user_agent: Option<String>,
 }
 
-/// Longest stored client address (an `X-Forwarded-For` entry can be arbitrary text).
 pub const MAX_SESSION_IP: usize = 64;
-/// Longest stored user agent. Enough for a full desktop UA; longer strings are cut.
 pub const MAX_SESSION_USER_AGENT: usize = 512;
 
-/// Trim, strip control characters and bound one session metadata field. Empty becomes
-/// `None`, so a blank header never turns into an empty string in the database.
 fn session_metadata(raw: Option<&str>, limit: usize) -> Option<String> {
     let raw = raw?.trim();
     if raw.is_empty() {
@@ -114,8 +89,6 @@ fn session_metadata(raw: Option<&str>, limit: usize) -> Option<String> {
     Some(trimmed.chars().take(limit).collect())
 }
 
-/// A pending (or consumed) invitation. `token_hash` is not exposed back to the caller
-/// after creation except from the endpoint that issues the link.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Invite {
     pub id: Uuid,
@@ -127,7 +100,6 @@ pub struct Invite {
     pub used_at: Option<i64>,
 }
 
-/// Lowercased, trimmed email — the only spelling this module writes.
 pub fn normalize_email(raw: &str) -> String {
     raw.trim().to_lowercase()
 }
@@ -139,7 +111,6 @@ fn now() -> i64 {
         .unwrap_or(0)
 }
 
-/// argon2id, random salt, PHC string.
 pub fn hash_password(password: &str) -> Result<String> {
     let salt = SaltString::generate(&mut OsRng);
     Argon2::default()
@@ -148,7 +119,6 @@ pub fn hash_password(password: &str) -> Result<String> {
         .map_err(|e| Error::Store(format!("password hash: {e}")))
 }
 
-/// Constant-time argon2 verification; a malformed stored hash is simply "no match".
 pub fn verify_password(password: &str, stored: &str) -> bool {
     let Ok(parsed) = PasswordHash::new(stored) else {
         return false;
@@ -158,13 +128,11 @@ pub fn verify_password(password: &str, stored: &str) -> bool {
         .is_ok()
 }
 
-/// SHA-256 hex of a bearer secret (session token, recovery code, invitation token).
 pub fn hash_secret(secret: &str) -> String {
     let digest = Sha256::digest(secret.as_bytes());
     digest.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// 32 random bytes, base64url without padding: session cookies and invitation tokens.
 pub fn random_token() -> String {
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
     use base64::Engine;
@@ -173,7 +141,6 @@ pub fn random_token() -> String {
     URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// One setup code: `ABCD-EFGH`, printed once and required to create the first user.
 pub fn random_setup_code() -> String {
     let mut bytes = [0u8; 4];
     rand::rngs::OsRng.fill_bytes(&mut bytes);
@@ -181,7 +148,6 @@ pub fn random_setup_code() -> String {
     format!("{}-{}", &hex[..4], &hex[4..])
 }
 
-/// Ten single-use recovery codes in the `ABCDE-FGHIJ` shape the design shows.
 pub fn random_recovery_codes() -> Vec<String> {
     (0..10)
         .map(|_| {
@@ -221,9 +187,6 @@ fn row_to_invite(r: &Row<'_>) -> rusqlite::Result<Invite> {
 const USER_COLUMNS: &str = "id, name, email, role, is_owner, disabled, created_at, last_sign_in_at";
 
 impl Store {
-    // ----- users ---------------------------------------------------------------------
-
-    /// Whether any user exists. `false` means the instance still needs its owner.
     pub async fn users_exist(&self) -> Result<bool> {
         let count: i64 = self
             .conn()
@@ -267,8 +230,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Create a user. The email is normalised here; a duplicate is a `400` naming the
-    /// field rather than a raw constraint message.
     pub async fn create_user(
         &self,
         name: &str,
@@ -304,8 +265,6 @@ impl Store {
             .ok_or_else(|| Error::Store("user vanished after insert".into()))
     }
 
-    /// Create the owner only when no user exists yet. One statement, so two concurrent
-    /// setup requests cannot both win; `None` means someone else was first.
     pub async fn create_first_user(
         &self,
         name: &str,
@@ -329,8 +288,6 @@ impl Store {
         self.user(id).await
     }
 
-    /// Role and disabled flag, with the owner invariant enforced here so no caller can
-    /// demote or disable the owner by forgetting the check.
     pub async fn update_user(
         &self,
         id: Uuid,
@@ -362,7 +319,6 @@ impl Store {
         self.user(id).await
     }
 
-    /// Delete a user and everything that authenticates them. The owner is refused.
     pub async fn delete_user(&self, id: Uuid) -> Result<bool> {
         let Some(existing) = self.user(id).await? else {
             return Ok(false);
@@ -399,11 +355,9 @@ impl Store {
         if changed == 0 {
             return Err(Error::NotFound(format!("user {id}")));
         }
-        // A password change ends every other session of that user.
         self.delete_user_sessions(id).await
     }
 
-    /// The argon2 PHC string. Only sign-in needs it, which is why it is not on `User`.
     pub async fn password_hash(&self, id: Uuid) -> Result<Option<String>> {
         self.conn()
             .query_row(
@@ -415,7 +369,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Display-name change. Email is the identity and is not editable in v1.
     pub async fn rename_user(&self, id: Uuid, name: &str) -> Result<Option<User>> {
         let name = name.trim();
         if name.is_empty() || name.chars().count() > 100 {
@@ -449,8 +402,6 @@ impl Store {
         Ok(())
     }
 
-    // ----- recovery codes ------------------------------------------------------------
-
     pub async fn add_recovery_codes(&self, user_id: Uuid, hashes: &[String]) -> Result<()> {
         let conn = self.conn();
         for hash in hashes {
@@ -463,7 +414,6 @@ impl Store {
         Ok(())
     }
 
-    /// Mark a code used and return its owner; `None` means unknown or already used.
     pub async fn consume_recovery_code(&self, code_hash: &str, at: i64) -> Result<Option<Uuid>> {
         let owner: Option<String> = self
             .conn()
@@ -478,11 +428,6 @@ impl Store {
         Ok(owner.and_then(|raw| Uuid::parse_str(&raw).ok()))
     }
 
-    // ----- sessions ------------------------------------------------------------------
-
-    /// Create a session. `ip` and `user_agent` are optional device metadata; both are
-    /// trimmed, stripped of control characters and bounded here, so no caller can store
-    /// an unbounded header.
     pub async fn create_session(
         &self,
         token_hash: &str,
@@ -513,15 +458,12 @@ impl Store {
         Ok(())
     }
 
-    /// Delete every session that did not opt into "keep me signed in". Called once at
-    /// process start: the browser cookie may survive a redeploy, but its session cannot.
     pub async fn prune_ephemeral_sessions(&self) -> Result<usize> {
         self.conn()
             .execute("DELETE FROM user_sessions WHERE remember = 0", [])
             .map_err(migrations::db_err)
     }
 
-    /// Rotate a session to a fresh hash, preserving its expiry and remember flag.
     pub async fn rotate_session(&self, old_hash: &str, new_hash: &str) -> Result<bool> {
         let changed = self
             .conn()
@@ -544,7 +486,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// The live session's user. Expired or disabled users authenticate as nobody.
     pub async fn session_user(&self, token_hash: &str, at: i64) -> Result<Option<User>> {
         self.conn()
             .query_row(
@@ -559,8 +500,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Every live session of one user, newest first. The token hash stays inside the
-    /// gateway: callers derive a public id from it, never expose it.
     pub async fn sessions_for_user(&self, user_id: Uuid) -> Result<Vec<SessionInfo>> {
         let conn = self.conn();
         let mut stmt = conn
@@ -584,8 +523,6 @@ impl Store {
         rows.map(|row| row.map_err(migrations::db_err)).collect()
     }
 
-    /// Revoke one session, scoped to its owner so a leaked public id cannot end someone
-    /// else's session.
     pub async fn delete_user_session(&self, user_id: Uuid, token_hash: &str) -> Result<bool> {
         let changed = self
             .conn()
@@ -617,7 +554,6 @@ impl Store {
         Ok(())
     }
 
-    /// Expired sessions are dead weight; the retention sweep calls this.
     pub async fn prune_sessions(&self, at: i64) -> Result<usize> {
         self.conn()
             .execute(
@@ -626,8 +562,6 @@ impl Store {
             )
             .map_err(migrations::db_err)
     }
-
-    // ----- invitations ---------------------------------------------------------------
 
     pub async fn create_invite(
         &self,
@@ -670,7 +604,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// An invitation that may still be used: unused and not expired.
     pub async fn invite_by_token(&self, token_hash: &str, at: i64) -> Result<Option<Invite>> {
         self.conn()
             .query_row(
@@ -683,7 +616,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// Single-use claim; `false` means it was already consumed (or never existed).
     pub async fn consume_invite(&self, id: Uuid, at: i64) -> Result<bool> {
         let changed = self
             .conn()

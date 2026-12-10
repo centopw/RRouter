@@ -1,10 +1,3 @@
-/**
- * The refusal mapping is the only thing that keeps a suspended account from reading exactly
- * like one an operator switched off, so it is pinned here: each token keeps its own label and
- * tone, the severity order does not drift, and an absent/`NULL` field stays a plain disable.
- *
- * Run with `npm test` (Node's built-in runner over the TS sources; the UI has no other runner).
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { refusalView, reenableConsequence } from "../src/lib/refusal.ts";
@@ -22,7 +15,6 @@ test("each refusal token gets its own label and tone", () => {
     views.map((view) => view?.tone),
     ["neg", "warn", "info"],
   );
-  // A badge nobody can tell apart defeats the purpose: labels and colours must both differ.
   assert.equal(new Set(views.map((view) => view?.label)).size, 3);
   assert.equal(new Set(views.map((view) => view?.tone)).size, 3);
 });
@@ -46,7 +38,6 @@ test("copy names the action the token actually needs", () => {
 
   const outdated = refusalView("client_version_rejected");
   assert.match(outdated?.fix ?? "", /Upgrade RRouter/);
-  // The account is healthy: the wording must not ask an operator to touch it.
   assert.match(outdated?.description ?? "", /account itself is fine/);
 });
 
@@ -65,7 +56,6 @@ test("every refusal carries the re-enable consequence", () => {
 });
 
 test("an absent or empty field is a manual disable, not a refusal", () => {
-  // Older payloads omit `refusal` entirely; a manual disable stores NULL.
   for (const value of [undefined, null, "", "   "]) {
     assert.equal(refusalView(value), null);
     assert.equal(reenableConsequence(refusalView(value)), null);
@@ -83,7 +73,5 @@ test("an unnamed token still reads as a provider refusal", () => {
 
 test("tokens match exactly, ignoring surrounding whitespace", () => {
   assert.equal(refusalView(" account_suspended ")?.label, "suspended");
-  // Case is not normalised: an unknown spelling is surfaced, never silently dropped as a
-  // manual disable.
   assert.equal(refusalView("ACCOUNT_SUSPENDED")?.label, "refused");
 });

@@ -1,10 +1,3 @@
-//! Webhooks over HTTP and through the delivery worker.
-//!
-//! A real axum receiver stands in for the operator's endpoint: it records every request,
-//! verifies the HMAC exactly as a receiver would, and can fail the first N attempts so the
-//! retry path is exercised with a fixed clock instead of sleeps. The worker's network
-//! entry point is `webhooks::deliver_due`, so each test drives one poll tick explicitly.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -34,8 +27,6 @@ fn set_secret() {
         std::str::from_utf8(SECRET).expect("utf-8 secret"),
     );
 }
-
-// ----- mock receiver -------------------------------------------------------------
 
 #[derive(Debug, Default)]
 struct Received {
@@ -87,11 +78,6 @@ fn header(headers: &HeaderMap, name: &str) -> String {
 }
 
 async fn receive(State(rx): State<Arc<Receiver>>, headers: HeaderMap, body: Bytes) -> Response {
-    // The worker stamps the attempt time, which tests advance on a simulated clock; a wide
-    // window keeps this test about the MAC and headers, not about wall-clock skew (the
-    // freshness rule is covered in `events` unit tests).
-    // Verify over the exact bytes with the attempt timestamp the sender put inside the
-    // MAC (the freshness window itself is covered in `events` unit tests).
     let signature = header(&headers, events::HEADER_SIGNATURE);
     let timestamp = signature
         .split(',')
@@ -129,8 +115,6 @@ async fn start_receiver(fail_first: usize) -> (Arc<Receiver>, String) {
     });
     (receiver, format!("http://{addr}/hook"))
 }
-
-// ----- harness -------------------------------------------------------------------
 
 struct H {
     state: Arc<AppState>,
@@ -315,8 +299,6 @@ impl H {
     }
 }
 
-// ----- API -----------------------------------------------------------------------
-
 #[tokio::test]
 async fn api_validates_and_never_returns_the_secret() {
     let h = harness();
@@ -460,7 +442,6 @@ async fn a_failed_attempt_is_retried_then_delivered() {
         .expect("error")
         .contains("answered 500"));
 
-    // Not due yet: nothing is claimed.
     assert_eq!(h.deliver(1_000).await["claimed"], 0);
 
     let second = h.deliver(retry_at).await;
@@ -495,7 +476,6 @@ async fn an_always_failing_receiver_ends_dead_at_the_cap() {
     assert_eq!(receiver.hits(), 0, "no attempt was accepted");
     assert_eq!(h.row("evt-dead").await["status"], "dead");
     assert_eq!(h.outbox_status().await["outbox"]["dead"], 1);
-    // A dead row is never retried.
     assert_eq!(h.deliver(now + 100_000).await["claimed"], 0);
 }
 
@@ -522,7 +502,6 @@ async fn a_disabled_endpoint_is_skipped() {
     assert_eq!(row["status"], "unmatched", "terminal, not delivered");
     assert_eq!(row["attempts"], 1);
 
-    // The counter separates the two outcomes, and the row is never retried.
     let status = h.outbox_status().await;
     assert_eq!(status["outbox"]["delivered"], 0);
     assert_eq!(status["outbox"]["unmatched"], 1);
@@ -548,7 +527,6 @@ async fn duplicate_delivery_is_idempotent() {
     assert_eq!(h.deliver(1_000).await["delivered"], 1);
     assert_eq!(receiver.hits(), 1);
 
-    // A late duplicate enqueue (caller retry) cannot resurrect or re-send the event.
     assert!(!h
         .state
         .store
@@ -562,8 +540,6 @@ async fn duplicate_delivery_is_idempotent() {
 #[tokio::test]
 async fn an_audit_mutation_succeeds_when_delivery_is_impossible() {
     let h = harness();
-    // Port 1 on loopback refuses connections; the endpoint stays valid (loopback http) but
-    // cannot be reached.
     let id = h
         .create_endpoint("http://127.0.0.1:1/hook", json!(["key.created"]))
         .await;
@@ -582,7 +558,6 @@ async fn an_audit_mutation_succeeds_when_delivery_is_impossible() {
     );
     let key_id = created["id"].as_str().expect("key id").to_string();
 
-    // The audit row produced an outbox event, visible to an operator.
     let (status, listed) = h.admin(Method::GET, "/api/webhooks/status", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(listed["outbox"]["pending"], 1, "{listed}");
@@ -601,7 +576,6 @@ async fn an_audit_mutation_succeeds_when_delivery_is_impossible() {
         "recorded without leaking the url"
     );
 
-    // The key itself is untouched by the failed delivery.
     let keys = h.state.store.list_api_keys().await.expect("keys");
     assert!(keys.iter().any(|key| key.id.to_string() == key_id));
     let (status, _) = h
@@ -632,7 +606,6 @@ async fn the_spawned_worker_delivers_and_stops_with_the_server() {
     }
     assert!(receiver.received()[0].valid);
 
-    // Shutdown must not leak the task: after `stop`, `serve` can join it.
     stop.notify_one();
     tokio::time::timeout(Duration::from_secs(2), worker)
         .await

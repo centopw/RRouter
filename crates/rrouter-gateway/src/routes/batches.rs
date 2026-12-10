@@ -1,17 +1,3 @@
-//! `POST|GET /v1/batches` — the provider's own batch API, forwarded.
-//!
-//! Batches are forwarded, never executed here. A provider runs the job on its own schedule
-//! and reports progress through its own status values; the gateway has no scheduler, no
-//! local queue and no way to retry a batch, so it relays the request body and the answer
-//! unchanged. The body is sent as the exact bytes the client wrote: a batch description is
-//! JSON the provider owns, and re-serializing it would be a rewrite the review never saw.
-//!
-//! `input_file_id` refers to a file the same account uploaded through `/v1/files`, so a
-//! client must pin one provider when it mixes the two surfaces (`?provider=`). Nothing is
-//! metered: a batch job is control-plane until the provider executes it.
-//!
-//! A provider that declares no `batches_url` answers `501`; nothing is queued locally.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
@@ -25,11 +11,8 @@ use super::native::{self, Capability, Target};
 use crate::state::{dialect_of, Slot};
 use crate::{error, AppState};
 
-/// Batch bodies are metadata (a file id, an endpoint, a completion window), not data, so
-/// they are capped far below an upload.
 const MAX_BATCH_BYTES: usize = 8 * 1024 * 1024;
 
-/// `POST /v1/batches` — relay a batch creation body byte for byte.
 pub async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -96,7 +79,6 @@ pub async fn create(
     }
 }
 
-/// `GET /v1/batches` — the account's jobs, with the client's own query.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -133,7 +115,6 @@ pub async fn list(
     }
 }
 
-/// `GET /v1/batches/{id}` — one job's status.
 pub async fn get(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -142,7 +123,6 @@ pub async fn get(
     post_or_get(&state, &headers, &id, Method::GET, None).await
 }
 
-/// `POST /v1/batches/{id}/cancel` — ask the provider to cancel a job.
 pub async fn cancel(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -182,7 +162,6 @@ async fn post_or_get(
     }
 }
 
-/// Authenticate, admit, and resolve the account that serves batches.
 async fn eligible(
     state: &AppState,
     headers: &HeaderMap,

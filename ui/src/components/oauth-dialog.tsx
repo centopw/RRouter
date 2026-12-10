@@ -5,11 +5,6 @@ import { ProviderIcon } from "./provider-icon";
 import { type OAuthProvider } from "../lib/api";
 import { callbackErrorText, callbackProblem, useOAuthFlow } from "../lib/oauth";
 
-/**
- * Provider-specific copy, kept here so the shared flow stays generic. Antigravity is a
- * Cloud Code Assist sign-in, not an API key: the Cloud project is discovered server-side
- * after approval, so this dialog asks for nothing the operator cannot know.
- */
 const PROVIDER_NOTES: Record<string, string> = {
   "google-antigravity":
     "Sign in with the Google account that has Antigravity access. The gateway discovers your Cloud Code Assist project after approval and stores it on the connection; there is no project id to type, and the tokens stay on the server.",
@@ -19,14 +14,6 @@ const PROVIDER_NOTES: Record<string, string> = {
     "Sign in to OpenRouter to create an API key tied to that account. The key is stored as an API-key connection, so you can also add one manually under API key.",
 };
 
-/**
- * One in-flight sign-in. Owns its start request, its polling, and its cancellation.
- *
- * Local mode finishes itself through the loopback listener. Manual mode exists for a
- * gateway on a remote VPS whose loopback the signing-in browser cannot reach: the dialog
- * starts the flow with `manual: true`, shows the authorize URL and the registered redirect
- * URI, and accepts the callback URL pasted back from the operator's own browser.
- */
 export function OAuthDialog({
   provider,
   onClose,
@@ -36,11 +23,8 @@ export function OAuthDialog({
   provider: OAuthProvider;
   onClose: () => void;
   onConnected: (label: string, warning: string | null) => void;
-  /** The success panel's "view providers"; defaults to closing the dialog. */
   onViewProviders?: () => void;
 }) {
-  // PKCE always uses the paste-back flow. A device-code provider has no callback to
-  // paste, and a build that predates manual completion falls back to the loopback UI.
   const manual = provider.flow === "pkce" && provider.manual !== false;
   const [callback, setCallback] = useState("");
   const callbackProblemId = useId();

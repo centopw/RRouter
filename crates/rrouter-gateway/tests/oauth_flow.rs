@@ -87,10 +87,8 @@ static MOCK: LazyLock<OAuthMock> = LazyLock::new(|| {
     OAuthMock { device_polls }
 });
 
-/// Exchanges of the manual test's unique code, so assertions cannot race other tests.
 static MANUAL_EXCHANGES: AtomicUsize = AtomicUsize::new(0);
 
-/// Serializes the Google credential-env test (the start path reads env per call).
 static GOOGLE_ENV: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
 async fn device() -> Json<Value> {
@@ -255,7 +253,6 @@ impl Harness {
         .await
     }
 
-    /// A start call with no body at all, as the current dashboard sends it.
     async fn post_empty(&self, uri: &str) -> (StatusCode, Value) {
         self.call(
             Request::builder()
@@ -330,7 +327,6 @@ async fn visit_callback(uri: &str, code: &str, state: &str) -> StatusCode {
     callback_response(uri, code, state).await.0
 }
 
-/// Play the browser and keep the page body, for brand/content assertions.
 async fn callback_response(uri: &str, code: &str, state: &str) -> (StatusCode, String) {
     let mut callback = reqwest::Url::parse(uri).expect("callback URI");
     callback
@@ -446,8 +442,6 @@ async fn connection_view_contains_no_token_material() {
     assert!(!text.contains(PKCE_REFRESH_TOKEN));
 }
 
-/// Manual mode is the remote-VPS path: no listener is bound, the authorize URL still
-/// carries a registered redirect, and completion accepts the pasted final URL.
 #[tokio::test]
 async fn manual_pkce_start_completes_from_the_pasted_callback() {
     let _mock = &*MOCK;
@@ -462,7 +456,6 @@ async fn manual_pkce_start_completes_from_the_pasted_callback() {
         start["challenge"]["redirect_uri"],
         "http://127.0.0.1:1455/auth/callback"
     );
-    // The registered port is free: manual mode never bound it.
     let free = std::net::TcpListener::bind(("127.0.0.1", 1455));
     assert!(
         free.is_ok(),
@@ -487,7 +480,6 @@ async fn manual_pkce_start_completes_from_the_pasted_callback() {
         "the pasted code was exchanged exactly once"
     );
 
-    // Duplicate completion replays and must not spend the code again.
     let (status, _again) = harness
         .post(
             "/api/oauth/codex/complete",
@@ -508,8 +500,6 @@ async fn manual_pkce_start_completes_from_the_pasted_callback() {
     assert!(!connections.to_string().contains(PKCE_ACCESS_TOKEN));
 }
 
-/// A pending id is bound to the provider that started it. Redeeming it through another
-/// provider route must fail before any exchange or connection write.
 #[tokio::test]
 async fn completion_rejects_a_pending_id_from_another_provider() {
     let _mock = &*MOCK;
@@ -592,7 +582,6 @@ async fn manual_complete_rejects_a_foreign_state() {
     assert_eq!(connections["data"].as_array().expect("rows").len(), 0);
 }
 
-/// Empty start bodies remain valid for the current dashboard, and imply loopback mode.
 #[tokio::test]
 async fn start_with_an_empty_body_stays_loopback() {
     let _mock = &*MOCK;
@@ -605,7 +594,6 @@ async fn start_with_an_empty_body_stays_loopback() {
     assert_eq!(status, StatusCode::OK);
 }
 
-/// The loopback pages are branded, accessible and never echo token material.
 #[tokio::test]
 async fn loopback_pages_are_branded_and_token_free() {
     let _mock = &*MOCK;
@@ -624,7 +612,6 @@ async fn loopback_pages_are_branded_and_token_free() {
     assert_eq!(complete.await.expect("complete task").0, StatusCode::OK);
 }
 
-/// A mismatched redirect renders the failure card, not the success card.
 #[tokio::test]
 async fn loopback_failure_page_is_branded() {
     let _mock = &*MOCK;
@@ -641,9 +628,7 @@ async fn loopback_failure_page_is_branded() {
     assert!(complete.await.expect("complete task").0.is_client_error());
 }
 
-/// No Google OAuth client ships in the repository: start must refuse with a 400 naming
-/// The public desktop client is built in, so sign-in works without operator env.
-#[allow(clippy::await_holding_lock)] // serializes the credential env mutation
+#[allow(clippy::await_holding_lock)]
 #[tokio::test]
 async fn google_antigravity_start_uses_the_builtin_client() {
     let _guard = GOOGLE_ENV

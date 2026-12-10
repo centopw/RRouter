@@ -1,15 +1,3 @@
-//! OAuth sign-in: obtain the *first* credential set for an account.
-//!
-//! Three flows, one shape. `start` builds a pending login and returns whatever the
-//! human needs (an authorization URL, or a user code plus verification URL);
-//! `complete` performs the exchange and returns credentials ready to persist.
-//!
-//! Why a state machine rather than one blocking call: the human step can take
-//! minutes and happens in a browser, and the dashboard must be able to show the
-//! code, poll status, and survive the tab being closed. Each pending login is
-//! identified by a random id; the PKCE verifier and CSRF `state` never leave the
-//! server until the exchange.
-
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -29,73 +17,50 @@ use crate::registry::{
     get, login_flow_for, DeviceFlow, LoginFlow, PkceFlow, ProviderSpec, RefreshBody,
 };
 
-/// How long a pending login may sit unused before it is dropped.
 pub const PENDING_TTL: Duration = Duration::from_secs(15 * 60);
-/// How long `complete` waits for a PKCE callback that has not arrived yet.
 const COMPLETE_WAIT: Duration = Duration::from_secs(20);
-/// Ceiling on a single device-code poll cycle.
 const POLL_TIMEOUT: Duration = Duration::from_secs(30);
-/// Loopback port used by manual PKCE when the provider accepts a dynamic port. The
-/// gateway never binds it; the operator pastes the callback URL from their own browser.
 const MANUAL_REDIRECT_PORT: u16 = 54_545;
 
-/// What the caller must do next.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum Challenge {
-    /// Open `authorize_url`, then call `complete` with the login id.
     Pkce {
         authorize_url: String,
         redirect_uri: String,
-        /// `true` when no listener was bound: the browser cannot reach the gateway, so
-        /// the operator pastes the final redirect URL into `complete.callback_url`.
         manual: bool,
     },
-    /// Show `user_code`, open `verification_uri`, then call `complete`.
     DeviceCode {
         user_code: String,
         verification_uri: String,
-        /// Seconds until the device code expires.
         expires_in: u64,
-        /// Minimum seconds between poll attempts (provider-mandated).
         interval: u64,
     },
 }
 
-/// Result of a successful sign-in. Not serialized to clients: the gateway stores
-/// these credentials and returns only an id and a label.
 #[derive(Debug, Clone, Serialize)]
 pub struct SignedIn {
     pub provider: String,
     pub credentials: Credentials,
-    /// Human label when the provider reports one (email/login).
     pub account_label: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PendingState {
-    /// Waiting for the human to finish in the browser.
     Waiting,
-    /// `complete` already ran; the pending login is consumed.
     Finished,
 }
 
 struct Pending {
     provider: &'static str,
     profile_url: Option<&'static str>,
-    /// Provider transport base, needed by a manual/remote completion.
     base_url: &'static str,
     device: Option<DeviceFlowState>,
-    /// Present for PKCE sign-ins: everything the exchange needs after the redirect.
     pkce: Option<PkceState>,
-    /// Serializes exchanges for one pending login, so a loopback redirect racing a
-    /// pasted callback cannot spend the single-use code twice.
     exchange: Option<Arc<AsyncMutex<()>>>,
     created: Instant,
     status: PendingState,
     outcome: Option<std::result::Result<SignedIn, String>>,
-    /// The task that owns the loopback listener and exchanges the code as soon as the
-    /// browser redirects. Aborted on cancel so a forgotten dialog cannot hold a port.
     task: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -105,7 +70,6 @@ struct PkceState {
     verifier: String,
     state: String,
     redirect_uri: String,
-    /// Manual sign-ins have no listener; `complete` must carry `callback_url`.
     manual: bool,
 }
 
@@ -115,7 +79,6 @@ struct DeviceFlowState {
     interval: Duration,
 }
 
-/// Live sign-in sessions, keyed by the id handed to the caller.
 #[derive(Clone, Default)]
 pub struct OAuthFlows {
     inner: Arc<Mutex<HashMap<String, Pending>>>,
@@ -133,7 +96,6 @@ impl OAuthFlows {
         Self::default()
     }
 
-    /// Begin a sign-in. Returns the pending id and what the human must do.
     pub async fn start(
         &self,
         http: &reqwest::Client,
@@ -147,12 +109,6 @@ impl OAuthFlows {
         }
     }
 
-    /// Begin a PKCE sign-in that never binds a loopback listener.
-    ///
-    /// For a gateway on a remote host: the browser redirects to the browser machine's
-    /// localhost, which the gateway cannot reach. The caller gives the human
-    /// `authorize_url`, then posts the final redirect URL to
-    /// [`complete_manual`](Self::complete_manual).
     pub async fn start_manual(
         &self,
         http: &reqwest::Client,
@@ -186,12 +142,7 @@ impl OAuthFlows {
         p: PkceFlow,
         manual: bool,
     ) -> Result<(String, Challenge)> {
-        // Resolve first: a provider that requires operator-supplied credentials
-        // (google-antigravity) must fail with a clear 400 before binding a port or
-        // building an authorize URL from a placeholder.
         let (client_id, _client_secret) = oauth_client(spec.id, p.client_id, p.client_secret)?;
-        // Manual mode must not touch the registered port: the whole point is that this
-        // host cannot receive the browser redirect.
         let (redirect_uri, server) = if manual {
             (fixed_redirect_uri(spec.id, &p)?, None)
         } else {
@@ -226,8 +177,6 @@ impl OAuthFlows {
         let exchange = Arc::new(AsyncMutex::new(()));
 
         let task = server.map(|server| {
-            // The browser redirect *is* the completion signal: accept it now and exchange
-            // the code in the background, so the callback page answers immediately.
             let flows = self.clone();
             let http = http.clone();
             let waiter_id = id.clone();
@@ -239,8 +188,6 @@ impl OAuthFlows {
                     .await
                 {
                     Ok(callback) => {
-                        // The shared exchange lock makes a pasted callback and this
-                        // redirect mutually exclusive; the loser replays the outcome.
                         let _ = flows.exchange_pkce(&http, &waiter_id, &callback.code).await;
                     }
                     Err(e) => flows.finish(&waiter_id, Err(e.to_string())),
@@ -340,28 +287,16 @@ impl OAuthFlows {
         ))
     }
 
-    /// The provider a pending login was started for. `None` when the id is unknown.
-    ///
-    /// The id is a bearer capability handed to the dashboard, but the route also names a
-    /// provider. Callers must compare this value before completing or cancelling so an id
-    /// started for one provider cannot be redeemed as another.
     pub fn pending_provider(&self, id: &str) -> Option<&'static str> {
         self.lock().get(id).map(|p| p.provider)
     }
 
-    /// Whether this login is still waiting.
     pub fn is_pending(&self, id: &str) -> bool {
         let map = self.lock();
         map.get(id)
             .is_some_and(|p| p.status == PendingState::Waiting && !p.expired())
     }
 
-    /// Finish a sign-in. Idempotent: a second call returns the stored outcome
-    /// instead of exchanging twice (a code is single-use at the provider).
-    ///
-    /// PKCE logins are exchanged by the task started in [`start`], so this waits for
-    /// its outcome; device logins still poll here because the provider, not a redirect,
-    /// decides when the user has approved.
     pub async fn complete(&self, http: &reqwest::Client, id: &str) -> Result<SignedIn> {
         let (device, manual) = {
             let map = self.lock();
@@ -387,7 +322,6 @@ impl OAuthFlows {
         };
 
         if manual {
-            // No listener exists to wait on; the caller must send the pasted URL.
             return Err(Error::BadRequest(format!(
                 "manual sign-in {id} has no loopback listener; call complete with callback_url"
             )));
@@ -409,9 +343,6 @@ impl OAuthFlows {
             return outcome;
         }
 
-        // PKCE: the callback task owns the exchange. Wait a short while for it — the
-        // caller may press "complete" before the browser has redirected — but never
-        // hold an HTTP request for the full login lifetime.
         let deadline = Instant::now() + COMPLETE_WAIT;
         loop {
             {
@@ -432,12 +363,6 @@ impl OAuthFlows {
         }
     }
 
-    /// Finish a PKCE sign-in from the final redirect URL the browser reached.
-    ///
-    /// Works for a manual login (no listener) and also completes a loopback login whose
-    /// listener could not see the redirect: any waiting listener is cancelled first.
-    /// The URL's `state` must match this pending login, and a code is exchanged at most
-    /// once because every path shares the pending login's exchange lock.
     pub async fn complete_manual(
         &self,
         http: &reqwest::Client,
@@ -467,8 +392,6 @@ impl OAuthFlows {
             pkce.state.clone()
         };
 
-        // Cancel a loopback waiter before exchanging: a second consumer of the
-        // single-use code must never run in parallel with this call.
         if let Some(task) = self.take_task(id) {
             task.abort();
         }
@@ -476,8 +399,6 @@ impl OAuthFlows {
         let callback = match loopback::parse_callback_url(callback_url, &expected_state) {
             Ok(callback) => callback,
             Err(error) => {
-                // Record the failure so a retry replays it instead of re-parsing a URL
-                // whose code may already be unusable.
                 self.finish(id, Err(error.to_string()));
                 return Err(error);
             }
@@ -485,7 +406,6 @@ impl OAuthFlows {
         self.exchange_pkce(http, id, &callback.code).await
     }
 
-    /// Exchange one PKCE code for `id` exactly once, whoever supplied it.
     async fn exchange_pkce(
         &self,
         http: &reqwest::Client,
@@ -515,8 +435,6 @@ impl OAuthFlows {
 
         let _guard = lock.lock().await;
         {
-            // The peer we queued behind may have exchanged and stored the outcome, or
-            // the login may have been cancelled.
             let map = self.lock();
             let Some(p) = map.get(id) else {
                 return Err(Error::NotFound(format!("no pending OAuth login {id}")));
@@ -550,12 +468,10 @@ impl OAuthFlows {
         outcome
     }
 
-    /// Remove and return the login's listener task, if one is still attached.
     fn take_task(&self, id: &str) -> Option<tokio::task::JoinHandle<()>> {
         self.lock().get_mut(id)?.task.take()
     }
 
-    /// Store the outcome of a background exchange so `complete` can replay it.
     fn finish(&self, id: &str, outcome: std::result::Result<SignedIn, String>) {
         let mut map = self.lock();
         if let Some(p) = map.get_mut(id) {
@@ -577,7 +493,6 @@ impl OAuthFlows {
         }
     }
 
-    /// Pending logins, for diagnostics. Never exposes verifiers or codes.
     pub fn pending_ids(&self) -> Vec<String> {
         let mut ids: Vec<String> = self
             .lock()
@@ -589,8 +504,6 @@ impl OAuthFlows {
         ids
     }
 
-    // ---- internals -----------------------------------------------------------------
-
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Pending>> {
         self.inner.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -599,7 +512,6 @@ impl OAuthFlows {
         self.lock().insert(id, pending);
     }
 
-    /// Evict expired logins so a forgotten tab cannot accumulate bound ports.
     fn sweep(&self) {
         let mut map = self.lock();
         map.retain(|_, p| !p.expired() || p.status == PendingState::Waiting && p.outcome.is_none());
@@ -617,8 +529,6 @@ impl OAuthFlows {
             verifier,
             state,
         } = e;
-        // OpenRouter exchanges a PKCE code for a long-lived API key, not an OAuth
-        // access token, and its request body is not RFC 6749.
         if provider == "openrouter" {
             return Self::exchange_openrouter(http, provider, p.token_url, code, verifier).await;
         }
@@ -671,9 +581,6 @@ impl OAuthFlows {
             ..Credentials::default()
         };
 
-        // A Google Antigravity account is not usable until its Cloud project is known:
-        // every CCA envelope carries it. Resolve it here, while the access token is
-        // fresh, and persist it as provider-specific data.
         if provider == antigravity::PROVIDER_ID {
             let project = antigravity::discover_project(
                 http,
@@ -692,9 +599,6 @@ impl OAuthFlows {
         })
     }
 
-    /// OpenRouter PKCE exchange: `{code, code_verifier, code_challenge_method}` in,
-    /// `{key}` out. The key is stored as the connection's API key, so no refresh recipe
-    /// is needed and the transport can use it immediately.
     async fn exchange_openrouter(
         http: &reqwest::Client,
         provider: &str,
@@ -801,9 +705,7 @@ impl OAuthFlows {
                 });
             }
             match value.get("error").and_then(Value::as_str) {
-                // Transient: keep polling at the provider's cadence.
                 Some("authorization_pending") => {}
-                // The provider asks us to back off; RFC 8628 §3.5 says +5 s.
                 Some("slow_down") => wait += Duration::from_secs(5),
                 Some("expired_token") => {
                     return Err(Error::Timeout(
@@ -834,14 +736,10 @@ impl OAuthFlows {
     }
 }
 
-/// Everything one authorization-code exchange needs, grouped so the call site stays
-/// readable and the function does not grow an argument per provider quirk.
 struct ExchangeCode<'a> {
     provider: &'a str,
     flow: PkceFlow,
     profile_url: Option<&'static str>,
-    /// Provider transport base. Antigravity uses it as the daily CCA origin when no
-    /// `RROUTER_ANTIGRAVITY_DAILY_HOST` override is set.
     base_url: &'a str,
     code: &'a str,
     redirect_uri: &'a str,
@@ -849,15 +747,7 @@ struct ExchangeCode<'a> {
     state: &'a str,
 }
 
-/// Redirect URI a manual sign-in must quote to the provider.
-///
-/// Without a registered fixed port the provider accepts a per-process ephemeral port,
-/// which no other machine can reach; manual mode has no way to receive that redirect, so
-/// it fails before creating a pending login.
 fn fixed_redirect_uri(_provider: &str, p: &PkceFlow) -> Result<String> {
-    // A provider with a registered fixed port must use it. Providers such as Claude
-    // accept any localhost port; manual mode uses a stable one so the browser can land
-    // on a predictable URL that the operator pastes back.
     let port = p.fixed_port.unwrap_or(MANUAL_REDIRECT_PORT);
     let path = if p.callback_path.starts_with('/') {
         p.callback_path.to_string()
@@ -867,11 +757,6 @@ fn fixed_redirect_uri(_provider: &str, p: &PkceFlow) -> Result<String> {
     Ok(format!("http://{}:{}{}", p.redirect_host, port, path))
 }
 
-/// Token-exchange fields for an authorization-code grant.
-///
-/// Anthropic rejects the body without `state` (it answers "Invalid request format"),
-/// while OpenAI's endpoint does not expect it, so the echo is per provider. Google's
-/// registered client is confidential, so its exchange also carries `client_secret`.
 fn authorization_params(
     p: &PkceFlow,
     provider: &str,
@@ -880,8 +765,6 @@ fn authorization_params(
     verifier: &str,
     state: &str,
 ) -> Result<Vec<(&'static str, String)>> {
-    // Google Antigravity has no static client: its id/secret come from the environment,
-    // and a missing one is refused here rather than sending a placeholder upstream.
     let (client_id, client_secret) = oauth_client(provider, p.client_id, p.client_secret)?;
     let mut params = vec![
         ("grant_type", "authorization_code".to_string()),
@@ -899,7 +782,6 @@ fn authorization_params(
     Ok(params)
 }
 
-/// Parse OpenRouter's `{key: "sk-or-v1-..."}` exchange response.
 fn openrouter_key(body: &str) -> std::result::Result<String, String> {
     let value: Value = serde_json::from_str(body)
         .map_err(|e| format!("unparsable OpenRouter key response: {e}"))?;
@@ -911,7 +793,6 @@ fn openrouter_key(body: &str) -> std::result::Result<String, String> {
         .ok_or_else(|| "OpenRouter returned no API key".to_string())
 }
 
-/// Replay a stored outcome, keeping failure messages verbatim.
 fn replay(outcome: &Option<std::result::Result<SignedIn, String>>) -> Result<SignedIn> {
     match outcome {
         Some(Ok(done)) => Ok(done.clone()),
@@ -945,10 +826,6 @@ fn default_interval() -> u64 {
     5
 }
 
-/// Persist the discovered Cloud project where the CCA transport reads it.
-///
-/// The key is a cross-crate contract: `rrouter-gateway` refuses a CCA request without
-/// `credentials.extra.project_id`.
 fn attach_project(credentials: &mut Credentials, project: String) {
     credentials.extra.insert(
         antigravity::PROJECT_ID_KEY.to_string(),
@@ -956,7 +833,6 @@ fn attach_project(credentials: &mut Credentials, project: String) {
     );
 }
 
-/// Best-effort human label from the id token, then the token response's own fields.
 fn account_label_from(tokens: &TokenResponse) -> Option<String> {
     if let Some(id_token) = &tokens.id_token {
         if let Some(label) = label_from_jwt(id_token) {
@@ -966,10 +842,6 @@ fn account_label_from(tokens: &TokenResponse) -> Option<String> {
     None
 }
 
-/// Read `email` (or `preferred_username`) from an unverified JWT payload.
-///
-/// This is a *label* shown in the dashboard, never an authorization decision: the
-/// token's signature is not checked here because the only consumer is display text.
 fn label_from_jwt(jwt: &str) -> Option<String> {
     let payload = jwt.split('.').nth(1)?;
     use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -1007,10 +879,6 @@ async fn profile_label(
     profile_value_label(provider, &value)
 }
 
-/// Label member for one provider's profile payload.
-///
-/// Pure so every shape is testable without a mock server; `None` means the provider
-/// answered with something this build does not recognize, never an error.
 fn profile_value_label(provider: &str, value: &Value) -> Option<String> {
     let candidate = match provider {
         "claude" => value
@@ -1021,7 +889,6 @@ fn profile_value_label(provider: &str, value: &Value) -> Option<String> {
         } else {
             "login"
         }),
-        // Google userinfo: the email is the account label the dashboard shows.
         "google-antigravity" => value.get("email"),
         _ => None,
     };
@@ -1072,7 +939,6 @@ mod tests {
         login: LoginFlow,
         profile_url: Option<&'static str>,
     ) -> &'static ProviderSpec {
-        // Leak once per test process: `start` takes &'static ProviderSpec.
         Box::leak(Box::new(ProviderSpec {
             id,
             display: "Mock",
@@ -1101,8 +967,6 @@ mod tests {
         }))
     }
 
-    /// Anthropic rejects the token exchange without `state` ("Invalid request format");
-    /// OpenAI's endpoint does not expect it. Verified against the live endpoints.
     #[test]
     fn authorization_code_exchange_echoes_state_only_where_required() {
         let LoginFlow::Pkce(claude) = crate::registry::CLAUDE_LOGIN else {
@@ -1144,8 +1008,6 @@ mod tests {
         );
     }
 
-    /// Anthropic's client registration accepts `http://localhost:<port>/callback` only;
-    /// 127.0.0.1 fails the sign-in with "Redirect URI ... is not supported by client".
     #[tokio::test]
     async fn claude_redirect_uri_uses_localhost() {
         let flows = OAuthFlows::new();
@@ -1165,7 +1027,6 @@ mod tests {
         );
     }
 
-    /// Codex keeps its registered host and port.
     #[tokio::test]
     async fn codex_redirect_uri_keeps_its_registered_port() {
         let flows = OAuthFlows::new();
@@ -1209,7 +1070,6 @@ mod tests {
     async fn token(State((hits,)): State<(Arc<AtomicUsize>,)>, body: String) -> Json<Value> {
         let n = hits.fetch_add(1, Ordering::SeqCst);
         if body.contains("device_code=DEV-1") {
-            // First poll is pending, second succeeds: exercises the poll loop.
             if n == 0 {
                 return Json(serde_json::json!({"error": "authorization_pending"}));
             }
@@ -1276,7 +1136,6 @@ mod tests {
             "one pending poll, then success"
         );
 
-        // Idempotent: a second complete replays the outcome, no extra exchange.
         let again = flows.complete(&http, &id).await.unwrap();
         assert_eq!(
             again.credentials.access_token.as_deref(),
@@ -1395,13 +1254,11 @@ mod tests {
             .expect("state present")
             .to_string();
 
-        // Play the browser: hit the loopback redirect with a matching state.
         let complete = tokio::spawn({
             let flows = flows.clone();
             let http = http.clone();
             async move { flows.complete(&http, &id).await }
         });
-        // Give `complete` a moment to start waiting on the socket.
         tokio::time::sleep(Duration::from_millis(60)).await;
         let port: u16 = redirect_uri
             .rsplit(':')
@@ -1432,7 +1289,6 @@ mod tests {
             done.credentials.refresh_token.as_deref(),
             Some("pkce-refresh")
         );
-        // The id-token email becomes the dashboard label.
         assert_eq!(done.account_label.as_deref(), Some("user@example.test"));
         assert_eq!(
             done.credentials.account_label.as_deref(),
@@ -1441,8 +1297,6 @@ mod tests {
         );
     }
 
-    /// Google's token endpoint authenticates an operator-supplied client, so the exchange
-    /// must carry the env values and no `state`; the static row is only a placeholder.
     #[test]
     fn google_exchange_carries_the_env_client_secret() {
         let _guard = crate::TEST_ENV
@@ -1493,7 +1347,6 @@ mod tests {
         }
     }
 
-    /// The public desktop client is built in; no environment is required for sign-in.
     #[test]
     fn google_exchange_uses_the_builtin_client_without_env() {
         let _guard = crate::TEST_ENV
@@ -1532,8 +1385,6 @@ mod tests {
         );
     }
 
-    /// Google userinfo is the only label source: the authorization request does not ask
-    /// for `openid`, so no id token is returned.
     #[test]
     fn google_userinfo_email_becomes_the_label() {
         assert_eq!(
@@ -1550,7 +1401,6 @@ mod tests {
         );
     }
 
-    /// The proxy reads `credentials.extra.project_id`; the exchange writes the same key.
     #[test]
     fn discovered_project_lands_under_the_cca_key() {
         let mut creds = Credentials::default();
@@ -1591,10 +1441,7 @@ mod tests {
         )
     }
 
-    /// Manual mode must never bind the registered port: on a remote host that listener
-    /// cannot receive the browser redirect. The env client id reaches the authorize URL,
-    /// the secret does not.
-    #[allow(clippy::await_holding_lock)] // serializes the process-wide env override
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn manual_start_returns_the_registered_redirect_without_binding() {
         let _guard = crate::TEST_ENV
@@ -1637,8 +1484,7 @@ mod tests {
         std::env::remove_var("GOOGLE_ANTIGRAVITY_CLIENT_SECRET");
     }
 
-    /// Manual mode works with the built-in client and binds no listener.
-    #[allow(clippy::await_holding_lock)] // serializes the process-wide env override
+    #[allow(clippy::await_holding_lock)]
     #[tokio::test]
     async fn manual_start_uses_the_builtin_google_client() {
         let _guard = crate::TEST_ENV
@@ -1724,7 +1570,6 @@ mod tests {
         assert_eq!(done.credentials.access_token.as_deref(), Some("pkce-token"));
         assert_eq!(hits.load(Ordering::SeqCst), 1, "one exchange");
 
-        // Replay must not spend the code a second time.
         let again = flows
             .complete_manual(&http, &id, &callback)
             .await
@@ -1755,7 +1600,6 @@ mod tests {
         assert!(matches!(err, Error::Unauthorized(_)), "{err:?}");
         assert_eq!(hits.load(Ordering::SeqCst), 0, "no token request");
 
-        // The failure is recorded: a later correct URL replays it, still no exchange.
         let err = flows
             .complete_manual(
                 &http,

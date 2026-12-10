@@ -2,7 +2,6 @@ import type { ElementType, HTMLAttributes, ReactNode } from "react";
 import { cx } from "../../lib/cx";
 import { TONE, TYPE, type TextVariant, type Tone } from "./typography";
 
-/** Semantic heading; its type step follows the level unless `variant` overrides it. */
 export function Heading({
   level = 2,
   variant,

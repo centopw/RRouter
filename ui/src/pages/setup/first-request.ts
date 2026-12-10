@@ -2,7 +2,6 @@ import type { Model, UsageEvent } from "../../lib/api";
 
 type RequestModel = Pick<Model, "enabled" | "available" | "source" | "provider" | "deprecated">;
 
-/** Keep every callable model; offer live discovery results ahead of catalog examples. */
 export function requestModels<T extends RequestModel>(models: T[], provider?: string): T[] {
   return models
     .filter((row) => row.enabled && row.available && (!provider || row.provider === provider))

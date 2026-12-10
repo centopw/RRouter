@@ -1,17 +1,3 @@
-//! `/api/keys` — gateway API key (virtual key) management.
-//!
-//! A key carries the limits an operator sells: requests and tokens per minute, a
-//! lifetime token budget, a model allowlist, and an expiry. `0` / `null` means
-//! unlimited, so a freshly created key behaves exactly as before the phase-1 schema.
-//!
-//! A key also has a `scope`: `inference` (spend through `/v1/*`, the default) or
-//! `admin` (administer this API and `/metrics`, refused by `/v1/*`). Scope is separate
-//! from the limits so administration never implies spend.
-//!
-//! A key also owns a model mapping (`/api/keys/{id}/models`): the client keeps a stable
-//! model name and the operator repoints it for that key alone. Validation is here, not
-//! in the store, because "resolves to a known provider" is a routing fact.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -29,9 +15,6 @@ use uuid::Uuid;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// The row shape shared by `GET /api/keys`, `POST` and `PATCH`. `spent_tokens` and
-/// `spent_micros` are durable SQL sums over `usage` for this key, scoped to its
-/// `budget_window`, not stored counters.
 fn row(
     key: &ApiKey,
     spent: u64,
@@ -64,7 +47,6 @@ fn row(
     })
 }
 
-/// `[{"from": …, "to": …}]`, the shape both the keys list and the mapping endpoint use.
 fn models_value(models: &[KeyModel]) -> Value {
     Value::Array(
         models
@@ -87,8 +69,6 @@ async fn view(state: &AppState, key: &ApiKey) -> Value {
     row(key, spent, spent_micros, &models, team_id)
 }
 
-/// `GET /api/keys[?team_id=]` — every key, or one team's. The filter is what a team
-/// report uses, and it can never widen a caller's authority: the route is admin-only.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
@@ -115,11 +95,6 @@ pub async fn list(
     }
 }
 
-/// The row projection shared by the admin list and the team-scoped list.
-///
-/// Spend is one aggregate per distinct window start (at most four), never one query per
-/// key; mappings and tenancy are one query each. `row()` is the only shape either caller
-/// emits, so a new field cannot appear on one list and not the other.
 async fn project(state: &AppState, keys: &[ApiKey]) -> Result<Vec<Value>, Error> {
     let now = crate::now_unix();
     let mut spend: HashMap<Option<i64>, HashMap<Uuid, u64>> = HashMap::new();
@@ -133,7 +108,6 @@ async fn project(state: &AppState, keys: &[ApiKey]) -> Result<Vec<Value>, Error>
         cost.insert(since, state.store.api_key_cost_spend_all(since).await?);
     }
     let models = state.store.key_models_all().await?;
-    // Tenancy in one more query: a key absent from the map is instance-wide.
     let teams = state.store.key_teams().await?;
     Ok(keys
         .iter()
@@ -157,17 +131,11 @@ async fn project(state: &AppState, keys: &[ApiKey]) -> Result<Vec<Value>, Error>
         .collect())
 }
 
-/// `GET /api/teams/{id}/keys` — one team's key rows, in the same projection as the admin
-/// list. The caller's authority is checked by `routes::teams`; the plaintext and the hash
-/// are not part of `row()` at all.
 pub(crate) async fn rows_for_team(state: &AppState, team_id: Uuid) -> Result<Vec<Value>, Error> {
     let keys = state.store.list_api_keys_in_team(team_id).await?;
     project(state, &keys).await
 }
 
-/// Creates a key and returns the plaintext **once**; only its hash is stored.
-///
-/// The new key starts unlimited; every limit is set afterwards with `PATCH`.
 pub async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -179,7 +147,6 @@ pub async fn create(
         Err(resp) => return *resp,
     };
     let name = super::models::str_field(&value, "name");
-    // A create has no assignment to preserve: absent and `null` both mean instance-wide.
     let team_id = match cut_team_id(&value) {
         Ok(team) => team.flatten(),
         Err(e) => return admin_error(&e),
@@ -194,8 +161,6 @@ pub async fn create(
                 ))
             }
         },
-        // A key created from the dashboard belongs to the signed-in user; the owner is
-        // the identity user-targeted group grants match.
         None => super::auth::current_user(&state, &headers)
             .await
             .map(|user| user.id),
@@ -219,8 +184,6 @@ pub async fn create(
         .await
     {
         Ok((plaintext, key)) => {
-            // The plaintext is returned once and never recorded: the audit row names the
-            // key and its scope, nothing that authenticates.
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,
@@ -251,11 +214,6 @@ pub async fn create(
     }
 }
 
-/// `PATCH /api/keys/{id}` — any subset of `is_active`, `name` (trimmed; null or blank
-/// clears; 100 characters at most), `scope` (`inference` or `admin`), `rpm`, `tpm`,
-/// `budget_tokens`, `budget_micros`, `budget_window` (`total`, `daily`, `weekly`,
-/// `monthly`), `allowed_models` (null clears), `expires_at` (null clears), `guardrails`
-/// (null clears; `{}` is the same as no policy). Returns the merged row.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -285,15 +243,10 @@ pub async fn update(
             }
         }
     }
-    // Tenancy is applied separately: it is not traffic policy, and a body that only moves
-    // a key between teams must not rewrite its limits. `null` releases the key back to
-    // instance-wide, which is what every pre-v23 key was.
     let team_change = match cut_team_id(&value) {
         Ok(team) => team,
         Err(e) => return admin_error(&e),
     };
-    // Validate the destination before writing anything: a patch that names a missing team
-    // must not leave the limits half-applied.
     if let Some(Some(team)) = team_change {
         match state.store.team(team).await {
             Ok(Some(_)) => {}
@@ -310,8 +263,6 @@ pub async fn update(
                     Err(e) => return admin_error(&e),
                 }
             }
-            // Which policy fields moved, never their secret values; scope and window
-            // carry the new value because those two decide what the key may do.
             let actor = super::auth::actor(&state, &headers).await;
             let mut detail = format!(
                 "key {} · {}",
@@ -347,7 +298,6 @@ pub async fn remove(
     let Ok(uuid) = uuid::Uuid::parse_str(&id) else {
         return admin_error(&Error::BadRequest("key id must be a uuid".into()));
     };
-    // Read the name before the row goes: the audit row should outlive it.
     let name = state
         .store
         .get_api_key(uuid)
@@ -357,7 +307,6 @@ pub async fn remove(
         .and_then(|key| key.name);
     match state.store.delete_api_key(uuid).await {
         Ok(true) => {
-            // A deleted key's windows must not survive into a future id.
             state.counters.forget(uuid);
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
@@ -375,17 +324,8 @@ pub async fn remove(
     }
 }
 
-/// Display name a freshly minted playground key gets; the operator may rename it.
 const PLAYGROUND_KEY_NAME: &str = "Playground";
 
-/// `POST /api/playground/key` — the dashboard playground's key, created on first use:
-/// `{key, id, created}`.
-///
-/// The key is an ordinary row of kind `playground`, so the Access page lists it and edits
-/// its models, limits and guardrails like any other key; deleting it there only means the
-/// next call here mints a new one. This is the only response that carries its plaintext.
-/// `/v1` accepts it solely with the playground header and an admin dashboard session (see
-/// [`AppState::authenticate`]), so the plaintext alone grants nothing to another client.
 pub async fn ensure_playground(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -418,12 +358,6 @@ pub async fn ensure_playground(
     }
 }
 
-/// Name the policy fields a patch touches, for the audit row.
-///
-/// Only names, never values: a budget's amount is not secret but a diff of eight numbers
-/// is unreadable, while "scope, budget_micros" answers the question an audit asks. Scope
-/// and window do carry their new value because those decide what the key may do and when
-/// its spend resets.
 fn describe_patch(patch: &ApiKeyPatch, scope: KeyScope, window: BudgetWindow) -> String {
     let mut fields: Vec<&str> = Vec::new();
     for (present, name) in [
@@ -456,7 +390,6 @@ fn describe_patch(patch: &ApiKeyPatch, scope: KeyScope, window: BudgetWindow) ->
     )
 }
 
-/// `GET /api/keys/{id}/models` — the key's model mapping, in `from` order.
 pub async fn list_models(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let Ok(uuid) = uuid::Uuid::parse_str(&id) else {
         return admin_error(&Error::BadRequest("key id must be a uuid".into()));
@@ -472,9 +405,6 @@ pub async fn list_models(State(state): State<Arc<AppState>>, Path(id): Path<Stri
     }
 }
 
-/// `PUT /api/keys/{id}/models` — replace the whole mapping atomically; an empty list
-/// clears it. Every `to` must be a `provider/model` ref for a registered provider,
-/// because a mapping that cannot route is worse than no mapping at all.
 pub async fn put_models(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -498,7 +428,6 @@ pub async fn put_models(
     }
 }
 
-/// Decode `{"models":[{"from","to"}]}` and reject anything that could not route.
 fn models_from(state: &AppState, value: &Value) -> Result<Vec<KeyModel>, Error> {
     let items = value
         .get("models")
@@ -520,7 +449,6 @@ fn models_from(state: &AppState, value: &Value) -> Result<Vec<KeyModel>, Error> 
         let (provider, model) = to.split_once('/').ok_or_else(|| {
             Error::BadRequest(format!("\"to\" must be provider/model, got {to:?}"))
         })?;
-        // The prefix may be a shorthand; store the id the router keys on either way.
         let provider = match state.provider_by_ref(provider) {
             Some(provider) if !model.is_empty() => provider,
             _ => {
@@ -540,10 +468,6 @@ fn models_from(state: &AppState, value: &Value) -> Result<Vec<KeyModel>, Error> 
     Ok(out)
 }
 
-/// Read `team_id` out of a key body, distinguishing "not mentioned" from "clear it".
-///
-/// `None` leaves the assignment alone (the PATCH contract for absent fields), `Some(None)`
-/// releases the key to instance-wide, and `Some(Some(id))` moves it to that team.
 fn cut_team_id(value: &Value) -> Result<Option<Option<Uuid>>, Error> {
     let Some(raw) = value.get("team_id") else {
         return Ok(None);
@@ -560,9 +484,6 @@ fn cut_team_id(value: &Value) -> Result<Option<Option<Uuid>>, Error> {
     }
 }
 
-/// Decode a PATCH body: absent fields are left alone, an explicit `null` clears a
-/// nullable one, and a wrong type is a client error rather than a silently ignored
-/// change.
 fn patch_from(value: &Value) -> Result<ApiKeyPatch, Error> {
     let Some(object) = value.as_object() else {
         if value.is_null() {
@@ -599,7 +520,6 @@ fn patch_from(value: &Value) -> Result<ApiKeyPatch, Error> {
             }
             "tpm" => patch.tpm = Some(u32_field(raw, "tpm")?),
             "budget_tokens" => patch.budget_tokens = Some(uint(raw, "budget_tokens")?),
-            // Micro-USD. An integer field: `null` is a type error, `0` means unlimited.
             "budget_micros" => patch.budget_micros = Some(uint(raw, "budget_micros")?),
             "allowed_models" => {
                 patch.allowed_models = Some(match raw {
@@ -645,8 +565,6 @@ fn patch_from(value: &Value) -> Result<ApiKeyPatch, Error> {
             "guardrails" => {
                 patch.guardrails = Some(match raw {
                     Value::Null => None,
-                    // `deny_unknown_fields` on the type is deliberate: a misspelled
-                    // policy field must be a 400, not a silently unfiltered key.
                     other => Some(
                         serde_json::from_value(other.clone())
                             .map_err(|e| Error::BadRequest(format!("guardrails: {e}")))?,
@@ -664,15 +582,12 @@ fn patch_from(value: &Value) -> Result<ApiKeyPatch, Error> {
                     }
                 });
             }
-            // The dashboard sends the full row back on save; unknown fields are ignored
-            // so a newer UI cannot break an older backend.
             _ => {}
         }
     }
     Ok(patch)
 }
 
-/// Read an optional `default_group` on create: absent, `null`, or blank -> `None`.
 fn default_group_field_opt(value: &Value) -> Result<Option<String>, Error> {
     let Some(raw) = value.get("default_group") else {
         return Ok(None);
@@ -693,8 +608,6 @@ fn default_group_field_opt(value: &Value) -> Result<Option<String>, Error> {
     }
 }
 
-/// Validate a key's `default_group` against the default preset's free-form groups (by
-/// stable slug or legacy display name) and return the canonical stable slug to store.
 async fn resolve_default_group(state: &AppState, raw: &str) -> Result<String, Error> {
     let trimmed = raw.trim();
     if let Some(preset) = state.store.default_model_preset().await? {
@@ -707,9 +620,6 @@ async fn resolve_default_group(state: &AppState, raw: &str) -> Result<String, Er
     )))
 }
 
-/// A key name: `null` clears it, a string is trimmed and capped. The store applies the
-/// same rule before writing, so a direct library caller cannot store a name the API
-/// would refuse to update.
 fn name_field(raw: &Value) -> Result<Option<String>, Error> {
     match raw {
         Value::Null => Ok(None),
@@ -726,15 +636,12 @@ fn name_field(raw: &Value) -> Result<Option<String>, Error> {
     }
 }
 
-/// Non-negative integer for a numeric cap.
 fn uint(value: &Value, name: &str) -> Result<u64, Error> {
     value
         .as_u64()
         .ok_or_else(|| Error::BadRequest(format!("{name} must be a non-negative integer")))
 }
 
-/// Per-minute caps are `u32` in the schema; an out-of-range value is a client error
-/// rather than a silent wrap to a much smaller limit.
 fn u32_field(value: &Value, name: &str) -> Result<u32, Error> {
     let raw = uint(value, name)?;
     u32::try_from(raw).map_err(|_| Error::BadRequest(format!("{name} must fit in 32 bits")))
@@ -751,8 +658,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// A rename is a trimmed string; `null` and a blank string both mean "no name"
-    /// (the store folds the empty string to `None` when it merges the row).
     #[test]
     fn name_patch_trims_and_clears() {
         let renamed = patch_from(&json!({"name": "  production key  "})).expect("patch");
@@ -765,7 +670,6 @@ mod tests {
         assert_eq!(blank.name, Some(Some(String::new())));
     }
 
-    /// The cap counts characters, not bytes, and is applied after trimming.
     #[test]
     fn name_patch_caps_length_in_chars() {
         let at_limit = "é".repeat(rrouter_store::MAX_API_KEY_NAME);
@@ -787,7 +691,6 @@ mod tests {
         );
     }
 
-    /// Anything that is not a string or `null` is a client error, not a silent no-op.
     #[test]
     fn name_patch_rejects_a_non_string() {
         for bad in [json!(7), json!(true), json!(["a"]), json!({"n": "x"})] {
@@ -800,7 +703,6 @@ mod tests {
         }
     }
 
-    /// The audit detail names `name` only when the patch carries it.
     #[test]
     fn describe_patch_names_a_rename() {
         let patch = ApiKeyPatch {
@@ -819,7 +721,6 @@ mod tests {
         assert!(!fields.contains("name"), "{detail}");
     }
 
-    /// Omitting the field is not a clear: the audit row and the SQL must see no change.
     #[test]
     fn an_unrelated_patch_leaves_the_name_absent() {
         let patch = patch_from(&json!({"rpm": 10})).expect("patch");

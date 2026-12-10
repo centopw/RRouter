@@ -1,6 +1,5 @@
 import { CapabilityPage } from "./shared";
 
-/** Stored default for `POST /v1/embeddings`. */
 export default function EmbeddingsCapability() {
   return (
     <CapabilityPage

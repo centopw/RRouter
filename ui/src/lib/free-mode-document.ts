@@ -1,22 +1,10 @@
-/**
- * The advanced free-mode JSON document: its shape, local schema validation and example.
- *
- * Kept free of network imports so Node's test runner can load it directly (the UI has no
- * bundler in its test path). The gateway validates the same document authoritatively — this
- * is the subset that can be checked before a request is sent at all.
- */
-
-/** Routing knobs stored on the server alongside an optional imported document. */
 export type FreeRouting = {
   enabled: boolean;
   fallback_on_quota?: boolean;
-  /** Proactive cap per account, requests per minute; `null` means no local cap. */
   per_account_rpm: number | null;
   max_attempts: number;
   prefer: "spread" | "cheapest";
-  /** Model ids the operator picked explicitly in a legacy document. */
   models?: string[];
-  /** `"provider/model"` keys disabled via the per-model switches. */
   disabled_models?: string[];
 };
 
@@ -24,29 +12,18 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-// ---------------------------------------------------------------- validation
 
-/** One validation problem, named the way the gateway names it: `path: message`. */
 export type FreeDocumentProblem = { path: string; message: string };
 
 export type FreeDocumentCheck = {
   document: Record<string, unknown> | null;
   problems: FreeDocumentProblem[];
-  /** How many providers and accounts the document declares, for the Validate line. */
   providers: number;
   accounts: number;
 };
 
-/** A full proxy URL: `scheme://[user:pass@]host[:port]`, scheme in the four the gateway dials. */
 const PROXY_URL = /^(https?|socks5h?):\/\/[^\s/]+$/i;
 
-/**
- * Client-side half of validation: JSON syntax and the rules stated in the document schema.
- *
- * It is deliberately a subset — the gateway validates the whole document atomically and
- * names every problem it finds, and that answer is shown as-is. Anything the server owns
- * (whether a provider exists, a `custom` id collision) is not guessed at here.
- */
 export function validateFreeDocument(text: string): FreeDocumentCheck {
   const problems: FreeDocumentProblem[] = [];
   const push = (path: string, message: string) => problems.push({ path, message });
@@ -201,12 +178,10 @@ export function validateFreeDocument(text: string): FreeDocumentCheck {
   return { document: parsed, problems, providers: providerCount, accounts: accountCount };
 }
 
-/** Pretty-print for the editor; the gateway stores whatever JSON object it is sent. */
 export function documentText(document: Record<string, unknown>): string {
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
-/** Smallest free-mode example that imports cleanly; placeholders only, never a real key. */
 export const FREE_DOCUMENT_EXAMPLE = `${JSON.stringify(
   {
     version: 1,

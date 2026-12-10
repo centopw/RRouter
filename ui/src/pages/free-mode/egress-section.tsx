@@ -401,11 +401,6 @@ function RowActions({
   );
 }
 
-/**
- * Egress pool: relays free-mode calls are routed through so per-IP free-tier quotas stack.
- * Lists members with health, reported egress IP and learned limits; connect an existing
- * relay, deploy the bundled one to Cloudflare/Vercel/Netlify, re-check, and remove.
- */
 export function EgressSection() {
   const pool = useEgressPool();
   const health = useCheckEgressHealth();
@@ -493,7 +488,6 @@ export function EgressSection() {
           </div>
         ) : members.length > 0 ? (
           <>
-            {/* Desktop table */}
             <div className="hidden overflow-x-auto border-t border-rule md:block">
               <table className="w-full border-collapse text-left">
                 <thead>
@@ -556,7 +550,6 @@ export function EgressSection() {
               </table>
             </div>
 
-            {/* Mobile card list */}
             <ul className="divide-y divide-rule border-t border-rule md:hidden">
               {members.map((member) => (
                 <li key={member.id} className="flex flex-col gap-2.5 px-4 py-3.5">

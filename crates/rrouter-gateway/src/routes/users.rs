@@ -1,8 +1,3 @@
-//! `/api/users` — dashboard accounts. Admin only, behind the admin gate.
-//!
-//! The owner is protected in the store (not here), so a demote or delete through any
-//! other caller is refused too. Invitations live in `routes::auth` next to signup.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -19,7 +14,6 @@ use super::auth::user_json;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// `GET /api/users`
 pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     match state.store.users().await {
         Ok(users) => ok_json(json!({
@@ -29,7 +23,6 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `PUT /api/users/{id}` — `{ role?, disabled? }`. The owner is refused by the store.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -78,7 +71,6 @@ pub async fn update(
     }
 }
 
-/// `DELETE /api/users/{id}` — the owner cannot be removed.
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,

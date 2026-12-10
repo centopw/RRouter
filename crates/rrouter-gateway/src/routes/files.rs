@@ -1,19 +1,3 @@
-//! `POST|GET /v1/files` — the provider's own file API, forwarded.
-//!
-//! OpenAI-compatible file endpoints are transparent: an upload is a multipart body whose
-//! boundary the client signed, so the gateway relays the bytes and the `content-type`
-//! unchanged (parsing and re-encoding would produce a different boundary and a body the
-//! provider rejects). A list is relayed with the client's query verbatim, a retrieve with
-//! the provider's own id, and a download streams the provider's bytes with its content type.
-//!
-//! These calls are control-plane operations: they are authenticated, admitted (RPM, budgets,
-//! allowlist) and concurrency-limited like every `/v1/*` route, but no usage row or token
-//! count is recorded — a file upload does not spend model tokens, and inventing a row would
-//! distort per-key spend and the activity log.
-//!
-//! A provider that declares no `files_url` answers `501`; nothing is stored or faked
-//! locally.
-
 use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
@@ -27,11 +11,8 @@ use super::native::{self, Capability, Target};
 use crate::state::{dialect_of, Slot};
 use crate::{error, AppState};
 
-/// Upload cap. The provider allows more, but the gateway buffers the body to relay it, so
-/// the limit is memory protection and is named in the message the client gets.
 const MAX_UPLOAD_BYTES: usize = 64 * 1024 * 1024;
 
-/// `POST /v1/files` — relay a multipart upload byte for byte.
 pub async fn upload(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -111,7 +92,6 @@ pub async fn upload(
     }
 }
 
-/// `GET /v1/files` — the account's files, with the client's own query.
 pub async fn list(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -148,7 +128,6 @@ pub async fn list(
     }
 }
 
-/// `GET /v1/files/{id}` — one file's metadata.
 pub async fn get(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -158,7 +137,6 @@ pub async fn get(
     one(&state, &headers, &id, req, false).await
 }
 
-/// `GET /v1/files/{id}/content` — the file's bytes, streamed.
 pub async fn content(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -218,11 +196,6 @@ async fn one(
     }
 }
 
-/// Authenticate, admit, and resolve the account that serves files.
-///
-/// Model-less endpoint: an allowlisted key is told to name a model rather than bypassing its
-/// list, exactly as voices and transcriptions do. `None` means no visible account serves the
-/// capability, which is a `501` rather than a fallback to some other provider.
 async fn eligible(
     state: &AppState,
     headers: &HeaderMap,

@@ -13,20 +13,13 @@ export {
   type RequestInspectorDrawerProps,
 } from "../../components/request-inspector-drawer";
 
-/** Master/detail for one request: what it cost, how long it took, where it went. */
 
-/**
- * One log line: the unmutated usage event plus the two separate routing display fields
- * (`requested` verbatim from the client, `routedTo` resolved `provider/model`) and an
- * optional neutral `sameAs` canonical ref when the requested spelling differs.
- */
 export type LogRow = UsageEvent & {
   requested: string;
   routedTo: string;
   sameAs: string | null;
 };
 
-/** Page sizes the table footer offers, smallest first. */
 export const LOG_SIZES = [10, 25, 50, 100];
 
 export function RequestLog({
@@ -44,7 +37,6 @@ export function RequestLog({
   canDelete = false,
   onDeleted,
 }: {
-  /** Every row that passes the filters; the table pages them. */
   rows: LogRow[];
   page: number;
   size: number;
@@ -54,13 +46,9 @@ export function RequestLog({
   onSelect: (row: LogRow) => void;
   loading?: boolean;
   empty: ReactNode;
-  /** Connection's provider, falling back to the one recorded on the request. */
   providerOf: (row: UsageEvent) => string;
-  /** Key id -> key name; ids missing from the roster print as a dash. */
   keyNames: Map<string, string>;
-  /** Deletion is an admin action: a reader gets no per-row action at all. */
   canDelete?: boolean;
-  /** Lets the page close the inspector when its request is gone. */
   onDeleted?: (row: LogRow) => void;
 }) {
   const queryClient = useQueryClient();
@@ -68,8 +56,6 @@ export function RequestLog({
   const [failure, setFailure] = useState<unknown>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // 204 is the delete; 404 is not an error here — another tab (or an earlier click) got
-  // there first, and the row is gone either way.
   const remove = useMutation({
     mutationFn: async (row: LogRow) => {
       const handle = deleteHandle(row);
@@ -88,8 +74,6 @@ export function RequestLog({
       setNotice(
         outcome === "already-gone" ? "That request was already deleted — nothing left to remove." : null,
       );
-      // The row is gone on the server: the list, the totals, the live card and the
-      // per-account quota consumption all move.
       void queryClient.invalidateQueries({ queryKey: ["usage"] });
       void queryClient.invalidateQueries({ queryKey: ["accounts", "quotas"] });
       onDeleted?.(row);
@@ -124,8 +108,6 @@ export function RequestLog({
       key: "model",
       title: "Model",
       wrap: true,
-      // Literal spelling the client sent; when it differs from the canonical ref, a small
-      // neutral note confirms both spellings reach the same destination.
       render: (row) => (
         <div className="min-w-0">
           <span className="block truncate font-mono text-small text-fg">{row.requested}</span>
@@ -247,8 +229,6 @@ export function RequestLog({
     });
   }
 
-  // Controlled pagination: the table renders exactly what it is given, so the page's
-  // slice is cut here and the footer keeps the full count.
   const pageRows = rows.slice((page - 1) * size, page * size);
 
   return (
@@ -270,8 +250,6 @@ export function RequestLog({
         </div>
       ) : null}
 
-      {/* Mobile stacked view (< 640px): keeps requested ref, neutral same-as note, and
-          Routed to readable without horizontal scrolling. */}
       {!loading && pageRows.length > 0 ? (
         <div className="sm:hidden">
           <ul aria-label="request log" className="divide-y divide-[var(--color-rule)]">
@@ -412,19 +390,16 @@ export function RequestLog({
   );
 }
 
-/** The usage row id is the exact row; the request id is the fallback for an id-less row. */
 function deleteHandle(row: LogRow): string {
   if (row.id !== null) return String(row.id);
   return row.request_id || "";
 }
 
-/** Short handle for the action's accessible name: the request id's first 8 characters. */
 function shortRequest(row: LogRow): string {
   if (row.request_id) return row.request_id.slice(0, 8);
   return row.id !== null ? `#${row.id}` : "unknown";
 }
 
-/** A usage row id is stable; the ts+model pair only covers rows the server sent without one. */
 function rowKey(row: LogRow): string {
   return row.id !== null ? String(row.id) : `${row.ts}-${row.requested}`;
 }

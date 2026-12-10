@@ -11,7 +11,6 @@ export type StackProps = {
   children?: ReactNode;
 } & HTMLAttributes<HTMLElement>;
 
-/** Vertical flow primitive; spacing comes from the shared gap scale. */
 export function Stack({
   as: Tag = "div",
   gap = "md",

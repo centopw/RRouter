@@ -1,9 +1,3 @@
-//! Persisted security audit trail.
-//!
-//! Handlers call [`Store::record_audit`] for identity and administration events. Rows are
-//! plain text: no passwords, tokens, hashes or recovery codes belong here. Retention runs
-//! with the usage sweep so the table cannot grow without bound.
-
 use rusqlite::{params, OptionalExtension, Row};
 
 use rrouter_core::{Error, Result};
@@ -11,7 +5,6 @@ use rrouter_core::{Error, Result};
 use crate::migrations;
 use crate::store::Store;
 
-/// One audit row. `actor` is an email or the literal `setup`; `detail` is handler prose.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AuditEvent {
     pub id: i64,
@@ -55,7 +48,6 @@ impl Store {
         Ok(())
     }
 
-    /// Newest first, optionally narrowed to one kind. `before` pages on the row id.
     pub async fn audit_events(
         &self,
         kind: Option<&str>,
@@ -101,7 +93,6 @@ impl Store {
             .map_err(migrations::db_err)
     }
 
-    /// One row, mostly for tests and future single-event views.
     pub async fn audit_event(&self, id: i64) -> Result<Option<AuditEvent>> {
         self.conn()
             .query_row(

@@ -1,17 +1,7 @@
-//! Token Saver (RTK): compress noisy tool outputs inside an inbound request.
-//!
-//! A coding agent's context is dominated by tool results — git diffs, grep matches, build
-//! logs. These filters recognise those shapes and keep the structure an agent needs while
-//! dropping repetition and low-value lines. The rules are deliberately conservative: a
-//! filter that would grow the text, return nothing, or sees an error result is skipped,
-//! and every call falls back to the original string.
-
 use rrouter_core::{ChatRequest, Dialect, Message, Part, Role};
 use serde_json::Value;
 
-/// Skip tiny blobs: below this the marker costs more than the saving.
 pub const MIN_COMPRESS_SIZE: usize = 500;
-/// Never walk a pathological tool result (10 MiB), matching RTK's guard.
 pub const RAW_CAP: usize = 10 * 1024 * 1024;
 const DETECT_WINDOW: usize = 1024;
 
@@ -37,8 +27,6 @@ impl Stats {
     }
 }
 
-/// Compress the client's raw wire body in place. This runs before the canonical parse,
-/// so same-dialect forwarding (which sends the raw JSON untouched) is covered too.
 pub fn compress_source(body: &mut Value, _dialect: Dialect) -> Option<Stats> {
     let mut stats = Stats::default();
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
@@ -105,7 +93,6 @@ fn compress_output_value(value: &mut Value, stats: &mut Stats) {
     }
 }
 
-/// Compress every tool result in `request`. Returns `None` when nothing qualified.
 pub fn compress_request(request: &mut ChatRequest) -> Option<Stats> {
     let mut stats = Stats::default();
     for message in &mut request.messages {
@@ -122,7 +109,6 @@ fn compress_message(message: &mut Message, stats: &mut Stats) {
             } if !*is_error => {
                 *content = compress_text(content, stats, "tool_result");
             }
-            // Some translators model a tool turn as a plain text part.
             Part::Text(text) if message.role == Role::Tool => {
                 *text = compress_text(text, stats, "tool_message");
             }
@@ -293,7 +279,6 @@ fn git_log(input: &str) -> String {
 }
 
 fn git_diff(input: &str) -> String {
-    // Cap each hunk at 100 lines but keep every header line.
     const HUNK_MAX: usize = 100;
     let mut out: Vec<&str> = Vec::new();
     let mut hunk = 0usize;
@@ -347,7 +332,6 @@ fn git_status(input: &str) -> String {
 }
 
 fn build_output(input: &str) -> String {
-    // Collapse identical lines (repeated warnings), then cap.
     let mut unique: Vec<(&str, usize)> = Vec::new();
     for line in input.lines() {
         if let Some((_, count)) = unique.iter_mut().find(|(seen, _)| *seen == line) {
@@ -552,8 +536,6 @@ mod tests {
             Part::ToolResult { content, .. } => content,
             _ => panic!("tool result"),
         };
-        // Large unique logs are handled by the dedup cap first (RTK order); either way the
-        // head survives and the middle is cut with a marker.
         assert!(text.contains("… +"));
         assert!(text.starts_with("line 0\n"));
         assert!(text.len() < input.len());

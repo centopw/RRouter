@@ -1,6 +1,3 @@
-//! Tests for routing: resolution grammar, round-robin, breaker, fallback,
-//! streaming commit semantics, and the attempt cap.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -39,7 +36,6 @@ fn upstream(status: u16) -> Error {
     }
 }
 
-/// An upstream failure carrying the `Retry-After` header the proxy would parse.
 fn upstream_retry_after(status: u16, secs: u64) -> Error {
     Error::Upstream {
         provider: "p".into(),
@@ -49,7 +45,6 @@ fn upstream_retry_after(status: u16, secs: u64) -> Error {
     }
 }
 
-/// Dispatcher with a fixed retry curve, in milliseconds so the suite stays fast.
 fn retrying(attempts: usize, base_ms: u64, max_ms: u64) -> Dispatcher {
     Dispatcher::new(Breaker::new()).with_retry_policy(RetryPolicy {
         attempts,
@@ -71,8 +66,6 @@ async fn conn(store: &Store, provider: &str, model_hint: &str, priority: i32) ->
     c.id
 }
 
-/// Equal-priority order of the builtin `openai/gpt-5` connections under the
-/// least-latency strategy.
 async fn least_latency_order(planner: &Planner, store: &Store) -> Vec<Uuid> {
     planner
         .plan(
@@ -117,8 +110,6 @@ fn plan_of(n: usize) -> Plan {
     }
 }
 
-/// One connection serving several models; priorities are equal so only the model
-/// scope can separate them.
 fn plan_models(connection: Uuid, models: &[&str]) -> Plan {
     Plan {
         model: "combo".into(),
@@ -172,13 +163,10 @@ async fn alias_resolves_one_hop_without_looping() {
         .unwrap();
     assert_eq!(plan.candidates.len(), 1);
     assert_eq!(plan.candidates[0].provider, "claude");
-    // Exactly one hop: the second alias is not followed.
     assert_eq!(plan.candidates[0].model, "primary-x");
     assert_eq!(plan.candidates[0].connection, id);
 }
 
-/// The plan records how the client's spelling reached its targets, so a usage row can say
-/// "asked `fast` -> alias -> combo `main`" instead of only the two endpoint spellings.
 #[tokio::test]
 async fn plan_records_the_alias_and_combo_it_resolved_through() {
     let store = Store::open_in_memory().unwrap();
@@ -197,8 +185,6 @@ async fn plan_records_the_alias_and_combo_it_resolved_through() {
         .unwrap();
     store.upsert_alias("Fast Path", "Main Combo").await.unwrap();
 
-    // The alias and combo names are stored canonically, and a spelling whose case or
-    // spacing differs still resolves to them.
     let plan = Planner::new()
         .plan(&Catalog::builtin(), &store, PlanRequest::new("main combo"))
         .await
@@ -216,7 +202,6 @@ async fn plan_records_the_alias_and_combo_it_resolved_through() {
         "combo main-combo (fallback): claude/primary-x, claude/primary-y"
     );
 
-    // The alias is a separate hop, recorded when the client names the alias itself.
     let via_alias = Planner::new()
         .plan(&Catalog::builtin(), &store, PlanRequest::new("fast-path"))
         .await
@@ -229,7 +214,6 @@ async fn plan_records_the_alias_and_combo_it_resolved_through() {
         }
     );
 
-    // A bare id needs no lookup, so it records no steps.
     let bare = Planner::new()
         .plan(
             &Catalog::builtin(),
@@ -241,12 +225,9 @@ async fn plan_records_the_alias_and_combo_it_resolved_through() {
     assert!(bare.route.is_empty());
 }
 
-/// When nothing can serve a request, the error names the combo and alias it resolved
-/// through — the operator's own configuration is what made the ref mean those targets.
 #[tokio::test]
 async fn no_route_error_names_the_combo_and_alias_it_resolved_through() {
     let store = Store::open_in_memory().unwrap();
-    // No connection at all, so every target the combo names is unroutable.
     store
         .upsert_combo("Main Combo", &["claude/primary-x".to_string()])
         .await
@@ -273,7 +254,6 @@ async fn self_referential_alias_does_not_loop() {
     let _ = conn(&store, "openai", "loop", 0).await;
     store.upsert_alias("loop", "loop").await.unwrap();
     let planner = Planner::new();
-    // Resolves via catalog fallback/lookup and terminates.
     let plan = planner
         .plan(
             &Catalog::builtin(),
@@ -300,9 +280,6 @@ async fn self_referential_alias_does_not_loop() {
 
 #[tokio::test]
 async fn a_dotted_bare_id_with_no_catalog_entry_widens_to_active_providers() {
-    // The regression: `deepseek-v4.1-flash` was fuzzy-resolved to three unrelated
-    // DeepSeek catalog models, so its catalog providers (none connected) produced
-    // "no eligible upstream" instead of trying the live OpenCode Go account.
     let store = Store::open_in_memory().unwrap();
     let go = conn(&store, "opencode-go", "deepseek-v4.1-flash", 0).await;
     let planner = Planner::new();
@@ -334,9 +311,6 @@ async fn a_dotted_bare_id_with_no_catalog_entry_widens_to_active_providers() {
 
 #[tokio::test]
 async fn explicit_provider_is_not_widened_for_unknown_ids() {
-    // A bare id the catalog does not know is normally handed to every active
-    // provider; naming the provider must stop that, or a Claude model reaches a
-    // Codex account and the test button surfaces the wrong upstream's 400.
     let store = Store::open_in_memory().unwrap();
     assert!(
         !Catalog::builtin().is_known("claude-opus-5-5"),
@@ -370,7 +344,6 @@ async fn explicit_provider_is_not_widened_for_unknown_ids() {
     assert_eq!(plan.candidates[0].model, "claude-opus-5-5");
     assert_eq!(plan.candidates[0].connection, claude);
 
-    // Unprefixed ids keep the old behaviour: any active provider may serve them.
     let bare = planner
         .plan(
             &Catalog::builtin(),
@@ -400,9 +373,6 @@ async fn explicit_provider_is_not_widened_for_unknown_ids() {
     assert!(providers.contains(&"codex"));
 }
 
-/// Antigravity is registered but has no builtin catalog: its ids are operator-defined.
-/// Naming the provider must still resolve the model explicitly (never widened to every
-/// active account), carry the CCA dialect, and stay behind the key's allowlist.
 #[tokio::test]
 async fn antigravity_explicit_id_resolves_with_the_cca_dialect() {
     let store = Store::open_in_memory().unwrap();
@@ -462,8 +432,6 @@ async fn antigravity_explicit_id_resolves_with_the_cca_dialect() {
     assert!(matches!(denied, Error::Forbidden { .. }), "{denied}");
 }
 
-/// A request-scoped combo start rotates the stored list after combo expansion. The
-/// allowlist is still judged on the expanded candidates, not on the combo name.
 #[tokio::test]
 async fn combo_start_rotates_the_expanded_candidates() {
     let store = Store::open_in_memory().unwrap();
@@ -505,7 +473,6 @@ async fn combo_start_rotates_the_expanded_candidates() {
     let order: Vec<uuid::Uuid> = plan.candidates.iter().map(|c| c.connection).collect();
     assert_eq!(order, vec![openai, claude, xai], "start 1 wraps the list");
 
-    // Out-of-range starts wrap as well: 4 % 3 == 1.
     let wrapped = Planner::new()
         .plan(
             &Catalog::builtin(),
@@ -560,9 +527,6 @@ async fn combo_start_rotates_the_expanded_candidates() {
     assert_eq!(filtered.candidates[0].connection, openai);
 }
 
-/// A free-form group ref is `group/provider/model`: the provider segment pins the row, so
-/// a shared id never fans out to every provider. The old ambiguous `group/id` alias is
-/// gone; combining providers is a combo's job.
 #[tokio::test]
 async fn group_ref_pins_the_provider_segment() {
     let store = Store::open_in_memory().unwrap();
@@ -630,7 +594,6 @@ async fn group_ref_pins_the_provider_segment() {
     assert_eq!(pinned.candidates.len(), 1);
     assert_eq!(pinned.candidates[0].connection, github);
 
-    // The group name is a namespace, not a fan-out alias over every member.
     let legacy = planner
         .plan(&Catalog::builtin(), &store, request("main/gpt-4.1"))
         .await;
@@ -640,7 +603,6 @@ async fn group_ref_pins_the_provider_segment() {
             .unwrap_or(true),
         "the legacy group/model alias must not fan out"
     );
-    // A two-provider bare id still fans out: explicit pinning is the caller's choice.
     let bare = planner
         .plan(&Catalog::builtin(), &store, request("gpt-4.1"))
         .await
@@ -649,9 +611,6 @@ async fn group_ref_pins_the_provider_segment() {
     let _ = openai;
 }
 
-/// Full ref-resolution matrix covering stable slug, legacy display name (after rename),
-/// provider shorthand (`ocg/x`), full provider id (`opencode-go/x`), and bare `x` — each
-/// tested both without and with a per-key `default_group`.
 #[tokio::test]
 async fn group_slug_legacy_name_and_default_group_matrix() {
     let store = Store::open_in_memory().unwrap();
@@ -684,7 +643,6 @@ async fn group_slug_legacy_name_and_default_group_matrix() {
                 last_visible_position: None,
                 hidden_at: None,
             },
-            // Only github's gpt-4.1 is in `main`; openai's gpt-4.1 is NOT in `main`.
             LayoutItem {
                 provider: "github".into(),
                 id: "gpt-4.1".into(),
@@ -700,7 +658,6 @@ async fn group_slug_legacy_name_and_default_group_matrix() {
         .create_model_preset("matrix", None, &initial, "test")
         .await
         .expect("preset");
-    // Rename display name from "main" to "Primary": slug stays "main".
     let mut renamed = preset.layout.clone();
     renamed.groups[0].name = "Primary".into();
     store
@@ -720,16 +677,14 @@ async fn group_slug_legacy_name_and_default_group_matrix() {
         planner.plan(&catalog, &store, req)
     };
 
-    // 1. All spellings resolve to opencode-go/deepseek-v4.1-flash, both with and without
-    //    `default_group = Some("main")`.
     for default_group in [None, Some("main")] {
         for spelling in [
-            "main/ocg/deepseek-v4.1-flash",         // stable slug + code
-            "main/opencode-go/deepseek-v4.1-flash", // stable slug + provider id
-            "Primary/ocg/deepseek-v4.1-flash",      // display name fallback + code
-            "ocg/deepseek-v4.1-flash",              // provider code
-            "opencode-go/deepseek-v4.1-flash",      // full provider id
-            "deepseek-v4.1-flash",                  // bare id
+            "main/ocg/deepseek-v4.1-flash",
+            "main/opencode-go/deepseek-v4.1-flash",
+            "Primary/ocg/deepseek-v4.1-flash",
+            "ocg/deepseek-v4.1-flash",
+            "opencode-go/deepseek-v4.1-flash",
+            "deepseek-v4.1-flash",
         ] {
             let plan = plan_for(spelling, default_group).await.unwrap_or_else(|e| {
                 panic!("spelling={spelling} default_group={default_group:?}: {e}")
@@ -749,9 +704,6 @@ async fn group_slug_legacy_name_and_default_group_matrix() {
         }
     }
 
-    // 2. Bare `gpt-4.1`:
-    //    - without default_group: fans out to both openai and github.
-    //    - with default_group = "main": scopes strictly to `main`'s member (github only).
     let bare_no_group = plan_for("gpt-4.1", None).await.expect("bare no group");
     let providers_no_group: Vec<&str> = bare_no_group
         .candidates
@@ -766,15 +718,12 @@ async fn group_slug_legacy_name_and_default_group_matrix() {
     assert_eq!(bare_with_group.candidates.len(), 1);
     assert_eq!(bare_with_group.candidates[0].connection, github);
 
-    // 3. Explicit `openai/gpt-4.1` with default_group = "main" still pins openai (never
-    //    widens or redirects to github).
     let pinned_with_group = plan_for("openai/gpt-4.1", Some("main"))
         .await
         .expect("pinned with default_group");
     assert_eq!(pinned_with_group.candidates.len(), 1);
     assert_eq!(pinned_with_group.candidates[0].connection, openai);
 
-    // 4. Bare model NOT in `main` falls back to normal catalog resolution.
     let _oai_mini = conn(&store, "openai", "gpt-4.1-mini", 0).await;
     let fallback = plan_for("gpt-4.1-mini", Some("main"))
         .await
@@ -847,7 +796,6 @@ async fn combo_preserves_declared_order() {
     assert_eq!(plan.candidates[0].connection, a);
     assert_eq!(plan.candidates[1].connection, b);
 
-    // Bare combo name resolves the same way.
     let bare = planner
         .plan(
             &Catalog::builtin(),
@@ -930,13 +878,10 @@ async fn round_robin_alternates_equal_priority_connections() {
         ]),
         std::collections::HashSet::from([a, b])
     );
-    // Priority still dominates: the priority-5 connection is always last.
     assert_eq!(first.candidates[2].connection, c);
     assert_eq!(second.candidates[2].connection, c);
 }
 
-/// Weighted selection: 3:1 means the heavy account leads eight plans out of ten,
-/// deterministically, because the sequence is driven by the planner cursor.
 #[tokio::test]
 async fn weighted_puts_the_heavy_account_first_eight_times_in_ten() {
     let store = Store::open_in_memory().unwrap();
@@ -984,15 +929,11 @@ async fn weighted_puts_the_heavy_account_first_eight_times_in_ten() {
     );
 }
 
-/// A strategy only orders inside an equal-priority group. An operator who sets
-/// priority 1 on a heavy account still gets the priority-0 account first.
 #[tokio::test]
 async fn weighted_and_latency_never_override_priority() {
     let store = Store::open_in_memory().unwrap();
     let first = conn(&store, "openai", "gpt-5", 0).await;
     let second = conn(&store, "openai", "gpt-5", 1).await;
-    // The priority-1 account is heavier and already measured as fast: neither fact
-    // may promote it above the priority-0 account.
     store.set_connection_weight(second, 1000).await.unwrap();
     store.set_connection_weight(first, 1).await.unwrap();
     store.record_connection_latency(first, 5_000).await.unwrap();
@@ -1030,9 +971,6 @@ async fn weighted_and_latency_never_override_priority() {
     }
 }
 
-/// Least latency: measured connections first, fastest first; never-measured ones
-/// after them, heavier first. A new sample moves the connection immediately, and the
-/// EWMA is what decides, not the last raw sample.
 #[tokio::test]
 async fn least_latency_orders_by_ewma_and_puts_unknown_connections_last() {
     let store = Store::open_in_memory().unwrap();
@@ -1057,7 +995,6 @@ async fn least_latency_orders_by_ewma_and_puts_unknown_connections_last() {
         "measured latencies first, then unknown connections by weight"
     );
 
-    // 100*0.8 + 10_000*0.2 = 2_080 ms, now slower than the 1_000 ms connection.
     store.record_connection_latency(fast, 10_000).await.unwrap();
     assert_eq!(
         least_latency_order(&planner, &store).await,
@@ -1066,7 +1003,6 @@ async fn least_latency_orders_by_ewma_and_puts_unknown_connections_last() {
     );
 }
 
-/// Equal-priority order of every candidate for `model` under `strategy`.
 async fn order(store: &Store, model: &str, strategy: Strategy) -> Vec<Uuid> {
     Planner::new()
         .plan(
@@ -1094,14 +1030,10 @@ async fn order(store: &Store, model: &str, strategy: Strategy) -> Vec<Uuid> {
         .collect()
 }
 
-/// Publish a price for one `(provider, model)` pair the way the registry does: `input`
-/// and `output` USD per million tokens on a `custom` row.
 async fn price(store: &Store, provider: &str, model: &str, input: f64, output: f64) {
     price_from(store, provider, model, "custom", input, output).await;
 }
 
-/// Same, with an explicit registry source, so precedence between the provider's own row
-/// and the models.dev vendor row can be exercised.
 async fn price_from(
     store: &Store,
     provider: &str,
@@ -1126,8 +1058,6 @@ async fn price_from(
         .expect("price row");
 }
 
-/// Cheapest picks the provider that publishes the lower `input + output` price, not the
-/// catalog order the other strategies follow.
 #[tokio::test]
 async fn cheapest_puts_the_cheaper_provider_first() {
     let store = Store::open_in_memory().unwrap();
@@ -1148,8 +1078,6 @@ async fn cheapest_puts_the_cheaper_provider_first() {
     );
 }
 
-/// Equal prices are equal preference: the strategy must not invent an order, so the
-/// catalog/priority order survives unchanged.
 #[tokio::test]
 async fn cheapest_keeps_input_order_when_prices_tie() {
     let store = Store::open_in_memory().unwrap();
@@ -1165,8 +1093,6 @@ async fn cheapest_keeps_input_order_when_prices_tie() {
     );
 }
 
-/// A pair with no published price sorts after every priced pair: routing never guesses a
-/// rate, so an unpriced provider never wins by looking free.
 #[tokio::test]
 async fn cheapest_puts_the_unpriced_provider_last() {
     let store = Store::open_in_memory().unwrap();
@@ -1180,8 +1106,6 @@ async fn cheapest_puts_the_unpriced_provider_last() {
     );
 }
 
-/// Priority dominates the price: a cheap account an operator deliberately demoted is
-/// still tried after the expensive priority-0 one.
 #[tokio::test]
 async fn cheapest_never_overrides_priority() {
     let store = Store::open_in_memory().unwrap();
@@ -1196,16 +1120,12 @@ async fn cheapest_never_overrides_priority() {
     );
 }
 
-/// Price precedence follows the cost accounting: the provider's own registry row decides,
-/// and only its absence falls through to the models.dev vendor row it mirrors.
 #[tokio::test]
 async fn cheapest_prefers_the_providers_row_over_the_vendor_row() {
     let store = Store::open_in_memory().unwrap();
     let openai = conn(&store, "openai", "gpt-4.1", 0).await;
     let github = conn(&store, "github", "gpt-4.1", 0).await;
     price(&store, "openai", "gpt-4.1", 10.0, 0.0).await;
-    // `github` mirrors models.dev's `github-copilot`; that vendor row is far cheaper, but
-    // the provider's own row is what the accounting prices with, so it decides.
     price_from(&store, "github", "gpt-4.1", "synced", 50.0, 0.0).await;
     price_from(&store, "github-copilot", "gpt-4.1", "custom", 0.5, 0.0).await;
 
@@ -1215,8 +1135,6 @@ async fn cheapest_prefers_the_providers_row_over_the_vendor_row() {
     );
 }
 
-/// Conversations must stay on one account: KV caches are per upstream account, so
-/// rotating between turns turns every prompt into a cold cache write.
 #[tokio::test]
 async fn affinity_pins_one_conversation_but_spreads_conversations() {
     let store = Store::open_in_memory().unwrap();
@@ -1311,7 +1229,6 @@ fn breaker_trips_opens_probes_and_reopens() {
     );
     assert!(matches!(breaker.state(id), BreakerState::Open { .. }));
 
-    // After the window: first call allowed as the single half-open probe.
     let later = Instant::now() + Duration::from_secs(31);
     assert!(breaker.check_at(id, later).is_none());
     assert!(matches!(
@@ -1321,7 +1238,6 @@ fn breaker_trips_opens_probes_and_reopens() {
     breaker.record_success(id);
     assert_eq!(breaker.state(id), BreakerState::Closed);
 
-    // Trip again, probe, fail the probe → immediately open again.
     for _ in 0..3 {
         breaker.record_failure(id, 500, None);
     }
@@ -1341,25 +1257,20 @@ fn half_open_admits_exactly_one_probe() {
     }
     let later = Instant::now() + Duration::from_secs(31);
 
-    // Reading eligibility never consumes the probe slot: every reader sees it free.
     assert!(breaker.check_at(id, later).is_none());
     assert!(breaker.check_at(id, later).is_none());
 
-    // First caller wins the probe slot...
     assert!(matches!(
         breaker.claim_at(id, later),
         Ok(ProbeTicket::Probe { .. })
     ));
-    // ...everyone else is told to wait, including via the read path.
     assert!(breaker.claim_at(id, later).is_err());
     assert!(breaker.check_at(id, later).is_some());
     assert!(!breaker.is_available(id));
 
-    // A failed probe re-opens the window for the full 30 s.
     breaker.record_failure_at(id, 500, None, later);
     assert_eq!(breaker.check_at(id, later).unwrap().as_secs(), 30);
 
-    // A successful probe closes it and restores full eligibility.
     let later = later + Duration::from_secs(31);
     assert!(matches!(
         breaker.claim_at(id, later),
@@ -1371,9 +1282,6 @@ fn half_open_admits_exactly_one_probe() {
 
 #[test]
 fn unclaimed_candidate_never_leaks_a_probe_slot() {
-    // Regression: `check` used to claim the half-open slot, so a candidate that was
-    // ordered but never sent (attempt cap, earlier success) parked the account for
-    // an hour. Ordering must be side-effect free.
     let breaker = Breaker::new();
     let id = Uuid::new_v4();
     for _ in 0..3 {
@@ -1381,7 +1289,6 @@ fn unclaimed_candidate_never_leaks_a_probe_slot() {
     }
     let later = Instant::now() + Duration::from_secs(31);
     assert!(breaker.check_at(id, later).is_none());
-    // No claim happened, so the slot is still free for a real attempt.
     assert!(matches!(
         breaker.claim_at(id, later),
         Ok(ProbeTicket::Probe { .. })
@@ -1392,15 +1299,10 @@ fn unclaimed_candidate_never_leaks_a_probe_slot() {
 
 #[tokio::test]
 async fn streamed_success_settles_the_breaker_on_drop() {
-    // Regression: the gateway stops polling upstream once it decodes the terminal
-    // event, so the winning stream is dropped without ever returning `Ready(None)`.
-    // If success were only recorded on `Ready(None)`, two recorded failures plus the
-    // leaked probe slot would leave the account unusable (HalfOpen with the slot taken).
     let breaker = Arc::new(Breaker::new());
     let plan = plan_of(1);
     let conn = plan.candidates[0].connection;
 
-    // Two prior failures: one more would trip a 3-failure policy.
     breaker.record_failure(conn, 500, None);
     breaker.record_failure(conn, 500, None);
 
@@ -1413,12 +1315,8 @@ async fn streamed_success_settles_the_breaker_on_drop() {
         .await
         .expect("stream accepted");
 
-    // Never polled: dropped as soon as the gateway is done with it.
     drop(committed);
 
-    // The dropped stream was a success, so it must have reset the failure count.
-    // Two fresh failures then leave the breaker closed; a leaked/unsettled claim
-    // would show up as HalfOpen or a taken probe slot.
     for _ in 0..2 {
         breaker.record_failure(conn, 500, None);
     }
@@ -1447,14 +1345,12 @@ fn rate_limit_backoff_is_exponential_and_honors_retry_after() {
         last = wait;
     }
 
-    // Retry-After wins over the computed backoff, capped at one hour.
     breaker.record_failure_at(id, 429, Some(Duration::from_secs(7)), now);
     assert_eq!(breaker.check_at(id, now).unwrap().as_secs(), 7);
     breaker.record_success(id);
     breaker.record_failure_at(id, 429, Some(Duration::from_secs(9_000)), now);
     assert_eq!(breaker.check_at(id, now).unwrap().as_secs(), 3600);
 
-    // Auth failures take the long window.
     breaker.record_failure_at(id, 401, None, now);
     assert_eq!(breaker.check_at(id, now).unwrap().as_secs(), 300);
 }
@@ -1468,7 +1364,6 @@ fn model_rate_limit_does_not_clear_connection_failure_streak() {
     }
     assert!(breaker.check(conn).is_none(), "two failures stay closed");
 
-    // A model-scoped 429 must not reset the two server failures above.
     breaker.record_failure_for(conn, "b", 429, None);
     assert!(breaker.check(conn).is_none(), "429 stays connection-closed");
     breaker.record_failure_for(conn, "a", 500, None);
@@ -1532,18 +1427,12 @@ async fn fallback_uses_second_candidate_and_opens_first_breaker() {
         .unwrap();
     assert_eq!(outcome.result.unwrap().model, "m");
     assert_eq!(outcome.candidate.connection, plan.candidates[1].connection);
-    // The default policy gives the first candidate one retry before falling back.
     assert_eq!(seen.load(Ordering::SeqCst), 3);
-    // One 503 is a failure but not a trip: the breaker stays closed and the
-    // account remains a fallback for the next request.
     assert_eq!(dispatcher.breaker().state(first), BreakerState::Closed);
 }
 
 #[tokio::test]
 async fn dead_credential_falls_through_to_the_next_account() {
-    // Regression: the refresher reports a dead refresh token / missing credential as
-    // `Error::Unauthorized`. That is an account problem, not a request problem, so the
-    // dispatcher must try the next candidate instead of failing the whole request.
     let dispatcher = Dispatcher::new(Breaker::new());
     let plan = plan_of(2);
     let dead = plan.candidates[0].connection;
@@ -1568,7 +1457,6 @@ async fn dead_credential_falls_through_to_the_next_account() {
     );
     assert_eq!(outcome.candidate.connection, plan.candidates[1].connection);
     assert_eq!(outcome.result.unwrap().model, "m");
-    // A 401-class failure parks the dead account hard (5 min).
     assert!(matches!(
         dispatcher.breaker().state(dead),
         BreakerState::Open { .. }
@@ -1597,8 +1485,6 @@ async fn non_retryable_error_stops_immediately() {
         .is_available(plan.candidates[0].connection));
 }
 
-/// A 503 from `open` has not committed a byte, so the same candidate is retried
-/// instead of spending the fallback (same rule as the JSON path).
 #[tokio::test]
 async fn streaming_retries_the_same_candidate_before_first_byte() {
     let dispatcher = retrying(2, 1, 50);
@@ -1637,8 +1523,6 @@ async fn streaming_retries_the_same_candidate_before_first_byte() {
     );
 }
 
-/// Zero retries keeps the pre-phase behaviour for streams too: one open per
-/// candidate, then the next one.
 #[tokio::test]
 async fn streaming_zero_retries_fails_over_immediately() {
     let dispatcher = retrying(0, 1, 50);
@@ -1669,7 +1553,6 @@ async fn streaming_zero_retries_fails_over_immediately() {
     assert_eq!(collect_stream(stream).await.unwrap(), b"data: y\n\n");
 }
 
-/// A 400 is the client's fault: retrying another account cannot fix it.
 #[tokio::test]
 async fn streaming_client_error_is_never_retried() {
     let dispatcher = retrying(2, 1, 50);
@@ -1696,8 +1579,6 @@ async fn streaming_client_error_is_never_retried() {
         .is_available(plan.candidates[0].connection));
 }
 
-/// Bytes already reached the client, so the error is terminal — one error, no
-/// re-send, even with retries configured.
 #[tokio::test]
 async fn streaming_midstream_error_is_terminal_and_not_retried() {
     let dispatcher = retrying(2, 1, 50);
@@ -1732,14 +1613,12 @@ async fn streaming_midstream_error_is_terminal_and_not_retried() {
         vec![winner.connection],
         "no retry once bytes were emitted"
     );
-    // One 502 is recorded against the connection (three would open the breaker).
     assert_eq!(
         dispatcher.breaker().state(winner.connection),
         BreakerState::Closed
     );
 }
 
-/// A retry is not another account failure: three opens of one candidate are one strike.
 #[tokio::test]
 async fn streaming_retries_count_as_one_breaker_failure() {
     let dispatcher = Dispatcher::with_shared_breaker(Arc::new(Breaker::with_policy(
@@ -1775,7 +1654,6 @@ async fn streaming_retries_count_as_one_breaker_failure() {
     );
 }
 
-/// Retries spend the same `RROUTER_MAX_ATTEMPTS` budget as fallbacks.
 #[tokio::test]
 async fn streaming_retries_stay_inside_the_total_send_budget() {
     let dispatcher = retrying(5, 0, 0).with_max_attempts(3);
@@ -1801,8 +1679,6 @@ async fn streaming_retries_stay_inside_the_total_send_budget() {
 
 #[tokio::test]
 async fn repeated_failures_open_the_first_candidate_and_skip_it() {
-    // Spec item 8: three 503s on candidate #1 open its breaker, so the next
-    // request goes straight to candidate #2 without a wasted send.
     let dispatcher = Dispatcher::new(Breaker::new());
     let plan = plan_of(2);
     let first = plan.candidates[0].connection;
@@ -1930,7 +1806,6 @@ async fn rate_limited_account_is_not_retried_before_failing_over() {
 
 #[tokio::test]
 async fn skipped_candidate_is_waited_for_once_when_nothing_else_is_eligible() {
-    // Open window shorter than MAX_SKIP_WAIT so the bounded wait applies.
     let breaker = Arc::new(Breaker::with_policy(1, Duration::from_millis(300), 1));
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker));
     let plan = plan_of(1);
@@ -1958,16 +1833,11 @@ async fn skipped_candidate_is_waited_for_once_when_nothing_else_is_eligible() {
 
 #[tokio::test]
 async fn cancelled_attempt_releases_the_probe_slot() {
-    // Regression: a client disconnect drops the handler future mid-await. Without an
-    // RAII claim the half-open slot would stay taken and park the account for an hour.
-    // A zero-width open window makes every attempt a half-open probe from the start.
     let breaker = Arc::new(Breaker::with_policy(1, Duration::ZERO, 1));
     let plan = plan_of(1);
     let conn = plan.candidates[0].connection;
 
-    // Trip it: the next eligibility check sees an already-elapsed window → half-open.
     breaker.record_failure(conn, 500, None);
-    // A zero-width window means the state is already past-open: the next attempt is a probe.
     assert!(matches!(
         breaker.state(conn),
         BreakerState::Open { .. } | BreakerState::HalfOpen { .. }
@@ -1986,7 +1856,6 @@ async fn cancelled_attempt_releases_the_probe_slot() {
         "the attempt must have been cancelled mid-flight"
     );
 
-    // The probe slot must be free again; a leaked claim would report PROBE_TAKEN.
     assert!(
         breaker.check(conn).is_none(),
         "a cancelled attempt must not leave the probe slot taken"
@@ -1999,8 +1868,6 @@ async fn cancelled_attempt_releases_the_probe_slot() {
 
 #[tokio::test]
 async fn client_error_does_not_trip_a_healthy_account() {
-    // Regression: non-retryable errors (a malformed client request) were recorded as
-    // account failures, so three bad requests opened a working account's breaker.
     let dispatcher = Dispatcher::new(Breaker::new());
     let plan = plan_of(1);
     let conn = plan.candidates[0].connection;
@@ -2024,7 +1891,6 @@ async fn client_error_does_not_trip_a_healthy_account() {
     );
 }
 
-/// A 503 is transient: the same candidate is retried before the fallback is spent.
 #[tokio::test]
 async fn transient_503_is_retried_on_the_same_candidate() {
     let dispatcher = retrying(2, 1, 50);
@@ -2048,7 +1914,6 @@ async fn transient_503_is_retried_on_the_same_candidate() {
     assert_eq!(outcome.result.unwrap().model, "m");
 }
 
-/// Zero retries keeps the pre-phase behaviour: one send per candidate, then fail over.
 #[tokio::test]
 async fn zero_retries_send_each_candidate_once() {
     let dispatcher = retrying(0, 1, 50);
@@ -2068,7 +1933,6 @@ async fn zero_retries_send_each_candidate_once() {
     );
 }
 
-/// A 400 is the client's fault; another account or another try cannot fix it.
 #[tokio::test]
 async fn client_error_is_never_retried() {
     let dispatcher = retrying(5, 1, 50);
@@ -2092,7 +1956,6 @@ async fn client_error_is_never_retried() {
     ));
 }
 
-/// `Retry-After: 60` must not stall a request whose ceiling is milliseconds.
 #[tokio::test]
 async fn retry_after_never_exceeds_the_backoff_ceiling() {
     let dispatcher = retrying(1, 1, 10);
@@ -2119,7 +1982,6 @@ async fn retry_after_never_exceeds_the_backoff_ceiling() {
     assert!(matches!(err, Error::Upstream { status: 503, .. }));
 }
 
-/// Retries spend the same `RROUTER_MAX_ATTEMPTS` budget as fallbacks.
 #[tokio::test]
 async fn retries_stay_inside_the_total_send_budget() {
     let dispatcher = retrying(5, 0, 0).with_max_attempts(3);
@@ -2136,7 +1998,6 @@ async fn retries_stay_inside_the_total_send_budget() {
     assert_eq!(seen.load(Ordering::SeqCst), 3, "the cap counts retries too");
 }
 
-/// A retry is not another account failure: three sends of one candidate are one strike.
 #[tokio::test]
 async fn retries_count_as_one_breaker_failure() {
     let dispatcher = retrying(2, 0, 0);
@@ -2159,7 +2020,6 @@ async fn retries_count_as_one_breaker_failure() {
     );
 }
 
-/// Retries never sleep past the headers-phase budget the caller granted.
 #[tokio::test]
 async fn retry_sleep_never_passes_the_headers_deadline() {
     let dispatcher = Dispatcher::new(Breaker::new()).with_retry_policy(RetryPolicy {
@@ -2191,7 +2051,6 @@ async fn retry_sleep_never_passes_the_headers_deadline() {
     );
 }
 
-/// The pure form of the curve: `min(base * 2^n, max)`, ±20%, capped by `Retry-After`.
 #[test]
 fn backoff_doubles_caps_and_jitters_within_twenty_percent() {
     let policy = RetryPolicy {
@@ -2240,9 +2099,6 @@ fn backoff_doubles_caps_and_jitters_within_twenty_percent() {
     );
 }
 
-// ----- hedged requests -------------------------------------------------------------
-
-/// One candidate per entry, with the given provider label and priority.
 fn plan_with(entries: &[(&str, i32)]) -> Plan {
     Plan {
         model: "m".into(),
@@ -2271,7 +2127,6 @@ fn hedging(attempts: usize, hedge_ms: u64) -> Dispatcher {
         })
 }
 
-/// Counted on drop, so a cancelled hedge future is visible.
 struct DropFlag(Arc<AtomicUsize>);
 
 impl Drop for DropFlag {
@@ -2347,7 +2202,6 @@ async fn a_cancelled_hedge_leg_is_dropped() {
             async move {
                 let _guard = DropFlag(drops);
                 if c.provider == "a" {
-                    // Started before the threshold, answers after it: both legs are live.
                     tokio::time::sleep(Duration::from_millis(60)).await;
                 } else {
                     tokio::time::sleep(Duration::from_millis(400)).await;
@@ -2425,7 +2279,6 @@ async fn a_failed_hedge_race_falls_back_inside_the_budget() {
             async move {
                 sent.fetch_add(1, Ordering::SeqCst);
                 match c.provider.as_str() {
-                    // The primary outlives the threshold, so the race actually happens.
                     "a" => {
                         tokio::time::sleep(Duration::from_millis(30)).await;
                         Err(upstream(503))
@@ -2477,7 +2330,6 @@ async fn a_failed_hedge_race_never_exceeds_the_send_budget() {
     );
 }
 
-/// A 429 is a model fact: the same connection's other models stay eligible.
 #[tokio::test]
 async fn model_rate_limit_does_not_block_a_sibling_model() {
     let connection = Uuid::new_v4();
@@ -2509,7 +2361,6 @@ async fn model_rate_limit_does_not_block_a_sibling_model() {
     );
 }
 
-/// The streaming path uses the same model-scoped settlement at open time.
 #[tokio::test]
 async fn streamed_model_rate_limit_does_not_block_a_sibling_model() {
     let connection = Uuid::new_v4();
@@ -2534,10 +2385,6 @@ async fn streamed_model_rate_limit_does_not_block_a_sibling_model() {
     assert!(breaker.check(connection).is_none());
 }
 
-/// An account-level refusal spends no retry on the refused account: the request fails
-/// over on the first answer, because waiting cannot change a verdict about the credential.
-/// The account is only benched by the breaker — for the permanent class the gateway is the
-/// one that retires the row, which no breaker can do.
 #[tokio::test]
 async fn an_account_refusal_fails_over_without_retrying_the_refused_account() {
     for refusal in [Refusal::Terminated, Refusal::Verification] {
@@ -2576,8 +2423,6 @@ async fn an_account_refusal_fails_over_without_retrying_the_refused_account() {
             breaker.check(refused).is_some(),
             "one refusal benches the account ({refusal:?})"
         );
-        // Only cooled down, never retired: the breaker's window is what brings it back, so
-        // a verification-required account is a candidate again once that window passes.
         assert!(
             breaker
                 .check_at(refused, Instant::now() + Duration::from_secs(301))
@@ -2587,7 +2432,6 @@ async fn an_account_refusal_fails_over_without_retrying_the_refused_account() {
     }
 }
 
-/// Auth and server failures keep opening the connection-wide breaker.
 #[test]
 fn connection_wide_failures_still_block_every_model() {
     for status in [401, 403, 500, 503] {
@@ -2607,7 +2451,6 @@ fn connection_wide_failures_still_block_every_model() {
     }
 }
 
-/// A 429 cooldown is bounded in time and a success for that model clears it early.
 #[test]
 fn model_cooldown_expires_and_success_clears_it() {
     let breaker = Breaker::new();
@@ -2633,8 +2476,6 @@ fn model_cooldown_expires_and_success_clears_it() {
     assert!(breaker.check_model(connection, "b").is_none());
 }
 
-/// A hedged pair skips only the model that is cooling; the sibling is still eligible,
-/// and the cooldown never consumes a connection probe slot.
 #[tokio::test]
 async fn a_hedge_skips_a_cooling_model_on_the_same_connection() {
     let connection = Uuid::new_v4();
@@ -2677,8 +2518,6 @@ async fn a_hedge_skips_a_cooling_model_on_the_same_connection() {
     );
 }
 
-/// Every candidate cooling down is a 429 with a stable code and Retry-After data,
-/// while a genuinely empty plan stays 404.
 #[tokio::test]
 async fn all_candidates_cooling_down_is_a_429_not_a_404() {
     let connection = Uuid::new_v4();

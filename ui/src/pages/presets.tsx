@@ -29,18 +29,12 @@ type GroupRow = {
   kind: "provider" | "custom";
   provider?: string;
   visible: boolean;
-  /** Visible members of the group, and every member of it. */
   shown: number;
   total: number;
   access?: string;
-  /** Provider buckets the document never names; derived from its items. */
   implicit: boolean;
 };
 
-/**
- * How many models of one group are visible, and what belongs to the group at all. An item
- * with no explicit group falls to its provider bucket, exactly like `groupForEntry`.
- */
 function groupCounts(
   items: LayoutItem[],
   explicitIds: Set<string>,
@@ -65,15 +59,9 @@ function accessText(access: { teams?: string[]; keys?: string[]; users?: string[
   if (access.teams?.length) parts.push(`${access.teams.length} team${access.teams.length === 1 ? "" : "s"}`);
   if (access.keys?.length) parts.push(`${access.keys.length} key${access.keys.length === 1 ? "" : "s"}`);
   if (access.users?.length) parts.push(`${access.users.length} user${access.users.length === 1 ? "" : "s"}`);
-  // An access object with no named grants still restricts: absence means everyone.
   return parts.length > 0 ? parts.join(" · ") : "restricted";
 }
 
-/**
- * Presets — the lifecycle surface. A preset is a named routing plan (which models are
- * listed, in what order, in which groups); the plan itself is edited on Models. This page
- * creates, renames, duplicates, defaults, deletes, and shows one plan read-only.
- */
 export default function Presets() {
   const presets = usePresetIndex();
   const providers = useModelProviders();
@@ -161,7 +149,6 @@ export default function Presets() {
               {preset.description}
             </span>
           ) : null}
-          {/* Below sm the counts and update time collapse into the name cell. */}
           <span className="flex flex-wrap items-center gap-2 text-caption text-faint sm:hidden">
             <span className="tnum">
               {preset.visible_count} / {preset.entry_count} models

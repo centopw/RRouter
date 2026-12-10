@@ -1,45 +1,22 @@
-//! W3C trace context: parse the inbound headers, mint the server span, emit the next hop.
-//!
-//! Deliberately pure: no `AppState`, no proxy types, no metrics registry. The request
-//! path consumes the ids through [`request_span`]/[`attempt_span`]; export is optional
-//! (`otel` feature, [`otel`]), and `docs/TELEMETRY.md` is the operator-facing contract.
-//!
-//! What is accepted is the version-`00` `traceparent` grammar and an *opaque* bounded
-//! `tracestate`. Bad inbound context never fails a request: the gateway starts a new
-//! trace, reports [`Started::rejected`], and counts the reason so an operator can see a
-//! broken mesh without reading every log line.
-
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use uuid::Uuid;
 
-/// Fixed wire length of a version-`00` `traceparent`: `2+1+32+1+16+1+2`.
 pub const TRACEPARENT_LEN: usize = 55;
 
-/// Longest accepted `tracestate`, in bytes (the specification's recommendation).
 pub const MAX_TRACESTATE_BYTES: usize = 512;
 
-/// Why inbound context was ignored. Not a client error — the request is served with a
-/// fresh trace — but a signal worth counting.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RejectReason {
-    /// A version other than `00` (including `ff`, which the specification forbids).
     Version,
-    /// The header is not exactly `TRACEPARENT_LEN` bytes with four fields.
     Length,
-    /// A field is not lowercase hexadecimal of its exact length.
     Hex,
-    /// An all-zero trace id or span id, which the specification forbids.
     ZeroId,
-    /// `tracestate` is longer than [`MAX_TRACESTATE_BYTES`].
     TracestateLength,
-    /// `tracestate` contains a byte outside printable ASCII.
     TracestateBytes,
 }
 
 impl RejectReason {
-    /// Every reason, in documentation order, so the metric exposes one series per reason
-    /// (including zeros) before the first rejection.
     pub const ALL: [RejectReason; 6] = [
         Self::Version,
         Self::Length,
@@ -49,8 +26,6 @@ impl RejectReason {
         Self::TracestateBytes,
     ];
 
-    /// Stable label for a metric such as
-    /// `rrouter_trace_context_rejected_total{reason="zero_id"}`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Version => "version",
@@ -63,7 +38,6 @@ impl RejectReason {
     }
 }
 
-/// Slots in [`REJECTIONS`]; one per [`RejectReason`].
 const REASONS: usize = 6;
 
 impl RejectReason {
@@ -79,9 +53,6 @@ impl RejectReason {
     }
 }
 
-/// Process-wide rejection counts. Atomics, not a registry: the request path must be able
-/// to count a bad header without carrying a metrics handle, and a scrape can read these
-/// at any time.
 static REJECTIONS: [AtomicU64; REASONS] = [
     AtomicU64::new(0),
     AtomicU64::new(0),
@@ -91,7 +62,6 @@ static REJECTIONS: [AtomicU64; REASONS] = [
     AtomicU64::new(0),
 ];
 
-/// How many inbound contexts were rejected for `reason` since the process started.
 pub fn rejected_count(reason: RejectReason) -> u64 {
     REJECTIONS[reason.index()].load(Ordering::Relaxed)
 }
@@ -100,20 +70,13 @@ fn count_rejection(reason: RejectReason) {
     REJECTIONS[reason.index()].fetch_add(1, Ordering::Relaxed);
 }
 
-/// One accepted inbound `traceparent`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceParent {
-    /// 32 lowercase hex characters; never all zero.
     pub trace_id: String,
-    /// 16 lowercase hex characters; never all zero.
     pub span_id: String,
     pub sampled: bool,
 }
 
-/// The context of *this* server span, plus what the next hop needs.
-///
-/// `span_id` is always the span the gateway is starting. `parent_span_id` is the inbound
-/// span when the trace was continued, `None` when this is a new trace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TraceContext {
     pub trace_id: String,
@@ -123,7 +86,6 @@ pub struct TraceContext {
 }
 
 impl TraceContext {
-    /// The `traceparent` to send upstream: this server span becomes the next hop's parent.
     pub fn outbound_traceparent(&self) -> String {
         format!(
             "00-{}-{}-{:02x}",
@@ -133,8 +95,6 @@ impl TraceContext {
         )
     }
 
-    /// A child span for one upstream attempt: same trace and sampling, new span id,
-    /// parent pointing at this request span.
     pub fn child(&self, ids: &mut dyn IdGenerator) -> Self {
         Self {
             trace_id: self.trace_id.clone(),
@@ -144,35 +104,24 @@ impl TraceContext {
         }
     }
 
-    /// Whether this span continues an inbound trace.
     pub fn is_continued(&self) -> bool {
         self.parent_span_id.is_some()
     }
 }
 
-/// What one inbound request provided, resolved into the server span and forwarding data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Started {
     pub context: TraceContext,
-    /// Inbound `tracestate`, validated and bounded. Present only when the traceparent was
-    /// accepted: a `tracestate` belonging to a trace we are not continuing is dropped.
     pub tracestate: Option<String>,
-    /// Why inbound context was ignored; `None` when the request's context was clean.
     pub rejected: Option<RejectReason>,
 }
 
-/// Byte source for trace and span ids. Injected so tests are deterministic and replayable;
-/// production uses [`RandomIds`].
 pub trait IdGenerator {
-    /// 16 bytes for a trace id. Must not be all zero; the module repairs a violation
-    /// defensively rather than emitting an invalid id.
     fn trace_id(&mut self) -> [u8; 16];
 
-    /// 8 bytes for a span id. Same non-zero contract.
     fn span_id(&mut self) -> [u8; 8];
 }
 
-/// OS-random ids from `uuid` v4 (an existing dependency, so no new crate).
 pub struct RandomIds;
 
 impl IdGenerator for RandomIds {
@@ -188,16 +137,10 @@ impl IdGenerator for RandomIds {
     }
 }
 
-/// Resolve inbound headers for one request using OS-random ids.
 pub fn start(traceparent: Option<&str>, tracestate: Option<&str>) -> Started {
     start_with(traceparent, tracestate, &mut RandomIds)
 }
 
-/// Resolve inbound headers with an injected id source.
-///
-/// Fallback contract: a missing, invalid or unsupported `traceparent` starts a new trace
-/// (`parent_span_id: None`, fresh ids, `sampled: true`) and reports the reason; the
-/// request is never refused or delayed for it.
 pub fn start_with(
     traceparent: Option<&str>,
     tracestate: Option<&str>,
@@ -217,8 +160,6 @@ pub fn start_with(
         },
     };
 
-    // A `tracestate` only means something next to a `traceparent` we accepted; a bad one
-    // costs the header, not the trace.
     let mut forwarded = None;
     if inbound.is_some() {
         if let Some(raw) = tracestate {
@@ -254,22 +195,13 @@ pub fn start_with(
     }
 }
 
-/// Parse a version-`00` `traceparent` header.
-///
-/// Strict on purpose: lowercase hex, exact field widths, non-zero ids, and no other
-/// version. Surrounding whitespace is trimmed because HTTP header values may carry it;
-/// anything else is a rejection the caller turns into a fresh trace.
 pub fn parse_traceparent(raw: &str) -> Result<TraceParent, RejectReason> {
     let raw = raw.trim();
     if raw.is_empty() {
-        // An empty header is a framing mistake, not an unsupported version; the operator
-        // should look at the peer that sent it, not at their W3C version support.
         return Err(RejectReason::Length);
     }
     let mut parts = raw.split('-');
     let version = parts.next().ok_or(RejectReason::Length)?;
-    // Version first: a future version adds fields and would otherwise be reported as a
-    // length problem, which sends the operator looking in the wrong place.
     if version != "00" {
         return Err(RejectReason::Version);
     }
@@ -295,15 +227,10 @@ pub fn parse_traceparent(raw: &str) -> Result<TraceParent, RejectReason> {
     Ok(TraceParent {
         trace_id: trace_id.to_string(),
         span_id: span_id.to_string(),
-        // Bit 0 is `sampled`; every other bit is reserved and ignored.
         sampled: flag_bytes & 0x01 != 0,
     })
 }
 
-/// Validate a `tracestate` header as an opaque, bounded string.
-///
-/// No key semantics: the specification's list grammar is the client's business, and
-/// re-encoding a value this gateway only forwards would be a source of bugs.
 pub fn parse_tracestate(raw: &str) -> Result<Option<String>, RejectReason> {
     let raw = raw.trim();
     if raw.is_empty() {
@@ -312,15 +239,12 @@ pub fn parse_tracestate(raw: &str) -> Result<Option<String>, RejectReason> {
     if raw.len() > MAX_TRACESTATE_BYTES {
         return Err(RejectReason::TracestateLength);
     }
-    // Printable ASCII only: a control byte (newline, tab, NUL) in a forwarded header is
-    // either a broken peer or an injection attempt, and neither is forwarded.
     if !raw.bytes().all(|byte| (0x20..=0x7e).contains(&byte)) {
         return Err(RejectReason::TracestateBytes);
     }
     Ok(Some(raw.to_string()))
 }
 
-/// Lowercase hex of exactly the expected length.
 fn is_lower_hex(value: &str) -> bool {
     !value.is_empty()
         && value
@@ -332,7 +256,6 @@ fn is_all_zero(value: &str) -> bool {
     value.bytes().all(|byte| byte == b'0')
 }
 
-/// Hex-encode an id. `String`'s writer cannot fail, so the result is ignored on purpose.
 fn hex(bytes: &[u8]) -> String {
     use std::fmt::Write as _;
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -342,9 +265,6 @@ fn hex(bytes: &[u8]) -> String {
     out
 }
 
-/// Repair an all-zero id from a misbehaving generator instead of emitting one the
-/// specification forbids. [`RandomIds`] cannot produce it; the branch keeps the invariant
-/// true for every implementation.
 fn nonzero<const N: usize>(id: [u8; N]) -> [u8; N] {
     let mut id = id;
     if id.iter().all(|byte| *byte == 0) {
@@ -353,15 +273,6 @@ fn nonzero<const N: usize>(id: [u8; N]) -> [u8; N] {
     id
 }
 
-// ---------------------------------------------------------------------------------
-// Span hooks and optional export
-// ---------------------------------------------------------------------------------
-
-/// The request span every attempt hangs from. Fields are ids and routing facts only —
-/// never prompt or response bodies, credentials, or upstream URLs.
-///
-/// With the `otel` feature the span's parent is the inbound W3C context (the same trace
-/// id the client sees in `x-trace-id`), so an exported trace lines up with the access log.
 pub fn request_span(
     request_id: Uuid,
     dialect: rrouter_core::Dialect,
@@ -383,8 +294,6 @@ pub fn request_span(
     span
 }
 
-/// One upstream attempt, a child of [`request_span`]. The caller records `status` and
-/// `error` when the attempt settles, then drops the span.
 pub fn attempt_span(
     parent: &tracing::Span,
     provider: &str,
@@ -402,8 +311,6 @@ pub fn attempt_span(
     )
 }
 
-/// OTLP/HTTP export (`otel` feature). Built from [`crate::config::OtelConfig`]; the
-/// provider is owned by the caller so shutdown can flush what is buffered.
 #[cfg(feature = "otel")]
 pub mod otel {
     use super::TraceContext;
@@ -420,16 +327,12 @@ pub mod otel {
 
     use crate::config::OtelConfig;
 
-    /// The exporter and its provider. Cheap to keep for the process lifetime; dropping it
-    /// without [`Exporter::shutdown`] can lose buffered spans.
     pub struct Exporter {
         provider: SdkTracerProvider,
         tracer: Tracer,
     }
 
     impl Exporter {
-        /// Build the OTLP/HTTP exporter. Must run inside the tokio runtime context: the
-        /// batch processor exports from runtime tasks.
         pub fn from_config(config: &OtelConfig) -> Result<Self, String> {
             let exporter = opentelemetry_otlp::SpanExporter::builder()
                 .with_http()
@@ -455,19 +358,16 @@ pub mod otel {
             Ok(Self { provider, tracer })
         }
 
-        /// The layer `main` installs on the tracing registry.
         pub fn layer(&self) -> OpenTelemetryLayer<Registry, Tracer> {
             tracing_opentelemetry::layer().with_tracer(self.tracer.clone())
         }
 
-        /// Block until the batch processor has exported everything buffered so far.
         pub fn force_flush(&self) -> Result<(), String> {
             self.provider
                 .force_flush()
                 .map_err(|e| format!("otel flush: {e}"))
         }
 
-        /// Flush and stop; after this no span is exported.
         pub fn shutdown(self) -> Result<(), String> {
             self.provider
                 .shutdown()
@@ -475,8 +375,6 @@ pub mod otel {
         }
     }
 
-    /// The inbound context as an OpenTelemetry parent. Invalid hex (already filtered by
-    /// [`super::start`]) yields `None`, which leaves the span a local root.
     pub fn remote_parent(trace: &TraceContext) -> Option<Context> {
         let trace_id = TraceId::from_hex(&trace.trace_id).ok()?;
         let span_id = SpanId::from_hex(&trace.span_id).ok()?;
@@ -498,7 +396,6 @@ mod tests {
     const TRACE: &str = "4bf92f3577b34da6a3ce929d0e0e4736";
     const SPAN: &str = "00f067aa0ba902b7";
 
-    /// Deterministic ids: trace `trace`, then span `spans[0]`, `spans[1]`, …
     struct SeqIds {
         trace: u8,
         spans: Vec<u8>,
@@ -533,7 +430,6 @@ mod tests {
         assert_eq!(parent.trace_id, TRACE);
         assert_eq!(parent.span_id, SPAN);
         assert!(parent.sampled);
-        // Surrounding whitespace is HTTP noise, not a malformed header.
         assert_eq!(
             parse_traceparent(&format!("  {SAMPLE}  ")).expect("trimmed"),
             parent
@@ -555,12 +451,10 @@ mod tests {
 
     #[test]
     fn unknown_or_forbidden_versions_are_rejected() {
-        // A future version adds fields; report the version, not a length mismatch.
         assert_eq!(
             parse_traceparent(&format!("01-{TRACE}-{SPAN}-01-extra")),
             Err(RejectReason::Version)
         );
-        // `ff` is explicitly invalid in the specification.
         assert_eq!(
             parse_traceparent(&format!("ff-{TRACE}-{SPAN}-01")),
             Err(RejectReason::Version)
@@ -586,7 +480,6 @@ mod tests {
             Err(RejectReason::Length),
             "a short trace id"
         );
-        // Upper case and non-hex are invalid: the specification requires lower-case hex.
         assert_eq!(
             parse_traceparent(&format!("00-{}-{SPAN}-01", TRACE.to_uppercase())),
             Err(RejectReason::Hex)
@@ -631,7 +524,6 @@ mod tests {
         assert!(!context.is_continued());
         assert_eq!(started.rejected, None);
 
-        // The header we would send upstream is itself valid and describes this span.
         let outbound = context.outbound_traceparent();
         let parsed = parse_traceparent(&outbound).expect("outbound is well formed");
         assert_eq!(parsed.trace_id, context.trace_id);
@@ -689,7 +581,6 @@ mod tests {
             "opaque: forwarded byte for byte"
         );
 
-        // Without an accepted traceparent there is no trace to attach state to.
         let mut ids = SeqIds::new(0x11, &[0x22]);
         let orphan = start_with(None, Some("congo=t61rcWkgMzE"), &mut ids);
         assert_eq!(orphan.tracestate, None);
@@ -714,7 +605,6 @@ mod tests {
         );
         assert_eq!(parse_tracestate("   "), Ok(None));
 
-        // A bad tracestate costs the header, not the trace.
         let before = rejected_count(RejectReason::TracestateLength);
         let mut ids = SeqIds::new(0x11, &[0x22]);
         let started = start_with(Some(SAMPLE), Some(&too_long), &mut ids);
@@ -759,7 +649,6 @@ mod tests {
 
     #[test]
     fn rejection_reasons_have_stable_metric_labels() {
-        // These strings are a metric contract; renaming one breaks dashboards.
         assert_eq!(RejectReason::Version.as_str(), "version");
         assert_eq!(RejectReason::Length.as_str(), "length");
         assert_eq!(RejectReason::Hex.as_str(), "hex");

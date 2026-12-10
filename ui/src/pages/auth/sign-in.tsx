@@ -19,7 +19,6 @@ import {
 import { Button } from "../../components/ui";
 import { Checkbox } from "../../components/atoms";
 
-/** Only same-origin paths are honoured as a `next` target. */
 export function safeNext(raw: string | null): string {
   if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/sign-in")) return "/";
   return raw;
@@ -39,8 +38,6 @@ export default function SignIn() {
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (busy) return;
-    // Password managers and browser autofill can write the visible fields without firing
-    // `input`, leaving React state empty while the form looks filled. Read the DOM values.
     const data = new FormData(event.currentTarget);
     const submittedEmail = String(data.get("signin-email") ?? email).trim();
     const submittedPassword = String(data.get("signin-password") ?? password);
@@ -49,9 +46,6 @@ export default function SignIn() {
     setFailure(null);
     signIn({ email: submittedEmail, password: submittedPassword, remember })
       .then(async (result) => {
-        // The guard may mount on the next navigation while the auth query is inactive.
-        // Seed its cache from the login response so the first sign-in is enough; an
-        // invalidation alone leaves the old `user: null` in place until a refetch.
         client.setQueryData(qk.authState, {
           initialized: true,
           setup_code_required: false,

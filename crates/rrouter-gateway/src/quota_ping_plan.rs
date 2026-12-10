@@ -1,21 +1,11 @@
-//! Pure scheduling math for subscription quota auto-ping.
-//!
-//! Time-of-day slots are wall-clock facts in the connection's IANA zone, so this module
-//! uses `jiff` for civil dates and DST disambiguation. Smart phasing is deliberately
-//! epoch-based: an offset inside a rolling window must survive a process restart and does
-//! not depend on a calendar.
-
 use std::collections::HashMap;
 
 use jiff::tz::TimeZone;
 use jiff::Timestamp;
 use uuid::Uuid;
 
-/// How long after a schedule slot a ping is still allowed to be sent.
 pub const SLOT_GRACE_SECS: i64 = 30 * 60;
-/// A reset ping waits five seconds so the provider has actually rolled the window.
 pub const RESET_DELAY_SECS: i64 = 5;
-/// Smart phase ticks can lag a minute; this keeps a missed exact phase recoverable.
 pub const SMART_GRACE_SECS: i64 = 5 * 60;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -28,13 +18,10 @@ pub struct Schedule {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Slot {
-    /// Unix seconds of the slot start.
     pub at: i64,
-    /// Stable identity of this slot, stored as `last_ping_slot`.
     pub key: String,
 }
 
-/// One smart account's inputs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SmartAccount {
     pub connection_id: Uuid,
@@ -45,22 +32,18 @@ pub struct SmartAccount {
     pub window_hours: f64,
 }
 
-/// What the API and scheduler need to know about one smart account.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SmartPlan {
     pub phase_offset_secs: i64,
     pub next_ping_at: Option<i64>,
-    /// Set when this tick should send (the scheduler still checks `last_ping_slot`).
     pub due_key: Option<String>,
     pub idle: bool,
 }
 
-/// Is `name` a zone this build can resolve?
 pub fn known_timezone(name: &str) -> bool {
     TimeZone::get(name.trim()).is_ok()
 }
 
-/// Next wall-clock slot strictly after `now`.
 pub fn next_slot(schedule: &Schedule, now: i64) -> Option<Slot> {
     let timezone = TimeZone::get(schedule.timezone.trim()).ok()?;
     let anchor = anchor_seconds(&schedule.anchor)?;
@@ -81,7 +64,6 @@ pub fn next_slot(schedule: &Schedule, now: i64) -> Option<Slot> {
     best
 }
 
-/// The most recent slot at or before `now`, if it is still inside the grace window.
 pub fn due_slot(schedule: &Schedule, now: i64, grace: i64) -> Option<Slot> {
     let timezone = TimeZone::get(schedule.timezone.trim()).ok()?;
     let anchor = anchor_seconds(&schedule.anchor)?;
@@ -105,7 +87,6 @@ pub fn due_slot(schedule: &Schedule, now: i64, grace: i64) -> Option<Slot> {
     best
 }
 
-/// Phase offset for account `index` of `count`, measured inside one window.
 pub fn phase_offset(window_hours: f64, index: usize, count: usize) -> i64 {
     if count == 0 {
         return 0;
@@ -114,7 +95,6 @@ pub fn phase_offset(window_hours: f64, index: usize, count: usize) -> i64 {
     ((index as f64 * window / count as f64).round()) as i64
 }
 
-/// Smallest epoch at or after `now` congruent to `offset` modulo `window`.
 pub fn next_phase(now: i64, offset: i64, window: i64) -> i64 {
     let window = window.max(1);
     let remainder = (now - offset).rem_euclid(window);
@@ -125,14 +105,11 @@ pub fn next_phase(now: i64, offset: i64, window: i64) -> i64 {
     }
 }
 
-/// Latest epoch at or before `now` congruent to `offset` modulo `window`.
 pub fn previous_phase(now: i64, offset: i64, window: i64) -> i64 {
     let window = window.max(1);
     now - (now - offset).rem_euclid(window)
 }
 
-/// Plan every smart account. Accounts of one provider are ordered by recent traffic
-/// (highest first) before phases are assigned; idle accounts get no next ping.
 pub fn plan_smart(accounts: &[SmartAccount], now: i64) -> HashMap<Uuid, SmartPlan> {
     let mut by_connection = HashMap::with_capacity(accounts.len());
     let mut providers: HashMap<&str, Vec<usize>> = HashMap::new();
@@ -188,7 +165,6 @@ pub fn plan_smart(accounts: &[SmartAccount], now: i64) -> HashMap<Uuid, SmartPla
     by_connection
 }
 
-/// Reset ping time: five seconds after the provider's reset.
 pub fn reset_due_at(reset_at: i64) -> i64 {
     reset_at + RESET_DELAY_SECS
 }
@@ -250,14 +226,12 @@ mod tests {
 
     #[test]
     fn schedule_slots_wrap_and_respect_timezone() {
-        // 2026-01-15T12:00:00Z.
         let now = 1_768_478_400;
         let s = schedule("09:30", "UTC", 5.0, 3);
         let next = next_slot(&s, now).expect("next slot");
         assert_eq!(next.at, now + 2 * 3600 + 30 * 60);
         assert_eq!(next.key, format!("schedule:{}", next.at));
 
-        // New York is UTC-5 in January: 09:30 local is 14:30 UTC.
         let ny = schedule("09:30", "America/New_York", 5.0, 3);
         let next = next_slot(&ny, now).expect("next NY slot");
         assert_eq!(next.at, now + 2 * 3600 + 30 * 60);
@@ -265,7 +239,7 @@ mod tests {
 
     #[test]
     fn slot_grace_is_thirty_minutes_and_one_slot_per_key() {
-        let now = 1_768_478_400 - 15 * 60; // 11:45Z: 11:30 is 15m old
+        let now = 1_768_478_400 - 15 * 60;
         let s = schedule("11:30", "UTC", 5.0, 3);
         let due = due_slot(&s, now, SLOT_GRACE_SECS).expect("11:30 slot still due");
         assert_eq!(due.at, now - 15 * 60);
@@ -276,9 +250,7 @@ mod tests {
 
     #[test]
     fn dst_gap_uses_the_next_valid_local_time() {
-        // 2026-03-08 02:30 does not exist in New York. Jiff's compatible
-        // disambiguation moves it forward, so the slot still resolves.
-        let now = 1_772_942_400; // 2026-03-08T00:00:00Z = 19:00 Mar 7 local
+        let now = 1_772_942_400;
         let s = schedule("02:30", "America/New_York", 6.0, 4);
         let slot = next_slot(&s, now).expect("DST slot");
         assert!(slot.at > now);

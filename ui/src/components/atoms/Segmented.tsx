@@ -1,12 +1,6 @@
 import * as ToggleGroup from "@radix-ui/react-toggle-group";
 import { cx } from "../../lib/cx";
 
-/**
- * A small set of mutually exclusive options, backed by Radix ToggleGroup.
- *
- * `type="single"` is a `radiogroup`, where the convention is that arrows select. Radix
- * only moves the roving focus, so the item selects itself on focus.
- */
 export function Segmented<T extends string>({
   options,
   value,
@@ -55,9 +49,6 @@ export function Segmented<T extends string>({
           value={option.id}
           onFocus={(event) => {
             if (disabled || option.id === value) return;
-            // An empty or unknown value means nothing is selected yet. Tabbing into the
-            // group must not commit the first option — only a move that started inside the
-            // group (the arrow keys) may, so those keep selecting.
             const known = options.some((candidate) => candidate.id === value);
             if (!known) {
               const group = event.currentTarget.closest('[role="radiogroup"]');

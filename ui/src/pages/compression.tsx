@@ -21,7 +21,6 @@ import {
   type CompressionSettings,
 } from "./settings/gateway-settings";
 
-/** Windows the effect readout offers; the id is both the control value and the label. */
 const EFFECT_RANGES = [
   { id: "24", label: "24h", hours: 24 },
   { id: "168", label: "7d", hours: 168 },
@@ -35,7 +34,6 @@ const LEVELS: ReadonlyArray<{ id: CompressionLevel; label: string; hint: string 
   { id: "ultra", label: "Ultra", hint: "telegraphic" },
 ];
 
-/** How the gateway trims what reaches and leaves the model; each method saves on change. */
 export default function Compression() {
   const settings = useGatewaySettings();
   const client = useQueryClient();
@@ -47,19 +45,14 @@ export default function Compression() {
   const rtk = stored?.rtk ?? true;
   const caveman = stored?.caveman ?? false;
   const level: CompressionLevel = stored?.caveman_level ?? "full";
-  // One save at a time: the controls all write the same settings object.
   const busy = saving !== null || settings.isPending;
 
-  // The effect readout is its own query: changing the window never refetches the stored
-  // switch state, and the card reads the same endpoint the Activity line does.
   const effectWindow = EFFECT_RANGES.find((option) => option.id === range) ?? EFFECT_RANGES[1];
   const stats = useCompressionStats(effectWindow.hours);
   const sum = stats.data;
-  // Percent removed is bytes-in-relative, so it is only defined once RTK removed bytes.
   const savedPercent =
     sum && sum.rtk_before > 0 ? pct((sum.rtk_saved * 100) / sum.rtk_before) : "—";
 
-  /** PUT a partial object; the server deep-merges it into the stored settings. */
   const save = async (
     control: "rtk" | "caveman" | "level",
     patch: CompressionSettings,
@@ -75,7 +68,6 @@ export default function Compression() {
       }));
       await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
     } catch (e) {
-      // The controls read the stored value, so a failed save keeps the previous one.
       setError(e);
     } finally {
       setSaving(null);
@@ -136,7 +128,6 @@ export default function Compression() {
           }
         />
         <div className="px-5 pb-5">
-          {/* The row reserves its height so switching windows never moves the cards below. */}
           <dl className="grid min-h-[2.75rem] grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
             <div>
               <dt className="text-caption text-faint">Requests compressed</dt>

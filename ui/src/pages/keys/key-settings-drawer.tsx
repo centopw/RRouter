@@ -34,24 +34,20 @@ import {
 } from "../../lib/api";
 import { SpendProgressBar, WINDOW_NOW } from "./spend-cell";
 
-/** The server's policy limits; enforcing them here keeps a 400 from ever being the first hint. */
 export const MAX_KEY_NAME = 100;
 export const MAX_BLOCKED_TERMS = 200;
 export const MAX_TERM_CHARS = 200;
 
-/** Inference is the default: switching a key to admin is the deliberate move. */
 export const SCOPES: ReadonlyArray<{ id: KeyScope; label: string }> = [
   { id: "inference", label: "Inference" },
   { id: "admin", label: "Admin" },
 ];
 
-/** Empty means unlimited; a bare `0` is the API's own spelling of the same thing. */
 export function toCount(value: string): number {
   const n = Math.floor(Number(value));
   return Number.isFinite(n) && n > 0 ? n : 0;
 }
 
-/** `YYYY-MM-DD` in the operator's own timezone. */
 export function toDateInput(ts: number | null): string {
   if (ts === null) return "";
   const d = new Date(ts * 1000);
@@ -59,7 +55,6 @@ export function toDateInput(ts: number | null): string {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
 }
 
-/** A date picker means "good through the end of that day", never midnight. */
 export function fromDateInput(value: string): number | null {
   if (value === "") return null;
   const [y, m, d] = value.split("-").map(Number);
@@ -79,7 +74,6 @@ export function intLimitProblem(value: string): string | null {
   return null;
 }
 
-/** The API's machine-readable 403/429 reason, when the body carries one. */
 export function errorCode(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
   const body: unknown = error.body;
@@ -89,16 +83,10 @@ export function errorCode(error: unknown): string | null {
   return typeof inner.code === "string" ? inner.code : null;
 }
 
-/** Rows are compared after trimming, so a stray space is not a change. */
 export function mapKey(pairs: KeyModelMap[]): string {
   return JSON.stringify(pairs.map((p) => [p.from.trim(), p.to]));
 }
 
-/**
- * `from` must be present and unique; `to` must be a registry ref. `refs === null` means the
- * registry has not loaded, so membership cannot be judged yet; an untouched `to` stays
- * legal even after the registry dropped it, so a stale row never blocks a limits save.
- */
 export function validateMap(
   pairs: KeyModelMap[],
   refs: Set<string> | null,
@@ -118,15 +106,12 @@ export function validateMap(
   return null;
 }
 
-/** Build the server's sparse guardrails document, or return an inline validation problem. */
 export function buildGuardrailsPolicy(input: {
   maxPrompt: string;
   blocked: string[];
   scanOutput: boolean;
   redact: boolean;
 }): { guardrails: Guardrails | null } | { problem: string } {
-  // `0` is a real cap here ("no prompt at all"), so empty must stay absent rather than
-  // collapse into the 0-is-unlimited spelling the other limits use.
   const capText = input.maxPrompt.trim();
   const cap = capText === "" ? undefined : Number(capText);
   if (cap !== undefined && (!Number.isInteger(cap) || cap < 0)) {
@@ -144,7 +129,6 @@ export function buildGuardrailsPolicy(input: {
   return { guardrails };
 }
 
-/** Server errors carry `{error:{message,code}}`; both belong next to the form, not in a banner. */
 export function InlineError({ error }: { error: unknown }) {
   const message = error instanceof Error ? error.message : String(error);
   const code = errorCode(error);
@@ -182,10 +166,6 @@ function DateInput({
   );
 }
 
-/**
- * The playground key's plaintext. The only endpoint that returns it is the ensure route,
- * so this modal asks for it rather than reading it off a list row.
- */
 export function PlaygroundKeyModal({ onClose }: { onClose: () => void }) {
   const key = usePlaygroundKey();
   return (
@@ -248,8 +228,6 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   const [term, setTerm] = useState("");
   const [guardProblem, setGuardProblem] = useState<string | null>(null);
 
-  // `baseline === null` until the map has been read once: until then the section shows
-  // loading or its retry, and a save leaves the server's map untouched rather than clearing it.
   const map = useKeyModels(row.id);
   const [pairs, setPairs] = useState<KeyModelMap[]>([]);
   const [baseline, setBaseline] = useState<KeyModelMap[] | null>(null);
@@ -258,14 +236,12 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   const [busy, setBusy] = useState(false);
   const nameInvalid = [...name.trim()].length > MAX_KEY_NAME;
 
-  // Only refs the registry lists are offered as targets; a null set means it has not loaded.
   const catalog = useModels();
   const refs = useMemo(
     () => (catalog.isSuccess ? new Set((catalog.data ?? []).map((m) => m.ref)) : null),
     [catalog.isSuccess, catalog.data],
   );
   const targets = useMemo(() => [...(refs ?? [])].sort(), [refs]);
-  // One datalist per drawer: the key id already makes a unique, stable DOM id.
   const listId = `key-mappings-${row.id}`;
 
   useEffect(() => {
@@ -275,11 +251,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   }, [baseline, map.data]);
 
   const first = useRef<HTMLButtonElement>(null);
-  // The scope consequence text sits beside the radiogroup rather than in a Field, so its
-  // id is wired to the control by hand.
   const scopeHintId = useId();
-  // Modal focuses its own container in an effect that runs after this one; the
-  // animation frame puts focus in the first control instead.
   useEffect(() => {
     const frame = window.requestAnimationFrame(() => first.current?.focus());
     return () => window.cancelAnimationFrame(frame);
@@ -335,8 +307,6 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   };
 
   const addTerm = () => {
-    // Stored trimmed and lowercased: the server matches substrings case-insensitively,
-    // so two spellings of one phrase would be two chips that block the same text.
     const next = term.trim().toLowerCase();
     if (next === "") return;
     if (blocked.length >= MAX_BLOCKED_TERMS) {
@@ -412,7 +382,6 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
     const patch: UpdateKey = {
       name: trimmedName === "" ? null : trimmedName,
       is_active: active,
-      // A system key's scope is the gateway's decision; sending one is a 400 on admin.
       ...(row.kind === "playground" ? {} : { scope }),
       rpm: toCount(rpm),
       tpm: toCount(tpm),
@@ -425,8 +394,6 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
       team_id: team === "" ? null : team,
     };
     void (async () => {
-      // Limits first, then the map: a failed PUT keeps the drawer open with the error and
-      // every edit still in place, instead of closing over a half-saved key.
       try {
         await patchKey.mutateAsync({ id: row.id, patch });
         if (baseline !== null && mapKey(clean) !== mapKey(baseline)) {

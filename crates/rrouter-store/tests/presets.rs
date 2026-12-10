@@ -1,6 +1,3 @@
-//! Model preset persistence: layout validation, CRUD, optimistic revisions, snapshots and
-//! the per-user active selection.
-
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::LazyLock;
@@ -14,8 +11,6 @@ use rrouter_store::{
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
-// ----- harness ---------------------------------------------------------------------
-
 static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
@@ -28,7 +23,6 @@ fn rt() -> &'static Runtime {
     &RT
 }
 
-/// Minimal unique temp dir; `tempfile` is not a workspace dependency.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -77,8 +71,6 @@ fn layout(items: Vec<LayoutItem>) -> LayoutDocument {
 fn one(provider: &str, id: &str) -> LayoutDocument {
     layout(vec![item(provider, id, 0, true)])
 }
-
-// ----- layout document -------------------------------------------------------------
 
 #[test]
 fn layout_validation_accepts_dense_groups_and_rejects_broken_documents() {
@@ -155,7 +147,6 @@ fn layout_validation_accepts_dense_groups_and_rejects_broken_documents() {
         .validate()
         .expect("trimmed identities are valid");
 
-    // Restore memory is optional in either group and accepted when in range.
     let remembered = LayoutDocument {
         items: vec![
             LayoutItem {
@@ -294,7 +285,6 @@ fn layout_groups_are_unique_ordered_and_bound_to_providers() {
         .collect();
     assert!(too_many.validate().is_err(), "the group count is bounded");
 
-    // Array order is the display order and is not rewritten by validation.
     let ordered = valid.clone();
     assert_eq!(ordered.groups[0].id, "g-fast");
     assert_eq!(ordered.groups[1].id, "provider:openai");
@@ -333,7 +323,6 @@ async fn group_slug_is_derived_and_immutable_on_rename() {
     assert_eq!(created.layout.groups[0].slug.as_deref(), Some("main-pool"));
     assert_eq!(created.layout.groups[1].slug, None);
 
-    // Renaming the display name while omitting `slug` preserves the stored slug.
     let mut renamed = created.layout.clone();
     renamed.groups[0].name = "Primary".into();
     renamed.groups[0].slug = None;
@@ -352,7 +341,6 @@ async fn group_slug_is_derived_and_immutable_on_rename() {
         after_rename.layout.groups[0].slug.as_deref(),
         Some("main-pool")
     );
-    // Both stable slug and current display name resolve to the same group.
     let (by_slug, legacy_slug) = after_rename
         .layout
         .resolve_group_prefix("main-pool")
@@ -366,7 +354,6 @@ async fn group_slug_is_derived_and_immutable_on_rename() {
     assert_eq!(by_name.id, "g-main");
     assert!(legacy_name);
 
-    // Attempting to mutate the stored slug is rejected with a clear 400.
     let mut mutated_slug = after_rename.layout.clone();
     mutated_slug.groups[0].slug = Some("different-slug".into());
     let err = store
@@ -444,8 +431,6 @@ fn layout_json_defaults_missing_optional_fields() {
         r#"{"schema_version":1,"auto_include_new":true,"items":[]}"#
     );
 }
-
-// ----- CRUD --------------------------------------------------------------------------
 
 #[test]
 fn preset_crud_covers_meta_duplicate_default_and_delete() {
@@ -635,8 +620,6 @@ fn mutations_validate_names_actors_and_layouts() {
     });
 }
 
-// ----- revisions and history ---------------------------------------------------------
-
 #[test]
 fn layout_update_conflicts_leave_the_old_document_in_place() {
     let store = Store::open_in_memory().expect("mem");
@@ -741,8 +724,6 @@ fn layout_history_keeps_the_newest_twenty_snapshots() {
     });
 }
 
-// ----- active selection --------------------------------------------------------------
-
 #[test]
 fn active_preset_prefers_the_users_selection_then_falls_back_to_default() {
     let store = Store::open_in_memory().expect("mem");
@@ -817,13 +798,9 @@ fn active_preset_prefers_the_users_selection_then_falls_back_to_default() {
     });
 }
 
-// ----- legacy upgrade ----------------------------------------------------------------
-
 #[test]
 fn v29_database_upgrades_to_v30_and_seeds_the_default() {
     let dir = TempDir::new("v29");
-    // Build the current schema, then remove exactly what v30 adds so the file is what a
-    // v29 build shipped.
     drop(Store::open(&dir.db(), None).expect("current schema"));
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
@@ -851,6 +828,8 @@ fn v29_database_upgrades_to_v30_and_seeds_the_default() {
              ALTER TABLE combos DROP COLUMN legacy_names; \
              ALTER TABLE model_aliases DROP COLUMN legacy_names; \
              ALTER TABLE usage DROP COLUMN legacy_names; \
+             ALTER TABLE provider_profiles DROP COLUMN currency; \
+             ALTER TABLE provider_profiles DROP COLUMN usd_rate; \
              PRAGMA user_version = 29;",
         )
         .expect("rewind to v29");

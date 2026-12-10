@@ -18,10 +18,8 @@ import { UpdateCard } from "../../components/update-card";
 import { uptime } from "../../lib/format";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
 
-/** The ceiling the gateway stores; a larger day count is refused, never clamped. */
 const MAX_RETENTION_DAYS = 3650;
 
-/** What the gateway reports about itself, plus limited registry and runtime maintenance. */
 export default function RuntimeSettings() {
   const system = useSystem();
   const settings = useGatewaySettings();
@@ -44,7 +42,6 @@ export default function RuntimeSettings() {
   const [draft, setDraft] = useState<RetentionDraft | null>(null);
   const [captureRetention, setCaptureRetention] = useState("");
   const [error, setError] = useState<unknown>(null);
-  /** The capture card's help text is the switch's description, not a detached paragraph. */
   const captureHintId = useId();
 
   const counts = system.data?.counts;
@@ -82,10 +79,7 @@ export default function RuntimeSettings() {
     }
   };
 
-  // The settings query is typed for the white-label fields; capture and history ride in the
-  // same flat blob, so read them through a narrow view instead of widening the shared type.
   const blob = settings.data as (Brand & CaptureSettings & HistorySettings) | undefined;
-  /** Loaded, failed and still-loading are three states: a failure never reads as "off"/"0". */
   const settingsState: SettingsState =
     blob !== undefined ? "ready" : settings.isError ? "error" : "loading";
   const captureOn = blob?.capture_bodies === true;
@@ -98,26 +92,15 @@ export default function RuntimeSettings() {
         ? "unknown · settings did not load"
         : "loading…";
 
-  /**
-   * The stored values this draft was last seeded from (or saved as). Comparing the draft
-   * against this snapshot — not the live blob — keeps a background refetch from inventing
-   * an "Unsaved changes" state the operator never typed.
-   */
   const [baseline, setBaseline] = useState<RetentionDraft | null>(null);
-  /**
-   * The capture-day box's own seed: the value it was last seeded from (or saved as), so a
-   * refetch that moves `capture_retention_days` cannot invent an "Unsaved changes" state.
-   */
   const [captureBaseline, setCaptureBaseline] = useState<string | null>(null);
 
   const storedDraft = blob ? draftFrom(blob) : null;
   const storedCaptureDays = blob ? asText(blob.capture_retention_days) : null;
-  /** Dirty against the seed, not the live blob — a sweep or another admin is not an edit. */
   const captureDaysDirty =
     captureBaseline !== null && !sameDays(captureRetention, captureBaseline);
 
   if (blob && storedDraft && baseline === null) {
-    // First blob: seed the boxes once. Capture days are seeded by their own block below.
     setBaseline(storedDraft);
     setDraft(storedDraft);
   } else if (
@@ -127,20 +110,15 @@ export default function RuntimeSettings() {
     !draftDiffers(draft, baseline) &&
     draftDiffers(storedDraft, baseline)
   ) {
-    // No unsaved edits and the gateway's values moved (another admin, another tab, a
-    // sweep's refetch): follow the stored values silently rather than flag a phantom edit.
     setBaseline(storedDraft);
     setDraft(storedDraft);
   }
 
   if (storedCaptureDays !== null) {
     if (captureBaseline === null) {
-      // First read: seed the box and its baseline together.
       setCaptureBaseline(storedCaptureDays);
       setCaptureRetention(storedCaptureDays);
     } else if (!captureDaysDirty && !sameDays(storedCaptureDays, captureBaseline)) {
-      // The operator changed nothing and the stored day count moved: re-seed silently,
-      // so saving this card can never put the older displayed value back.
       setCaptureBaseline(storedCaptureDays);
       setCaptureRetention(storedCaptureDays);
     }
@@ -159,21 +137,17 @@ export default function RuntimeSettings() {
     dayErrors !== null && Object.values(dayErrors).some((message) => message !== undefined);
   const retentionDirty =
     draft !== null && baseline !== null && draftDiffers(draft, baseline);
-  // Another writer moved the saved retention while this card holds unsaved edits: saving
-  // would put our older values back over theirs, so say so before it can happen.
   const storedChanged =
     retentionDirty &&
     baseline !== null &&
     storedDraft !== null &&
     draftDiffers(storedDraft, baseline);
-  // Same guard for the capture-day box: a stored value that moved under an unsaved edit.
   const captureStoredChanged =
     captureDaysDirty &&
     captureBaseline !== null &&
     storedCaptureDays !== null &&
     !sameDays(storedCaptureDays, captureBaseline);
 
-  /** Drop the unsaved draft and take the values the gateway holds right now. */
   const reloadSavedRetention = () => {
     if (!storedDraft) return;
     setDraft(storedDraft);
@@ -182,7 +156,6 @@ export default function RuntimeSettings() {
     setRetentionNote(null);
   };
 
-  /** Drop the unsaved day count and take the value the gateway holds right now. */
   const reloadSavedCaptureDays = () => {
     if (storedCaptureDays === null) return;
     setCaptureRetention(storedCaptureDays);
@@ -198,11 +171,7 @@ export default function RuntimeSettings() {
         ? "Save disabled — settings are still loading."
         : null;
 
-  /** Partial write: the toggle owns `capture_bodies` alone, so a stale copy of any other
-   *  key can never be written back over a value another tab just saved. */
   const toggleCapture = async (next: boolean) => {
-    // Keep an edit that is already in progress; otherwise track the stored day count that
-    // comes back with the toggle, so the box never claims an unsaved change nobody made.
     const reseedDays = !captureDaysDirty;
     setSavingCapture(true);
     setCaptureError(null);
@@ -213,7 +182,6 @@ export default function RuntimeSettings() {
       if (reseedDays) {
         const days = asText((saved as Brand & CaptureSettings).capture_retention_days);
         setCaptureRetention(days);
-        // The box now shows the stored count, so the baseline moves with it.
         setCaptureBaseline(days);
       }
       await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
@@ -224,7 +192,6 @@ export default function RuntimeSettings() {
     }
   };
 
-  /** Partial write: the capture card owns `capture_retention_days` alone. */
   const saveCaptureDays = async () => {
     const days = parseDays(captureRetention);
     if (days === "invalid") return;
@@ -237,7 +204,6 @@ export default function RuntimeSettings() {
       client.setQueryData(GATEWAY_SETTINGS_KEY, saved);
       const storedDays = asText(merged.capture_retention_days);
       setCaptureRetention(storedDays);
-      // The baseline moves with our own save, so it can never look like someone else's edit.
       setCaptureBaseline(storedDays);
       setCaptureNote(`Saved — captured bodies are ${describeDays(days)}.`);
       await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
@@ -248,8 +214,6 @@ export default function RuntimeSettings() {
     }
   };
 
-  /** Partial write: this card owns its own retention keys, so it never sends — and can
-   *  never clobber — the captured-body retention the capture card writes. */
   const saveRetention = async () => {
     if (!draft) return;
     const patch = patchFrom(draft);
@@ -261,8 +225,6 @@ export default function RuntimeSettings() {
       const saved = await api.put<Brand>("/api/settings", patch);
       const merged = saved as Brand & HistorySettings;
       client.setQueryData(GATEWAY_SETTINGS_KEY, saved);
-      // Re-seed from the response: the box shows what the gateway stored, not what was typed.
-      // The baseline moves with it, so our own save can never look like someone else's.
       const next = draftFrom(merged);
       setDraft(next);
       setBaseline(next);
@@ -659,16 +621,13 @@ function Row({ k, v }: { k: string; v: string }) {
   );
 }
 
-/** A settings read is loaded, failed or still pending — never a value to guess from. */
 type SettingsState = "loading" | "error" | "ready";
 
-/** The capture half of the settings blob; the white-label type stays untouched. */
 type CaptureSettings = {
   capture_bodies?: boolean;
   capture_retention_days?: number | null;
 };
 
-/** The retention half of the settings blob; the white-label type stays untouched. */
 type HistorySettings = {
   record_attempts?: boolean;
   record_audit?: boolean;
@@ -678,7 +637,6 @@ type HistorySettings = {
   system_log_retention_days?: number | null;
 };
 
-/** Text drafts, because an empty box means "follow the usage window", not zero. */
 type RetentionDraft = {
   record_attempts: boolean;
   record_audit: boolean;
@@ -703,11 +661,9 @@ function draftFrom(stored: HistorySettings): RetentionDraft {
   };
 }
 
-/** `null` is a blank box (follow the usage window); `"invalid"` must be refused, not coerced. */
 function parseDays(value: string): number | null | "invalid" {
   const trimmed = value.trim();
   if (trimmed === "") return null;
-  // Digits only, so "-1", "1.5" and "4e3" reach the operator as errors instead of a store.
   if (!/^\d+$/.test(trimmed)) return "invalid";
   const days = Number(trimmed);
   return days <= MAX_RETENTION_DAYS ? days : "invalid";
@@ -724,7 +680,6 @@ function describeDays(days: number | null): string {
   return days === 0 ? "kept until deleted by hand" : `kept ${days} days`;
 }
 
-/** Two boxes hold the same setting when they parse to the same day count. */
 function sameDays(left: string, right: string): boolean {
   const a = parseDays(left);
   const b = parseDays(right);
@@ -743,7 +698,6 @@ function draftDiffers(left: RetentionDraft, right: RetentionDraft): boolean {
   );
 }
 
-/** Stored history's own keys only; `null` when a day box cannot be sent as typed. */
 function patchFrom(draft: RetentionDraft): HistorySettings | null {
   const usage = parseDays(draft.usage_retention_days);
   const attempts = parseDays(draft.attempts_retention_days);
@@ -774,7 +728,6 @@ function RetentionRow({
   detail: string;
   toggle?: { on: boolean; label: string; onChange: (on: boolean) => void };
   value: string;
-  /** Why the box cannot be saved; rendered under the input and wired via `aria-describedby`. */
   error?: string;
   onChange: (value: string) => void;
 }) {

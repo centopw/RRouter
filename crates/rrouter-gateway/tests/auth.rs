@@ -1,6 +1,3 @@
-//! Dashboard auth end to end: first-run setup, sign-in, sessions, CSRF, roles,
-//! recovery codes and invitation links.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,8 +83,6 @@ fn harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
-        // An admin token is configured, so the tests prove session auth stands on its
-        // own rather than relying on the loopback shortcut.
         auth: Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));
@@ -136,14 +131,10 @@ impl H {
         self.call(Method::POST, uri, Some(body), headers).await
     }
 
-    /// The code before setup. After setup `code()` is `None` by contract, so this
-    /// returns an empty string rather than panicking in assertions that check exactly
-    /// that.
     fn setup_code(&self) -> String {
         self.state.auth.code().unwrap_or_default()
     }
 
-    /// Create the owner and return `(session cookie, recovery codes)`.
     async fn setup(&self) -> (String, Vec<String>) {
         let (status, headers, body) = self
             .post(
@@ -169,7 +160,6 @@ impl H {
     }
 }
 
-/// `rrouter_session=…` from a response's `Set-Cookie`.
 fn cookie_of(headers: &HeaderMap) -> Option<String> {
     headers
         .get("set-cookie")
@@ -226,7 +216,6 @@ async fn fresh_instance_reports_setup_then_refuses_a_second_owner() {
     assert_eq!(state["user"]["role"], "admin");
     assert_eq!(state["user"]["is_owner"], true);
 
-    // A second run with the old code is refused, and setup cannot mint another owner.
     let (status, _, body) = h
         .post(
             "/api/auth/setup",
@@ -294,13 +283,11 @@ async fn sign_in_is_generic_throttled_and_cookie_authenticates_admin_api() {
         .expect("header");
     assert!(set_cookie.contains("HttpOnly") && set_cookie.contains("Max-Age="));
 
-    // The session authenticates the admin API even though RROUTER_ADMIN_TOKEN is set.
     let (status, _, users) = h
         .call(Method::GET, "/api/users", None, &auth_headers(&cookie))
         .await;
     assert_eq!(status, StatusCode::OK, "users: {users}");
 
-    // A cookie-authenticated write without the CSRF header is refused.
     let (status, _, body) = h
         .post("/api/keys", json!({"name": "x"}), &auth_headers(&cookie))
         .await;
@@ -311,7 +298,6 @@ async fn sign_in_is_generic_throttled_and_cookie_authenticates_admin_api() {
         .await;
     assert_eq!(status, StatusCode::OK, "with csrf: {body}");
 
-    // Logout ends the session server-side.
     let (status, _, _) = h
         .post("/api/auth/logout", Value::Null, &auth_headers(&cookie))
         .await;
@@ -325,7 +311,6 @@ async fn sign_in_is_generic_throttled_and_cookie_authenticates_admin_api() {
         "the token gate refuses the dead cookie"
     );
 
-    // Five failures throttle for a minute, with Retry-After.
     for _ in 0..5 {
         h.post(
             "/api/auth/login",
@@ -388,7 +373,6 @@ async fn invitation_signup_creates_a_member_without_admin_rights() {
     );
     let member = cookie_of(&headers).expect("member cookie");
 
-    // A member signs in but cannot administer; the refusal names the reason.
     let (status, _, body) = h
         .call(Method::GET, "/api/users", None, &auth_headers(&member))
         .await;
@@ -399,7 +383,6 @@ async fn invitation_signup_creates_a_member_without_admin_rights() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A used invitation is gone, not merely marked.
     let (status, _, _) = h
         .call(
             Method::GET,
@@ -465,7 +448,6 @@ async fn owner_cannot_be_demoted_or_deleted_and_recovery_codes_work_once() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 
-    // Another user is disposable, and deleting them kills their session.
     let (status, _, _) = h
         .call(
             Method::DELETE,
@@ -476,7 +458,6 @@ async fn owner_cannot_be_demoted_or_deleted_and_recovery_codes_work_once() {
         .await;
     assert_eq!(status, StatusCode::NO_CONTENT);
 
-    // A recovery code resets the password, ends sessions and refuses replay.
     let code = codes[3].clone();
     let (status, _, body) = h
         .post(
@@ -528,8 +509,6 @@ async fn owner_cannot_be_demoted_or_deleted_and_recovery_codes_work_once() {
     assert_eq!(body["error"]["code"], "invalid_recovery");
 }
 
-/// Self-service: rename, change password (ends other sessions), list sessions, and the
-/// audit trail records it all.
 #[tokio::test]
 async fn profile_sessions_and_audit_are_the_users_own() {
     let h = harness();
@@ -627,9 +606,6 @@ async fn profile_sessions_and_audit_are_the_users_own() {
     assert_eq!(ready["ready"], true);
 }
 
-/// Invite `email` with `role`, accept the invitation, and return the new session cookie.
-/// The owner creates the invitation, so the same path the dashboard uses is what the
-/// reader tests exercise.
 async fn invite_and_join(h: &H, owner: &str, email: &str, role: &str) -> String {
     let (status, _, body) = h
         .post(
@@ -651,9 +627,6 @@ async fn invite_and_join(h: &H, owner: &str, email: &str, role: &str) -> String 
     cookie_of(&headers).expect("session cookie")
 }
 
-/// A viewer reads the read-only surface and is refused everything else. The harness has
-/// an admin token configured, so loopback proves nothing: these answers come from the
-/// role alone.
 #[tokio::test]
 async fn viewer_reads_usage_but_not_admin_surface() {
     let h = harness();
@@ -674,9 +647,6 @@ async fn viewer_reads_usage_but_not_admin_surface() {
         assert_eq!(status, StatusCode::OK, "viewer GET {uri}: {body}");
     }
 
-    // Provider accounts are a scoped read: a viewer may ask, and sees only the rows owned
-    // by a team they belong to — none here, so the list is empty and still carries no
-    // credential material. Mutations stay admin-only (`tests/connection_scope.rs`).
     let (status, _, body) = h
         .call(Method::GET, "/api/connections", None, &headers)
         .await;
@@ -687,7 +657,6 @@ async fn viewer_reads_usage_but_not_admin_surface() {
     );
     assert_eq!(body["data"], json!([]), "no team, no visible account");
 
-    // The same viewer still cannot see keys, users, budgets or the trail.
     for uri in [
         "/api/keys",
         "/api/accounts/quotas",
@@ -704,12 +673,10 @@ async fn viewer_reads_usage_but_not_admin_surface() {
         );
     }
 
-    // Signed out, the read-only surface is still gated.
     let (status, _, _) = h.call(Method::GET, "/api/usage", None, &[]).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
 }
 
-/// A reader credential never authorises a mutation, with or without the CSRF header.
 #[tokio::test]
 async fn member_and_viewer_cannot_write() {
     let h = harness();
@@ -753,7 +720,6 @@ async fn member_and_viewer_cannot_write() {
                 response["error"]["code"], "role_required",
                 "{role} {method} {uri}"
             );
-            // The role refusal does not depend on the CSRF header being absent.
             let (status, _, _) = h
                 .call(method.clone(), &uri, body, &auth_headers(&cookie))
                 .await;
@@ -765,7 +731,6 @@ async fn member_and_viewer_cannot_write() {
         }
     }
 
-    // The target key survived every attempt.
     let (status, _, keys) = h
         .call(Method::GET, "/api/keys", None, &auth_headers(&owner))
         .await;
@@ -773,8 +738,6 @@ async fn member_and_viewer_cannot_write() {
     assert_eq!(keys["data"][0]["rpm"], 0, "no reader write landed: {keys}");
 }
 
-/// Minting, repointing and deleting a key each leave one audit row, with the actor and
-/// the policy fields — and never the plaintext secret.
 #[tokio::test]
 async fn key_create_update_and_delete_are_audited() {
     let h = harness();
@@ -872,9 +835,6 @@ async fn key_create_update_and_delete_are_audited() {
     );
 }
 
-/// The parts of a rename the store's own test and `tests/proxy.rs` do not cover: a blank
-/// name clears, an unrelated patch leaves the name alone, the cap counts characters, and
-/// the trail records the field without ever holding the secret.
 #[tokio::test]
 async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     let h = harness();
@@ -889,7 +849,6 @@ async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     let plaintext = created["key"].as_str().expect("plaintext").to_string();
     let uri = format!("/api/keys/{id}");
 
-    // Whitespace alone is a clear, like `null`.
     let (status, _, blanked) = h
         .call(
             Method::PATCH,
@@ -901,7 +860,6 @@ async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     assert_eq!(status, StatusCode::OK, "blank: {blanked}");
     assert_eq!(blanked["name"], Value::Null);
 
-    // A patch that does not mention the name leaves it alone.
     let (_, _, named) = h
         .call(
             Method::PATCH,
@@ -921,7 +879,6 @@ async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     );
     assert_eq!(patched["rpm"], 45);
 
-    // The cap counts characters: 100 multibyte characters fit, 200 bytes notwithstanding.
     let fits = "é".repeat(rrouter_store::MAX_API_KEY_NAME);
     let (status, _, stored) = h
         .call(
@@ -934,7 +891,6 @@ async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     assert_eq!(status, StatusCode::OK, "100 characters: {stored}");
     assert_eq!(stored["name"], fits);
 
-    // Every rename is audited by field name, never by secret.
     let (status, _, audit) = h
         .call(Method::GET, "/api/audit?limit=50", None, &headers)
         .await;
@@ -958,8 +914,6 @@ async fn key_name_patch_clears_blanks_and_keeps_the_trail_clean() {
     );
 }
 
-/// A successful and a failed password sign-in both land in the trail, under the email
-/// that was attempted, with no credential material.
 #[tokio::test]
 async fn sign_in_success_and_failure_are_audited() {
     let h = harness();
@@ -1015,7 +969,6 @@ async fn sign_in_success_and_failure_are_audited() {
     }
 }
 
-/// The session the caller is signed in under, from a `/api/auth/me` body.
 fn current_session(me: &Value) -> &Value {
     me["sessions"]
         .as_array()
@@ -1059,8 +1012,6 @@ async fn sign_in_captures_ip_and_user_agent_and_never_leaks_the_token() {
     assert_eq!(current["user_agent"], ua);
     assert_eq!(current["device_label"], "Chrome on macOS");
 
-    // A session created before device capture (or by a caller with no headers) is null,
-    // not an invented value.
     let previous = sessions
         .iter()
         .find(|session| session["current"] == false)

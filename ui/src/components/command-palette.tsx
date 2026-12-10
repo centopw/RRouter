@@ -19,10 +19,6 @@ export type PaletteEntry = {
 
 const iconGlyph = (Icon: typeof Plus) => <Icon size={17} weight="regular" aria-hidden />;
 
-/**
- * Global `⌘K` / `Ctrl+K` command palette with WAI-ARIA combobox + listbox keyboard
- * navigation (`ArrowDown`, `ArrowUp`, `Home`, `End`, `Enter`, `aria-activedescendant`).
- */
 export function CommandPalette({
   open,
   onClose,
@@ -127,7 +123,6 @@ export function CommandPalette({
             n.to.toLowerCase().includes(q),
       )
       .slice(0, q ? undefined : 8);
-    // Group headings are the nav's own group labels: one source, no second taxonomy.
     const pageGroups: Array<{ title: string; items: PaletteEntry[] }> = [];
     for (const p of pageHits) {
       const entry: PaletteEntry = {
@@ -307,7 +302,6 @@ export function CommandPalette({
   );
 }
 
-/** Grouped section heading inside the command palette listbox. */
 export function PaletteSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mb-1">
@@ -317,7 +311,6 @@ export function PaletteSection({ title, children }: { title: string; children: R
   );
 }
 
-/** Single selectable option row inside a `PaletteSection`. */
 export function PaletteResultItem({
   id,
   item,

@@ -1,10 +1,3 @@
-//! `/api/system/logs` — opt-in, in-memory platform log capture for the dashboard.
-//!
-//! Logging is off by default. Enabling it only affects this process (`tracing` events are
-//! still written to the console either way) and stores at most
-//! [`crate::syslog::CAPACITY`] entries in memory; nothing is written to disk and the
-//! buffer is cleared on restart.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -15,7 +8,6 @@ use serde_json::json;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
-/// `GET /api/system/logs?after=<id>&limit=<n>`: newest `limit` events after `after`.
 pub async fn list(Query(query): Query<Vec<(String, String)>>) -> Response {
     let param = |key: &str| {
         query
@@ -34,7 +26,6 @@ pub async fn list(Query(query): Query<Vec<(String, String)>>) -> Response {
     }))
 }
 
-/// `PUT /api/system/logs {enabled}`: persist the switch and start/stop capture.
 pub async fn update(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -54,13 +45,11 @@ pub async fn update(State(state): State<Arc<AppState>>, body: Body) -> Response 
     ok_json(json!({ "enabled": enabled }))
 }
 
-/// `DELETE /api/system/logs`: drop the in-memory buffer. The switch is unchanged.
 pub async fn clear() -> Response {
     crate::syslog::clear();
     ok_json(json!({ "cleared": true }))
 }
 
-/// `DELETE /api/system/logs/{id}`: drop one entry. 404 when it already rotated out.
 pub async fn remove(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,

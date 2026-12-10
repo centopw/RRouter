@@ -1,5 +1,3 @@
-//! `/api/audit` — the persisted security trail. Admin only, behind the admin gate.
-
 use std::sync::Arc;
 
 use axum::extract::{Query, State};

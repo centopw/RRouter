@@ -1,10 +1,3 @@
-//! Opt-in platform log capture for the dashboard.
-//!
-//! The console log is always written; this ring buffer is separate and disabled by
-//! default. While enabled it keeps the last [`CAPACITY`] tracing events in memory so an
-//! operator can debug the gateway without reading the terminal. Nothing is persisted and
-//! prompt/response bodies never reach these events because the proxy does not log them.
-
 use std::collections::VecDeque;
 use std::fmt::Debug;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -16,7 +9,6 @@ use tracing::field::{Field, Visit};
 use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 
-/// Events kept before the oldest is dropped.
 pub const CAPACITY: usize = 2000;
 
 static ENABLED: AtomicBool = AtomicBool::new(false);
@@ -46,10 +38,6 @@ pub fn clear() {
     buffer.clear();
 }
 
-/// Drop one entry by id, reporting whether it was still in the ring.
-///
-/// An id that already rotated out is a "no such row" answer rather than a silent success,
-/// so the dashboard cannot claim to have deleted something it never held.
 pub fn remove(id: u64) -> bool {
     let mut buffer = RING.lock().unwrap_or_else(|e| e.into_inner());
     match buffer.iter().position(|entry| entry.id == id) {
@@ -61,9 +49,6 @@ pub fn remove(id: u64) -> bool {
     }
 }
 
-/// Drop entries older than `cutoff_ms`, returning how many left the ring. The buffer is
-/// in memory, so its retention is a bound on what the dashboard can still show, not on
-/// what is on disk.
 pub fn prune_older_than(cutoff_ms: i64) -> usize {
     let mut buffer = RING.lock().unwrap_or_else(|e| e.into_inner());
     let before = buffer.len();
@@ -93,7 +78,6 @@ pub fn push(level: &str, target: &str, message: String) {
     });
 }
 
-/// Entries with `id > after`, oldest first, capped at `limit`.
 pub fn snapshot(after: u64, limit: usize) -> Vec<Entry> {
     let buffer = RING.lock().unwrap_or_else(|e| e.into_inner());
     let limit = limit.clamp(1, CAPACITY);
@@ -104,7 +88,6 @@ pub fn snapshot(after: u64, limit: usize) -> Vec<Entry> {
     out
 }
 
-/// Tracing layer that feeds [`push`]. Installed always; cheap no-op while disabled.
 pub struct CaptureLayer;
 
 impl<S: Subscriber> Layer<S> for CaptureLayer {

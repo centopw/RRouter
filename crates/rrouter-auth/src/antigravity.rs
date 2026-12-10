@@ -1,22 +1,3 @@
-//! Google Antigravity (Cloud Code Assist) sign-in constants and Cloud-project discovery.
-//!
-//! The registry row lives in [`crate::registry`]; this module owns the Google identity
-//! endpoints and the two calls that turn an access token into the project id every CCA
-//! envelope must carry (`credentials.extra.project_id`).
-//!
-//! Endpoint overrides, in precedence order:
-//! - `RROUTER_OAUTH_OVERRIDE_GOOGLE_ANTIGRAVITY_{AUTHORIZE,TOKEN}`: sign-in endpoints,
-//!   applied by [`crate::login_flow_for`] and the refresher.
-//! - `GOOGLE_ANTIGRAVITY_CLIENT_ID` / `GOOGLE_ANTIGRAVITY_CLIENT_SECRET`: optional
-//!   override. The [Antigravity public desktop client][client] is built in, so sign-in
-//!   works without registering an OAuth client. `RROUTER_OAUTH_CLIENT_ID_GOOGLE_ANTIGRAVITY`
-//!   / `RROUTER_OAUTH_CLIENT_SECRET_GOOGLE_ANTIGRAVITY` are accepted fallbacks.
-//! - `RROUTER_ANTIGRAVITY_PROD_HOST` / `RROUTER_ANTIGRAVITY_DAILY_HOST`: API origins,
-//!   shared with the CCA transport in `rrouter-translate`.
-//!
-//! Tokens and the client secret are never logged: this module only puts them in request
-//! headers and form bodies, and errors carry a truncated upstream body, never credentials.
-
 use std::time::Duration;
 
 use rrouter_core::{Error, Result};
@@ -24,12 +5,8 @@ use serde_json::{json, Value};
 
 use crate::credentials::Credentials;
 
-/// Registry id of the provider this module describes.
 pub const PROVIDER_ID: &str = "google-antigravity";
 
-/// Antigravity's public desktop OAuth client. Google treats installed-app secrets as
-/// public, the same client 9router and the Antigravity IDE ship with; an operator can
-/// still override both values with `GOOGLE_ANTIGRAVITY_CLIENT_ID`/`_SECRET`.
 pub const DEFAULT_CLIENT_ID: &str = concat!(
     "1071006060591-",
     "tmhssin2h21lcre235vtolojh4g403ep",
@@ -37,35 +14,21 @@ pub const DEFAULT_CLIENT_ID: &str = concat!(
 );
 pub const DEFAULT_CLIENT_SECRET: &str = concat!("GOCSPX-", "K58FWR", "486LdLJ1mLB8sXC4z6qDAf");
 
-/// Google's authorization endpoint.
 pub const AUTHORIZE_URL: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-/// Google's token endpoint. Both the code exchange and refresh require `client_secret`.
 pub const TOKEN_URL: &str = "https://oauth2.googleapis.com/token";
-/// Callback path. The public desktop client accepts any loopback port, so the flow
-/// chooses one dynamically (the same shape 9router uses).
 pub const CALLBACK_PATH: &str = "/callback";
-/// OpenID userinfo, the account label the dashboard shows.
 pub const PROFILE_URL: &str = "https://www.googleapis.com/oauth2/v1/userinfo?alt=json";
 
-/// Scopes the Antigravity client requests. `cloud-platform` is what authorizes CCA;
-/// `cclog` and `experimentsandconfigs` are first-party Antigravity APIs.
 pub const SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform \
 https://www.googleapis.com/auth/userinfo.email \
 https://www.googleapis.com/auth/userinfo.profile \
 https://www.googleapis.com/auth/cclog \
 https://www.googleapis.com/auth/experimentsandconfigs";
 
-/// `Credentials.extra` key the CCA envelope and the proxy read.
 pub const PROJECT_ID_KEY: &str = "project_id";
 
-/// Path of the model catalogue on the production CCA host. Unlike the OpenAI-style
-/// providers this is a `POST` that carries the account's Cloud project.
 pub const FETCH_MODELS_PATH: &str = "/v1internal:fetchAvailableModels";
 
-/// Project id stored on a credential, trimmed and non-empty.
-///
-/// The gateway's connection view and CCA transport both read this; a missing value is a
-/// configuration error, never an empty project on the wire.
 pub fn project_id(credentials: &Credentials) -> Option<&str> {
     credentials
         .extra
@@ -75,19 +38,12 @@ pub fn project_id(credentials: &Credentials) -> Option<&str> {
         .filter(|project| !project.is_empty())
 }
 
-/// One model a CCA account can call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AvailableModel {
     pub id: String,
-    /// `displayName` from the catalogue, when the backend sends one.
     pub display: Option<String>,
 }
 
-/// Parse `{"models": {"<id>": {"displayName", "quotaInfo"}}}`.
-///
-/// Keys are the model ids the envelope must carry; `quotaInfo` is deliberately not
-/// persisted (the model registry has no quota column, and account quota is a separate
-/// surface). Empty ids are dropped, and serde's map ordering makes the result stable.
 pub fn available_models(body: &Value) -> Vec<AvailableModel> {
     let Some(models) = body.get("models").and_then(Value::as_object) else {
         return Vec::new();
@@ -113,19 +69,6 @@ pub fn available_models(body: &Value) -> Vec<AvailableModel> {
         .collect()
 }
 
-/// Metadata every Antigravity code-assist call declares.
-///
-/// `platform` is the `ClientMetadata.Platform` value (1 macOS x64, 2 macOS arm64,
-/// 3 Linux x64, 4 Linux arm64, 5 Windows) of the host this build runs on, read from
-/// [`rrouter_translate::google_cca::client_identity`] — the same source that renders the
-/// `os_type=`/`arch=` tokens of the wire `User-Agent`. String enums are rejected by
-/// project discovery.
-///
-/// Invariant: the marker and this enum are two views of one identity and must never be
-/// derived separately. They once were, and a Linux host announced macOS arm64 on the wire
-/// while telling `loadCodeAssist` it was Linux x64 — nothing is less plausible than a
-/// client that disagrees with itself, so read the identity here, never
-/// `std::env::consts` directly.
 fn metadata() -> Value {
     json!({
         "ideType": 9,
@@ -134,25 +77,14 @@ fn metadata() -> Value {
     })
 }
 
-/// Daily host for API traffic: the env override wins, else the provider's configured base.
 pub fn daily_base(configured: &str) -> String {
     rrouter_translate::google_cca::daily_host(configured)
 }
 
-/// Production host used for `loadCodeAssist` and as the CCA fallback.
 pub fn prod_base() -> String {
     rrouter_translate::google_cca::prod_host()
 }
 
-/// Resolve the account's Cloud project, onboarding when the account has none.
-///
-/// 1. `POST <prod>/v1internal:loadCodeAssist`; a `cloudaicompanionProject`, `projectId`
-///    or `project.id` in the answer ends the search.
-/// 2. Otherwise `POST <daily>/v1internal:onboardUser` with the account's default tier and
-///    poll at most five times, two seconds apart, until the answer is `done`.
-///
-/// The returned id is stored as `credentials.extra.project_id`. A missing project is a
-/// configuration/entitlement error with a message naming the next action, never a panic.
 pub async fn discover_project(
     http: &reqwest::Client,
     access_token: &str,
@@ -174,7 +106,6 @@ const ONBOARD_POLLS: usize = 5;
 const ONBOARD_POLL_INTERVAL: Duration = Duration::from_secs(2);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// [`discover_project`] with a caller-chosen poll budget, so tests need not wait 2 s.
 async fn discover_with(
     http: &reqwest::Client,
     access_token: &str,
@@ -223,11 +154,6 @@ async fn discover_with(
     )))
 }
 
-/// Project id from any documented response shape.
-///
-/// `cloudaicompanionProject` is a bare id on some responses and `{id, projectId}` on
-/// others; `projectId` and `project.id` appear in onboarding payloads. The `response`
-/// member wraps every `onboardUser` result.
 pub fn extract_project(value: &Value) -> Option<String> {
     for key in ["cloudaicompanionProject", "projectId", "project"] {
         if let Some(project) = project_value(&value[key]) {
@@ -252,8 +178,6 @@ fn non_empty(value: &str) -> Option<String> {
     (!value.is_empty()).then(|| value.to_string())
 }
 
-/// Tier the onboarding call should use: the response's default allowed tier, else its
-/// first named tier, else Google's standard tier.
 fn tier_id(load: &Value) -> String {
     let tiers = load.get("allowedTiers").and_then(Value::as_array);
     let chosen = tiers.and_then(|list| {
@@ -407,7 +331,6 @@ mod tests {
             .expect(1)
             .mount(&server)
             .await;
-        // The onboarding path must not be touched when loadCodeAssist already knows.
         wiremock::Mock::given(wiremock::matchers::path("/v1internal:onboardUser"))
             .respond_with(wiremock::ResponseTemplate::new(500))
             .expect(0)
@@ -597,12 +520,6 @@ mod tests {
         );
     }
 
-    /// The two surfaces the backend fingerprints must describe one machine.
-    ///
-    /// The wire `User-Agent` carries `os_type=`/`arch=` and `loadCodeAssist` /
-    /// `onboardUser` carry `metadata.platform`; both now come from
-    /// `google_cca::client_identity`, so a host can no longer be announced as macOS
-    /// arm64 on the wire and Linux x64 to project discovery at the same time.
     #[test]
     fn wire_marker_and_platform_metadata_describe_the_same_host() {
         let identity = rrouter_translate::google_cca::client_identity();

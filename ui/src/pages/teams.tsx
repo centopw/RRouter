@@ -34,14 +34,6 @@ import {
 } from "../lib/queries";
 import type { BudgetWindow, Connection, KeyResult, Team, TeamMember } from "../lib/api";
 
-/**
- * Teams: the tenancy unit above a gateway key.
- *
- * An admin sees every team, changes its budget, and manages every roster. A `team_admin`
- * manages membership of their own team and may read that team's key rows — nothing else:
- * team lifecycle, budgets and the admin pages stay closed. A member or viewer sees the
- * team read-only. The server scopes every list, so this page only decides what to paint.
- */
 
 const ROLES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "team_admin", label: "Team admin" },
@@ -49,10 +41,6 @@ const ROLES: ReadonlyArray<{ id: string; label: string }> = [
   { id: "viewer", label: "Viewer" },
 ];
 
-/**
- * The provider-connection read, as the detail card needs it. `status` decides whether an
- * empty assignment list means "nothing assigned" (success) or "we do not know yet".
- */
 type ConnectionsAvailability = {
   status: "pending" | "error" | "success";
   error: unknown;
@@ -83,7 +71,6 @@ export default function Teams() {
     return map;
   }, [connections.data]);
 
-  // A failed or pending read is not "no upstreams": the map is empty either way.
   const connectionsReady = connections.isSuccess;
   const connectionsAvailability: ConnectionsAvailability = {
     status: connections.isError ? "error" : connections.isPending ? "pending" : "success",
@@ -120,7 +107,6 @@ export default function Teams() {
       render: (team) => {
         const teamConns = connectionsByTeam.get(team.id) ?? [];
         const activeCount = teamConns.filter((c) => c.is_active).length;
-        // Until the list answers, "0 assigned" would be a claim the page cannot make.
         if (!connectionsReady) {
           return (
             <div className="flex flex-wrap items-center gap-2 text-small">
@@ -331,7 +317,6 @@ function BudgetCell({ team }: { team: Team }) {
   );
 }
 
-/** One team's budget editor and roster. */
 function TeamDetail({
   team,
   isAdmin,
@@ -349,8 +334,6 @@ function TeamDetail({
   const add = useAddTeamMember();
   const removeMember = useRemoveTeamMember();
 
-  // A team admin is delegated by the roster, not by the global role: the same row that
-  // lists them here is what the server checks on every membership call.
   const myRole = members.data?.find((member) => member.user_id === me?.id)?.role;
   const canManageMembers = isAdmin || myRole === "team_admin";
   const keys = useTeamKeys(team.id, canManageMembers);
@@ -364,8 +347,6 @@ function TeamDetail({
   const [role, setRole] = useState("member");
   const [removingMemberId, setRemovingMemberId] = useState<string | null>(null);
 
-  // A different team is a different form: the key prop remounts, but the values above are
-  // seeded from the row, so keep them in step if the row itself changes after a save.
   useEffect(() => {
     setTokens(team.budget_tokens > 0 ? String(team.budget_tokens) : "");
     setBudget(usdInput(team.budget_micros));
@@ -452,8 +433,6 @@ function TeamDetail({
                   disabled={removeMember.isPending}
                   onClick={() => {
                     setRemovingMemberId(member.user_id);
-                    // The row leaves only when the members query refetches; a refused
-                    // removal leaves it in place and shows the reason under the roster.
                     removeMember.mutate(
                       { id: team.id, userId: member.user_id },
                       { onSettled: () => setRemovingMemberId(null) },

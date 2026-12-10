@@ -1,13 +1,3 @@
-//! `/api/templates` — reusable named system prompts with revision history.
-//!
-//! A template is a name, the current body and a version counter; every body ever
-//! published is kept in `prompt_template_versions`, so a prompt can be rolled back or
-//! diffed without any client keeping copies. Bodies are plain text and never wrapped in
-//! a dialect envelope: the playground and any app read them as-is.
-//!
-//! Limits (100-character name, 100k-character body) live in the store, which is the only
-//! writer; this module adds only the HTTP shape and the duplicate-name conflict.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -49,8 +39,6 @@ fn not_found(id: &str) -> Response {
     admin_error(&Error::NotFound(format!("template {id}")))
 }
 
-/// `409 template_exists`. A conflict is its own status and its own code so a client can
-/// offer "overwrite?" without parsing prose.
 fn conflict(name: &str) -> Response {
     (
         StatusCode::CONFLICT,
@@ -65,10 +53,6 @@ fn conflict(name: &str) -> Response {
         .into_response()
 }
 
-/// A failed write is a conflict exactly when the requested name now belongs to a
-/// different template. The store cannot tell the route apart from any other bad request,
-/// so the check is made here, after the write; a concurrent creator that won the race is
-/// reported the same way as a sequential duplicate.
 async fn conflict_or_fail(
     state: &AppState,
     name: &str,
@@ -90,7 +74,6 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// Body: `{name, body}`. Returns `201` with the stored row.
 pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -116,7 +99,6 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
     }
 }
 
-/// Body: `{name?, body}`. A body change appends a revision; a rename alone does not.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -139,8 +121,6 @@ pub async fn update(
         .await
     {
         Ok(row) => ok_json(template_view(&row)),
-        // A missing id is a 404 whatever name was requested; only a write against an
-        // existing row can be telling us the new name is taken.
         Err(e @ Error::NotFound(_)) => admin_error(&e),
         Err(e) => match name {
             Some(requested) => conflict_or_fail(&state, &requested, Some(&id), e).await,
@@ -149,7 +129,6 @@ pub async fn update(
     }
 }
 
-/// Deletes the template and every revision it owns; `404` when the id is unknown.
 pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     match state.store.delete_template(&id).await {
         Ok(true) => ok_json(json!({ "deleted": true, "id": id })),
@@ -158,8 +137,6 @@ pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
     }
 }
 
-/// Revision history, newest first. An unknown id is `404`, not an empty list: "no such
-/// template" and "a template with no revisions" would otherwise look alike.
 pub async fn versions(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     match state.store.get_template(&id).await {
         Ok(None) => not_found(&id),
@@ -173,8 +150,6 @@ pub async fn versions(State(state): State<Arc<AppState>>, Path(id): Path<String>
     }
 }
 
-/// The body verbatim: leading and trailing whitespace is part of a prompt, so this
-/// deliberately does not trim the way [`super::models::str_field`] trims a name.
 fn body_field(value: &Value) -> Option<String> {
     value
         .get("body")
@@ -182,8 +157,6 @@ fn body_field(value: &Value) -> Option<String> {
         .map(str::to_string)
 }
 
-/// `name` is optional on update, but present-and-empty is an error rather than "keep the
-/// old name": a client that meant to rename should not silently not rename.
 fn optional_name(value: &Value) -> Result<Option<String>, Error> {
     match value.get("name") {
         None | Some(Value::Null) => Ok(None),

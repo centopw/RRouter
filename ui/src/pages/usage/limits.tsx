@@ -1,17 +1,3 @@
-/**
- * Multi-provider Limits Board for `/usage`.
- *
- * Every account of every provider is visible at once, sorted by risk and split into
- * sections (needs attention → within limits → no limits reported → inactive) so a grid row
- * only ever holds cards of the same shape. Each card has exactly one status, one compact
- * line per quota window (label · meter · % · time left), at most one plain failure
- * sentence, and a fixed four-column stats footer that lines up across cards.
- *
- * Requests that never reached a provider are not an account and live in `unrouted.tsx`.
- * Expanding a card lazily fetches daily usage history for the selected window and renders
- * `LimitChart` — zero N-per-card polling on mount.
- */
-
 import { memo, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { ChartLineUp, WarningCircle } from "@phosphor-icons/react";
@@ -59,21 +45,13 @@ const PACE_TONE = {
   faint: "text-faint",
 } as const;
 
-/** label · meter · % · time left. Shared by plan windows and operator caps so they align. */
 const WINDOW_ROW =
   "grid grid-cols-[minmax(0,6.25rem)_minmax(0,1fr)_2.5rem_minmax(0,5rem)] items-center gap-x-2.5";
-/** Indent that lines a note up with the meter column of `WINDOW_ROW`. */
 const WINDOW_NOTE_INDENT = "pl-[calc(6.25rem+0.625rem)]";
 
-/** Requests · tokens · spend · errors · chart toggle: identical columns on every card. */
 const STATS_ROW =
   "grid grid-cols-[repeat(4,minmax(0,1fr))_1.75rem] items-center gap-x-2 text-caption tnum";
 
-/**
- * Top summary strip: counts at-risk, failing, healthy, and no-limit accounts as
- * interactive filter chips alongside total range spend, plus a quiet pointer to the
- * requests that never reached a provider.
- */
 export function SummaryStrip({
   summary,
   rangeLabel,
@@ -87,7 +65,6 @@ export function SummaryStrip({
   filter: BoardFilter;
   isAdmin: boolean;
   onFilterChange: (next: BoardFilter) => void;
-  /** Range requests rejected before dispatch; links to their section when > 0. */
   unroutedRequests?: number;
 }) {
   const toggle = (target: BoardFilter) => {
@@ -178,10 +155,6 @@ export function SummaryStrip({
   );
 }
 
-/**
- * Account name link (`/providers?inspect=<id>`) with a non-modal, control-free hover/focus
- * preview showing top models served in the current range and standing connection details.
- */
 export function AccountPreviewLink({
   item,
   rangeLabel,
@@ -266,7 +239,6 @@ export function AccountPreviewLink({
   );
 }
 
-/** One status per account: a coloured dot and a word, no pill stack. */
 function StatusLabel({ status }: { status: BoardStatusKind }) {
   const meta = STATUS_META[status];
   const loud = meta.dot === "neg" || meta.dot === "warn";
@@ -359,10 +331,6 @@ function OperatorCapRow({ bar }: { bar: OperatorBar }) {
   );
 }
 
-/**
- * Lazily mounted forecast chart panel: only fetches `/api/accounts/usage/{id}/history`
- * when the user opens this card's chart disclosure, and only for the selected window.
- */
 export function AccountForecastPanel({
   connectionId,
   windows,
@@ -374,7 +342,6 @@ export function AccountForecastPanel({
 }) {
   const [selectedId, setSelectedId] = useState<string | null>(() => defaultChartWindowId(windows));
 
-  // Keep selected window valid if the provider's window set changes across polls.
   const activeRisk =
     windows.find((w) => w.window.id === selectedId) ??
     windows.find((w) => w.window.id === defaultChartWindowId(windows)) ??
@@ -444,7 +411,6 @@ export function AccountForecastPanel({
   );
 }
 
-/** What the limits slot says when there are no bars to draw: one quiet line. */
 function NoLimitsLine({
   item,
   isAdmin,
@@ -474,7 +440,6 @@ function NoLimitsLine({
   if (!quotaLoaded) {
     return <p className="text-caption text-faint">Checking limits…</p>;
   }
-  // When the card is already explaining a failure, don't clutter it with a "no cap" note.
   if (hasFailure) return null;
   if (!item.isActive) {
     return <p className="text-caption text-faint">Disabled on Providers</p>;
@@ -494,7 +459,6 @@ function NoLimitsLine({
   );
 }
 
-/** At most one plain sentence about failures, with the newest error text under it. */
 function FailureNote({ item }: { item: BoardAccount }) {
   const refusal = refusalView(item.refusal);
   const summary = failureSummary(item);

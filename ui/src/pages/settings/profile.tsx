@@ -13,7 +13,6 @@ import {
 import { useMe, useUpdateMe } from "../../lib/queries";
 import { when } from "../../lib/format";
 
-/** Your identity and the one session you are reading this on. */
 export default function ProfileSettings() {
   const me = useMe();
   const update = useUpdateMe();
@@ -28,7 +27,6 @@ export default function ProfileSettings() {
   const user = me.data?.user;
   const sessions = me.data?.sessions ?? [];
   const currentSession = sessions.find((session) => session.current) ?? null;
-  /** Only a successful read can say "no session": pending and failed are their own state. */
   const loaded = me.isSuccess;
 
   const saveName = () => {

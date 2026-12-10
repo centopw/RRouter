@@ -1,9 +1,3 @@
-/**
- * The limit chart must never draw usage it did not sample: a missing day breaks the line,
- * and the live reading replaces today's sample instead of adding a second point.
- *
- * Run with `npm test` (Node's built-in runner over the TS sources).
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
@@ -16,7 +10,6 @@ import {
 } from "../src/pages/usage/chart-geometry.ts";
 
 const DAY = 86_400;
-/** UTC midnight, so day buckets line up. */
 const D0 = 1_799_971_200;
 const START = D0 * 1000;
 
@@ -26,7 +19,6 @@ test("a missing day breaks the line into two runs", () => {
     [
       { day: D0, used_percent: 5 },
       { day: D0 + DAY, used_percent: 10 },
-      // D0 + 2 days missing
       { day: D0 + 3 * DAY, used_percent: 20 },
       { day: D0 + 4 * DAY, used_percent: 25 },
     ],
@@ -38,12 +30,11 @@ test("a missing day breaks the line into two runs", () => {
     segments.map((run) => run.map((point) => point.v)),
     [[5, 10], [20, 25]],
   );
-  // A day's maximum sits at the end of that day.
   assert.equal(segments[0]![0]!.t, (D0 + DAY) * 1000);
 });
 
 test("points clamp to the window start and to now", () => {
-  const now = (D0 + 2 * DAY) * 1000 + 3_600_000; // 1h into day 2
+  const now = (D0 + 2 * DAY) * 1000 + 3_600_000;
   const segments = actualSegments(
     [
       { day: D0 - DAY, used_percent: 1 },
@@ -52,7 +43,6 @@ test("points clamp to the window start and to now", () => {
     (D0 - DAY / 2) * 1000,
     now,
   );
-  // The two samples are three days apart: separate runs.
   assert.equal(segments.length, 2);
   assert.equal(segments[0]![0]!.t, D0 * 1000);
   assert.equal(segments[1]![0]!.t, now);
@@ -110,7 +100,6 @@ test("overlapping x labels keep the most important", () => {
   );
   assert.deepEqual(
     kept.map((label) => label.key),
-    // "Nov 1" sits 20px from "Today" and gives way; the rest are 48px+ apart.
     ["today", "limit", "reset"],
   );
 });
@@ -132,6 +121,5 @@ test("rolling windows without window_start are not drawn; monthly ones are", () 
   assert.equal(historyDrawable(unbounded, weeklyUnknownLength), false);
   assert.equal(historyDrawable(unbounded, monthly), true);
   assert.equal(historyDrawable(bounded, weekly), true);
-  // One sample is never a curve.
   assert.equal(historyDrawable({ ...bounded, data: data.slice(0, 1) }, monthly), false);
 });

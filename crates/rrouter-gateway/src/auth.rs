@@ -1,9 +1,3 @@
-//! Dashboard authentication plumbing: the one-time setup code, session cookies, login
-//! throttling and the CSRF header.
-//!
-//! `/v1` traffic is untouched by this module; gateway keys authenticate model clients.
-//! Here "auth" always means a person signed in to the dashboard.
-
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -17,14 +11,9 @@ use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, 
 use rrouter_store::{hash_secret, random_setup_code, random_token};
 use serde::{Deserialize, Serialize};
 
-/// The only cookie the dashboard sets.
 pub const SESSION_COOKIE: &str = "rrouter_session";
-/// Custom header required on cookie-authenticated state-changing calls. A cross-site
-/// form cannot set it, so `SameSite=Lax` plus this header closes CSRF.
 pub const CSRF_HEADER: &str = "x-rrouter-csrf";
-/// Server-side session lifetime without "keep me signed in": one browser session, capped.
 pub const SESSION_SECS: i64 = 12 * 60 * 60;
-/// Lifetime with "keep me signed in", also the cookie's `Max-Age`.
 pub const REMEMBER_SECS: i64 = 30 * 24 * 60 * 60;
 
 const SETUP_FILE: &str = "setup-code.txt";
@@ -38,24 +27,15 @@ struct Attempt {
     count: u32,
 }
 
-/// Per-instance auth state: the setup code (in memory and on disk) and the sign-in
-/// throttle. Sessions themselves live in the store.
 pub struct Auth {
     setup_path: PathBuf,
-    /// HS256 signing key for dashboard session JWTs. Generated once per data directory
-    /// and never exposed; redeploying with the same volume keeps remember-me sessions,
-    /// while ephemeral sessions are dropped separately on boot.
     jwt_key: Vec<u8>,
     setup_code: Mutex<Option<String>>,
-    /// Set once a user exists (or setup consumed the code): a code must never be minted
-    /// again after that, or setup would silently reopen.
     retired: Mutex<bool>,
     attempts: Mutex<HashMap<String, Attempt>>,
 }
 
 impl Auth {
-    /// Load or create the setup code. When users already exist the file is removed:
-    /// setup is over and the code must not be usable.
     pub fn load(data_dir: &Path, users_exist: bool) -> Self {
         let auth = Self {
             setup_path: data_dir.join(SETUP_FILE),
@@ -72,7 +52,6 @@ impl Auth {
         auth
     }
 
-    /// The current code, creating and persisting one on first use.
     pub fn code(&self) -> Option<String> {
         let retired = self.retired.lock().unwrap_or_else(|e| e.into_inner());
         if *retired {
@@ -87,7 +66,6 @@ impl Auth {
         Some(code)
     }
 
-    /// Constant-time comparison against the current code. No code means "setup done".
     pub fn verify(&self, presented: &str) -> bool {
         let Some(expected) = self.code() else {
             return false;
@@ -95,7 +73,6 @@ impl Auth {
         constant_time_eq(presented.trim(), &expected)
     }
 
-    /// Consume the code: used once, then setup is closed.
     pub fn retire(&self) {
         *self.retired.lock().unwrap_or_else(|e| e.into_inner()) = true;
         let mut slot = self.setup_code.lock().unwrap_or_else(|e| e.into_inner());
@@ -103,8 +80,6 @@ impl Auth {
         std::fs::remove_file(&self.setup_path).ok();
     }
 
-    /// `Some(wait_secs)` when this key may not try again yet. One key per email and one
-    /// per client IP, so neither a single account nor a single host can be hammered.
     pub fn throttle(&self, key: &str) -> Option<u64> {
         let mut map = self.attempts.lock().unwrap_or_else(|e| e.into_inner());
         let entry = map.get_mut(key)?;
@@ -131,8 +106,6 @@ impl Auth {
         entry.count += 1;
     }
 
-    /// Sign a dashboard session JWT. `sid` is the SHA-256 of the refresh secret stored in
-    /// the database, so the token is revocable server-side despite being stateless.
     pub fn issue_session(&self, user_id: uuid::Uuid, sid: &str, expires_at: i64) -> Option<String> {
         let claims = SessionClaims {
             iss: JWT_ISSUER.to_string(),
@@ -149,8 +122,6 @@ impl Auth {
         .ok()
     }
 
-    /// Verify signature, issuer and expiry; the database lookup still decides whether the
-    /// session exists, so logout and password changes revoke even a mathematically valid JWT.
     pub fn verify_session(&self, token: &str) -> Option<SessionClaims> {
         let mut validation = Validation::new(Algorithm::HS256);
         validation.set_issuer(&[JWT_ISSUER]);
@@ -177,9 +148,6 @@ pub struct SessionClaims {
     pub exp: usize,
 }
 
-/// Existing secret files created outside the process (restored backups, copied volumes)
-/// must not stay group/world-readable. Best effort: a failure is logged, and the caller
-/// still uses the secret rather than rotating it behind the operator's back.
 #[cfg(unix)]
 fn restrict_secret_file(path: &Path) {
     use std::os::unix::fs::PermissionsExt;
@@ -267,8 +235,6 @@ fn write_code(path: &Path, code: &str) {
     }
 }
 
-/// The peer address, when axum was served with connect info (it is). In-process
-/// `oneshot` calls carry none, so this is an `Option` an extractor can always satisfy.
 pub struct Peer(pub Option<SocketAddr>);
 
 impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
@@ -287,7 +253,6 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
     }
 }
 
-/// The session token from the `Cookie` header, if present.
 pub fn session_token(headers: &HeaderMap) -> Option<String> {
     let raw = headers.get(COOKIE)?.to_str().ok()?;
     for part in raw.split(';') {
@@ -302,12 +267,10 @@ pub fn session_token(headers: &HeaderMap) -> Option<String> {
     None
 }
 
-/// SHA-256 of the cookie token: the only form the database stores.
 pub fn session_key(token: &str) -> String {
     hash_secret(token)
 }
 
-/// Whether the request arrived over HTTPS (directly or through a proxy that told us).
 pub fn is_secure(headers: &HeaderMap) -> bool {
     headers
         .get("x-forwarded-proto")
@@ -338,7 +301,6 @@ pub fn clear_session_cookie(resp: &mut Response, secure: bool) {
     }
 }
 
-/// Cookie-authenticated writes must carry `x-rrouter-csrf: 1`.
 pub fn csrf_ok(headers: &HeaderMap) -> bool {
     headers
         .get(CSRF_HEADER)
@@ -346,9 +308,6 @@ pub fn csrf_ok(headers: &HeaderMap) -> bool {
         .is_some_and(|value| value == "1")
 }
 
-/// The caller's address: the proxy header when a proxy set one, else the real peer.
-/// `"unknown"` is the last resort and only for a request genuinely carrying neither —
-/// an in-process `oneshot` call, never a served one.
 pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
     if let Some(forwarded) = headers
         .get("x-forwarded-for")
@@ -363,8 +322,6 @@ pub fn client_ip(headers: &HeaderMap, peer: Option<SocketAddr>) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-/// Length-independent comparison: the length check leaks only the length, which the
-/// setup-code format already fixes.
 pub fn constant_time_eq(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -381,7 +338,6 @@ pub fn constant_time_eq(a: &str, b: &str) -> bool {
 mod tests {
     use super::*;
 
-    /// A data directory that removes itself, so a second run leaves nothing behind.
     struct TempDir(std::path::PathBuf);
 
     impl TempDir {
@@ -414,7 +370,6 @@ mod tests {
         assert_eq!(code.len(), 9, "XXXX-XXXX");
         assert!(auth.verify(&code));
         assert!(!auth.verify("0000-0000"));
-        // A restart reads the same code back instead of minting a new one.
         let again = Auth::load(&dir, false);
         assert_eq!(again.code().as_deref(), Some(code.as_str()));
         again.retire();

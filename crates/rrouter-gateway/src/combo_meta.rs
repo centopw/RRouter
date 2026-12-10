@@ -1,15 +1,3 @@
-//! Combo metadata: resolve each member to the rows a request can actually land on, then
-//! fold that set with commutative operators.
-//!
-//! A combo has no single model behind it, so its advertised limits and price are derived,
-//! never sampled. Resolution mirrors the planner (`expand_entry_resolved`): an alias hop,
-//! then `provider/id`, then `group/code/id`, then a bare id fanned out to every provider
-//! that serves it, then version-core matches. Every fold below is commutative and the
-//! target set is sorted, so the answer never depends on registry or provider order.
-//!
-//! Nothing here performs I/O. [`RegistrySnapshot`] is the one loader, for callers that
-//! do not already hold the registry and preset.
-
 use std::collections::HashMap;
 
 use rrouter_router::catalog::core_of;
@@ -19,18 +7,12 @@ use serde_json::{json, Map, Value};
 use crate::models_registry::{self, Capabilities, ModelItem};
 use crate::state::AppState;
 
-/// What one member string resolved to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemberState {
-    /// A provider-qualified ref (or a single-provider bare id) named one row.
     Exact,
-    /// A bare id served by several providers; every one may serve a request.
     Fanout,
-    /// A suffix-dated id matched curated rows by version core.
     Core,
-    /// The row exists but is disabled on every provider; it contributes no numbers.
     Disabled,
-    /// Nothing in the registry matches; guarantees become unknown, never guessed.
     Unknown,
 }
 
@@ -46,21 +28,15 @@ impl MemberState {
     }
 }
 
-/// One combo member, resolved to every routable row it can land on.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Member {
-    /// Exactly the stored `models[i]` string, so the editor can echo it unchanged.
     pub reference: String,
     pub state: MemberState,
-    /// The alias that was followed, when the member named one.
     pub via_alias: Option<String>,
-    /// Sorted by `(provider, id)`; disabled targets are kept and marked.
     pub targets: Vec<ModelItem>,
 }
 
 impl Member {
-    /// Compatibility view: the first target, which is also the first the router would
-    /// consider because the set is sorted.
     pub fn model(&self) -> Option<&ModelItem> {
         self.targets.first()
     }
@@ -89,16 +65,12 @@ impl Member {
     }
 }
 
-/// A lower and upper bound. `min` is the guaranteed floor for any request, `max` the
-/// best case; both are absent only when the aggregate itself is unknown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct LimitRange {
     pub min: Option<u32>,
     pub max: Option<u32>,
 }
 
-/// Min/max over the known prices of one dimension, plus the coverage counts that say
-/// how much of the target set the range actually describes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PriceRange {
     pub min: Option<f64>,
@@ -140,7 +112,6 @@ impl PriceRange {
     }
 }
 
-/// Can any request be served at all, and if not, why.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Availability {
     Ok,
@@ -158,15 +129,12 @@ impl Availability {
     }
 }
 
-/// The decision model of a `smart` combo. A separate billable call: never folded into
-/// the candidate numbers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Router {
     pub reference: String,
     pub model: Option<ModelItem>,
 }
 
-/// The folded description of one combo.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Aggregate {
     pub context: Option<LimitRange>,
@@ -174,18 +142,13 @@ pub struct Aggregate {
     pub pricing: Option<Pricing>,
     pub guaranteed_capabilities: Option<Capabilities>,
     pub supported_capabilities: Option<Capabilities>,
-    /// Parameter-shaped facts, without a wire key of their own: identical across every
-    /// enabled target, else `None`.
     pub reasoning: Option<models_registry::ReasoningSupport>,
     pub effort: Option<Value>,
     pub api_capabilities: Option<Value>,
     pub capabilities_extra: Option<Map<String, Value>>,
     pub deprecated_members: usize,
-    /// Every enabled target is deprecated. A retired row stays routable, so this is a
-    /// warning, not a routing rule.
     pub all_deprecated: bool,
     pub availability: Availability,
-    /// `smart` only.
     pub router: Option<Router>,
 }
 
@@ -257,7 +220,6 @@ impl Aggregate {
     }
 }
 
-/// A resolved combo: every member's target set plus the fold over the union.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ComboMetadata {
     pub members: Vec<Member>,
@@ -276,8 +238,6 @@ impl ComboMetadata {
         }
     }
 
-    /// The legacy flat `/v1` view, derived from the same aggregate so the two can never
-    /// disagree. `None` when the combo has no members at all.
     pub fn legacy_meta(&self) -> Option<ModelItem> {
         let aggregate = self.aggregate.as_ref()?;
         Some(ModelItem {
@@ -302,15 +262,11 @@ impl ComboMetadata {
     }
 }
 
-/// A resolved registry, ready to answer member lookups without touching the store.
 pub struct RegistryIndex<'a> {
-    /// Sorted by `(provider, id)`, so every target list below is deterministic.
     items: Vec<&'a ModelItem>,
     by_id: HashMap<&'a str, Vec<usize>>,
     by_core: HashMap<&'a str, Vec<usize>>,
-    /// Ids sharing a provider are contiguous in `items`.
     by_provider: HashMap<&'a str, Vec<usize>>,
-    /// Provider id or shorthand -> provider id. The id wins on a collision.
     segments: HashMap<&'a str, &'a str>,
     groups: &'a [LayoutGroup],
     aliases: &'a [ModelAlias],
@@ -346,8 +302,6 @@ impl<'a> RegistryIndex<'a> {
                 .push(index);
         }
 
-        // Shorthands first, ids second, so an id that is also some other provider's
-        // shorthand still names itself.
         let mut segments: HashMap<&'a str, &'a str> = HashMap::new();
         for (provider, code) in providers {
             if !code.is_empty() {
@@ -373,8 +327,6 @@ impl<'a> RegistryIndex<'a> {
         self.segments.get(segment).copied()
     }
 
-    /// The row for `(provider, id)`, if the registry has it. Never falls back to another
-    /// provider: an unknown row is unknown, not a guess.
     fn row(&self, provider: &str, id: &str) -> Option<usize> {
         let rows = self.by_provider.get(provider)?;
         rows.binary_search_by(|index| self.items[*index].id.as_str().cmp(id))
@@ -382,11 +334,9 @@ impl<'a> RegistryIndex<'a> {
             .map(|position| rows[position])
     }
 
-    /// Resolve one combo member string to its sorted target set.
     pub fn resolve_member(&self, entry: &str) -> Member {
         let mut current = entry;
         let mut via_alias = None;
-        // One hop, exactly as routing does for a combo entry.
         if let Some(alias) = self.aliases.iter().find(|alias| alias.alias == entry) {
             via_alias = Some(entry.to_string());
             current = alias.target.as_str();
@@ -423,14 +373,10 @@ impl<'a> RegistryIndex<'a> {
     fn resolve_targets(&self, entry: &str) -> Option<(Vec<usize>, ResolutionPath)> {
         if let Some((head, rest)) = entry.split_once('/') {
             if !rest.is_empty() {
-                // 2. Explicit `provider/id`, id or shorthand: pin that provider and never
-                // re-interpret the id on another one.
                 if let Some(provider) = self.provider_for(head) {
                     let indices = self.row(provider, rest).into_iter().collect();
                     return Some((indices, ResolutionPath::Explicit));
                 }
-                // 3. `group/code/id`: the head must be a free-form layout group (stable
-                // slug or legacy display name) and the middle segment must name a provider.
                 if let Some((segment, id)) = rest.split_once('/') {
                     if !id.is_empty()
                         && self.groups.iter().any(|group| {
@@ -447,7 +393,6 @@ impl<'a> RegistryIndex<'a> {
             }
         }
 
-        // 4. Bare id: every row serving it, then version-core matches.
         if let Some(indices) = self.by_id.get(entry) {
             return Some((indices.clone(), ResolutionPath::Bare));
         }
@@ -457,7 +402,6 @@ impl<'a> RegistryIndex<'a> {
             .map(|indices| (indices.clone(), ResolutionPath::Core))
     }
 
-    /// The single row an alias is advertised with: its first enabled target.
     pub fn resolve_one(&self, entry: &str) -> Option<ModelItem> {
         self.resolve_member(entry).enabled().next().cloned()
     }
@@ -469,11 +413,6 @@ enum ResolutionPath {
     Core,
 }
 
-/// Fold resolved members into the combo's advertised numbers.
-///
-/// `strategy` and `router` change availability and the router block only; every numeric
-/// field is a function of `members` alone, because every request can reach every target
-/// under every strategy the gateway implements.
 pub fn aggregate(
     strategy: ComboStrategy,
     members: &[Member],
@@ -485,9 +424,6 @@ pub fn aggregate(
     let any_unknown = members
         .iter()
         .any(|member| member.state == MemberState::Unknown);
-    // The union of every member's targets, deduped: a fan-out and a core match can name
-    // the same row, and the same member can be listed twice. Sorting first makes the fold
-    // independent of member order and makes the dedup explicit.
     let mut targets: Vec<&ModelItem> = members.iter().flat_map(|member| member.enabled()).collect();
     targets.sort_by(|a, b| a.provider.cmp(&b.provider).then_with(|| a.id.cmp(&b.id)));
     targets.dedup_by(|a, b| a.provider == b.provider && a.id == b.id);
@@ -495,8 +431,6 @@ pub fn aggregate(
     let context = limit_range(&targets, any_unknown, |item| item.context);
     let max_output = limit_range(&targets, any_unknown, |item| item.max_output);
 
-    // Pricing is accounting data, not a safety guarantee: a range over the known prices
-    // plus an explicit coverage count beats hiding everything when one row is unpriced.
     let mut input = Vec::new();
     let mut output = Vec::new();
     let mut cache_read = Vec::new();
@@ -518,8 +452,6 @@ pub fn aggregate(
         cache_read: PriceRange::from_values(&cache_read),
         cache_write: PriceRange::from_values(&cache_write),
         known: input.len(),
-        // Resolvable targets, not combo members: an unresolved member contributes
-        // nothing to the range or its coverage.
         total: targets.len(),
     });
 
@@ -615,7 +547,6 @@ fn limit_range(
     })
 }
 
-/// A value carried only when every enabled target agrees on it.
 fn common_value(
     targets: &[&ModelItem],
     any_unknown: bool,
@@ -632,7 +563,6 @@ fn common_value(
         .then(|| value.clone())
 }
 
-/// Resolve one combo against an index: the per-member target sets plus the fold.
 pub fn combo_metadata(index: &RegistryIndex<'_>, combo: &Combo) -> ComboMetadata {
     let members: Vec<Member> = combo
         .models
@@ -647,18 +577,14 @@ pub fn combo_metadata(index: &RegistryIndex<'_>, combo: &Combo) -> ComboMetadata
     ComboMetadata { members, aggregate }
 }
 
-/// A registry plus the preset and aliases resolution needs, loaded once per request.
 pub struct RegistrySnapshot {
     pub items: Vec<ModelItem>,
     pub aliases: Vec<ModelAlias>,
     pub layout: Option<LayoutDocument>,
-    /// `(provider id, shorthand)` pairs, sorted by id.
     pub providers: Vec<(String, String)>,
 }
 
 impl RegistrySnapshot {
-    /// Load everything resolution needs. Only the registry read can fail; a missing
-    /// preset or alias table degrades to "no groups" / "no aliases".
     pub async fn load(state: &AppState) -> rrouter_core::Result<Self> {
         let items = models_registry::list(state).await?;
         let aliases = state.store.list_aliases().await.unwrap_or_default();
@@ -677,8 +603,6 @@ impl RegistrySnapshot {
         aliases: Vec<ModelAlias>,
         layout: Option<LayoutDocument>,
     ) -> Self {
-        // Compiled providers are routable even before a registry row exists; a registry
-        // row's code is authoritative when the operator renamed the shorthand.
         let mut providers: std::collections::BTreeMap<String, String> = rrouter_auth::all()
             .map(|spec| {
                 (
@@ -745,6 +669,10 @@ mod tests {
             output,
             cache_read: None,
             cache_write: None,
+            request: None,
+            min_request: None,
+            default_tier: None,
+            tiers: None,
         });
         model
     }

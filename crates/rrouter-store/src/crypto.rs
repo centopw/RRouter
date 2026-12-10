@@ -1,15 +1,3 @@
-//! AES-256-GCM sealing of credential blobs, plus master-key material handling.
-//!
-//! * Key: either a 64-char lowercase/uppercase hex string passed in by the caller, or a
-//!   `master.key` file holding exactly 32 raw bytes under the data dir. The file is created
-//!   `0600` on first use and reused afterwards.
-//! * Ciphertext layout: `nonce(12) || ciphertext+tag(16)`, stored as a BLOB. The nonce is
-//!   fresh random bytes on every seal, so sealing the same plaintext twice never repeats.
-//! * Domain separation: the credential id (as its 16 raw bytes) is passed as associated data,
-//!   so a ciphertext cannot be transplanted between rows.
-//! * Unsealing anything that was not produced for this key/id is a hard error; it never
-//!   silently yields a default.
-
 use std::fs;
 use std::io::Write;
 #[cfg(unix)]
@@ -26,11 +14,8 @@ const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;
 const TAG_LEN: usize = 16;
 
-/// Name of the key file created inside the data dir when no master key is supplied.
 pub const KEY_FILE_NAME: &str = "master.key";
 
-/// Existing key material must not stay group/world-readable. Creation already uses
-/// `0600`; this also repairs a file copied into the data directory with a permissive mode.
 #[cfg(unix)]
 fn restrict_key_file(path: &Path) -> Result<()> {
     let metadata =
@@ -55,15 +40,11 @@ fn restrict_key_file(_path: &Path) -> Result<()> {
     Ok(())
 }
 
-/// AES-256-GCM key used for every credential blob in one `Store`.
-///
-/// Deliberately has no `Debug`/`Display` impl so the key cannot leak into a log line.
 pub(crate) struct Cipher {
     aead: Aes256Gcm,
 }
 
 impl Cipher {
-    /// Parse a 64-char hex master key.
     pub(crate) fn from_hex(hex_key: &str) -> Result<Self> {
         let bytes = hex::decode(hex_key.trim()).map_err(|e| {
             Error::Store(format!(
@@ -86,8 +67,6 @@ impl Cipher {
         Ok(Self { aead })
     }
 
-    /// Load the key file from `data_dir`, creating it `0600` with 32 fresh random bytes
-    /// on first use. An existing file must hold exactly 32 bytes.
     pub(crate) fn load_or_create_file(data_dir: &Path) -> Result<Self> {
         let path = data_dir.join(KEY_FILE_NAME);
         match fs::read(&path) {
@@ -113,7 +92,6 @@ impl Cipher {
         }
     }
 
-    /// Seal `plaintext`, binding it to `id` as associated data.
     pub(crate) fn seal(&self, id: &[u8; 16], plaintext: &[u8]) -> Result<Vec<u8>> {
         let mut nonce = [0u8; NONCE_LEN];
         rand::rngs::OsRng.fill_bytes(&mut nonce);
@@ -133,7 +111,6 @@ impl Cipher {
         Ok(out)
     }
 
-    /// Open a blob produced by [`Cipher::seal`] for the same `id`.
     pub(crate) fn open(&self, id: &[u8; 16], blob: &[u8]) -> Result<Vec<u8>> {
         if blob.len() < NONCE_LEN + TAG_LEN {
             return Err(Error::Store(format!(
@@ -186,11 +163,9 @@ mod tests {
         blob[last] ^= 0xff;
         assert!(c.open(&id, &blob).is_err(), "tag mismatch must error");
 
-        // Wrong associated data (row transplant) must also fail.
         let good = c.seal(&id, b"secret payload").expect("seal");
         assert!(c.open(&[9u8; 16], &good).is_err());
 
-        // Truncated blob is rejected, not interpreted.
         assert!(c.open(&id, &good[..NONCE_LEN]).is_err());
     }
 
@@ -237,7 +212,6 @@ mod tests {
         }
         let first = fs::read(&path).expect("read key");
         assert_eq!(first.len(), KEY_LEN);
-        // A copied or restored key file with a permissive mode is repaired on load.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -246,7 +220,6 @@ mod tests {
             let mode = fs::metadata(&path).expect("stat").permissions().mode() & 0o777;
             assert_eq!(mode, 0o600, "existing key file must be repaired to 0600");
         }
-        // Second call reuses, does not rotate, the key.
         Cipher::load_or_create_file(&dir).expect("reuse");
         assert_eq!(fs::read(&path).expect("read key"), first);
 

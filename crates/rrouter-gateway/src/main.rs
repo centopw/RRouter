@@ -1,5 +1,3 @@
-//! `rrouter` — one binary: config, store, refresher, dispatcher, HTTP server.
-
 use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,7 +21,6 @@ const BANNER: &str = "rrouter";
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.iter().any(|a| a == "--version" || a == "-V") {
-        // Installers and health checks read this without touching the data directory.
         println!("rrouter {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
@@ -72,8 +69,6 @@ fn main() -> ExitCode {
         return ExitCode::SUCCESS;
     }
 
-    // The exporter is built inside `run`, where the tokio runtime exists for the batch
-    // processor; an invalid exporter stops startup instead of silently exporting nowhere.
     #[cfg(feature = "otel")]
     let result = run(loaded.config, loaded.otel);
     #[cfg(not(feature = "otel"))]
@@ -88,9 +83,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// `--check-config`: the file and the environment were already merged and validated by
-/// [`Config::load_env`], so a failure never reaches here — the caller prints it and exits
-/// 1 with the offending source named. Success reports where the values came from.
 fn check_config(loaded: &Loaded) -> ExitCode {
     let (env, file, defaults) = loaded.sources.counts();
     match &loaded.config_file {
@@ -101,24 +93,16 @@ fn check_config(loaded: &Loaded) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// Container probe: `GET /health` over a plain socket, so the distroless image needs no
-/// shell, curl or Node. Reads the same host/port environment the server does.
-///
-/// Liveness only: the process answers, which is all an orchestrator should restart on.
 fn healthcheck() -> ExitCode {
     probe_env("/health")
 }
 
-/// Readiness probe: `GET /ready`, which also reads the store. A process whose database
-/// cannot be opened is running but cannot serve, so it must leave the load-balancer pool
-/// instead of being killed and restarted in a loop.
 fn readycheck() -> ExitCode {
     probe_env("/ready")
 }
 
 fn probe_env(path: &str) -> ExitCode {
     let host = std::env::var("RROUTER_HOST").unwrap_or_else(|_| "127.0.0.1".into());
-    // Binding a wildcard address is not connectable; probe loopback instead.
     let host = if host == "0.0.0.0" || host == "::" {
         "127.0.0.1".to_string()
     } else {
@@ -137,8 +121,6 @@ fn probe_env(path: &str) -> ExitCode {
     }
 }
 
-/// Local operator commands. They open the store exactly like the server does and never
-/// speak HTTP, so they work on a stopped instance.
 fn admin(args: &[String]) -> ExitCode {
     let config = match Config::from_env() {
         Ok(config) => config,
@@ -236,11 +218,6 @@ fn admin(args: &[String]) -> ExitCode {
     }
 }
 
-/// `admin free-mode import <file>`: validate a document, then apply it.
-///
-/// The same [`crate::free_mode::validate`] and [`crate::free_mode::apply`] the HTTP route
-/// uses, so a document that the CLI accepts cannot be one the endpoint refuses. Output is a
-/// secrets-free summary: counts only.
 fn free_mode_import(runtime: &tokio::runtime::Runtime, store: &Store, path: &str) -> ExitCode {
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
@@ -291,7 +268,6 @@ fn free_mode_import(runtime: &tokio::runtime::Runtime, store: &Store, path: &str
     }
 }
 
-/// `admin free-mode show`: what is imported, with no credential material in it.
 fn free_mode_show(runtime: &tokio::runtime::Runtime, store: &Store) -> ExitCode {
     let config = match runtime.block_on(store.free_mode_config()) {
         Ok(config) => config,
@@ -363,8 +339,6 @@ fn probe_health(host: &str, port: u16, path: &str) -> std::io::Result<()> {
         .ok_or_else(|| std::io::Error::other(format!("no address for {host}:{port}")))?;
     let mut stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(3))?;
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
-    // `path` is a literal from this module (`/health`, `/ready`), never user input, so it
-    // cannot smuggle a second request line.
     stream.write_all(
         format!("GET {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes(),
     )?;
@@ -381,8 +355,6 @@ fn probe_health(host: &str, port: u16, path: &str) -> std::io::Result<()> {
     }
 }
 
-/// The filter and format together, as one replaceable layer: a reload swaps both atomically,
-/// so a request never logs with the old filter and the new shape.
 #[cfg(feature = "otel")]
 type LogBase = tracing_subscriber::layer::Layered<
     Option<
@@ -399,12 +371,10 @@ type LogBase = tracing_subscriber::Registry;
 type LogLayer = Box<dyn tracing_subscriber::Layer<LogBase> + Send + Sync>;
 type LogReload = tracing_subscriber::reload::Handle<LogLayer, LogBase>;
 
-/// How often `RROUTER_CONFIG`'s mtime is checked when a config file is configured.
 const CONFIG_POLL: Duration = Duration::from_secs(5);
 
 fn log_layer(filter: &str, format: LogFormat) -> LogLayer {
     let env_filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("rrouter=info"));
-    // Both shapes keep the same fields; json is one object per line for log pipelines.
     match format {
         LogFormat::Text => Box::new(
             tracing_subscriber::fmt::layer()
@@ -421,10 +391,6 @@ fn log_layer(filter: &str, format: LogFormat) -> LogLayer {
     }
 }
 
-/// Install the subscriber and hand back the handle a config reload uses to replace it.
-///
-/// The OpenTelemetry layer is innermost so the reloadable fmt layer and the system-log
-/// capture layer keep working exactly as before, with or without the feature.
 fn init_tracing(
     filter: &str,
     format: LogFormat,
@@ -433,8 +399,6 @@ fn init_tracing(
     let (layer, handle) = tracing_subscriber::reload::Layer::new(log_layer(filter, format));
     #[cfg(feature = "otel")]
     {
-        // The capture layer is always installed: it is a no-op until an operator enables
-        // system logs, so enabling never requires a restart.
         tracing_subscriber::registry()
             .with(otel.map(rrouter_gateway::telemetry::otel::Exporter::layer))
             .with(layer)
@@ -451,12 +415,6 @@ fn init_tracing(
     handle
 }
 
-/// Apply a reloadable config change without a restart.
-///
-/// SIGHUP always triggers a reload; when `RROUTER_CONFIG` is set, its mtime is also polled
-/// every [`CONFIG_POLL`] (no file-watcher dependency). The snapshot swap happens in
-/// [`AppState::reload_from_file`]; this task owns the pieces that live outside it — the
-/// tracing subscriber for `log_filter`/`log_format`.
 fn spawn_config_reload(state: Arc<AppState>, log: LogReload) {
     let path = std::env::var("RROUTER_CONFIG")
         .ok()
@@ -536,8 +494,6 @@ fn build_http_client(config: &Config) -> Result<reqwest::Client, String> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
         .pool_idle_timeout(Duration::from_secs(90))
-        // No global timeout: streaming responses may legitimately run for minutes, so the
-        // per-request timeout is applied by the proxy to the response *headers* instead.
         .build()
         .map_err(|e| format!("http client: {e}"))
 }
@@ -552,16 +508,12 @@ fn run(config: Config) -> Result<(), String> {
     runtime.block_on(serve(config, log))
 }
 
-/// Feature `otel`: build the exporter inside the runtime, install it as a layer, and
-/// flush on the way out. A flush failure is logged; it must not change the exit code.
 #[cfg(feature = "otel")]
 fn run(config: Config, otel: Option<rrouter_gateway::config::OtelConfig>) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
-    // The OTLP batch processor exports from runtime tasks, so the exporter is built with
-    // the runtime entered rather than before it exists.
     let _entered = runtime.enter();
     let exporter = match otel {
         Some(settings) => Some(rrouter_gateway::telemetry::otel::Exporter::from_config(
@@ -573,8 +525,6 @@ fn run(config: Config, otel: Option<rrouter_gateway::config::OtelConfig>) -> Res
     runtime.block_on(async move {
         let result = serve(config, log).await;
         if let Some(exporter) = exporter {
-            // Flushing blocks; run it off the async workers, but bound it so a dead
-            // collector cannot hold the process after the server has drained.
             let flushed = tokio::time::timeout(
                 Duration::from_secs(5),
                 tokio::task::spawn_blocking(move || {
@@ -604,7 +554,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         .users_exist()
         .await
         .map_err(|e| format!("read users: {e}"))?;
-    // Browser-session logins do not survive a redeploy; remember-me sessions do.
     if let Err(e) = store.prune_ephemeral_sessions().await {
         tracing::warn!(error = %e, "could not prune non-persistent sessions");
     }
@@ -618,9 +567,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         store,
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        // One rotation for the whole process: the planner is shared by every request, so
-        // the free-mode windows only postpone a provider's 429 if every request sees the
-        // same counters. Building it here (rather than per plan) is what makes that true.
         planner: rrouter_router::Planner::with_free_rotation(rrouter_router::FreeRotation::new()),
         dispatcher: Arc::new(dispatcher(&config)),
         http,
@@ -639,10 +585,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         tracing::warn!(error = %e, "settings could not be primed; Token Saver defaults on");
     }
 
-    // One-time data migration: older dashboards created a "custom endpoint" as a named
-    // account on the built-in openai/anthropic provider. Move each onto a custom provider
-    // of its own before the server serves, so the dashboard never shows the legacy shape
-    // again. Idempotent (schema-v50 marker); a failure is logged and retried next start.
     match rrouter_gateway::routes::providers::migrate_legacy_custom_endpoints(&state).await {
         Ok(report) if report.migrated > 0 || report.skipped > 0 => tracing::info!(
             migrated = report.migrated,
@@ -656,18 +598,10 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         ),
     }
 
-    // Retention lives on its own task: the first pass waits a few seconds, so startup
-    // and the initial bind are never delayed by a large delete.
     state.spawn_retention();
 
-    // SIGHUP (and the mtime poll when a config file is set) applies reloadable settings to
-    // the live snapshot; the task also owns the tracing subscriber.
     spawn_config_reload(Arc::clone(&state), log);
 
-    // Fail closed: binding beyond loopback while the admin gate is still in its
-    // default loopback-only mode leaves a half-open deployment — the client API is
-    // reachable, the admin API answers 403 even to the operator's own browser via a
-    // reverse proxy, and nothing explains why. Require an explicit decision.
     if !config.host.is_loopback() && !config.allow_remote_admin {
         return Err(format!(
             "RROUTER_HOST={} is not loopback but RROUTER_ALLOW_REMOTE_ADMIN is false; \
@@ -676,9 +610,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
             config.host
         ));
     }
-    // The flag permits a non-loopback bind; it is not itself a credential. Without a
-    // token no admin request off loopback can authenticate — and admitting every peer
-    // on the network instead is exactly what this refuses.
     if config.allow_remote_admin && config.admin_token.is_none() {
         return Err(
             "RROUTER_ALLOW_REMOTE_ADMIN=true requires RROUTER_ADMIN_TOKEN; remote admin is \
@@ -703,13 +634,7 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
         }
     );
 
-    // The signal must be *observed* separately from the shutdown it triggers: bounding
-    // the whole `serve` future with the grace timer would exit the process after N
-    // seconds of normal uptime.
     let stop = Arc::new(tokio::sync::Notify::new());
-    // Webhook delivery is off the request path: one worker task polls the outbox. It is
-    // stopped by the same notification as the HTTP drain and awaited below, so no task
-    // outlives `serve`.
     let mut webhooks = rrouter_gateway::webhooks::spawn(
         Arc::clone(&state.store),
         state.http.clone(),
@@ -729,9 +654,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
     .with_graceful_shutdown(graceful);
 
     let result = serve_until_shutdown(server, Arc::clone(&stop), config.shutdown_grace_secs).await;
-    // Wake the worker even when the server ended without a signal, then give it a moment
-    // to finish the tick in flight. Aborting can leave rows leased; the next boot's
-    // `recover_stale_events` reclaims them.
     stop.notify_one();
     if tokio::time::timeout(Duration::from_secs(2), &mut webhooks)
         .await
@@ -745,9 +667,6 @@ async fn serve(config: Config, log: LogReload) -> Result<(), String> {
     Ok(())
 }
 
-/// Run the server until it ends or a shutdown signal arrives; after the signal, give the
-/// drain `grace_secs` (0 = wait indefinitely). A live SSE stream would otherwise let a
-/// deploy hang forever.
 async fn serve_until_shutdown<F, E>(
     server: F,
     stop: Arc<tokio::sync::Notify>,
@@ -756,7 +675,6 @@ async fn serve_until_shutdown<F, E>(
 where
     F: std::future::IntoFuture<Output = std::result::Result<(), E>>,
 {
-    // axum's graceful wrapper implements IntoFuture, not Future.
     let server = server.into_future();
     tokio::pin!(server);
     if grace_secs == 0 {
@@ -778,7 +696,6 @@ where
     }
 }
 
-/// Resolve on SIGINT (ctrl-c) or SIGTERM, whichever comes first.
 async fn shutdown_signal() {
     let ctrl_c = async {
         if tokio::signal::ctrl_c().await.is_err() {
@@ -807,8 +724,6 @@ async fn shutdown_signal() {
 mod tests {
     use super::*;
 
-    /// The grace timer must start with the signal, not with the process: a server that
-    /// is still serving has to stay up past the grace period.
     #[tokio::test]
     async fn grace_starts_at_the_signal_not_at_startup() {
         let stop = Arc::new(tokio::sync::Notify::new());
@@ -836,8 +751,6 @@ mod tests {
         assert!(result.is_ok());
     }
 
-    /// A real graceful shutdown does not wait for the grace: when the server future
-    /// completes, the process stops immediately.
     #[tokio::test]
     async fn a_finished_server_exits_without_waiting() {
         let stop = Arc::new(tokio::sync::Notify::new());

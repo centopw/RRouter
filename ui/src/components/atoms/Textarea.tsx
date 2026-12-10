@@ -8,7 +8,6 @@ const TEXTAREA_SIZES: Record<ControlSize, string> = {
   lg: "px-3.5 py-2.5 text-body",
 };
 
-/** Multi-line text input aligned with `Input` tokens, sizing, and validation state. */
 export function Textarea({
   value,
   onChange,

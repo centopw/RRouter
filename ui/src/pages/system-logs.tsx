@@ -34,13 +34,8 @@ type Snapshot = {
 };
 
 const POLL_MS = 1_500;
-/**
- * While paused the table must not move, but the count of what arrived has to come from
- * somewhere: a slower read stages the newcomers without touching the rows on screen.
- */
 const PAUSED_POLL_MS = 5_000;
 
-/** Whole-buffer read: the header count and the Clear confirmation must name every entry. */
 const WHOLE_BUFFER = "after=0&limit=2000";
 
 function clock(ms: number): string {
@@ -49,16 +44,10 @@ function clock(ms: number): string {
   return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}.${pad(d.getMilliseconds(), 3)}`;
 }
 
-/** `clock` without milliseconds, for the header's "as of" stamp. */
 function hhmmss(ms: number): string {
   return clock(ms).slice(0, 8);
 }
 
-/**
- * The element that actually scrolls the table. This page's table is not a bounded box, so
- * it is normally the app's `main-scroll` shell; a caller that caps the table height gets
- * its own region instead. Walking up from a row is cheap and survives a layout change.
- */
 function scrollContainer(node: Element | null): HTMLElement | null {
   for (let el = node?.parentElement ?? null; el; el = el.parentElement) {
     const style = getComputedStyle(el);
@@ -69,10 +58,6 @@ function scrollContainer(node: Element | null): HTMLElement | null {
   return document.scrollingElement instanceof HTMLElement ? document.scrollingElement : null;
 }
 
-/**
- * Where a row sits in the scroll content, wherever the reader has scrolled to: the
- * difference between two readings is the distance that row itself moved.
- */
 function contentTop(node: Element, scroller: HTMLElement): number {
   const root = scroller === document.scrollingElement || scroller === document.documentElement;
   const origin = root ? 0 : scroller.getBoundingClientRect().top;
@@ -90,10 +75,6 @@ const LEVEL_TONE: Record<string, string> = {
 const ROW_ACTION =
   "inline-flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
-/**
- * Opt-in platform diagnostics. The gateway always writes its console log; this page
- * streams the extra in-memory capture, which is off until someone turns it on.
- */
 export function SystemLogs() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
   const [entries, setEntries] = useState<Entry[]>([]);
@@ -115,29 +96,16 @@ export function SystemLogs() {
   const toast = useToast();
   const [copied, copy] = useCopy();
   const lastId = useRef(0);
-  /** Events that arrived while the table was paused; merged on resume, never rendered. */
   const staged = useRef(new Map<number, Entry>());
-  /** Set by a failed poll: if resuming then returns nothing, the gateway restarted. */
   const failing = useRef(false);
-  /** The table's host, so the scroll anchor can find the top row and the scroller it lives in. */
   const tableHost = useRef<HTMLDivElement>(null);
-  /**
-   * Where the top row sat in the scroll content at the last commit. A poll prepends rows, so
-   * every row under the reader moves down by the height of the arrivals; this is how far.
-   */
   const anchor = useRef<{ row: Element | null; top: number; lastId: number }>({
     row: null,
     top: 0,
     lastId: 0,
   });
-  /**
-   * The pause flag as the in-flight poll closures can see it. Those closures were created
-   * before the click, so they captured the old `paused`; a ref is the only way they learn that
-   * the reader froze the table while their request was on the wire.
-   */
   const pausedRef = useRef(false);
 
-  /** `paused` and its ref must never disagree: the ref is what `load` checks on the way back. */
   const setPausedState = (next: boolean) => {
     pausedRef.current = next;
     setPaused(next);
@@ -161,12 +129,8 @@ export function SystemLogs() {
       lastId.current = snapshot.entries.at(-1)?.id ?? 0;
       return;
     }
-    // An empty poll is the common case; replacing with it would wipe the buffer.
     const page = snapshot.entries;
     if (page.length === 0) return;
-    // Advance the cursor from the page the gateway handed back, outside the state updater:
-    // React may invoke an updater more than once (StrictMode, a replay), and a ref written in
-    // there can move past what actually committed, so the next `after=` skips events.
     lastId.current = Math.max(lastId.current, page.at(-1)?.id ?? lastId.current);
     setEntries((prev) => {
       const known = new Set(prev.map((e) => e.id));
@@ -176,11 +140,6 @@ export function SystemLogs() {
     });
   };
 
-  /**
-   * Hold what arrived without touching the rows: the pause contract, used by the slow paused
-   * read and by an ordinary poll that was already on the wire when the reader pressed Pause.
-   * `Resume` merges this map, so nothing captured during the pause is dropped.
-   */
   const stage = (snapshot: Snapshot) => {
     const buffer = staged.current;
     for (const entry of snapshot.entries) buffer.set(entry.id, entry);
@@ -190,19 +149,11 @@ export function SystemLogs() {
   const load = async (append: boolean) => {
     const query = append ? `after=${lastId.current}` : WHOLE_BUFFER;
     const snapshot = await api.get<Snapshot>(`/api/system/logs?${query}`);
-    // This poll left before the Pause click and landed after it. Applying it would prepend a
-    // batch to the table the reader just froze — the one thing Pause promises not to do — and
-    // the scroll anchor would not run for it either. Stage it like the paused poll instead:
-    // the pending count names it, and Resume merges it rather than losing it. A good answer
-    // still proves the gateway is back, so the "Reconnecting…" strip goes with it.
     if (append && pausedRef.current) {
       setReadError(null);
       stage(snapshot);
       return;
     }
-    // A failed poll is often the gateway restarting, and its in-memory ids start over: when
-    // resuming after a failure returns nothing, read the buffer once instead of sitting on
-    // entries the server no longer has.
     if (append && failing.current && snapshot.entries.length === 0) {
       failing.current = false;
       return load(false);
@@ -211,22 +162,14 @@ export function SystemLogs() {
     apply(snapshot, append);
   };
 
-  /**
-   * A read that stages what arrived without touching the rows: the pause contract. A good
-   * answer also proves the gateway is back, so the "Reconnecting…" strip must go with it.
-   */
   const readWhilePaused = async () => {
     const snapshot = await api.get<Snapshot>(
       `/api/system/logs?after=${lastId.current}&limit=${capacity}`,
     );
     setReadError(null);
-    // `failing` is deliberately left alone here: only the load path consumes it, and it is
-    // what tells a resume after a restart to re-read the whole buffer instead of sitting on
-    // `after=` ids the restarted gateway no longer has.
     stage(snapshot);
   };
 
-  /** The "Reconnecting…" strip's retry: one read, honouring whether the table is paused. */
   const retry = () => {
     const failed = (e: unknown) => {
       failing.current = true;
@@ -237,7 +180,6 @@ export function SystemLogs() {
 
   useEffect(() => {
     void load(false).catch(setReadError);
-    // `load` only reads refs and state setters; polling owns its own interval.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -245,7 +187,6 @@ export function SystemLogs() {
     if (!enabled) return;
     const timer = window.setInterval(() => {
       if (paused) {
-        // Paused: keep the rows on screen still and only count what arrived.
         void readWhilePaused().catch((e) => {
           failing.current = true;
           setReadError(e);
@@ -261,17 +202,6 @@ export function SystemLogs() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, paused, capacity]);
 
-  /**
-   * Rows are newest first, so a poll prepends at the top. Without help, every row under a
-   * reader who has scrolled down jumps by the height of the arrivals on each refresh. The row
-   * at the top of the viewport is the marker: measure where it sits in the scroll content now
-   * and move the scroller by exactly the distance it moved, before paint. The row is picked
-   * from the viewport rather than from the head of the table because on a later page the head
-   * is replaced wholesale while the row the reader is looking at usually is not.
-   *
-   * A reader at the very top is following the stream and is left where they are, and a paused
-   * table never changes its rows, so this cannot fight the Pause control.
-   */
   useLayoutEffect(() => {
     const host = tableHost.current;
     const first = host?.querySelector("tbody tr") ?? null;
@@ -306,15 +236,6 @@ export function SystemLogs() {
     setPausedState(true);
   };
 
-  /**
-   * Resume from the staged events, not from zero: the reader keeps their page and their
-   * place, and nothing captured during the pause is dropped.
-   *
-   * The ids are the one thing a pause can outlive. A restarted gateway numbers its buffer
-   * from 1 again, so every `after=` read of the ids on screen comes back empty and the table
-   * would stay frozen for the rest of the session; a single-entry read is enough to tell a
-   * restarted gateway from a quiet one.
-   */
   const resume = async () => {
     const cursor = lastId.current;
     const buffered = [...staged.current.values()].sort((a, b) => a.id - b.id);
@@ -325,17 +246,13 @@ export function SystemLogs() {
       try {
         const probe = await api.get<Snapshot>(`/api/system/logs?after=0&limit=1`);
         if ((probe.entries.at(-1)?.id ?? 0) < cursor) {
-          // Ids went backwards: re-read the buffer whole rather than sit on ids it lost.
           await load(false).catch(setReadError);
           return;
         }
       } catch {
-        // Not a failure to report on its own: the next poll says so if it persists.
       }
     }
     if (buffered.length === 0) return;
-    // Same rule as `apply`: the cursor is taken from the page we are about to merge, never
-    // from inside the updater that React may run twice.
     lastId.current = Math.max(lastId.current, buffered.at(-1)?.id ?? lastId.current);
     setEntries((prev) => {
       const known = new Set(prev.map((e) => e.id));
@@ -345,7 +262,6 @@ export function SystemLogs() {
     });
   };
 
-  /** Returns whether the switch was accepted, so a confirmation can stay open on error. */
   const setLogging = async (next: boolean): Promise<boolean> => {
     setBusy(true);
     setFailure(null);
@@ -379,9 +295,6 @@ export function SystemLogs() {
     }
   };
 
-  // No optimistic removal: the row stays until the gateway answers 204 and the refetch
-  // reports the new count. A 404 means it rotated out of the ring first, which is not a
-  // failure to report as one.
   const deleteEntry = async () => {
     if (!pendingDelete) return;
     setDeleting(true);
@@ -405,8 +318,6 @@ export function SystemLogs() {
   const subtitle =
     "Platform events for debugging the gateway itself. Off by default; nothing is written to disk.";
 
-  // Newest first: the buffer grows at the end, and a paged table must open on the events
-  // that just happened rather than on the oldest page of a 2,000-entry ring.
   const logRows = useMemo(() => [...entries].reverse(), [entries]);
 
   const logColumns: Array<Column<Entry>> = [
@@ -433,8 +344,6 @@ export function SystemLogs() {
       key: "message",
       title: "Message",
       className: "font-mono",
-      // A diagnostic message is prose: let it wrap instead of hiding it behind a hover
-      // tooltip no keyboard user can reach. Long ones clamp here and open in full below.
       wrap: true,
       render: (entry) => (
         <div className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.message}</div>
@@ -476,7 +385,6 @@ export function SystemLogs() {
                 setDeleteError(null);
                 setPendingDelete(entry);
               }}
-              // 24px keeps the row inside both density heights (36px compact, 48px roomy).
               className={cx(
                 ROW_ACTION,
                 "hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]",
@@ -571,14 +479,6 @@ export function SystemLogs() {
           }
         />
 
-        {/*
-          One strip, always present, one fixed height in both states. The paused banner used to
-          be inserted above the table, which pushed every row down by the banner's own height
-          at the very moment the reader pressed Pause — the rows had not changed, so the scroll
-          anchor in `useLayoutEffect` had nothing to correct. A slot that exists at a fixed
-          height before the table cannot move it. The running copy has to be real: an empty bar
-          would be a placeholder the reader has to look past.
-        */}
         {enabled ? (
           <div className="flex h-9 items-center gap-x-2 border-b border-line bg-surface-2 px-4 text-small text-muted">
             {paused ? (
@@ -587,8 +487,6 @@ export function SystemLogs() {
                 <span className="hidden min-w-0 truncate md:inline">
                   Capture keeps running in the gateway; this table is frozen.
                 </span>
-                {/* The strip must stay one line at 320px with Resume reachable, so the count
-                    has a short form below `sm` and the full sentence above it. */}
                 <span className="hidden shrink-0 whitespace-nowrap tnum sm:inline">
                   {pendingCount === 0
                     ? "No new events yet."
@@ -662,8 +560,6 @@ export function SystemLogs() {
             </div>
           </EmptyState>
         ) : (
-          // `overflow-anchor` off: the browser's own scroll anchoring would apply the same
-          // correction this component measures, and the rows would jump twice.
           <div ref={tableHost} className="[overflow-anchor:none]">
             <DataTable<Entry>
               columns={logColumns}

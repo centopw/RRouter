@@ -87,7 +87,6 @@ const GROUPS: NavGroup[] = [
   },
 ];
 
-/** Resolve the visible groups, their landing pages and all searchable section tabs together. */
 export function navigationFor(isAdmin: boolean) {
   return GROUPS.map(({ label, leaves }) => ({
     label,
@@ -111,7 +110,6 @@ export function isActivePath(pathname: string, prefix: string) {
   return pathname === prefix || pathname.startsWith(prefix + "/");
 }
 
-/** Give each searchable page a single entry, including tabs that have no sidebar link. */
 export function paletteDestinations(groups: Navigation) {
   return groups.flatMap((group) => group.leaves.flatMap((leaf) => {
     const destinations = leaf.tabs.length > 1

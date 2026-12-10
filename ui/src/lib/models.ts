@@ -1,11 +1,5 @@
 import type { Model } from "./api";
 
-/**
- * Newest-first ordering for model lists. Version numbers are read from the id
- * (`claude-sonnet-4-5` → [4, 5]), 8-digit date suffixes are compared separately so a
- * date cannot outrank a generation bump, and retired rows always sort after current
- * ones. Mirrors the server's `catalog::compare_newest` so both orders agree.
- */
 export function recency(id: string): { version: number[]; date: number[] } {
   const version: number[] = [];
   const date: number[] = [];
@@ -28,7 +22,6 @@ function compareNumbersDesc(a: number[], b: number[]): number {
   return 0;
 }
 
-/** Current models before retired ones, then newest version, then id. */
 export function compareModels(a: Model, b: Model): number {
   if (a.deprecated !== b.deprecated) return a.deprecated ? 1 : -1;
   const ra = recency(a.id);
@@ -40,7 +33,6 @@ export function compareModels(a: Model, b: Model): number {
   );
 }
 
-/** Sort a copy by {@link compareModels}. */
 export function sortModels<T extends Model>(models: T[]): T[] {
   return [...models].sort(compareModels);
 }

@@ -12,7 +12,6 @@ import {
 } from "../../components/ui";
 import { useUpdateMe } from "../../lib/queries";
 
-/** Credentials for this account and for this tab's break-glass admin token. */
 export default function SecuritySettings() {
   const update = useUpdateMe();
   const [current, setCurrent] = useState("");

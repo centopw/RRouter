@@ -37,11 +37,6 @@ function readOptions(children: ReactNode, group?: string, disabledGroup = false)
   return out;
 }
 
-/**
- * Searchable dropdown on Radix Popover. Same `value`/`onChange`/`<option>` surface as
- * before and the same filter-as-you-type behaviour, with positioning, outside dismissal
- * and focus containment from Radix.
- */
 export function Select({
   value,
   onChange,
@@ -64,14 +59,11 @@ export function Select({
   id?: string;
   "aria-describedby"?: string;
   className?: string;
-  /** Borderless trigger for a composer: the menu still has the full popover. */
   plain?: boolean;
-  /** Persistent controls under the option list, outside its scroll area. */
   footer?: ReactNode;
 }) {
   const options = useMemo(() => readOptions(children), [children]);
   const selected = options.find((option) => option.value === value);
-  // A saved value that is no longer offered must not look like an empty field.
   const stale = value !== "" && !selected;
   const shown = selected?.label ?? (stale ? `Unknown (${value})` : "select…");
   const triggerLabel = selected ? `${ariaLabel}: ${selected.label}` : stale ? `${ariaLabel}: Unknown (${value})` : ariaLabel;
@@ -94,11 +86,6 @@ export function Select({
     );
   }, [options, query]);
 
-  /**
-   * Group consecutive options so the popover reads as provider sections rather than a
-   * flat list with a repeated right-hand badge. Filtering keeps each option's index in
-   * `filtered`, which is also the keyboard cursor.
-   */
   const groups = useMemo(() => {
     const out: Array<{ label?: string; items: Array<{ option: Option; index: number }> }> = [];
     filtered.forEach((option, index) => {
@@ -116,10 +103,6 @@ export function Select({
   const active = enabled.find((option) => option.value === cursor) ?? enabled[0];
   const activeId = active ? `${listId}-${filtered.indexOf(active)}` : undefined;
 
-  /**
-   * What the list currently holds, for the live region beside the trigger. Empty while
-   * closed, so opening and filtering are the only things that ever read out.
-   */
   const status = !open
     ? ""
     : filtered.length === 0
@@ -128,8 +111,6 @@ export function Select({
 
   useEffect(() => {
     if (!open || !activeId) return;
-    // Scoped to the list: a `useId` value is a valid id but not a valid CSS identifier, so
-    // this matches on the attribute rather than on `getElementById` across the document.
     list.current?.querySelector<HTMLElement>(`[id="${activeId}"]`)?.scrollIntoView({ block: "nearest" });
   }, [open, activeId]);
 
@@ -161,7 +142,6 @@ export function Select({
         break;
       case " ":
         if (event.target === search.current) return;
-        // Space and Enter both commit the active option in an unfiltered listbox.
       case "Enter":
         event.preventDefault();
         choose(active);
@@ -207,11 +187,6 @@ export function Select({
           <CaretDown size={12} aria-hidden className="shrink-0 text-faint" />
         </button>
       </Popover.Trigger>
-      {/*
-        Live region for the result count. It sits outside the popover and stays mounted for
-        the life of the field: a region that is inserted together with its text is not
-        reliably announced, and the list going empty or shrinking is otherwise silent.
-      */}
       <span role="status" aria-live="polite" className="sr-only">
         {status}
       </span>

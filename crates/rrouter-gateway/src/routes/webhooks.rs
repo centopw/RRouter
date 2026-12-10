@@ -1,13 +1,3 @@
-//! `/api/webhooks` — receiver registry and delivery status.
-//!
-//! Every endpoint here is admin-only (it lives on the `api` router). Responses never
-//! contain a signing secret: a row exposes the *name* of the environment variable
-//! (`secret_env`) and whether one is set, never the value.
-//!
-//! The queue itself is read-only from the API: `GET /api/webhooks/status` reports counts
-//! and the most recent deliveries so an operator can see retries without a database
-//! shell. Delivery is the worker's job (see [`crate::webhooks`]); nothing here sends.
-
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -22,12 +12,8 @@ use super::{admin_error, body_json, ok_json};
 use crate::events::EventType;
 use crate::state::AppState;
 
-/// How many recent deliveries the status screen shows.
 const RECENT_LIMIT: usize = 50;
 
-/// The public projection. `secret_env` is a variable name, not a secret; `secret_configured`
-/// is the result of resolving it now (value read and discarded), so the UI can warn before
-/// the first delivery instead of discovering the gap in `last_error`.
 fn project(row: &WebhookEndpoint) -> Value {
     let secret_configured = row
         .secret_env
@@ -36,7 +22,6 @@ fn project(row: &WebhookEndpoint) -> Value {
     json!({
         "id": row.id.to_string(),
         "url": row.url,
-        // Always an array, in both list and row responses.
         "event_types": row.event_types,
         "secret_env": row.secret_env,
         "has_secret": row.secret_env.is_some(),
@@ -57,14 +42,12 @@ fn str_field(value: &Value, key: &str) -> Option<String> {
         .map(str::to_string)
 }
 
-/// The subscription vocabulary as an array. `*` subscribes to everything.
 fn accepted_types() -> Vec<&'static str> {
     let mut names: Vec<&str> = EventType::ALL.iter().map(|kind| kind.as_str()).collect();
     names.push("*");
     names
 }
 
-/// Validate against the event vocabulary this build knows. `*` subscribes to all.
 fn parse_event_types(value: &Value) -> Result<Vec<String>, Error> {
     let Some(array) = value.get("event_types") else {
         return Err(Error::BadRequest(
@@ -105,15 +88,11 @@ fn parse_id(raw: &str) -> Result<Uuid, Error> {
     Uuid::parse_str(raw).map_err(|_| Error::NotFound(format!("webhook {raw}")))
 }
 
-/// `GET /api/webhooks`
 pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     match state.store.list_webhooks().await {
         Ok(rows) => ok_json(json!({
             "webhooks": rows.iter().map(project).collect::<Vec<_>>(),
             "max": rrouter_store::MAX_WEBHOOKS,
-            // The subscription vocabulary the UI renders as checkboxes; `*` subscribes
-            // to everything. The array is the contract; `event_types_csv` keeps older
-            // dashboards that read the former comma-joined string working.
             "event_types": accepted_types(),
             "event_types_csv": accepted_types().join(", "),
         })),
@@ -121,7 +100,6 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-/// `POST /api/webhooks`
 pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
@@ -149,7 +127,6 @@ pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response 
     }
 }
 
-/// `PATCH /api/webhooks/{id}` — present fields are applied, absent fields are left alone.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
@@ -203,7 +180,6 @@ pub async fn update(
     }
 }
 
-/// `DELETE /api/webhooks/{id}`
 pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> Response {
     let id = match parse_id(&id) {
         Ok(id) => id,
@@ -216,7 +192,6 @@ pub async fn remove(State(state): State<Arc<AppState>>, Path(id): Path<String>) 
     }
 }
 
-/// `GET /api/webhooks/status` — queue depth and recent attempts, never payloads.
 pub async fn status(State(state): State<Arc<AppState>>) -> Response {
     let counts = match state.store.outbox_status().await {
         Ok(counts) => counts,
@@ -246,7 +221,6 @@ pub async fn status(State(state): State<Arc<AppState>>) -> Response {
             "pending": counts.pending,
             "delivering": counts.delivering,
             "delivered": counts.delivered,
-            // Terminal, but nothing was sent: never folded into `delivered`.
             "unmatched": counts.unmatched,
             "dead": counts.dead,
         },

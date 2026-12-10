@@ -25,7 +25,6 @@ const ROLE_LEAD: Record<string, string> = {
   viewer: "A viewer can sign in and read, without changing anything.",
 };
 
-/** C1 join by invitation, C2 expired/used/revoked link. */
 export default function Invite() {
   const { token = "" } = useParams();
   const navigate = useNavigate();

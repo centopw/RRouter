@@ -23,7 +23,6 @@ import { KeyCell, LastUsedCell, LimitsCell, SpendCell, StatusCell, TeamCell, mod
 export default function Keys() {
   const keys = useKeys();
   const system = useSystem();
-  // Team names for the badge; the picker inside the drawer reads the same list.
   const teams = useTeams();
   const teamName = useCallback(
     (id: string | null | undefined) =>
@@ -40,7 +39,6 @@ export default function Keys() {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
 
-  // The playground key is the gateway's own: it is listed here, but not an operator key.
   const allRows = useMemo(() => keys.data ?? [], [keys.data]);
   const visibleRows = useMemo(() => {
     const needle = query.trim().toLowerCase();
@@ -71,7 +69,6 @@ export default function Keys() {
     setStatusFilter("all");
   };
 
-  // Modal re-focuses itself whenever `onClose` changes identity; keep it stable.
   const closeEdit = useCallback(() => setEditing(null), []);
 
   const remove = useMutation({

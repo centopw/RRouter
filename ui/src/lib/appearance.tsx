@@ -18,7 +18,6 @@ function readInitialTheme(): Theme {
     const stored = window.localStorage.getItem(THEME_KEY);
     if (stored === "dark" || stored === "light") return stored;
   } catch {
-    // Storage unavailable; fall back to document dataset or light.
   }
   return document.documentElement.dataset.theme === "dark" ? "dark" : "light";
 }
@@ -28,7 +27,6 @@ function readInitialDensity(): Density {
     const stored = window.localStorage.getItem(DENSITY_KEY);
     if (stored === "compact" || stored === "comfortable") return stored;
   } catch {
-    // Storage unavailable.
   }
   return document.documentElement.dataset.density === "compact" ? "compact" : "comfortable";
 }
@@ -42,8 +40,6 @@ type Appearance = {
 
 const AppearanceContext = createContext<Appearance | null>(null);
 
-/** Theme and density are per-browser preferences: the effect writes the document
- *  dataset every consumer reads, and the choice survives a reload in localStorage. */
 export function AppearanceProvider({ children }: { children: ReactNode }) {
   const [theme, setTheme] = useState<Theme>(readInitialTheme);
   const [density, setDensity] = useState<Density>(readInitialDensity);
@@ -54,7 +50,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(THEME_KEY, theme);
     } catch {
-      // Storage unavailable; keep in-memory choice.
     }
   }, [theme]);
 
@@ -63,7 +58,6 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     try {
       window.localStorage.setItem(DENSITY_KEY, density);
     } catch {
-      // Storage unavailable; keep in-memory choice.
     }
   }, [density]);
 

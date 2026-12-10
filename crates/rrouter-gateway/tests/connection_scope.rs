@@ -1,10 +1,3 @@
-//! Tenant-owned provider connections end to end.
-//!
-//! The harness mirrors `tests/teams.rs`: an admin token is configured, so every answer here
-//! comes from a session's role rather than the loopback shortcut. Assertions cover the
-//! isolation matrix — who may see a row, who may not, and what a caller is told when they
-//! may not.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -148,7 +141,6 @@ impl H {
         self.state.auth.code().unwrap_or_default()
     }
 
-    /// Create the owner and return `(cookie, user id)`.
     async fn setup(&self) -> (String, String) {
         let (status, headers, body) = self
             .call(
@@ -178,7 +170,6 @@ impl H {
         body["data"]["id"].as_str().expect("team id").to_string()
     }
 
-    /// Invite `email` with `role`, accept, and return the session cookie.
     async fn invite(&self, owner: &str, email: &str, role: &str) -> String {
         let (status, body) = self
             .post(
@@ -214,8 +205,6 @@ impl H {
         assert_eq!(status, StatusCode::CREATED, "member: {body}");
     }
 
-    /// Create a connection through the API. The override points at a closed port so the
-    /// background model fetch and the probe fail locally instead of reaching the internet.
     async fn connection(
         &self,
         cookie: &str,
@@ -283,7 +272,6 @@ async fn an_admin_creates_a_team_owned_connection_and_attributes_the_owner() {
     assert_eq!(body["has_api_key"], json!(true));
     assert!(!body.to_string().contains("sk-secret"), "{body}");
 
-    // The row is in the caller's list with its ownership attached.
     let (status, list) = h.get("/api/connections", &auth_headers(&owner)).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(list["data"][0]["team_id"], json!(core));
@@ -295,7 +283,6 @@ async fn a_member_sees_its_own_team_rows_and_never_a_shared_row() {
     let (owner, _) = h.setup().await;
     let core = h.create_team(&owner, "Core").await;
     h.connection(&owner, "core-account", Some(&core)).await;
-    // Shared/instance-wide row, the shape every pre-v26 connection has.
     h.connection(&owner, "shared-account", None).await;
 
     let member = h.invite(&owner, "member@example.com", "member").await;
@@ -310,7 +297,6 @@ async fn a_member_sees_its_own_team_rows_and_never_a_shared_row() {
         "a team sees its own row and never the shared one"
     );
 
-    // The provider listing agrees with the list: `team`, not `global`.
     let (status, providers) = h.get("/api/models/providers", &auth_headers(&member)).await;
     assert_eq!(status, StatusCode::OK);
     let openai = providers["data"]
@@ -346,7 +332,6 @@ async fn a_member_cannot_read_or_probe_another_teams_connection() {
     h.add_member(&owner, &core, "member@example.com", "member")
         .await;
 
-    // Reads: the row is indistinguishable from a missing one.
     let (status, body) = h
         .get(
             &format!("/api/connections/{edge_id}"),
@@ -356,7 +341,6 @@ async fn a_member_cannot_read_or_probe_another_teams_connection() {
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
     assert_eq!(body["error"]["code"], json!("model_not_found"));
 
-    // Probes are mutations, so the admin gate refuses the session before the handler.
     let (status, body) = h
         .post(
             &format!("/api/connections/{edge_id}/test"),
@@ -367,7 +351,6 @@ async fn a_member_cannot_read_or_probe_another_teams_connection() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
     assert_eq!(body["error"]["code"], json!("role_required"));
 
-    // Nor may a member mutate anything, including its own team's row.
     let (status, _) = h
         .patch(
             &format!("/api/connections/{edge_id}"),
@@ -412,7 +395,6 @@ async fn global_scope_sees_every_row_and_can_narrow_by_team() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(names(&list), vec!["core-account"]);
 
-    // The provider listing reports the shared account as global to an admin.
     let (_, providers) = h.get("/api/models/providers", &auth_headers(&owner)).await;
     let openai = providers["data"]
         .as_array()
@@ -493,7 +475,6 @@ async fn ownership_can_be_moved_and_cleared() {
     h.add_member(&owner, &edge, "member@example.com", "member")
         .await;
 
-    // Move it to Edge: the same member sees it under a different team id.
     let (status, body) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -506,7 +487,6 @@ async fn ownership_can_be_moved_and_cleared() {
     let (_, list) = h.get("/api/connections", &auth_headers(&member)).await;
     assert_eq!(names(&list), vec!["account"]);
 
-    // `null` hands it back to the instance: a team may no longer see it.
     let (status, body) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -573,7 +553,6 @@ async fn no_credential_material_appears_in_any_response() {
         );
     }
 
-    // And the probe's own failure text does not echo it either.
     let (status, probe) = h
         .post(
             &format!("/api/connections/{id}/test"),
@@ -587,9 +566,6 @@ async fn no_credential_material_appears_in_any_response() {
 
 #[tokio::test]
 async fn the_owner_session_cannot_see_another_teams_row_through_the_test_endpoint() {
-    // The handler's scope check is the second line of defence: the route is admin-gated
-    // today, so a member never reaches it. Prove the gate's answer here, and that an admin
-    // probing a row that does not exist gets 404 rather than a probe.
     let h = harness();
     let (owner, _) = h.setup().await;
     let (status, body) = h
@@ -602,9 +578,6 @@ async fn the_owner_session_cannot_see_another_teams_row_through_the_test_endpoin
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
 }
 
-/// Every connection mutation writes exactly one audit row, naming the row and its scope
-/// but never the credential it stored. `x-forwarded-for` stands in for the peer address
-/// (the oneshot harness has no `ConnectInfo`).
 #[tokio::test]
 async fn connection_mutations_are_audited_without_credentials() {
     let h = harness();
@@ -626,8 +599,6 @@ async fn connection_mutations_are_audited_without_credentials() {
                 "auth_type": "api_key",
                 "name": "audited-account",
                 "team_id": core,
-                // A closed local port: the model fetch and the probe fail locally, so the
-                // test never reaches the internet.
                 "credentials": {"api_key": secret, "base_url_override": "http://127.0.0.1:1"},
             }),
             &headers,
@@ -662,7 +633,6 @@ async fn connection_mutations_are_audited_without_credentials() {
         .await;
     assert_eq!(status, StatusCode::OK);
 
-    // A failed mutation is not audited: the row only exists for a committed change.
     let (status, _, _) = h
         .call(
             Method::PATCH,
@@ -748,8 +718,6 @@ async fn connection_mutations_are_audited_without_credentials() {
     );
 }
 
-/// A settings write is audited by key name only: the blob can hold operator-supplied
-/// panel configuration, so values are never copied into the trail.
 #[tokio::test]
 async fn settings_updates_are_audited_by_key_name() {
     let h = harness();
@@ -771,7 +739,6 @@ async fn settings_updates_are_audited_by_key_name() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // A rejected patch commits nothing and therefore audits nothing.
     let (status, _, _) = h
         .call(Method::PUT, "/api/settings", Some(json!([1, 2])), &headers)
         .await;
@@ -798,9 +765,6 @@ async fn settings_updates_are_audited_by_key_name() {
     );
 }
 
-/// `PATCH {"name": …}` renames an account, and every name write names itself in the audit
-/// row. Clearing is explicit: `null` and `""` both erase the label, while whitespace
-/// stores nothing at all, so a row can never read as "named" with a blank string.
 #[tokio::test]
 async fn connection_name_is_set_cleared_and_audited() {
     let h = harness();
@@ -813,7 +777,6 @@ async fn connection_name_is_set_cleared_and_audited() {
             json!({
                 "provider": "openai",
                 "auth_type": "api_key",
-                // A closed local port: the model fetch and probe fail locally, never online.
                 "credentials": {"api_key": "sk-name-test", "base_url_override": "http://127.0.0.1:1"},
             }),
             &headers,
@@ -837,7 +800,6 @@ async fn connection_name_is_set_cleared_and_audited() {
     assert_eq!(status, StatusCode::OK, "{fetched}");
     assert_eq!(fetched["name"], json!("My Claude"), "the name is durable");
 
-    // `null` clears it.
     let (status, cleared) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -848,7 +810,6 @@ async fn connection_name_is_set_cleared_and_audited() {
     assert_eq!(status, StatusCode::OK, "{cleared}");
     assert_eq!(cleared["name"], Value::Null);
 
-    // An empty string clears it too.
     let (status, _) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -871,7 +832,6 @@ async fn connection_name_is_set_cleared_and_audited() {
         "an empty string clears the label"
     );
 
-    // Whitespace is not a name.
     let (status, _) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -890,7 +850,6 @@ async fn connection_name_is_set_cleared_and_audited() {
     assert_eq!(status, StatusCode::OK, "{blanked}");
     assert_eq!(blanked["name"], Value::Null, "whitespace stores no label");
 
-    // Over the cap is a refusal, and the stored label survives it.
     let (status, _) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -911,7 +870,6 @@ async fn connection_name_is_set_cleared_and_audited() {
     let (_, fetched) = h.get(&format!("/api/connections/{id}"), &headers).await;
     assert_eq!(fetched["name"], json!("Keeper"));
 
-    // A non-string name is refused rather than coerced.
     let (status, _) = h
         .patch(
             &format!("/api/connections/{id}"),
@@ -921,7 +879,6 @@ async fn connection_name_is_set_cleared_and_audited() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
 
-    // Every committed rename wrote exactly one audit row that names the `name` field.
     let (status, audit) = h.get("/api/audit?limit=50", &auth_headers(&owner)).await;
     assert_eq!(status, StatusCode::OK, "{audit}");
     let updated: Vec<Value> = audit["data"]

@@ -10,10 +10,6 @@ const PADDING = {
 
 export type CardHeaderPadding = keyof typeof PADDING;
 
-/**
- * Section header used inside cards: optional icon, `text-body` semibold title,
- * quiet meta text on the left, and an optional action/legend slot on the right.
- */
 export function CardHeader({
   title,
   icon,

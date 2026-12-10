@@ -1,6 +1,5 @@
 import { cx } from "../../lib/cx";
 
-/** Fill for a magnitude bar: neutral until 70%, then the state colour only. */
 export function barFill(percent: number): string {
   return percent >= 90
     ? "bg-[var(--color-neg-fill)]"
@@ -9,7 +8,6 @@ export function barFill(percent: number): string {
       : "bg-muted";
 }
 
-/** Text for the same bar: the number is a signal at 70%+, plain otherwise. */
 export function barText(percent: number): string {
   return percent >= 90
     ? "text-[var(--color-neg)]"
@@ -18,10 +16,6 @@ export function barText(percent: number): string {
       : "text-muted";
 }
 
-/**
- * A 6px magnitude bar on the shared colour ladder (`barFill`), with an optional pace tick
- * marking where the window is projected to land at reset. Width is the caller's.
- */
 export function Meter({
   percent,
   label,
@@ -29,9 +23,7 @@ export function Meter({
   className,
 }: {
   percent: number;
-  /** Accessible name, e.g. "Weekly, resets in 6d 18h". */
   label: string;
-  /** Optional projected percentage (0–100) rendered as a tick on the track. */
   tick?: number | null;
   className?: string;
 }) {

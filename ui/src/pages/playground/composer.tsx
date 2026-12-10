@@ -255,11 +255,6 @@ export function Composer({
     }
   };
 
-  /**
-   * Kilo-style enhance: the same selected model rewrites the draft on the playground key,
-   * streamed into the composer so the operator watches it happen. The replaced text is
-   * kept for one undo; an abort keeps whatever streamed.
-   */
   const enhance = () => {
     const text = draft.trim();
     if (!text || model === "" || apiKey === "" || streaming || enhancing) return;
@@ -441,8 +436,6 @@ export function Composer({
                             {ENDPOINTS[dialect]}
                           </code>
                         </div>
-                        {/* Field cannot reach the Segmented through a wrapper div, so the
-                            hint is rendered here with an id the control points at. */}
                         <span id={endpointHintId} className="text-caption text-faint">
                           The body is built for this dialect; the gateway translates the reply back.
                         </span>

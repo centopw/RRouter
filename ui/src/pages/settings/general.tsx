@@ -17,18 +17,14 @@ import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-
 
 const BRAND_KEYS = ["brand_name", "brand_color", "logo_url", "footer_text"] as const;
 
-/** The fields this form owns. The PUT is a partial patch, like Runtime's: a stale copy of
- *  retention, capture or panel keys can never be written back over a newer value. */
 function brandPatch(draft: Brand): Brand {
   return Object.fromEntries(BRAND_KEYS.map((key) => [key, draft[key]]));
 }
 
-/** The four brand values as one string, for spotting a change made in another tab. */
 function brandKey(value: Brand | undefined): string | null {
   return value ? BRAND_KEYS.map((key) => `${key}:${value[key] ?? ""}`).join("\n") : null;
 }
 
-/** Deployment identity: the name, mark and accent colour this gateway is presented with. */
 export default function GeneralSettings() {
   const client = useQueryClient();
   const settings = useGatewaySettings();
@@ -66,19 +62,14 @@ export default function GeneralSettings() {
     }
   };
 
-  // The four brand fields were rewritten elsewhere (another admin, another tab) since this
-  // form loaded; saving still writes only these fields, but it would overwrite theirs.
   const storedChanged =
     dirty && baseline !== null && brandKey(settings.data) !== brandKey(baseline);
 
-  // In-app navigation while the form holds unsaved edits. A data router is required, and
-  // the settings page is mounted under `createBrowserRouter`.
   const blocker = useBlocker(
     ({ currentLocation, nextLocation }) =>
       dirty && !saving && currentLocation.pathname !== nextLocation.pathname,
   );
 
-  // Tab close and reload cannot be blocked by the router, so they get a native prompt.
   useEffect(() => {
     if (!dirty) return;
     const warn = (event: BeforeUnloadEvent) => {

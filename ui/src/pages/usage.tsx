@@ -1,14 +1,3 @@
-/**
- * `/usage` — Usage Overview.
- *
- * Top row: 4 KPI tiles (Peak Quota Usage, Active Providers, Estimated Days Left, Total Spend).
- * Middle band: Tracked Providers quota table (ONLY providers/accounts whose quota is tracked,
- * with 5h / Daily / Weekly / Monthly progress bars) alongside Quota Alerts & Usage Breakdown.
- * Bottom band: Usage Trend multi-line chart alongside Recent Activity.
- * Secondary disclosures below: "Requests that never reached a provider" (per-reason breakdown)
- * and the full provider → account → model drill-down table across all providers.
- */
-
 import { QueryContent } from "../components/query-content";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
@@ -85,7 +74,6 @@ export default function UsagePage() {
   const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(() => new Set());
   const [breakdownOpen, setBreakdownOpen] = useState(false);
 
-  // A `/providers` deep link opens that provider in the full breakdown disclosure automatically.
   useEffect(() => {
     if (!providerFilter) return;
     setBreakdownOpen(true);
@@ -182,7 +170,6 @@ export default function UsagePage() {
     ],
   );
 
-  // Strictly ONLY accounts with tracked quota appear in the Providers quota table & alerts.
   const trackedAccounts = useMemo(() => trackedQuotaAccounts(boardAccounts), [boardAccounts]);
 
   const kpis = useMemo(

@@ -23,7 +23,6 @@ export function statusText(status: number): string {
   return STATUS_TEXT[status] ?? (status >= 500 ? "Server Error" : status >= 400 ? "Client Error" : "OK");
 }
 
-/** HTTP outcome as a pill: tinted by class, and always carrying the code in text. */
 export function StatusPill({
   status,
   title,

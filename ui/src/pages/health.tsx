@@ -7,10 +7,6 @@ import { ApiError, type Connection } from "../lib/api";
 import { useConnections, useReady, useSystem } from "../lib/queries";
 import { uptime } from "../lib/format";
 
-/**
- * One cadence for the readiness badge, the facts and the connection table. They used to have
- * three: the badge polled, the rest froze at mount, and the page called both "live".
- */
 const POLL_MS = 5_000;
 
 function clock(ms: number): string {
@@ -24,12 +20,10 @@ function yesNo(value: boolean | undefined, yes: string, no: string): string {
   return value ? yes : no;
 }
 
-/** An unknown token still reads as words rather than as a schema key. */
 function phrase(token: string): string {
   return token.replace(/[_-]+/g, " ");
 }
 
-/** `master_key_source` is `env` or `file`; an unknown token still reads as words. */
 function keySource(source: string | undefined): string {
   if (source === undefined) return "—";
   if (source === "env") return "from the environment";
@@ -49,7 +43,6 @@ function label(key: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
-/** Keys the Configuration card gives a sentence to; anything else still renders readably. */
 const CONFIGURED = new Set([
   "version",
   "uptime_secs",
@@ -61,11 +54,6 @@ const CONFIGURED = new Set([
   "counts",
 ]);
 
-/**
- * A poll failure must not wipe the page: `QueryContent` paints an error in place of
- * everything, so a query that has already answered keeps rendering its last snapshot and
- * the freshness line above says the refresh failed.
- */
 type Snapshot = {
   status: "pending" | "error" | "success";
   data: unknown;
@@ -88,10 +76,6 @@ export function Health() {
   const degraded = connections.data?.filter((c) => c.backoff_level > 0) ?? [];
   const subtitle = "Process, storage, and provider state as the gateway itself reports it.";
 
-  // Readiness is `/ready`, not `/health`: the latter only proves the process is up, which is
-  // exactly the green pill this page used to show while the store was unreachable. Where the
-  // probe itself cannot answer (a proxy that forwards only `/api`, which the dev server does),
-  // the system read stands in: it reads the store too. `via` says which one answered.
   const probeMissing =
     ready.isError && !(ready.error instanceof ApiError && ready.error.status === 503);
   const readiness: { tone: "neutral" | "pos" | "neg"; label: string; via: string } =
@@ -115,7 +99,6 @@ export function Health() {
     </Badge>
   );
 
-  // The newest answer on screen, so "as of" can never be newer than the numbers under it.
   const answeredAt = Math.max(ready.dataUpdatedAt, system.dataUpdatedAt, connections.dataUpdatedAt);
   const stale =
     (system.isError && system.data !== undefined) ||
@@ -140,7 +123,6 @@ export function Health() {
     ["Disabled models", (counts?.disabled_models ?? 0).toLocaleString()],
     ["Aliases / combos", `${counts?.aliases ?? 0} / ${counts?.combos ?? 0}`],
   ];
-  // A build newer than this page adds a flag: show it in words instead of dropping it.
   const payload: Record<string, unknown> = system.data ?? {};
   for (const [key, value] of Object.entries(payload)) {
     if (CONFIGURED.has(key)) continue;

@@ -1,7 +1,6 @@
 import type { ReactNode } from "react";
 import { ErrorNote } from "./molecules/ErrorNote";
 
-/** Render totals, lists, and empty states only after their query has answered. */
 export function QueryContent({
   query,
   label,

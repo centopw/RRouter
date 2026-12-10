@@ -11,11 +11,6 @@ const LABELS: Record<string, string> = {
   max: "Max",
 };
 
-/**
- * Persistent thinking control under a model list. The API publishes levels highest first
- * while people read strength low to high, so the display order is reversed. A model with
- * no published levels still gets the footer: the absence is a fact, not a missing control.
- */
 export function EffortPicker({
   levels,
   value,

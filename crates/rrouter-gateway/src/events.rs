@@ -1,10 +1,3 @@
-//! Webhook event primitives: the envelope, its signature, the retry schedule, redaction.
-//!
-//! Nothing here opens a socket, touches the database, or spawns a task. The delivery
-//! worker and the outbox transaction live in `rrouter-store`/`state.rs`; this module is
-//! the contract they share with receivers, kept pure so the wire format and the crypto can
-//! be tested without a running gateway. `docs/EVENTS.md` is the integration handoff.
-
 use std::fmt;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -18,28 +11,14 @@ use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Written over every redacted leaf. Receivers see the key still present, so "absent"
-/// and "present but secret" stay distinguishable.
 pub const REDACTED: &str = "[redacted]";
 
-/// `x-rrouter-event`: the event type (`key.created`), for routing without parsing.
 pub const HEADER_EVENT: &str = "x-rrouter-event";
-/// `x-rrouter-delivery`: the event id, stable across every retry — the idempotency key.
 pub const HEADER_DELIVERY: &str = "x-rrouter-delivery";
-/// `x-rrouter-signature`: `t=<unix>,v1=<hex hmac>` over `"<t>.<body>"`.
 pub const HEADER_SIGNATURE: &str = "x-rrouter-signature";
 
-/// How far a signature timestamp may be from the receiver's clock.
 pub const DEFAULT_TOLERANCE_SECS: i64 = 300;
 
-// ---------------------------------------------------------------------------------
-// Envelope
-// ---------------------------------------------------------------------------------
-
-/// The stable set of events a deployment can subscribe to.
-///
-/// Adding a variant is backward compatible (receivers ignore unknown types); renaming or
-/// removing one is not. The wire string is the contract, not the Rust name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum EventType {
     KeyCreated,
@@ -59,7 +38,6 @@ pub enum EventType {
 }
 
 impl EventType {
-    /// Every type, in documentation order. Also what a receiver may subscribe to.
     pub const ALL: [EventType; 14] = [
         EventType::KeyCreated,
         EventType::KeyUpdated,
@@ -96,7 +74,6 @@ impl EventType {
         }
     }
 
-    /// Parse the wire string; `None` for a type this build does not know.
     pub fn parse(raw: &str) -> Option<Self> {
         Self::ALL.iter().copied().find(|kind| kind.as_str() == raw)
     }
@@ -114,11 +91,6 @@ impl Serialize for EventType {
     }
 }
 
-/// One event as it is stored and delivered.
-///
-/// The payload is redacted at construction ([`Event::new`]), so an event that exists can
-/// be serialized, logged or written to the outbox without a second review. The field
-/// order below is the wire order: `id`, `type`, `created_at`, `data`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Event {
     id: String,
@@ -128,12 +100,10 @@ pub struct Event {
 }
 
 impl Event {
-    /// A new event with a fresh UUIDv4 id.
     pub fn new(kind: EventType, created_at: i64, data: Value) -> Self {
         Self::with_id(Uuid::new_v4().to_string(), kind, created_at, data)
     }
 
-    /// An event with an explicit id (tests, replay, or an id chosen by the outbox).
     pub fn with_id(
         id: impl Into<String>,
         kind: EventType,
@@ -165,9 +135,7 @@ impl Event {
         &self.data
     }
 
-    /// The canonical body: exactly the bytes that are signed and delivered.
     pub fn to_json(&self) -> Vec<u8> {
-        // A `Value` and four fixed fields cannot fail to serialize.
         serde_json::to_vec(self).expect("an event always serializes")
     }
 }
@@ -183,12 +151,6 @@ impl Serialize for Event {
     }
 }
 
-// ---------------------------------------------------------------------------------
-// Redaction
-// ---------------------------------------------------------------------------------
-
-/// Key-name suffixes that always carry secret material (case-insensitive, `_`/`-`
-/// ignored): `api_key`, `access_token`, `client_secret`, `password`, `credentials`, …
 const SECRET_SUFFIXES: &[&str] = &[
     "password",
     "secret",
@@ -198,20 +160,11 @@ const SECRET_SUFFIXES: &[&str] = &[
     "credentials",
 ];
 
-/// Replace every secret-looking leaf of `value` with [`REDACTED`], in place.
-///
-/// Key-based redaction is the primary rule because it cannot be fooled by an encoding;
-/// a value scan is the second line, for a credential pasted into a free-text field
-/// (`"message": "Authorization: Bearer …"`, a PEM block, a provider key prefix).
-/// Over-redaction is deliberate: a webhook receiver needs the shape of an event, not its
-/// credentials, and a false positive costs a `[redacted]` while a false negative leaks.
 pub fn redact(value: &mut Value) {
     match value {
         Value::Object(map) => {
             for (key, child) in map.iter_mut() {
                 if is_secret_key(key) {
-                    // Replace the whole value, so a credential *blob* cannot leak one
-                    // field at a time.
                     *child = Value::String(REDACTED.to_string());
                 } else {
                     redact(child);
@@ -230,8 +183,6 @@ pub fn redact(value: &mut Value) {
     }
 }
 
-/// Is this JSON key a credential container? Normalised so `api-key`, `api_key` and
-/// `APIKEY` are one answer.
 fn is_secret_key(key: &str) -> bool {
     let normalized: String = key
         .chars()
@@ -246,8 +197,6 @@ fn is_secret_key(key: &str) -> bool {
         .any(|suffix| normalized.ends_with(suffix))
 }
 
-/// Does a free-text value look like a credential? Conservative prefixes only, so ordinary
-/// prose is not rewritten.
 fn looks_like_secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     lower.starts_with("bearer ")
@@ -261,20 +210,11 @@ fn looks_like_secret(text: &str) -> bool {
         || lower.contains("password=")
 }
 
-// ---------------------------------------------------------------------------------
-// Signing
-// ---------------------------------------------------------------------------------
-
-/// Failures that are safe to log: they name references and never echo material.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EventError {
-    /// The secret reference could not be resolved; the message names only the reference.
     Secret(String),
-    /// The signature header is not `t=<unix>,v1=<64 hex>`.
     MalformedSignature,
-    /// The timestamp is outside the accepted clock window.
     StaleSignature,
-    /// The body does not match the signature.
     BadSignature,
 }
 
@@ -291,8 +231,6 @@ impl fmt::Display for EventError {
 
 impl std::error::Error for EventError {}
 
-/// Where the signing secret comes from. Resolved per delivery, so rotating the environment
-/// variable or the file takes effect on the next attempt without a restart.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SecretRef {
     Env(String),
@@ -308,7 +246,6 @@ impl SecretRef {
         Self::File(path.into())
     }
 
-    /// Read the secret. The error names the variable or path, never the value.
     pub fn resolve(&self) -> Result<Vec<u8>, EventError> {
         let raw = match self {
             Self::Env(name) => std::env::var(name)
@@ -341,10 +278,6 @@ impl SecretRef {
     }
 }
 
-/// `t=<timestamp>,v1=<hex>` for `body`.
-///
-/// The covered string is `"<timestamp>.<body>"`: the timestamp is inside the MAC, so a
-/// receiver can reject a replayed delivery without trusting the body.
 pub fn signature(secret: &[u8], timestamp: i64, body: &[u8]) -> Result<String, EventError> {
     let mut mac = new_mac(secret)?;
     mac.update(&signed_payload(timestamp, body));
@@ -355,12 +288,10 @@ pub fn signature(secret: &[u8], timestamp: i64, body: &[u8]) -> Result<String, E
     ))
 }
 
-/// Verify a signature over the exact bytes received. Constant-time comparison.
 pub fn verify(secret: &[u8], signature: &str, body: &[u8], now: i64) -> Result<(), EventError> {
     verify_with_window(secret, signature, body, now, DEFAULT_TOLERANCE_SECS)
 }
 
-/// [`verify`] with an explicit clock window (tests, clock-skewed deployments).
 pub fn verify_with_window(
     secret: &[u8],
     signature: &str,
@@ -378,13 +309,10 @@ pub fn verify_with_window(
     }
     let mut mac = new_mac(secret)?;
     mac.update(&signed_payload(timestamp, body));
-    // `verify_slice` compares in constant time; a length mismatch does not short-circuit
-    // on the secret's contents.
     mac.verify_slice(&bytes)
         .map_err(|_| EventError::BadSignature)
 }
 
-/// One delivery attempt: the exact body plus the three headers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivery {
     pub body: Vec<u8>,
@@ -400,10 +328,6 @@ impl Delivery {
     }
 }
 
-/// Build a delivery for `event` at `timestamp`.
-///
-/// The body is serialized once and the signature covers exactly those bytes, so a caller
-/// cannot sign one payload and send another.
 pub fn prepare(event: &Event, secret: &[u8], timestamp: i64) -> Result<Delivery, EventError> {
     let body = event.to_json();
     let signature = signature(secret, timestamp, &body)?;
@@ -417,7 +341,6 @@ pub fn prepare(event: &Event, secret: &[u8], timestamp: i64) -> Result<Delivery,
     })
 }
 
-/// The MAC input: `"<timestamp>.<body>"`.
 fn signed_payload(timestamp: i64, body: &[u8]) -> Vec<u8> {
     let mut out = timestamp.to_string().into_bytes();
     out.push(b'.');
@@ -426,12 +349,10 @@ fn signed_payload(timestamp: i64, body: &[u8]) -> Vec<u8> {
 }
 
 fn new_mac(secret: &[u8]) -> Result<HmacSha256, EventError> {
-    // HMAC accepts keys of any length; the error branch is unreachable but handled.
     HmacSha256::new_from_slice(secret)
         .map_err(|_| EventError::Secret("the signing secret is not usable".to_string()))
 }
 
-/// Parse `t=<unix>,v1=<hex>` strictly: exactly one of each, in any order, nothing else.
 fn parse_signature(raw: &str) -> Result<(i64, String), EventError> {
     let mut timestamp = None;
     let mut digest = None;
@@ -456,24 +377,13 @@ fn parse_signature(raw: &str) -> Result<(i64, String), EventError> {
     }
 }
 
-// ---------------------------------------------------------------------------------
-// Retry policy
-// ---------------------------------------------------------------------------------
-
-/// Why a delivery will never be attempted again.
-///
-/// The reason is a log and `last_error` token, not a column of its own: the outbox records
-/// the terminal outcome as `status`, and the dispatcher moves the row to `dead` when the
-/// retries are spent (`delivered` and `unmatched` are the queue's other terminal statuses).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DropReason {
-    /// `max_attempts` attempts were spent; the dispatcher marks the row `dead`.
     Exhausted,
 }
 
 impl DropReason {
-    /// Stable value for logs; the row this reason terminates is recorded as `status = dead`.
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Exhausted => "exhausted",
@@ -481,28 +391,17 @@ impl DropReason {
     }
 }
 
-/// What the worker does after a failed attempt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NextAttempt {
-    /// Wait this long, then send attempt `attempt + 1`.
     RetryIn(Duration),
-    /// Stop for good; record the reason and release the row.
     Drop(DropReason),
 }
 
-/// Bounded exponential backoff with deterministic jitter.
-///
-/// Attempts are numbered from 1 (the first send). `now` is unix seconds and seeds the
-/// jitter, so the schedule is a pure function of `(policy, now, attempt)` — replayable in
-/// tests, and still spread across a fleet because every worker calls it at a different
-/// second.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct RetryPolicy {
-    /// Attempts allowed in total, including the first send. Values below 1 mean one send.
     pub max_attempts: u32,
     pub base_delay_ms: u64,
     pub max_delay_ms: u64,
-    /// Jitter band, as a percentage of the computed delay. Clamped to 0–50.
     pub jitter_percent: u8,
 }
 
@@ -518,7 +417,6 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
-    /// The decision after attempt number `attempt` (1-based) failed.
     pub fn next_attempt(&self, now: i64, attempt: u32) -> NextAttempt {
         let max_attempts = self.max_attempts.max(1);
         if attempt >= max_attempts {
@@ -526,7 +424,6 @@ impl RetryPolicy {
         }
         let base = self.base_delay_ms.max(1);
         let cap = self.max_delay_ms.max(base).min(i64::MAX as u64);
-        // 2^(attempt-1), bounded well before the shift can overflow.
         let step = attempt.saturating_sub(1).min(32);
         let delay = base.saturating_mul(1u64 << step).min(cap);
         let jittered = jitter(delay, self.jitter_percent.min(50), now, attempt).clamp(1, cap);
@@ -534,7 +431,6 @@ impl RetryPolicy {
     }
 }
 
-/// Deterministic jitter in `-percent..=+percent` of `delay`, derived from `(now, attempt)`.
 fn jitter(delay: u64, percent: u8, now: i64, attempt: u32) -> u64 {
     if percent == 0 {
         return delay;
@@ -547,8 +443,6 @@ fn jitter(delay: u64, percent: u8, now: i64, attempt: u32) -> u64 {
     (delay as i64).saturating_add(spread).max(1) as u64
 }
 
-/// FNV-1a over `(now, attempt)`: deterministic, allocation-free, and good enough to spread
-/// retries — this is jitter, not key material.
 fn mix(now: i64, attempt: u32) -> u64 {
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     for byte in now.to_le_bytes().iter().chain(attempt.to_le_bytes().iter()) {
@@ -563,8 +457,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    // ----- envelope ---------------------------------------------------------------
-
     #[test]
     fn the_json_shape_is_stable_and_field_order_is_fixed() {
         let event = Event::with_id(
@@ -573,8 +465,6 @@ mod tests {
             1_700_000_000,
             json!({"name": "laptop", "key_id": "k1"}),
         );
-        // Object keys inside `data` are sorted (serde_json's BTreeMap), so the body is
-        // byte-identical across processes — which is what the signature covers.
         assert_eq!(
             String::from_utf8(event.to_json()).expect("utf-8"),
             r#"{"id":"00000000-0000-4000-8000-000000000000","type":"key.created","created_at":1700000000,"data":{"key_id":"k1","name":"laptop"}}"#
@@ -604,13 +494,10 @@ mod tests {
         }
         assert_eq!(seen.len(), EventType::ALL.len());
         assert_eq!(EventType::parse("key.exploded"), None);
-        // The strings themselves are the receiver-facing contract.
         assert_eq!(EventType::KeyCreated.as_str(), "key.created");
         assert_eq!(EventType::TeamMemberAdded.as_str(), "team.member.added");
         assert_eq!(EventType::AuditRecorded.as_str(), "audit.recorded");
     }
-
-    // ----- redaction --------------------------------------------------------------
 
     #[test]
     fn payload_secrets_are_redacted_and_shape_is_kept() {
@@ -703,8 +590,6 @@ mod tests {
         assert!(body.contains("\"name\":\"laptop\""), "{body}");
     }
 
-    // ----- signing ----------------------------------------------------------------
-
     const SECRET: &[u8] = b"whsec_test_secret";
 
     fn event() -> Event {
@@ -726,7 +611,6 @@ mod tests {
         assert_eq!(timestamp, "1700000000");
         assert_eq!(digest.len(), 64, "HMAC-SHA256 hex");
         assert!(digest.bytes().all(|b| b.is_ascii_hexdigit()));
-        // Stable for the same inputs, different for a different body.
         assert_eq!(
             value,
             signature(SECRET, 1_700_000_000, b"{}").expect("sign")
@@ -752,7 +636,6 @@ mod tests {
             event.to_json(),
             "signed body is the sent body"
         );
-        // And the delivery verifies end to end.
         verify(
             SECRET,
             delivery.header(HEADER_SIGNATURE).expect("signature"),
@@ -769,7 +652,7 @@ mod tests {
 
         let mut body = delivery.body.clone();
         let last = body.len() - 1;
-        body[last] ^= 0x01; // flip one bit inside the JSON
+        body[last] ^= 0x01;
         assert_eq!(
             verify(SECRET, signature, &body, 1_700_000_000),
             Err(EventError::BadSignature)
@@ -794,7 +677,6 @@ mod tests {
             ),
             Err(EventError::BadSignature)
         );
-        // A different secret fails the same way.
         assert_eq!(
             verify(b"other-secret", signature, &delivery.body, 1_700_000_000),
             Err(EventError::BadSignature)
@@ -820,7 +702,6 @@ mod tests {
                 "{raw:?} should be malformed"
             );
         }
-        // Right shape, wrong digest length: still malformed, not a bad signature.
         let short = "t=1700000000,v1=aa";
         assert_eq!(
             verify(SECRET, short, b"{}", 1_700_000_000),
@@ -833,7 +714,6 @@ mod tests {
         let delivery = prepare(&event(), SECRET, 1_700_000_000).expect("prepare");
         let signature = delivery.header(HEADER_SIGNATURE).expect("signature");
 
-        // Inside the default window on both sides.
         verify(SECRET, signature, &delivery.body, 1_700_000_299).expect("fresh");
         verify(SECRET, signature, &delivery.body, 1_699_999_701).expect("slightly early");
 
@@ -875,8 +755,6 @@ mod tests {
         let error = missing.resolve().expect_err("missing");
         assert!(error.to_string().contains("is not set"), "{error}");
     }
-
-    // ----- retry policy -----------------------------------------------------------
 
     fn base_policy(jitter_percent: u8) -> RetryPolicy {
         RetryPolicy {
@@ -923,7 +801,6 @@ mod tests {
         );
         assert_eq!(DropReason::Exhausted.as_str(), "exhausted");
 
-        // One attempt means no retry at all.
         let single = RetryPolicy {
             max_attempts: 1,
             ..base_policy(0)
@@ -937,12 +814,10 @@ mod tests {
     #[test]
     fn jitter_is_bounded_and_deterministic() {
         let policy = base_policy(20);
-        let first = delay(&policy, 3); // 400 ms ± 20% => 320–480
+        let first = delay(&policy, 3);
         assert!((320..=480).contains(&first), "{first} outside the band");
         assert_eq!(first, delay(&policy, 3), "same inputs, same schedule");
 
-        // The cap bounds the upper side even when jitter would push past it; jitter may
-        // still come in below the cap.
         let capped = RetryPolicy {
             max_attempts: 10,
             base_delay_ms: 1_000,
@@ -954,7 +829,6 @@ mod tests {
             assert!((500..=1_000).contains(&value), "attempt {attempt}: {value}");
         }
 
-        // Different seconds spread the retries, which is the point of jitter.
         let mut seen = std::collections::HashSet::new();
         for now in 1_700_000_000..1_700_000_040 {
             if let NextAttempt::RetryIn(delay) = policy.next_attempt(now, 3) {
@@ -972,7 +846,6 @@ mod tests {
             max_delay_ms: 0,
             jitter_percent: 50,
         };
-        // Clamped to 1 ms rather than 0 (a hot retry loop) and to the cap.
         assert_eq!(delay(&zero_base, 1), 1);
     }
 }

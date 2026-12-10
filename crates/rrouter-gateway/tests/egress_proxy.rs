@@ -1,14 +1,3 @@
-//! Per-account egress: an account with a proxy must leave through it, an account without
-//! one must never touch it, and a proxy the client cannot build must fail the attempt
-//! instead of connecting directly.
-//!
-//! The point of a per-account proxy is address consistency — free-tier accounts are
-//! throttled and suspended per (account, address) — so a silent direct connection is worse
-//! than a failed request: it spends the account on the wrong identity. These tests run a
-//! real forward proxy (absolute-form for plain-http upstreams, `CONNECT` for the rest) and
-//! let it stamp the request it forwarded, which is the only way to prove *which* egress an
-//! attempt actually used.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -28,16 +17,10 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tower::ServiceExt;
 
-// ------------------------------------------------------------------ mock upstream
-
-/// The provider every connection here points at. It records the egress marker the proxy
-/// stamped, which is the observation each assertion rests on.
 #[derive(Clone)]
 struct Upstream {
     url: String,
     hits: Arc<AtomicUsize>,
-    /// One entry per request: the `x-egress-proxy` value it arrived with (`""` when it
-    /// came straight from the gateway).
     vias: Arc<Mutex<Vec<String>>>,
 }
 
@@ -96,7 +79,6 @@ async fn chat(State(upstream): State<Upstream>, headers: HeaderMap) -> Response 
     .into_response()
 }
 
-/// The images passthrough's own shape: the gateway relays it verbatim.
 async fn images(State(upstream): State<Upstream>, headers: HeaderMap) -> Response {
     record(&upstream, &headers);
     axum::Json(json!({
@@ -106,22 +88,13 @@ async fn images(State(upstream): State<Upstream>, headers: HeaderMap) -> Respons
     .into_response()
 }
 
-// ------------------------------------------------------------------ forward proxy
-
 #[derive(Default)]
 struct ProxyLog {
-    /// TCP connections the proxy accepted: zero proves an account never used it.
     connections: AtomicUsize,
-    /// One entry per forwarded head: `METHOD path` (origin-form, after rewriting).
     requests: Mutex<Vec<String>>,
-    /// The authorities requests were forwarded to.
     authorities: Mutex<Vec<String>>,
 }
 
-/// A minimal HTTP forward proxy: absolute-form requests for a plain-http upstream,
-/// `CONNECT` tunnels otherwise. It stamps `x-egress-proxy: <name>` on every forwarded
-/// request so the upstream can report which egress carried it — the same fact a real
-/// provider would see as a different source address.
 struct ForwardProxy {
     addr: std::net::SocketAddr,
     log: Arc<ProxyLog>,
@@ -171,10 +144,6 @@ fn head_end(buf: &[u8]) -> Option<usize> {
     buf.windows(4).position(|window| window == b"\r\n\r\n")
 }
 
-/// One client connection: read exactly the request head, then pipe bytes both ways.
-///
-/// The body is never parsed — a proxy that buffered it would break streaming, and the
-/// gateway's uploads are large — so everything past the head is forwarded verbatim.
 async fn serve_client(
     mut client: tokio::net::TcpStream,
     name: &'static str,
@@ -191,7 +160,6 @@ async fn serve_client(
             return Ok(());
         }
         buf.extend_from_slice(&chunk[..read]);
-        // A head this large is not a request this proxy knows how to forward.
         if buf.len() > 64 * 1024 {
             return Ok(());
         }
@@ -225,8 +193,6 @@ async fn serve_client(
     }
 
     let Some(absolute) = target.strip_prefix("http://") else {
-        // Origin-form would mean the client already addressed the upstream directly; this
-        // proxy has nothing useful to do with it.
         client
             .write_all(b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\n\r\n")
             .await?;
@@ -246,9 +212,6 @@ async fn serve_client(
         .push(authority.clone());
 
     let mut upstream = tokio::net::TcpStream::connect(&authority).await?;
-    // Origin-form, the client's own headers, the egress marker, and `connection: close`.
-    // Closing after the exchange makes the next request re-enter the proxy (and be stamped
-    // again) instead of being piped opaquely through a reused tunnel.
     let mut forwarded = format!("{method} {path} {version}\r\n");
     for header in &headers {
         let name = header.split(':').next().unwrap_or_default();
@@ -269,8 +232,6 @@ async fn serve_client(
     tokio::io::copy_bidirectional(&mut client, &mut upstream).await?;
     Ok(())
 }
-
-// ---------------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -293,8 +254,6 @@ fn config() -> Config {
         admin_token: None,
         max_concurrency: 0,
         max_attempts: 4,
-        // No same-account retry: a proxy failure must fall through to the next account (or
-        // fail the request), not be retried against the same unusable egress.
         retry_attempts: 0,
         retry_base_ms: 200,
         retry_max_ms: 5000,
@@ -348,7 +307,6 @@ fn harness() -> Harness {
 }
 
 impl Harness {
-    /// One `openai` account pointed at `upstream`, optionally leaving through `proxy`.
     async fn connect(&self, upstream: &Upstream, proxy: Option<&ForwardProxy>) -> uuid::Uuid {
         let creds = Credentials {
             api_key: Some("test-key".into()),
@@ -374,7 +332,6 @@ impl Harness {
         )
     }
 
-    /// One chat request through the whole gateway.
     async fn chat(&self) -> (StatusCode, Value) {
         self.call(
             Request::builder()
@@ -393,8 +350,6 @@ impl Harness {
         .await
     }
 
-    /// One images passthrough request: the path that plans without conversation affinity,
-    /// which is what makes account rotation observable here.
     async fn images(&self) -> (StatusCode, Value) {
         self.call(
             Request::builder()
@@ -421,10 +376,6 @@ impl Harness {
     }
 }
 
-// ------------------------------------------------------------------------ tests
-
-/// (a) A connection with `proxy_url` reaches the upstream *via* the proxy: the proxy saw
-/// the request, and the only request the upstream received carries that proxy's marker.
 #[tokio::test]
 async fn an_account_with_a_proxy_leaves_through_it() {
     let upstream = Upstream::start().await;
@@ -459,8 +410,6 @@ async fn an_account_with_a_proxy_leaves_through_it() {
     );
 }
 
-/// (b) A connection without a proxy never touches one: the same request reaches the
-/// upstream directly, and the proxy records no connection at all.
 #[tokio::test]
 async fn an_account_without_a_proxy_never_touches_it() {
     let upstream = Upstream::start().await;
@@ -479,21 +428,15 @@ async fn an_account_without_a_proxy_never_touches_it() {
     );
 }
 
-/// (c) Two accounts of the same provider with different proxies both serve, and each
-/// request leaves through its own account's proxy — the rotation lands on the other
-/// account, and the upstream sees a different source each time.
 #[tokio::test]
 async fn two_accounts_with_different_proxies_both_serve() {
     let upstream = Upstream::start().await;
     let alpha = ForwardProxy::start("alpha").await;
     let beta = ForwardProxy::start("beta").await;
     let h = harness();
-    // Equal priority: the planner's cursor starts each plan on a different account.
     h.connect(&upstream, Some(&alpha)).await;
     h.connect(&upstream, Some(&beta)).await;
 
-    // The images passthrough plans without conversation affinity, so successive requests
-    // rotate deterministically: the first lands on one account, the second on the other.
     let (status, body) = h.images().await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let (status, body) = h.images().await;
@@ -510,8 +453,6 @@ async fn two_accounts_with_different_proxies_both_serve() {
     assert_eq!(alpha.connections(), 1, "proxy alpha served one request");
     assert_eq!(beta.connections(), 1, "proxy beta served one request");
 
-    // Both accounts keep their own URL: no account inherited the other's egress, and the
-    // masked view (no userinfo in these URLs) still tells the two proxies apart.
     let mut urls: Vec<String> = h
         .state
         .store
@@ -527,9 +468,6 @@ async fn two_accounts_with_different_proxies_both_serve() {
     assert_eq!(urls, expected);
 }
 
-/// (d) A proxy URL reqwest refuses fails the attempt instead of connecting directly. The
-/// upstream sees nothing: the account stays behind the address the operator separated it
-/// to, even when that address is unusable.
 #[tokio::test]
 async fn an_unparseable_proxy_url_fails_the_attempt_without_a_direct_connection() {
     let upstream = Upstream::start().await;
@@ -537,7 +475,6 @@ async fn an_unparseable_proxy_url_fails_the_attempt_without_a_direct_connection(
     let creds = Credentials {
         api_key: Some("test-key".into()),
         base_url_override: Some(upstream.url.clone()),
-        // Unparseable on purpose, and carrying userinfo so the masking can be checked.
         proxy_url: Some("http://user:secret@[::1:bad".into()),
         ..Credentials::default()
     };
@@ -561,8 +498,6 @@ async fn an_unparseable_proxy_url_fails_the_attempt_without_a_direct_connection(
     );
 }
 
-/// The API round-trips the proxy and the free-mode knobs, and only ever answers with the
-/// masked form: `user:pass@` is credential material like any other.
 #[tokio::test]
 async fn connection_api_masks_the_proxy_and_round_trips_free_mode() {
     let h = harness();
@@ -573,7 +508,6 @@ async fn connection_api_masks_the_proxy_and_round_trips_free_mode() {
             Some(json!({
                 "provider": "openai",
                 "auth_type": "api_key",
-                // A closed port: the background model fetch fails locally, never online.
                 "credentials": {"api_key": "sk-egress", "base_url_override": "http://127.0.0.1:1"},
                 "proxy": "http://user:pass@127.0.0.1:3128",
                 "free_mode": true,
@@ -590,8 +524,6 @@ async fn connection_api_masks_the_proxy_and_round_trips_free_mode() {
     );
     let id = created["id"].as_str().expect("id").to_string();
 
-    // `free_mode: false` and `free_rpm: null` are how free mode is left behind; the proxy
-    // is cleared with an empty string.
     let (status, updated) = h
         .api(
             "PATCH",
@@ -603,8 +535,6 @@ async fn connection_api_masks_the_proxy_and_round_trips_free_mode() {
     assert_eq!(updated["proxy"], Value::Null, "an empty proxy clears it");
     assert_eq!(updated["free_rpm"], Value::Null, "a null cap clears it");
 
-    // A socks proxy is stored verbatim and masked the same way; the scheme survives
-    // because it is what tells the operator which hop the account uses.
     let (status, updated) = h
         .api(
             "PATCH",
@@ -630,7 +560,6 @@ async fn connection_api_masks_the_proxy_and_round_trips_free_mode() {
     assert!(!stored.credentials.free_mode, "free mode was turned off");
     assert_eq!(stored.credentials.free_rpm, Some(9));
 
-    // No response in this flow carries the API key either.
     let (_, list) = h.api("GET", "/api/connections", None).await;
     assert!(!list.to_string().contains("sk-egress"), "{list}");
 }

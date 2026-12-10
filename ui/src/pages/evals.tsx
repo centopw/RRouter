@@ -34,18 +34,6 @@ import {
 } from "../lib/queries";
 import type { EvalCase, EvalResult, EvalRun, EvalSuite } from "../lib/api";
 
-/**
- * Evals: a suite is context plus a list of prompts and, per case, the criterion a good
- * answer must meet. A run pins the suite to one model (and optionally a judge model) and
- * executes every case through the gateway's own `/v1` path.
- *
- * Context is first-class: the suite's system prompt is prepended to every case, so a
- * context-free model is not asked to invent support policy. With a judge, `expected` is a
- * semantic criterion; without one, the output must contain it literally.
- *
- * A run is asynchronous. Starting one returns immediately and the results list polls the
- * run until it completes, so a slow model never blocks this page.
- */
 export default function Evals() {
   const isAdmin = useIsAdmin();
   const suites = useEvalSuites();
@@ -215,7 +203,6 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
   const deleteCase = useDeleteEvalCase();
   const updateSuite = useUpdateEvalSuite();
 
-  // The server document wins once it loads; the local draft is only while editing.
   const savedContext = detail.data?.data.system_prompt ?? suite.system_prompt ?? "";
   const [contextDraft, setContextDraft] = useState<string | null>(null);
   const contextValue = contextDraft ?? savedContext;
@@ -238,16 +225,13 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
   const cases = detail.data?.cases ?? [];
   const runs = detail.data?.runs ?? [];
 
-  // Connected/available models first; a disabled row stays visible but sorts last.
   const orderedModels = [...(models.data ?? [])].sort((a, b) => {
     const usable = Number(b.enabled && b.available) - Number(a.enabled && a.available);
     return usable !== 0 ? usable : a.ref.localeCompare(b.ref);
   });
 
-  // The newest run is the useful default once the suite has history.
   useEffect(() => {
     if (runId === null && runs.length > 0) setRunId(runs[0]?.id ?? null);
-    // Only on first load of this panel: a later refresh must not steal the selection.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [detail.data?.runs.length]);
 
@@ -370,7 +354,6 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                 variant="quiet"
                 disabled={deleteCase.isPending}
                 onClick={() => {
-                  // A failed delete stays on the page, so clear it only on a new attempt.
                   deleteCase.reset();
                   setRemovingCase(row);
                 }}
@@ -447,7 +430,6 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
 
   const results = run.data?.results ?? [];
   const activeRun = run.data?.data ?? null;
-  // Results carry the case input/output/verdict; the criterion lives on the case row.
   const expectedByCase = new Map(cases.map((entry) => [entry.id, entry.expected]));
 
   return (
@@ -474,7 +456,6 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
           }
         }}
         onClose={() => {
-          // Keep the failure visible under the Cases card once the dialog is dismissed.
           if (!deleteCase.isPending) setRemovingCase(null);
         }}
       />
@@ -786,7 +767,6 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
   );
 }
 
-/** One result as an expandable row: verdict, timing, expected criterion, output, error. */
 function ResultRow({ result, expected }: { result: EvalResult; expected: string | null }) {
   const verdict = result.error
     ? { tone: "neg" as const, label: "error" }
@@ -885,7 +865,6 @@ function RunSummary({ run }: { run: EvalRun }) {
   );
 }
 
-/** Create or edit one suite: name, description and the shared context. */
 function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void }) {
   const create = useCreateEvalSuite();
   const update = useUpdateEvalSuite();
@@ -894,7 +873,6 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
   const [systemPrompt, setSystemPrompt] = useState(suite?.system_prompt ?? "");
   const [problem, setProblem] = useState<string | null>(null);
   const busy = create.isPending || update.isPending;
-  // Escape and a backdrop click must not throw away a typed name, description or context.
   const dirty =
     name !== (suite?.name ?? "") ||
     description !== (suite?.description ?? "") ||

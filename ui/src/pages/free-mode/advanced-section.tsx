@@ -134,10 +134,6 @@ const ACCOUNT_COLUMNS: Array<Column<FreeAccount>> = [
   },
 ];
 
-/**
- * Advanced power-user disclosure: JSON document import for free-tier accounts with
- * per-account egress proxies, imported accounts list, and Clear import.
- */
 export function AdvancedSection({
   stored,
   onRefetch,

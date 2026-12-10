@@ -30,17 +30,8 @@ const CATEGORIES = [
 
 type Category = (typeof CATEGORIES)[number]["id"];
 
-/**
- * How far one category search may walk. A category spans several `kind` prefixes and the
- * server filter is exact-match, so the only honest way to fill a category page is to keep
- * requesting older pages with the id cursor; the page says how many events that took.
- */
 const MAX_SEARCH_PAGES = 20;
 
-/**
- * Why the automatic category walk stopped. `null` means it is still owed pages, so it is the
- * only state in which `capped` may be read as "the 2,000-event limit is what stopped it".
- */
 type WalkStop = "capped" | "full" | "end" | "manual" | null;
 
 const KINDS = [
@@ -97,7 +88,6 @@ function categoryOf(kind: string): Exclude<Category, "all"> {
   return "auth";
 }
 
-/** The full instant, to the second, in the reader's own timezone. */
 function fullWhen(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
     dateStyle: "full",
@@ -105,7 +95,6 @@ function fullWhen(ts: number): string {
   });
 }
 
-/** One event, untruncated: the row's cells elide, this is where the whole record sits. */
 function AuditDetail({ event, onClose }: { event: AuditEvent; onClose: () => void }) {
   const detail = event.detail ?? "";
   return (
@@ -160,16 +149,12 @@ function AuditDetail({ event, onClose }: { event: AuditEvent; onClose: () => voi
   );
 }
 
-/** Security trail: who did what, from where. Read-only and admin-only. */
 export default function Audit() {
   const [category, setCategory] = useState<Category>("all");
   const [kind, setKind] = useState("");
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  // Set once per search, when the walk that fills the filtered page has finished for good.
   const [walkStop, setWalkStop] = useState<WalkStop>(null);
 
-  // Keyset walk over the row id: every page continues strictly below the oldest id loaded,
-  // so "load older" can reach the whole log instead of the newest hundred events.
   const audit = useInfiniteQuery({
     queryKey: qk.auditPages(kind),
     queryFn: ({ pageParam }) => listAudit(kind || undefined, pageParam ?? undefined),
@@ -180,13 +165,9 @@ export default function Audit() {
 
   const loaded = useMemo(() => audit.data?.pages.flat() ?? [], [audit.data]);
   const pageCount = audit.data?.pages.length ?? 0;
-  // The limit only ever explains a window the walk stopped on, and it stops explaining it the
-  // moment the operator pages past it by hand: `capped` is a statement about this load, not
-  // about the log.
   const capped = walkStop === "capped" && pageCount === MAX_SEARCH_PAGES;
   const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } = audit;
   const failedPage = audit.isError || audit.isFetchNextPageError;
-  // The walk must never retry a failed page in a loop: the operator gets a Retry instead.
   const showFirstPageError = failedPage && loaded.length === 0;
 
   const filteredKinds = useMemo(
@@ -201,20 +182,13 @@ export default function Audit() {
     [loaded, category],
   );
 
-  // A different category or kind is a different search: its walk starts from scratch, and the
-  // reason the previous walk stopped does not carry over.
   useEffect(() => {
     setWalkStop(null);
   }, [category, kind]);
 
-  // A category is a client-side view of a window the server pages by id, so fill the first
-  // filtered page by fetching older pages — never filter a window that is silently capped.
-  // The walk finishes for good at the page, the end of the log or the limit; a manual
-  // "load older" afterwards is not answered with a second automatic page.
   useEffect(() => {
     if (category === "all") return;
     if (walkStop !== null) return;
-    // One fetch at a time: never walk underneath a manual refresh or a "load older" click.
     if (isFetching) return;
     if (failedPage) return;
     if (rows.length >= AUDIT_PAGE_SIZE) {
@@ -251,12 +225,9 @@ export default function Audit() {
   const dirty = category !== "all" || kind !== "";
   const categoryLabel = CATEGORIES.find((entry) => entry.id === category)?.label ?? "";
   const searching = category !== "all" && isFetchingNextPage;
-  // True while the category walk still owes pages; announce only once it has settled.
   const walking = category !== "all" && walkStop === null;
   const searchSettled = category !== "all" && !walking && !isFetchingNextPage;
 
-  // A failed "load older" keeps the rows already on screen: only a failed first page
-  // replaces the card with the load error. The page-level error is never both.
   const queryView = {
     status: showFirstPageError
       ? ("error" as const)
@@ -311,8 +282,6 @@ export default function Audit() {
     setKind("");
   };
 
-  // "Load older" is the operator taking the walk over: it ends the automatic fill, so one
-  // click costs one page instead of being answered with a second one.
   const loadOlder = () => {
     setWalkStop((current) => current ?? "manual");
     void fetchNextPage();
@@ -332,7 +301,6 @@ export default function Audit() {
 
       <QueryContent query={queryView} label="audit events">
         <Card>
-          {/* One announcement per finished category search, not one per page fetched. */}
           <span role="status" aria-live="polite" className="sr-only">
             {searchSettled
               ? `Searched the newest ${loaded.length.toLocaleString()} events: ${rows.length.toLocaleString()} matching${capped ? "; the search limit stopped it there" : ""}.`

@@ -5,7 +5,6 @@ import { cx } from "../../lib/cx";
 
 let warnedUnnamed = false;
 
-/** Radix Checkbox with the dashboard's square control and an optional clickable label. */
 export function Checkbox({
   checked,
   indeterminate = false,
@@ -19,9 +18,7 @@ export function Checkbox({
   checked: boolean;
   indeterminate?: boolean;
   onChange: (next: boolean) => void;
-  /** Visible label: rendered beside the control and used as its accessible name. */
   label?: string;
-  /** Accessible name only, for a control whose text sits in a sibling block. */
   ariaLabel?: string;
   disabled?: boolean;
   className?: string;
@@ -36,7 +33,6 @@ export function Checkbox({
     },
     [rootRef],
   );
-  // Self-guard only: callers that name the control by wrapping it in their own <label> pass.
   useEffect(() => {
     if (!import.meta.env?.DEV || label || ariaLabel) return;
     if (!own.current || own.current.closest("label")) return;

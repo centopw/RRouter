@@ -1,9 +1,3 @@
-//! Optional OTLP/HTTP export (`otel` feature).
-//!
-//! Default build: assert that enabling the feature is what brings the OpenTelemetry
-//! crates in, by reading `cargo tree`. Feature build: validate settings, export one span
-//! to a local mock collector and verify the protobuf request, and prove shutdown flushes.
-
 #[cfg(not(feature = "otel"))]
 #[test]
 fn the_default_build_links_no_otel_crates() {
@@ -71,7 +65,6 @@ mod enabled {
             content_type,
             body: body.to_vec(),
         });
-        // Empty protobuf ExportTraceServiceResponse is valid.
         axum::http::StatusCode::OK
     }
 
@@ -94,7 +87,6 @@ mod enabled {
         OtelConfig::validate(endpoint, "rrouter-test", 1.0).expect("valid config")
     }
 
-    /// One request span, the shape the proxy creates. Returns after the span closes.
     fn emit_request_span() {
         let started = telemetry::start(None, None);
         let span =
@@ -152,7 +144,6 @@ mod enabled {
         let subscriber = tracing_subscriber::registry().with(exporter.layer());
         tracing::subscriber::with_default(subscriber, emit_request_span);
 
-        // No explicit flush: shutdown is the last chance for the buffer.
         exporter.shutdown().expect("shutdown flushes");
         let captured = sink.lock().expect("sink").clone();
         assert!(!captured.is_empty(), "shutdown exported the buffered span");
@@ -165,8 +156,6 @@ mod enabled {
                 .expect("exporter builds even when the collector is down");
         let subscriber = tracing_subscriber::registry().with(exporter.layer());
         tracing::subscriber::with_default(subscriber, emit_request_span);
-        // The export fails, but the process keeps running and shutdown is bounded by the
-        // exporter's own timeout.
         let _ = exporter.force_flush();
         let _ = exporter.shutdown();
         tokio::time::sleep(Duration::from_millis(10)).await;

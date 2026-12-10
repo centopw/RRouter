@@ -4,13 +4,6 @@ import { useReducedMotion } from "../lib/media";
 
 export type BrandMarkState = "idle" | "dispatch" | "burst" | "failover" | "error";
 
-/**
- * The animated RRouter mark from the brand guide.
- *
- * The SVG is self-contained: unique gradient/clip/filter ids and prefixed animation
- * classes so the sidebar, auth screens and the live-routing hub can render it at the
- * same time without sharing ids or restarting each other's animations.
- */
 export function BrandMark({
   variant = "compact",
   state = "idle",
@@ -23,11 +16,8 @@ export function BrandMark({
 }: {
   variant?: "full" | "compact";
   state?: BrandMarkState;
-  /** Rotates the switch arc toward the provider the gateway last dispatched to. */
   angleDeg?: number;
-  /** Egress colour for the switch arc; defaults to the mark's cyan. */
   color?: string;
-  /** Pin to light/dark palette; omit to follow the active theme tokens. */
   surface?: "light" | "dark";
   decorative?: boolean;
   className?: string;

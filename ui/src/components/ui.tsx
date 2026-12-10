@@ -1,7 +1,5 @@
-/** Unified UI primitive barrel (all 27 atoms and 12 molecules). */
 export { cx } from "../lib/cx";
 
-// Atoms (27 modules)
 export { Badge, type BadgeSize, type BadgeTone } from "./atoms/Badge";
 export { Button } from "./atoms/Button";
 export { Checkbox } from "./atoms/Checkbox";
@@ -30,7 +28,6 @@ export { useCopy } from "./atoms/useCopy";
 export type { Gap } from "./atoms/layout";
 export type { TextVariant, Tone } from "./atoms/typography";
 
-// Molecules (12 modules)
 export { AlertBanner, type AlertTone } from "./molecules/AlertBanner";
 export { Card } from "./molecules/Card";
 export { CardFooter } from "./molecules/CardFooter";

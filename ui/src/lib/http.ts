@@ -1,5 +1,3 @@
-/** Every admin call goes through here: one error shape, one JSON envelope. */
-
 export class ApiError extends Error {
   readonly status: number;
   readonly body: unknown;
@@ -13,16 +11,9 @@ export class ApiError extends Error {
 
 type Json = Record<string, unknown>;
 
-/**
- * Admin API token (`RROUTER_ADMIN_TOKEN`). Kept in sessionStorage, never localStorage: it
- * should not outlive the tab, and the dashboard must be able to authenticate through a
- * reverse proxy where the loopback shortcut does not apply.
- */
 const ADMIN_TOKEN_KEY = "rrouter:admin-token";
 
 export const ADMIN_REQUIRED_EVENT = "rrouter:admin-token-required";
-/** Fired when the admin API answers 401 and no admin token is stored: the guard sends
- *  the operator to `/sign-in`. */
 export const SIGN_IN_REQUIRED_EVENT = "rrouter:sign-in-required";
 
 export function adminToken(): string | null {
@@ -38,7 +29,6 @@ export function setAdminToken(token: string | null): void {
     if (token) window.sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
     else window.sessionStorage.removeItem(ADMIN_TOKEN_KEY);
   } catch {
-    // Storage can be unavailable (private mode); the request simply goes without it.
   }
 }
 
@@ -46,22 +36,17 @@ function isAdminPath(path: string): boolean {
   return path.startsWith("/api/") || path.startsWith("/metrics");
 }
 
-/** Methods that mutate state need the CSRF header when the caller is a dashboard
- *  session; adding it unconditionally is harmless for token and loopback callers. */
 function csrfHeader(method: string | undefined): Record<string, string> {
   const verb = (method ?? "GET").toUpperCase();
   return verb === "GET" || verb === "HEAD" ? {} : { "x-rrouter-csrf": "1" };
 }
 
-/** Public authentication forms own their errors. Profile and session settings require a live login. */
 function needsSession(path: string): boolean {
   return isAdminPath(path) && (
     !path.startsWith("/api/auth/") || /^\/api\/auth\/me(?:[/?]|$)/.test(path)
   );
 }
 
-// A rotation invalidates the old cookie. Parallel queries must share the operation,
-// including a late 401 from a request sent before a successful rotation.
 let rotation: Promise<boolean> | null = null;
 let sessionVersion = 0;
 function rotateSession(): Promise<boolean> {
@@ -117,13 +102,11 @@ export async function responseError(res: Response): Promise<ApiError> {
   return new ApiError(res.status, message, body);
 }
 
-/** Export uses the same session recovery as other dashboard requests. */
 export async function download(path: string): Promise<{ blob: Blob; filename: string | null }> {
   const res = await fetchResponse(path);
   return { blob: await res.blob(), filename: attachmentName(res.headers.get("content-disposition")) };
 }
 
-/** Save a downloaded blob under `filename` and release the object URL. */
 export function saveBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
@@ -132,11 +115,9 @@ export function saveBlob(blob: Blob, filename: string): void {
   document.body.appendChild(link);
   link.click();
   link.remove();
-  // Revoking immediately can cancel the download in Safari; one tick is enough.
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-/** `filename="x.csv"`, or RFC 5987 `filename*=UTF-8''x.csv`; null when unnamed. */
 function attachmentName(header: string | null): string | null {
   if (!header) return null;
   const encoded = /filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1]?.trim();

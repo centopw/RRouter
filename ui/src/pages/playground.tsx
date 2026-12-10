@@ -25,11 +25,6 @@ import {
   type Turn,
 } from "./playground/turn-card";
 
-/**
- * A live conversation against the gateway, so an operator can prove a model answers
- * before pointing a client at it. One request per send: the same `/v1` endpoints a
- * client uses, the same auth header, the same SSE frames. Nothing is simulated.
- */
 
 const NO_LEVELS: string[] = [];
 
@@ -66,7 +61,6 @@ export default function Playground() {
   const needsKey = system.data?.require_api_key === true;
   const keyMissing = needsKey && apiKey.trim() === "";
 
-  // Deep-linked `?model=<ref>` from Models, Combos, Aliases, or Logs pre-selects the target.
   useEffect(() => {
     if (!modelParam || models.isLoading) return;
     const trimmed = modelParam.trim();
@@ -79,7 +73,6 @@ export default function Playground() {
     setSearchParams(next, { replace: true });
   }, [modelParam, models.isLoading, models.data, searchParams, setSearchParams]);
 
-  // First usable model is the useful default: the page should send on first open.
   useEffect(() => {
     if (model !== "" || modelParam || !models.data?.length) return;
     const usable = models.data.filter((m) => m.enabled && m.available);
@@ -87,7 +80,6 @@ export default function Playground() {
     if (pick) setModel(pick.ref);
   }, [model, modelParam, models.data]);
 
-  // "Open in Playground" on the Templates page hands the body over as a query param.
   useEffect(() => {
     if (!templateParam || !templates.data) return;
     const row = templates.data.find((template) => template.id === templateParam);
@@ -131,7 +123,6 @@ export default function Playground() {
     if (Number.parseFloat(temp) > tempInfo.max) setTemp(String(tempInfo.max));
   }, [temp, tempInfo.max]);
 
-  // Escape stops a stream even when focus left the composer.
   useEffect(() => {
     if (!streaming) return;
     const onKey = (event: KeyboardEvent) => {
@@ -141,7 +132,6 @@ export default function Playground() {
     return () => window.removeEventListener("keydown", onKey);
   }, [streaming]);
 
-  // A route change must not leave an SSE connection or scheduled RAF running in the background.
   useEffect(
     () => () => {
       abortRef.current?.abort();
@@ -153,7 +143,6 @@ export default function Playground() {
     [],
   );
 
-  // 48px scroll-anchor hysteresis: keep pinned during streaming unless the user scrolls up.
   useEffect(() => {
     const el = transcriptRef.current;
     if (!el || !pinnedToBottomRef.current) return;

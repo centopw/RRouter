@@ -1,30 +1,3 @@
-//! Webhook delivery worker and the audit→event mapping.
-//!
-//! The queue lives in SQLite (`events_outbox`, see `rrouter-store`); this module owns the
-//! network side. Nothing here runs on a request path: handlers only enqueue, and the
-//! worker started by [`spawn`] polls due rows, signs each body with its receiver's secret,
-//! POSTs it, and records the outcome.
-//!
-//! # Delivery contract
-//!
-//! The body is the exact bytes stored in the outbox (already redacted by
-//! [`events::Event::new`]). Headers are `x-rrouter-event`, `x-rrouter-delivery` and
-//! `x-rrouter-signature`; the signature is `t=<unix>,v1=<hex hmac-sha256>` over
-//! `"<timestamp>.<body>"`, verified by receivers with [`events::verify`]. The timestamp is
-//! the attempt time, so rotating an environment secret takes effect on the next try.
-//!
-//! # Retries
-//!
-//! [`events::RetryPolicy`] decides: bounded exponential backoff with deterministic jitter,
-//! then a terminal `dead` row. Attempts are counted when a row is claimed, so a crash
-//! mid-delivery still consumes an attempt once the lease is reclaimed.
-//!
-//! # Fan-out
-//!
-//! One event may match several endpoints (and `*`). Every matching endpoint is tried; the
-//! row is completed only when all of them answered 2xx. A retry re-sends to endpoints that
-//! already succeeded — receivers dedupe on `x-rrouter-delivery`, which is the outbox id.
-
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -40,28 +13,20 @@ use crate::events::{
     HEADER_SIGNATURE,
 };
 
-/// Events delivered per poll tick, and the cap on simultaneous deliveries.
 pub const DELIVERY_CONCURRENCY: usize = 4;
-/// How often the worker looks for due rows.
 pub const POLL_INTERVAL: Duration = Duration::from_secs(1);
-/// Upper bound on one receiver's response.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
-/// Terminal rows are pruned once an hour.
 const PRUNE_EVERY_SECS: i64 = 3_600;
 
-/// What one poll tick did, for logs and tests.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeliveryReport {
     pub claimed: usize,
     pub delivered: usize,
-    /// Rows that had no enabled subscriber; terminal, and never counted as delivered.
     pub unmatched: usize,
     pub retried: usize,
     pub dead: usize,
 }
 
-/// Start the delivery worker. It exits when `stop` is notified; the caller keeps the
-/// handle and may abort it on shutdown, so no task outlives the server.
 pub fn spawn(
     store: Arc<Store>,
     http: reqwest::Client,
@@ -72,7 +37,6 @@ pub fn spawn(
 
 async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
     let mut now = crate::now_unix();
-    // A crash mid-delivery leaves rows leased; reclaim them before serving traffic.
     match store.recover_stale_events(now).await {
         Ok(0) => {}
         Ok(n) => tracing::info!(rows = n, "webhook worker reclaimed interrupted deliveries"),
@@ -110,8 +74,6 @@ async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
     tracing::info!("webhook worker stopped");
 }
 
-/// Claim and deliver up to `limit` due rows at `now`. Public so tests drive delivery with a
-/// fixed clock instead of sleeping.
 pub async fn deliver_due(
     store: &Store,
     http: &reqwest::Client,
@@ -126,8 +88,6 @@ pub async fn deliver_due(
     if events.is_empty() {
         return Ok(report);
     }
-    // Bounded fan-out: at most `limit` deliveries in flight, and the tick does not return
-    // until they settle.
     let outcomes = stream::iter(events)
         .map(|event| deliver_one(store, http, event, now))
         .buffer_unordered(limit.max(1))
@@ -147,7 +107,6 @@ pub async fn deliver_due(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AttemptOutcome {
     Delivered,
-    /// Terminal: nothing subscribed, so nothing was sent.
     Unmatched,
     Retried,
     Dead,
@@ -161,8 +120,6 @@ async fn deliver_one(
 ) -> AttemptOutcome {
     match post_event(store, http, &event, now).await {
         Ok(0) => {
-            // No enabled subscriber: terminal, but not a delivery. `delivered_at` stays
-            // NULL so the status screen and counters cannot claim an event was sent.
             let note = "no enabled subscriber for this event type";
             if let Err(e) = store.unmatched_event(&event.id, note).await {
                 tracing::warn!(event = %event.id, error = %e, "webhook unmatched but not recorded");
@@ -181,8 +138,6 @@ async fn deliver_one(
             let policy = RetryPolicy::default();
             match policy.next_attempt(now, event.attempts) {
                 NextAttempt::RetryIn(delay) => {
-                    // Seconds granularity: round up so sub-second jitter never becomes a
-                    // zero-delay retry that spins the poll loop.
                     let delay_secs = delay.as_secs().max(1) as i64;
                     let next_at = now.saturating_add(delay_secs);
                     match store
@@ -199,8 +154,6 @@ async fn deliver_one(
                 }
                 NextAttempt::Drop(reason) => {
                     tracing::debug!(event = %event.id, reason = reason.as_str(), "webhook dropped");
-                    // Attempts were already counted at claim; `max_attempts = 1` makes the
-                    // transition terminal in the same statement.
                     let note = format!("{error}; dropped: {}", reason.as_str());
                     if let Err(e) = store.fail_event(&event.id, now, &note, 1).await {
                         tracing::warn!(event = %event.id, error = %e, "could not record webhook drop");
@@ -212,8 +165,6 @@ async fn deliver_one(
     }
 }
 
-/// POST one event to every enabled subscriber. Returns how many endpoints accepted it;
-/// the first failure aborts the rest, because the row will be retried as a unit.
 async fn post_event(
     store: &Store,
     http: &reqwest::Client,
@@ -261,15 +212,10 @@ async fn post_event(
     Ok(sent)
 }
 
-/// Whether the signing secret named by `secret_env` can be resolved right now. The value
-/// is read and discarded, so the UI can warn before the first delivery without the API
-/// ever carrying the secret.
 pub fn secret_configured(secret_env: &str) -> bool {
     SecretRef::env(secret_env).resolve().is_ok()
 }
 
-/// Map an audit kind onto the event vocabulary. Unknown kinds still reach receivers as
-/// `audit.recorded`, so the wire contract never silently drops an administrative action.
 pub fn event_type_for_audit(kind: &str) -> EventType {
     match kind {
         "key_created" => EventType::KeyCreated,
@@ -289,8 +235,6 @@ pub fn event_type_for_audit(kind: &str) -> EventType {
     }
 }
 
-/// Queue the audit row's event. The payload is built through [`Event::new`], which redacts
-/// free text before it can reach the outbox.
 pub async fn enqueue_audit(
     store: &Store,
     kind: &str,
@@ -308,7 +252,6 @@ pub async fn enqueue_audit(
     enqueue_event(store, event_type, data).await
 }
 
-/// Enqueue an event with a fresh id. Returns `false` when the id was already queued.
 pub async fn enqueue_event(store: &Store, kind: EventType, data: Value) -> Result<bool> {
     let event = Event::new(kind, crate::now_unix(), data);
     let payload = String::from_utf8(event.to_json())

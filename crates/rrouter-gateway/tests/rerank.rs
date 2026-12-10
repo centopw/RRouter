@@ -1,6 +1,3 @@
-//! `/v1/rerank` end to end: the real axum app over `oneshot`, talking to a real mock
-//! upstream through `base_url_override` — the same path a Cohere or Jina connection takes.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -22,9 +19,6 @@ use tower::ServiceExt;
 
 mod support;
 
-// ------------------------------------------------------------------------- mock upstream
-
-/// One recorded upstream request: path, JSON body, headers.
 type Recorded = (String, Value, Vec<(String, String)>);
 
 #[derive(Clone)]
@@ -34,7 +28,6 @@ struct Mock {
 
 struct MockInner {
     hits: AtomicUsize,
-    /// One entry per request, in order.
     seen: Mutex<Vec<Recorded>>,
     replies: Mutex<Vec<(u16, Value)>>,
     url: String,
@@ -63,7 +56,6 @@ impl Mock {
         mock
     }
 
-    /// Origin only, so the route must keep the provider's native path.
     fn url(&self) -> String {
         self.inner.url.clone()
     }
@@ -118,8 +110,6 @@ async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
     (status, Json(reply.1)).into_response()
 }
 
-// ----------------------------------------------------------------------------- harness
-
 struct Harness {
     state: Arc<AppState>,
     router: Router,
@@ -142,8 +132,6 @@ fn config(require_api_key: bool) -> Config {
         admin_token: None,
         max_concurrency: 0,
         max_attempts: 4,
-        // One send per candidate: a 500 falls straight over to the next connection, which
-        // is what the fallback test asserts.
         retry_attempts: 0,
         retry_base_ms: 0,
         retry_max_ms: 0,
@@ -168,7 +156,6 @@ fn config(require_api_key: bool) -> Config {
 
 fn build_state(config: Config) -> AppState {
     let data_dir = config.data_dir.clone();
-    // The same dispatcher `serve` builds, so the retry policy under test is the real one.
     let dispatcher = Arc::new(rrouter_gateway::state::dispatcher(&config));
     let concurrency = rrouter_gateway::state::concurrency_for(config.max_concurrency);
     AppState {
@@ -211,7 +198,6 @@ fn harness(require_api_key: bool) -> Harness {
 }
 
 impl Harness {
-    /// One connection for `provider`, pointed at `mock`, with an explicit priority.
     async fn connect(&self, provider: &str, mock: &Mock, priority: i32, api_key: &str) {
         let creds = Credentials {
             api_key: Some(api_key.to_string()),
@@ -274,8 +260,6 @@ impl Harness {
     }
 }
 
-// ---------------------------------------------------------------------------- fixtures
-
 fn request() -> Value {
     json!({
         "model": "cohere/rerank-v3.5",
@@ -289,7 +273,6 @@ fn request() -> Value {
     })
 }
 
-/// Cohere v1, verbatim from the reference: no echoed model, billing under `meta`.
 fn cohere_ok() -> Value {
     json!({
         "results": [
@@ -299,8 +282,6 @@ fn cohere_ok() -> Value {
         "meta": {"api_version": {"version": "1"}, "billed_units": {"search_units": 1}}
     })
 }
-
-// ------------------------------------------------------------------------------- tests
 
 #[tokio::test]
 async fn rerank_returns_the_canonical_shape_and_records_an_unmetered_row() {
@@ -315,7 +296,6 @@ async fn rerank_returns_the_canonical_shape_and_records_an_unmetered_row() {
         "responses carry an id"
     );
 
-    // The canonical client shape, with the provider's document flattened to text.
     assert_eq!(body["model"], json!("rerank-v3.5"));
     assert_eq!(body["results"][0]["index"], json!(1));
     assert_eq!(
@@ -325,7 +305,6 @@ async fn rerank_returns_the_canonical_shape_and_records_an_unmetered_row() {
     assert_eq!(body["usage"]["search_units"], json!(1));
     assert_eq!(body["usage"]["input_tokens"], json!(0));
 
-    // The provider saw the canonical body at its native path, with the key in a header.
     let seen = mock.seen();
     assert_eq!(seen.len(), 1);
     assert_eq!(
@@ -347,7 +326,6 @@ async fn rerank_returns_the_canonical_shape_and_records_an_unmetered_row() {
         Some("Bearer co-secret-key")
     );
 
-    // One row, the endpoint named, no tokens invented.
     let rows = h.usage().await;
     assert_eq!(rows.len(), 1, "{rows:?}");
     assert_eq!(rows[0].endpoint.as_deref(), Some("/v1/rerank"));
@@ -359,7 +337,6 @@ async fn rerank_returns_the_canonical_shape_and_records_an_unmetered_row() {
     assert_eq!(rows[0].cost_micros, 0);
     assert_eq!(rows[0].error, None);
 
-    // The attempt log reads back under the id the client was given.
     let request_id: uuid::Uuid = headers["x-request-id"]
         .to_str()
         .expect("id")
@@ -416,9 +393,6 @@ async fn a_failing_provider_falls_back_to_the_next_connection() {
     assert_eq!(rows[0].provider, "cohere");
 }
 
-/// A `provider/model` ref is authoritative for a reviewed manifest provider: the planner
-/// splits it (every compiled provider counts, manifests included) and the route sends the
-/// bare id — the ref itself is never forwarded as a model name.
 #[tokio::test]
 async fn a_manifest_provider_ref_routes_to_that_provider_with_its_bare_model_id() {
     let cohere = Mock::start(vec![(200, cohere_ok())]).await;
@@ -433,7 +407,6 @@ async fn a_manifest_provider_ref_routes_to_that_provider_with_its_bare_model_id(
     )])
     .await;
     let h = harness(false);
-    // Cohere holds the better priority, so only the ref itself can keep it out of the plan.
     h.connect("cohere", &cohere, 0, "co-key").await;
     h.connect("jina", &jina, 1, "jina-key").await;
 
@@ -557,7 +530,6 @@ async fn the_provider_key_never_appears_in_a_response() {
         Some("Bearer co-secret-7f3a91")
     );
 
-    // And on the failure path, where error text and the usage row could leak it.
     let dead = Mock::start(vec![(401, json!({"message": "invalid api token"}))]).await;
     let failing = harness(false);
     failing.connect("cohere", &dead, 0, SECRET).await;
@@ -572,8 +544,6 @@ async fn the_provider_key_never_appears_in_a_response() {
     }
 }
 
-/// The dashboard's rerank page sends only the query and documents: the stored default is
-/// the routed ref, and the provider still receives its own bare model id.
 #[tokio::test]
 async fn a_missing_model_falls_back_to_the_stored_rerank_default() {
     let mock = Mock::start(vec![(200, cohere_ok())]).await;

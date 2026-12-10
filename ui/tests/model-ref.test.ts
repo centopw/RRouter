@@ -1,9 +1,3 @@
-/**
- * Pure model-ref resolution, canonical copy refs, alternate spellings, and Activity
- * display helpers (`requestedRefOf`, `routedTargetOf`, `sameAsRef`).
- *
- * Run with `npm test` (Node's built-in runner over the TS sources).
- */
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { Model } from "../src/lib/api.ts";
@@ -155,7 +149,6 @@ test("routedTargetOf resolves actual provider/model served across all spellings"
     routedTargetOf({ provider: "opencode-go", model: "deepseek-v4" }, REGISTRY),
     "opencode-go/deepseek-v4",
   );
-  // Failed before dispatch: no provider was served.
   assert.equal(routedTargetOf({ provider: "", model: "missing" }, REGISTRY), "");
 });
 
@@ -182,7 +175,6 @@ test("sameAsRef flags alternate spellings neutrally and stays null when spelling
     ),
     "opencode-go/deepseek-v4",
   );
-  // Exact match with canonical ref -> no note.
   assert.equal(
     sameAsRef(
       {
@@ -194,7 +186,6 @@ test("sameAsRef flags alternate spellings neutrally and stays null when spelling
     ),
     null,
   );
-  // Failed before dispatch -> no destination, so no same-as note.
   assert.equal(
     sameAsRef(
       {
@@ -261,7 +252,6 @@ test("canonicalRef and alsoMatches honor server-emitted reference and also_match
     "ocg/deepseek-v4",
     "opencode-go/deepseek-v4",
   ]);
-  // Explicit draft group override still takes precedence on the Models board.
   assert.equal(canonicalRef(serverRow, GROUPS, "g-main"), "main/ocg/deepseek-v4");
   assert.equal(canonicalRef(serverRow, GROUPS, "provider:opencode-go"), "opencode-go/deepseek-v4");
 });

@@ -1,12 +1,3 @@
-/**
- * Shared pace/plan/account formatting helpers for `/usage` and `/providers` previews.
- *
- * The single-account `<Headline>` hero card was deleted in the multi-provider Limits Board
- * redesign (`design/usage-redesign.md`); these pure formatters and `AccountLink` stay here
- * with stable export names and signatures because `providers/account-preview.tsx` imports
- * `paceSentence` from this module.
- */
-
 import { Link } from "react-router-dom";
 import type { AccountSubscription, Connection } from "../../lib/api";
 import { cx } from "../../components/ui";
@@ -20,7 +11,6 @@ function clock(ms: number): string {
   return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
-/** "Nov 27", or "at 14:30" when it is less than a day away; "~" when the window is a guess. */
 export function hitWhen(pace: Pace, now: number): string {
   if (pace.limitHitAt === null) return "";
   const at =
@@ -28,7 +18,6 @@ export function hitWhen(pace: Pace, now: number): string {
   return pace.approximate ? `~${at}` : at;
 }
 
-/** What the forecast says, or `null` when there is none to give. */
 export function paceSentence(pace: Pace, now: number): string | null {
   switch (pace.state) {
     case "exhausted":
@@ -44,7 +33,6 @@ export function paceSentence(pace: Pace, now: number): string | null {
   }
 }
 
-/** "Renews Dec 18" for windows of a day or more, "resets in 2h 1m" for shorter ones. */
 export function renewalText(risk: WindowRisk): string {
   const { window } = risk;
   if (window.resets_at === null) return "";
@@ -54,7 +42,6 @@ export function renewalText(risk: WindowRisk): string {
   return resetsIn(window.resets_at);
 }
 
-/** "Claude Max": provider plus the plan the provider reported, when it did. */
 export function planTitle(account: AccountSubscription): string {
   const provider = providerLabel(account.provider);
   return account.plan ? `${provider} ${capitalized(account.plan)}` : provider;
@@ -66,7 +53,6 @@ export function accountName(account: AccountSubscription, connections?: Connecti
   return account.name ?? providerLabel(account.provider);
 }
 
-/** Account name as a link that opens its drawer on /providers (`?inspect=`). */
 export function AccountLink({
   account,
   connections,

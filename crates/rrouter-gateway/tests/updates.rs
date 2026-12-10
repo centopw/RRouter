@@ -1,6 +1,3 @@
-//! Update checks against a mock GitHub: conditional requests, redirect fallback, token
-//! handling, and rate-limit backoff. No test reaches the real network.
-
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
@@ -20,9 +17,6 @@ use serde_json::{json, Value};
 
 mod support;
 
-/// The module keeps process-wide status; tests take this lock so scenarios cannot
-/// interleave with each other. `tokio::sync::Mutex` so the guard can be held across the
-/// awaits of a test without the `await_holding_lock` lint firing.
 async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
     static LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     LOCK.lock().await
@@ -259,8 +253,6 @@ async fn a_cached_release_from_an_older_build_is_dropped_and_rechecked() {
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
 
-    // What a previous build left behind: a fresh check, its ETag, and a release that is
-    // now older than the running binary.
     rrouter_gateway::settings::merge(
         &state,
         json!({ "update_check": {
@@ -420,7 +412,6 @@ async fn a_rate_limited_api_sets_backoff_and_a_second_automatic_check_sends_noth
             status: 200,
             body: "tag".into(),
         },
-        // The manual check during backoff falls back to the redirect again.
         Reply::Redirect {
             status: 302,
             location: format!("{base}/releases/tag/v9.9.7"),
@@ -530,7 +521,6 @@ async fn an_api_failure_falls_back_and_keeps_cached_notes_while_never_echoing_th
     let (state, _dir) = harness();
     let token = "ghp_secret_token_value";
 
-    // Seed notes through a successful API call first.
     mock.plan(vec![Reply::Json {
         status: 200,
         headers: vec![],
@@ -540,7 +530,6 @@ async fn an_api_failure_falls_back_and_keeps_cached_notes_while_never_echoing_th
         .await
         .expect("seed");
 
-    // Then the API breaks; discovery falls back to the redirect.
     mock.plan(vec![
         Reply::Status(500),
         Reply::Redirect {

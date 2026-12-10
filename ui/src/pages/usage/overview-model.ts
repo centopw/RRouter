@@ -1,15 +1,3 @@
-/**
- * Pure data model for the `/usage` Overview layout:
- * - Filters the Providers table strictly to accounts with tracked quota (`hasLimits === true`).
- * - Buckets each account's plan windows and operator caps into 5h / Daily / Weekly / Monthly.
- * - Derives the 4 top KPI tiles (Peak usage, Active providers, Estimated days left, Total spend)
- *   strictly from real gateway data (`pace.ts`, connections, summary totals).
- * - Derives Quota Alerts (exhausted, on-pace-to-hit, high utilization, resetting soon, limit errors).
- * - Builds the Usage Breakdown donut and Usage Trend time-series across all providers.
- *
- * No React, no Vite-only globals: every rule is unit-tested in `ui/tests/usage-board.test.ts`.
- */
-
 import type { RangeSpec } from "../../lib/activity";
 import type { SubscriptionWindow, UsageModelBucket } from "../../lib/api";
 import type { ProviderNode, Totals } from "./aggregate.ts";
@@ -39,31 +27,20 @@ export const WINDOW_COLUMNS: ReadonlyArray<{ id: WindowColumnId; label: string }
 export type WindowCellData = {
   kind: "plan" | "operator";
   percent: number;
-  /** Primary top-left figure: e.g. "54%" for plan windows, or "1.2K / 5K" for operator caps. */
   primary: string;
-  /** Secondary top-right cue: e.g. "10d left" or "54%". */
   meta: string;
-  /** Projected % at reset for plan windows (tick on bar), or `null`. */
   tick: number | null;
-  /** Notable warning/exhausted line under the bar, or `null` when quiet. */
   notable: { text: string; tone: "neg" | "warn" } | null;
-  /** Accessible name for the progressbar. */
   ariaLabel: string;
   windowId: string;
 };
 
 export type BucketedWindows = Record<WindowColumnId, WindowCellData | null>;
 
-/**
- * Only accounts whose quota we actually track (at least one provider plan window or
- * operator cap) belong in the Providers quota table. Accounts without tracked limits stay
- * out of the table while still contributing to range spend, breakdown, and trend totals.
- */
 export function trackedQuotaAccounts(items: ReadonlyArray<BoardAccount>): BoardAccount[] {
   return items.filter((item) => item.hasLimits);
 }
 
-/** Map a provider plan window onto one of the 4 overview table columns. */
 export function classifyWindowColumn(
   window: Pick<SubscriptionWindow, "id" | "label" | "window_seconds">,
 ): WindowColumnId {
@@ -161,7 +138,6 @@ function betterCell(current: WindowCellData | null, candidate: WindowCellData): 
   return candidate.percent > current.percent ? candidate : current;
 }
 
-/** Bucket all plan windows and operator caps of one account into 5h / Daily / Weekly / Monthly. */
 export function bucketAccountWindows(account: BoardAccount, now: number): BucketedWindows {
   const buckets: BucketedWindows = {
     "5h": null,
@@ -213,14 +189,6 @@ export type OverviewKpis = {
   };
 };
 
-/**
- * Compute the 4 top KPI tiles strictly from real data:
- * - Peak usage: highest window % among active tracked accounts (never sums percents).
- * - Active providers: distinct connected providers (active / total) + tracked quota count.
- * - Estimated days left: derived from `pace.ts` earliest projected `limitHitAt` across active
- *   tracked accounts, or "On track" when every window clears reset cleanly.
- * - Total spend: range totals across ALL providers (tracked + untracked).
- */
 export function computeOverviewKpis(input: {
   boardAccounts: ReadonlyArray<BoardAccount>;
   trackedAccounts: ReadonlyArray<BoardAccount>;
@@ -231,7 +199,6 @@ export function computeOverviewKpis(input: {
 }): OverviewKpis {
   const { boardAccounts, trackedAccounts, totals, isAdmin, quotaLoaded, now } = input;
 
-  // Distinct provider counts across all connected accounts.
   const providerActive = new Map<string, boolean>();
   for (const item of boardAccounts) {
     const prev = providerActive.get(item.provider) ?? false;
@@ -245,7 +212,6 @@ export function computeOverviewKpis(input: {
 
   const activeTracked = trackedAccounts.filter((item) => item.isActive);
 
-  // Peak usage across all active tracked windows & operator caps.
   let peakUsage: OverviewKpis["peakUsage"] = null;
   for (const item of activeTracked) {
     for (const risk of item.windows) {
@@ -270,7 +236,6 @@ export function computeOverviewKpis(input: {
     }
   }
 
-  // Estimated time/days left from real pace projections.
   let estimatedDaysLeft: OverviewKpis["estimatedDaysLeft"];
   if (!isAdmin) {
     estimatedDaysLeft = {
@@ -408,14 +373,6 @@ export type QuotaAlert = {
 
 const SEVERITY_RANK: Record<QuotaAlertSeverity, number> = { neg: 0, warn: 1, info: 2 };
 
-/**
- * Derive real quota alerts from tracked active accounts:
- * - Exhausted windows / caps (neg)
- * - Windows on pace to hit limit before reset (warn)
- * - Windows or caps at >= 75% utilization (warn)
- * - Windows >= 25% resetting soon (info)
- * - Limit fetch errors (warn)
- */
 export function buildQuotaAlerts(
   trackedAccounts: ReadonlyArray<BoardAccount>,
   now: number,
@@ -501,7 +458,6 @@ export function buildQuotaAlerts(
         continue;
       }
 
-      // Reset soon cue for moderately used windows so operators know headroom refreshes soon.
       const col = classifyWindowColumn(window);
       const soonThreshold = col === "5h" ? 2 * HOUR_MS : 48 * HOUR_MS;
       if (window.used_percent >= 25 && resetMs !== null && resetMs > 0 && resetMs <= soonThreshold) {
@@ -563,11 +519,6 @@ const SERIES_VARS = [
   "var(--color-series-6)",
 ] as const;
 
-/**
- * Provider share donut across ALL providers (tracked and untracked). Excludes unrouted
- * `provider === ""` buckets because they never reached a provider (shown in Unrouted).
- * Uses tokens when any tokens were served, falling back honestly to requests when 0 tokens.
- */
 export function buildUsageBreakdown(
   providers: ReadonlyArray<ProviderNode>,
   providerDisplayMap?: ReadonlyMap<string, string>,
@@ -626,16 +577,13 @@ export type TrendSeries = {
 
 export type UsageTrend = {
   metric: "tokens" | "requests";
-  /** Bucket start times (unix seconds), oldest to newest. */
   starts: number[];
   total: number[];
-  /** Spend per bucket in micros (used for the Spend KPI tile sparkline). */
   spendMicros: number[];
   providers: TrendSeries[];
   maxValue: number;
 };
 
-/** Aligned bucket start times matching `lib/activity.ts` `windowStarts`. */
 function alignedStarts(spec: Pick<RangeSpec, "seconds" | "cells">, nowSeconds: number): number[] {
   const last = Math.floor(nowSeconds / spec.seconds) * spec.seconds;
   const first = last - (spec.cells - 1) * spec.seconds;
@@ -644,10 +592,6 @@ function alignedStarts(spec: Pick<RangeSpec, "seconds" | "cells">, nowSeconds: n
   return out;
 }
 
-/**
- * Fold `/api/usage/series?by=model` buckets into a multi-line provider trend: Total + up to
- * 3 busiest providers across the range, plus per-bucket spend for the Spend sparkline.
- */
 export function buildUsageTrend(
   buckets: ReadonlyArray<UsageModelBucket>,
   range: Pick<RangeSpec, "seconds" | "cells">,
@@ -694,7 +638,6 @@ export function buildUsageTrend(
     .map(([provider, entry], idx) => ({
       id: provider,
       label: resolveProviderDisplay(provider, providerDisplayMap).label,
-      // Reserve series-1 for Total; providers take series-2..4.
       color: SERIES_VARS[idx + 1]!,
       values: entry.values,
     }));

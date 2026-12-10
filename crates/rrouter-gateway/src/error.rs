@@ -1,11 +1,8 @@
-//! Error bodies in the shape each inbound dialect's clients expect.
-
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use rrouter_core::{Dialect, Error};
 use serde_json::{json, Value};
 
-/// `(type, code)` pair emitted for a given HTTP status.
 pub fn error_kind(status: u16) -> (&'static str, &'static str) {
     match status {
         400 => ("invalid_request_error", ""),
@@ -19,26 +16,15 @@ pub fn error_kind(status: u16) -> (&'static str, &'static str) {
     }
 }
 
-/// The `error` object common to both shapes.
 pub fn error_object(status: u16, message: &str) -> Value {
     error_object_with(status, message, None)
 }
 
-/// [`error_object`] with an explicit `code`, used by governance errors whose machine
-/// reason (`api_key_inactive`, `model_not_allowed`, …) is not the status default.
 pub fn error_object_with(status: u16, message: &str, code: Option<&str>) -> Value {
     let (kind, default_code) = error_kind(status);
     json!({ "message": message, "type": kind, "code": code.unwrap_or(default_code) })
 }
 
-/// Body for a non-streaming failure. Anthropic clients expect the top-level
-/// `{"type":"error","error":{...}}` envelope; everyone else gets `{"error":{...}}`.
-///
-/// An upstream failure keeps the provider's own `type`, `code` and `param`: client SDKs
-/// and retry policies branch on those fields, and rebuilding the body from a formatted
-/// message turned every provider failure into the same opaque shape. Governance errors
-/// (our own 403/429 refusals) keep their stable codes, because there is no upstream body
-/// to preserve.
 pub fn error_body(inbound: Dialect, err: &Error) -> Value {
     let status = err.status();
     if let Error::Upstream { body, payload, .. } = err {
@@ -52,7 +38,6 @@ pub fn error_body(inbound: Dialect, err: &Error) -> Value {
     }
 }
 
-/// Complete HTTP response for a failed request.
 pub fn error_response(inbound: Dialect, err: &Error) -> Response {
     let status = StatusCode::from_u16(err.status()).unwrap_or(StatusCode::BAD_GATEWAY);
     let mut resp = (status, axum::Json(error_body(inbound, err))).into_response();
@@ -65,7 +50,6 @@ pub fn error_response(inbound: Dialect, err: &Error) -> Response {
     resp
 }
 
-/// One SSE frame carrying a mid-stream error, in the inbound wire shape.
 pub fn error_frame(inbound: Dialect, err: &Error) -> String {
     let body = error_body(inbound, err);
     let data = body.to_string();
@@ -75,7 +59,6 @@ pub fn error_frame(inbound: Dialect, err: &Error) -> String {
     }
 }
 
-/// A `501` for endpoints RRouter intentionally does not implement.
 pub fn not_implemented(inbound: Dialect, what: &str) -> Response {
     let message = format!("{what} is not supported by RRouter");
     let obj = error_object(StatusCode::NOT_IMPLEMENTED.as_u16(), &message);
@@ -90,8 +73,6 @@ pub fn not_implemented(inbound: Dialect, what: &str) -> Response {
 mod tests {
     use super::*;
 
-    /// The status, the body's code and the `Retry-After` header describe one fact; a
-    /// client must not have to reconcile three different answers.
     #[test]
     fn rate_limited_body_and_retry_after_agree() {
         let err = Error::Limited {
@@ -118,7 +99,6 @@ mod tests {
             "{body}"
         );
 
-        // The Anthropic envelope says the same thing in its own shape.
         let body = error_body(Dialect::AnthropicMessages, &err);
         assert_eq!(body["type"], "error", "{body}");
         assert_eq!(body["error"]["code"], "rate_limited", "{body}");

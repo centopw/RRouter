@@ -1,9 +1,3 @@
-//! `/api/quota-pings` — subscription auto-ping configuration and next-run preview.
-//!
-//! One row exists for every active `claude`/`codex` OAuth connection, even before an
-//! operator configures it (defaults: mode `off`). The scheduler lives in
-//! [`crate::quota_ping`]; this module only writes configuration and reads the plan.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -20,7 +14,6 @@ use crate::quota_ping_plan::{
 };
 use crate::state::AppState;
 
-/// Providers with subscription windows this feature can warm.
 fn supported(conn: &Connection) -> bool {
     conn.is_active
         && conn.auth_type == "oauth"
@@ -74,7 +67,6 @@ fn used(usage: Option<&crate::provider_usage::AccountUsage>) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Every active supported connection with its effective configuration and preview.
 pub(crate) async fn rows(state: &AppState) -> rrouter_core::Result<Vec<Value>> {
     let connections: Vec<Connection> = state
         .store
@@ -166,7 +158,6 @@ fn string_field(value: &Value, field: &str) -> Result<Option<String>, rrouter_co
     }
 }
 
-/// `PUT /api/quota-pings/{connection_id}` — any subset; returns the updated row.
 pub async fn update(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,

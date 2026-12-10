@@ -7,13 +7,9 @@ type ButtonSize = "sm" | "md" | "lg";
 const SECONDARY_STYLE =
   "border border-[var(--color-line-strong)] bg-surface text-fg not-aria-disabled:hover:bg-surface-3 aria-disabled:border-line aria-disabled:bg-surface-2 aria-disabled:text-faint";
 
-/* A ghost is a text action with no resting chrome; hover is the only affordance.
-   It is NOT a second bordered button — that role belongs to `secondary`. */
 const GHOST_STYLE =
   "border border-transparent bg-transparent text-fg not-aria-disabled:hover:bg-surface-3 aria-disabled:bg-transparent aria-disabled:text-faint";
 
-/* Disabled and pending share one dimmed look: both are set through `aria-disabled` so a
-   loading button keeps the styling of a disabled one without leaving the tab order. */
 const STYLES: Record<ButtonVariant, string> = {
   primary:
     "bg-accent text-[var(--color-accent-ink)] font-semibold border border-transparent not-aria-disabled:hover:bg-[var(--comp-button-primary-hover)] aria-disabled:bg-surface-3 aria-disabled:text-faint",
@@ -50,13 +46,9 @@ export function Button({
   children: ReactNode;
   variant?: ButtonVariant;
   loading?: boolean;
-  /** Announced and shown in place of `children` while `loading`; `Working…` by default. */
   pendingLabel?: string;
-  /** Opt-in directional arrow on CTAs; defaults to `false`. */
   arrow?: boolean;
-  /** `sm`: 28px compact, `md`: 32px standard, `lg`: 44px auth/primary action. */
   size?: ButtonSize;
-  /** Required when the button is icon-only. */
   ariaLabel?: string;
 }) {
   const isDisabled = disabled || loading;
@@ -67,14 +59,7 @@ export function Button({
       type={type}
       title={title}
       aria-label={ariaLabel ?? props["aria-label"]}
-      // No `aria-busy` while loading: a busy subtree suppresses its own live region, and
-      // the pending label below is what announces the state. Callers may still pass one.
-      // A pending button stays focusable and keeps its focus; only a real `disabled` drops it.
       aria-disabled={isDisabled || undefined}
-      // `disabled || loading` is the shared dimmed state, but the native attribute must not
-      // follow `loading`: five callers pass one flag into both props, and a native disable
-      // mid-save drops focus (the finding this button was rewritten for). The click guard
-      // below already makes a pending button inert without leaving the tab order.
       disabled={disabled && !loading}
       onClick={(event) => {
         if (isDisabled) {
@@ -98,8 +83,6 @@ export function Button({
       ) : null}
       {loading ? (
         <>
-          {/* The accessible name must keep the original label: replacing it with
-              `pendingLabel` stops voice control from matching "click Save changes". */}
           <span className="sr-only">{children}</span>
           <span role="status">{pendingLabel}</span>
         </>

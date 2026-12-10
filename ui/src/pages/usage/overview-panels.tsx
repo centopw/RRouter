@@ -1,12 +1,3 @@
-/**
- * Primary panels for the `/usage` Overview layout:
- * - `OverviewKpiRow`: 4 KPI tiles (Peak Usage, Active Providers, Estimated Days Left, Total Spend).
- * - `TrackedProvidersTable`: ONLY providers/accounts whose quota is tracked, with columns
- *   Provider | 5h Limit | Daily Limit | Weekly Limit | Monthly Limit | Status + lazy inline chart.
- * - `QuotaAlertsCard`: real quota alerts derived from pace/limits (at-risk, exhausted, resetting).
- * - `RecentActivityCard`: latest served requests across providers.
- */
-
 import { Fragment } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -38,7 +29,6 @@ import { MiniSparkline } from "./overview-charts";
 import { UsageProviderIcon } from "./provider-badge";
 import { capitalized } from "./quota";
 
-/** 4 KPI tiles across the top of Usage Overview. Every number comes directly from real API data. */
 export function OverviewKpiRow({
   kpis,
   connectionsLoaded,
@@ -182,11 +172,6 @@ function WindowCell({ cell }: { cell: WindowCellData | null }) {
   );
 }
 
-/**
- * Providers quota table: strictly shows ONLY accounts with tracked quota (`hasLimits === true`).
- * Accounts without tracked quota are omitted here (their traffic still counts in KPI totals,
- * Usage Breakdown, Usage Trend, and the secondary full breakdown disclosure).
- */
 export function TrackedProvidersTable({
   accounts,
   rangeLabel,
@@ -375,7 +360,6 @@ export function TrackedProvidersTable({
   );
 }
 
-/** Right-rail Quota Alerts card derived strictly from real tracked pace/limits. */
 export function QuotaAlertsCard({
   alerts,
   isAdmin,
@@ -471,7 +455,6 @@ export function QuotaAlertsCard({
   );
 }
 
-/** Right-rail bottom card: newest served requests across all providers. */
 export function RecentActivityCard({
   events,
   providerDisplayMap,
@@ -483,7 +466,6 @@ export function RecentActivityCard({
   colorByProvider: ReadonlyMap<string, string>;
   loading: boolean;
 }) {
-  // Show the 6 newest requests that reached a provider (unrouted has its own disclosure).
   const items = events.filter((ev) => ev.provider.trim() !== "").slice(0, 6);
 
   return (

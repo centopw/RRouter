@@ -1,14 +1,12 @@
 import { useEffect, useRef, useState } from "react";
 import { useToast } from "../toast";
 
-/** Plain HTTP deployments may only support the selection-based clipboard API. */
 function copySelection(value: string): boolean {
   const previous = document.activeElement;
   const area = document.createElement("textarea");
   area.value = value;
   area.readOnly = true;
   area.style.cssText = "position:fixed;left:0;top:0;opacity:0";
-  // Focus must stay inside the active modal when its focus trap is enabled.
   const host = previous?.closest('[role="dialog"], [role="alertdialog"]') ?? document.body;
   host.appendChild(area);
   try {

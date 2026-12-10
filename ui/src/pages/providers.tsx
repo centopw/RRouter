@@ -44,26 +44,19 @@ export default function Providers() {
   const isAdmin = useIsAdmin();
   const [params, setParams] = useSearchParams();
 
-  // `?team=` (or legacy `?team_id=`) narrows the list inside the caller's own scope; the API
-  // decides which teams those are, so a foreign id is refused rather than silently widened.
   const teamFilter = params.get("team") ?? params.get("team_id") ?? undefined;
   const inspectId = params.get("inspect");
 
   const connections = useConnections(true, teamFilter);
   const providers = useModelProviders();
-  // OAuth sign-in, subscription plans and operator quotas are admin surfaces; a reader
-  // must not fire requests that would only answer 403.
   const oauth = useOAuthProviders(isAdmin);
   const teams = useTeams();
   const quotas = useAccountQuotas(isAdmin);
   const subscriptions = useAccountSubscriptions(isAdmin);
   const usage24h = useUsageSummaryByConnection(24, true, teamFilter);
-  // Both limit sources answered: only then may an account without bars read "no cap set".
   const quotaLoaded = isAdmin && quotas.isSuccess && subscriptions.isSuccess;
-  // A failed limit request is not a role fact: it must say so and offer a retry.
   const quotaFailed = isAdmin && (quotas.isError || subscriptions.isError);
   const quotaError = quotas.error ?? subscriptions.error;
-  // Same split for traffic: an empty map from a failed request is not "no traffic".
   const trafficLoaded = usage24h.status === "success";
   const trafficFailed = usage24h.isError;
 
@@ -72,13 +65,11 @@ export default function Providers() {
   const [initialCustomProtocol, setInitialCustomProtocol] = useState<
     "openai" | "anthropic" | null
   >(null);
-  /** `/providers?add=<provider-id>` opens the credential step on that provider. */
   const [initialProvider, setInitialProvider] = useState<string | null>(null);
   const [signIn, setSignIn] = useState<OAuthProvider | null>(null);
   const [notice, setNotice] = useState<ProviderNotice | null>(null);
   const [codesOpen, setCodesOpen] = useState(false);
   const [removing, setRemoving] = useState<Connection | null>(null);
-  /** The refused account whose re-enable is waiting on its consequence being read. */
   const [reenabling, setReenabling] = useState<Connection | null>(null);
 
   const { invalidate, refreshRegistrySoon, remove, toggle, test, testsById, recordTest } =
@@ -154,7 +145,6 @@ export default function Providers() {
     [params, setParams],
   );
 
-  /** `Configure` on a card, a row menu or a click opens the one drawer. */
   const openConfigure = useCallback(
     (connection: Connection) => {
       if (!isAdmin) return;
@@ -188,7 +178,6 @@ export default function Providers() {
     [params],
   );
 
-  /** Closing either surface drops both keys, so the other deep link cannot re-open behind it. */
   const closeConfigure = useCallback(() => {
     if (!params.has("inspect") && !params.has("add")) return;
     const next = new URLSearchParams(params);
@@ -221,8 +210,6 @@ export default function Providers() {
     setNotice(null);
   };
 
-  // Deep links land here as `?add=custom&protocol=openai|anthropic`; the older
-  // `?custom=openai|anthropic` spelling stays accepted.
   useEffect(() => {
     const legacy = params.get("custom");
     const custom = params.get("add") === "custom" ? params.get("protocol") : legacy;
@@ -240,8 +227,6 @@ export default function Providers() {
     setParams(next, { replace: true });
   }, [params, setParams, isAdmin]);
 
-  // `?add=<provider-id>` opens the add flow straight on that provider's key form, or the
-  // sign-in dialog when the provider only has an OAuth flow.
   useEffect(() => {
     const requested = params.get("add");
     if (!requested || requested === "custom") return;
@@ -485,7 +470,6 @@ export default function Providers() {
             teamName={teamName}
             onConfigure={openConfigure}
             onAdd={(provider) => {
-              // The add flow reads `?add=` on its own, so the card only has to write it.
               const next = new URLSearchParams(params);
               next.delete("inspect");
               next.set("add", provider);

@@ -1,11 +1,3 @@
-//! Self-hosted update checks and deployment-aware upgrades.
-//!
-//! Checking and downloading are safe everywhere: a release is fetched from GitHub, its
-//! SHA-256 is verified, and its archive is unpacked into `data_dir/updates/<version>`.
-//! Applying is only automatic where replacing the running binary is the deployment's
-//! own update mechanism. Containers and Helm releases need their supervisor, so those
-//! report the exact command instead of mutating themselves.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -23,15 +15,10 @@ const RELEASE_TAG_BASE: &str = "https://github.com/centopw/RRouter/releases/tag"
 const RELEASE_DOWNLOAD_BASE: &str = "https://github.com/centopw/RRouter/releases/download";
 const RELEASE_PAGE: &str = "https://github.com/centopw/RRouter/releases";
 const BREW_FORMULA: &str = "rrouter";
-/// Settings key holding the last check so a restart does not immediately re-check.
 const STATE_KEY: &str = "update_check";
-/// Routine automatic checks are due once a day; manual checks ignore this.
 const CHECK_INTERVAL_SECS: i64 = 24 * 60 * 60;
-/// Used when a 403/429 carries no usable `x-ratelimit-reset`.
 const RATE_LIMIT_FALLBACK_SECS: i64 = 15 * 60;
 
-/// Where a check sends its requests. Production uses [`Default`]; tests point every URL
-/// at a local mock so no request ever reaches GitHub.
 #[doc(hidden)]
 #[derive(Debug, Clone)]
 pub struct Endpoints {
@@ -52,8 +39,6 @@ impl Default for Endpoints {
     }
 }
 
-/// The operator's optional GitHub token. `RROUTER_UPDATE_TOKEN` wins, then `GITHUB_TOKEN`;
-/// an empty value is unset. The value is never logged or returned.
 fn update_token() -> Option<String> {
     for name in ["RROUTER_UPDATE_TOKEN", "GITHUB_TOKEN"] {
         if let Ok(value) = std::env::var(name) {
@@ -66,11 +51,8 @@ fn update_token() -> Option<String> {
     None
 }
 
-/// Check state persisted in the settings blob. Only metadata: never a token or URL query.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Persisted {
-    /// The build that wrote this state. A different build (upgrade, downgrade, manual
-    /// binary swap) makes the cached release and its validators meaningless.
     current_version: Option<String>,
     checked_at: Option<i64>,
     etag: Option<String>,
@@ -84,11 +66,6 @@ struct Persisted {
 }
 
 impl Persisted {
-    /// Drop everything another build learned. Without this, a restart after an upgrade
-    /// keeps the old "latest", skips the check as fresh, and a conditional GET with the
-    /// old ETag answers 304 and keeps it forever. State written before this field existed
-    /// has no version and is dropped once. The rate-limit backoff is per IP, not per
-    /// build, so it survives.
     fn trusted(self) -> Self {
         if self.current_version.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
             return self;
@@ -100,29 +77,22 @@ impl Persisted {
     }
 }
 
-/// Whether a URL is a plain `http(s)` URL this build is willing to request. Overrides used
-/// by tests are loopback; production constants are https.
 fn valid_endpoint(url: &str) -> bool {
     url.starts_with("http://") || url.starts_with("https://")
 }
 
-/// Constructed asset URL for a tag, used when the API metadata is unavailable.
 pub fn download_url(tag: &str, asset: &str, base: &str) -> String {
     format!("{}/{}/{}", base.trim_end_matches('/'), tag, asset)
 }
 
-/// `true` when `checked_at` is recent enough that a routine check may skip the network.
 fn freshness_ok(now: i64, persisted: &Persisted) -> bool {
     persisted
         .checked_at
         .is_some_and(|at| now.saturating_sub(at) < CHECK_INTERVAL_SECS)
 }
 
-/// What a completed check should do for the download step.
 enum Discovery {
-    /// API metadata (assets included): download from the exact URLs.
     Api(Value),
-    /// Redirect/tag discovery: downloads are constructed from the tag.
     Tag(String),
 }
 
@@ -144,13 +114,9 @@ fn rate_limit_until(status: u16, headers: &reqwest::header::HeaderMap, now: i64)
         .and_then(|value| value.trim().parse::<i64>().ok())
         .filter(|reset| *reset > now);
     let until = reset.unwrap_or(now + RATE_LIMIT_FALLBACK_SECS);
-    // Small deterministic jitter so a NAT full of gateways does not all retry in the same
-    // second after the reset.
     Some(until + 5 + until.rem_euclid(25))
 }
 
-/// Test hook: clear the in-memory status and re-enable hydration. Integration tests share
-/// one process, and each scenario starts from a fresh server state.
 #[doc(hidden)]
 pub fn reset_for_tests() {
     *STATUS.lock().unwrap_or_else(|e| e.into_inner()) = State::default();
@@ -160,7 +126,6 @@ pub fn reset_for_tests() {
 
 static HYDRATED: AtomicBool = AtomicBool::new(false);
 
-/// Read the persisted check state once per process.
 async fn hydrate(state: &std::sync::Arc<AppState>) {
     if HYDRATED.swap(true, Ordering::SeqCst) {
         return;
@@ -190,8 +155,6 @@ async fn hydrate(state: &std::sync::Arc<AppState>) {
     status.error = persisted.last_error;
 }
 
-/// Write the check state to the settings blob. Best effort: a failed write must not fail
-/// the check itself, and it is logged without any token or body.
 async fn persist(state: &std::sync::Arc<AppState>) {
     let persisted = {
         let status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
@@ -233,30 +196,22 @@ struct State {
     downloaded: Option<PathBuf>,
     phase: Option<String>,
     error: Option<String>,
-    /// HTTP validators for conditional requests (`If-None-Match` / `If-Modified-Since`).
     etag: Option<String>,
     last_modified: Option<String>,
-    /// When the GitHub API may be called again after a 403/429 exhaustion.
     rate_limited_until: Option<i64>,
-    /// Last failure in operator terms; never an upstream body.
     last_error: Option<String>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct Deployment {
-    /// `binary`, `systemd`, `brew`, `docker`, `kubernetes` or `helm`.
     pub kind: String,
     pub label: String,
-    /// Whether this process can finish the upgrade without a supervisor.
     pub automatic: bool,
-    /// Whether an archive is staged here. Docker/Helm/Brew replace the whole install.
     pub can_download: bool,
-    /// The command the operator runs when `automatic` is false.
     pub command: Option<String>,
     pub detail: String,
 }
 
-/// The asset name published by `.github/workflows/release.yml`.
 pub fn target_asset() -> Option<String> {
     let os = match std::env::consts::OS {
         "linux" => "linux",
@@ -271,8 +226,6 @@ pub fn target_asset() -> Option<String> {
     Some(format!("rrouter-{os}-{arch}.tar.gz"))
 }
 
-/// Detect how this process was deployed. `RROUTER_DEPLOYMENT` wins, which matters for
-/// custom images and packaged deployments that cannot be inferred from the filesystem.
 pub fn deployment() -> Deployment {
     if let Ok(raw) = std::env::var("RROUTER_DEPLOYMENT") {
         let kind = raw.trim().to_ascii_lowercase();
@@ -371,8 +324,6 @@ pub async fn snapshot(state: &std::sync::Arc<AppState>) -> Value {
 fn status_json(status: &State, options: &Value) -> Value {
     let deployment = deployment();
     let current = env!("CARGO_PKG_VERSION");
-    // A release older than this build is not "latest" from the operator's point of view:
-    // showing it reads as a downgrade. Only a release at or above this build is reported.
     let latest = status
         .latest
         .as_deref()
@@ -404,8 +355,6 @@ fn set_phase(phase: &str) {
     STATUS.lock().unwrap_or_else(|e| e.into_inner()).phase = Some(phase.to_string());
 }
 
-/// Compare release tags (`v1.2.3`) and semver-ish versions; pre-releases sort below the
-/// same numeric version, and differing segment counts are zero-padded.
 pub fn newer(current: &str, candidate: &str) -> bool {
     fn parts(v: &str) -> (Vec<u64>, String) {
         let v = v.trim().trim_start_matches('v');
@@ -432,9 +381,6 @@ pub fn newer(current: &str, candidate: &str) -> bool {
     !a_suffix.is_empty() && b_suffix.is_empty()
 }
 
-/// Operator-triggered check (the `/api/update/*` routes). Ignores the daily freshness
-/// cache, but never calls the GitHub API before its reset: it falls back to the release
-/// redirect and reports when the API will be available again.
 pub async fn check(state: &std::sync::Arc<AppState>, download: bool) -> Result<Value> {
     check_with(
         state,
@@ -446,8 +392,6 @@ pub async fn check(state: &std::sync::Arc<AppState>, download: bool) -> Result<V
     .await
 }
 
-/// The scheduler entry point: no network while fresh or rate-limited, and no noisy warn
-/// on every restart.
 async fn check_automatic(state: &std::sync::Arc<AppState>, download: bool) -> Result<()> {
     check_with(
         state,
@@ -479,7 +423,6 @@ async fn check_api(
         .header("accept", "application/vnd.github+json")
         .header("user-agent", "rrouter")
         .timeout(Duration::from_secs(20));
-    // A token raises the per-IP limit; it is sent only as a header and never logged.
     request = request.bearer_auth(token);
     if let Some(etag) = &persisted.etag {
         request = request.header(reqwest::header::IF_NONE_MATCH, etag);
@@ -500,8 +443,6 @@ async fn check_api(
         return Ok(ApiResult::RateLimited { until });
     }
     if !status.is_success() {
-        // The body of a GitHub error can be HTML or a JSON blob; it is useless to an
-        // operator and must not become a WARN on every check.
         return Err(Error::Transport(format!(
             "GitHub API returned HTTP {}",
             status.as_u16()
@@ -535,7 +476,6 @@ async fn check_api(
     })
 }
 
-/// Version discovery without the REST API: follow `releases/latest` to `/releases/tag/vX`.
 async fn discover_via_redirect(state: &AppState, endpoints: &Endpoints) -> Result<String> {
     let response = state
         .http
@@ -593,8 +533,6 @@ async fn load_persisted(state: &std::sync::Arc<AppState>) -> Persisted {
         .trusted()
 }
 
-/// Testable core of a check: explicit endpoints, token and mode, so a mock server can
-/// stand in for GitHub and no live request leaves the test.
 #[doc(hidden)]
 pub async fn check_with(
     state: &std::sync::Arc<AppState>,
@@ -621,8 +559,6 @@ pub async fn check_with(
     let now = crate::now_unix();
     let persisted = load_persisted(state).await;
 
-    // A restart must not re-check what was checked within a day, and automatic checks stop
-    // entirely while the API is in backoff.
     if !manual
         && (freshness_ok(now, &persisted)
             || persisted
@@ -643,7 +579,6 @@ pub async fn check_with(
 
     let backoff = persisted.rate_limited_until.filter(|until| *until > now);
     let mut rate_limited_until = backoff;
-    // A caller that arrives during backoff is told when the API may be used again.
     let mut api_problem: Option<String> = backoff.map(|until| rate_limit_message(until, now));
     let mut discovery: Option<Discovery> = None;
 
@@ -653,8 +588,6 @@ pub async fn check_with(
                 apply_api_release(&release, &version, now);
                 discovery = Some(Discovery::Api(release));
             }
-            // A 304 only confirms a release this process already knows; with nothing
-            // cached it says nothing, so discovery continues through the redirect.
             Ok(ApiResult::NotModified)
                 if STATUS
                     .lock()
@@ -695,7 +628,6 @@ pub async fn check_with(
                 let version = tag.trim_start_matches('v').to_string();
                 {
                     let mut status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
-                    // Keep cached notes: the redirect carries no release body.
                     status.latest = Some(version.clone());
                     status.release_url = Some(format!(
                         "{}/{}",
@@ -718,7 +650,6 @@ pub async fn check_with(
                 discovery = Some(Discovery::Tag(tag));
             }
             Err(error) => {
-                // Fallback failed too: keep the previous release, report one clean error.
                 {
                     let mut status = STATUS.lock().unwrap_or_else(|e| e.into_inner());
                     status.rate_limited_until = rate_limited_until;
@@ -772,7 +703,6 @@ pub async fn check_with(
     Ok(snapshot(state).await)
 }
 
-/// Copy the fields the status screen shows from a GitHub release payload.
 fn apply_api_release(release: &Value, version: &str, now: i64) {
     let notes = release
         .get("body")
@@ -805,7 +735,6 @@ fn apply_api_release(release: &Value, version: &str, now: i64) {
     }
 }
 
-/// Download the archive when only the tag is known: the URL follows the release layout.
 async fn download_tag(
     state: &AppState,
     endpoints: &Endpoints,
@@ -838,9 +767,6 @@ async fn download_release(state: &AppState, release: &Value, version: &str) -> R
     download_and_stage(state, &asset_name, version, url, &checksum).await
 }
 
-/// Fetch the archive and its checksum, verify SHA-256, and stage the binary. The URLs are
-/// explicit so the API path can use GitHub's asset URLs and the redirect path can construct
-/// the release-download layout.
 async fn download_and_stage(
     state: &AppState,
     asset_name: &str,
@@ -902,8 +828,6 @@ async fn download_and_stage(
     Ok(())
 }
 
-/// Unpack exactly one `rrouter` binary from the release tarball. Entry paths are
-/// ignored; only the file name matters, so `../` in an archive cannot escape the target.
 fn extract_binary(archive: &[u8], target: &Path) -> std::io::Result<()> {
     let mut tar = tar::Archive::new(flate2::read::GzDecoder::new(archive));
     for entry in tar.entries()? {
@@ -927,9 +851,6 @@ fn extract_binary(archive: &[u8], target: &Path) -> std::io::Result<()> {
     ))
 }
 
-/// Perform the upgrade using the deployment's own mechanism. Binary/systemd replaces the
-/// executable and execs; brew runs the formula upgrade; everything else reports the
-/// command its supervisor owns.
 pub async fn apply(state: &AppState) -> Result<Value> {
     let deployment = deployment();
     let current = env!("CARGO_PKG_VERSION");
@@ -994,7 +915,6 @@ async fn run_command(command: &str) -> Result<Value> {
     }))
 }
 
-/// Replace the running executable and exec it after the HTTP response can be flushed.
 fn self_replace(state: &AppState, staged: &Path) -> Result<()> {
     let exe =
         std::env::current_exe().map_err(|e| Error::Store(format!("current executable: {e}")))?;
@@ -1033,8 +953,6 @@ fn self_replace(state: &AppState, staged: &Path) -> Result<()> {
     Ok(())
 }
 
-/// The daily scheduler. Off by default is not useful here: checking is read-only and
-/// cheap, so it starts enabled; downloading and applying stay opt-in.
 pub fn spawn_daily(state: &std::sync::Arc<AppState>) {
     static START: std::sync::Once = std::sync::Once::new();
     if tokio::runtime::Handle::try_current().is_err() {
@@ -1126,7 +1044,6 @@ mod tests {
 
     #[test]
     fn deployment_override_is_honored() {
-        // Serialized env mutation is avoided: just assert the pure mapping.
         assert!(deployment_for("docker").command.is_some());
         assert!(!deployment_for("helm").automatic);
         assert!(deployment_for("binary").automatic);

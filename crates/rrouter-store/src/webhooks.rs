@@ -1,29 +1,3 @@
-//! Webhook endpoints and the delivery outbox.
-//!
-//! Two tables from schema v25:
-//!
-//! * `webhook_endpoints` is the receiver registry. A row names an `https://` URL, the
-//!   event types it wants, an environment variable that holds its signing secret (the
-//!   secret itself is never stored), and an operator switch.
-//! * `events_outbox` is a queue, not an audit trail: one row per event, keyed by the
-//!   event id, so a retried enqueue cannot duplicate a delivery. The dispatcher claims a
-//!   row in a transaction, tries it, then either completes it or records the next attempt
-//!   (or the terminal `dead` state).
-//!
-//! # Clock
-//!
-//! Every method that depends on time takes `now` (unix seconds) from the caller. The
-//! worker passes the wall clock; tests pass a fixed clock, so retries and leases are
-//! deterministic without sleeping.
-//!
-//! # Validation
-//!
-//! The store enforces the invariants it can state without the gateway's event vocabulary:
-//! the URL scheme and shape, the endpoint/event-type limits, and the secret reference
-//! shape. Whether an event type exists is the API's rule (it owns [`EventType`]).
-//!
-//! [`EventType`]: https://docs.rs/rrouter-gateway
-
 use rusqlite::{params, OptionalExtension, Row};
 use uuid::Uuid;
 
@@ -32,41 +6,24 @@ use rrouter_core::{Error, Result};
 use crate::migrations::db_err;
 use crate::store::Store;
 
-/// Endpoints one instance may register. Bounded so a runaway script cannot turn every
-/// mutation into an unbounded fan-out.
 pub const MAX_WEBHOOKS: i64 = 32;
-/// Subscriptions one endpoint may carry (the event vocabulary is smaller than this).
 pub const MAX_EVENT_TYPES: usize = 32;
-/// Longest accepted receiver URL.
 pub const MAX_URL_LEN: usize = 2048;
-/// Longest accepted environment-variable name for a signing secret.
 pub const MAX_SECRET_ENV_LEN: usize = 128;
-/// Largest stored event body. Events are administrative facts, not documents.
 pub const MAX_PAYLOAD_LEN: usize = 256 * 1024;
-/// How long a claimed row stays leased before another worker may reclaim it.
 pub const DELIVERY_LEASE_SECS: i64 = 120;
-/// Terminal rows are kept this long for the operator's status screen, then swept.
 pub const OUTBOX_RETENTION_SECS: i64 = 7 * 86_400;
 
-/// The queue's state vocabulary.
 pub const STATUS_PENDING: &str = "pending";
 pub const STATUS_DELIVERING: &str = "delivering";
-/// Every matching endpoint accepted the event.
 pub const STATUS_DELIVERED: &str = "delivered";
-/// Terminal: no enabled endpoint subscribed when the dispatch ran. Nothing was sent, so
-/// this is *not* a delivery and must not be counted as one; it is terminal so the queue
-/// does not retry an event nobody wants.
 pub const STATUS_UNMATCHED: &str = "unmatched";
-/// Terminal: retries were spent (or the attempt cap was reached) without a 2xx.
 pub const STATUS_DEAD: &str = "dead";
 
-/// One registered receiver. `secret_env` names where the signing secret lives; the secret
-/// value is never part of this struct, so no API can accidentally return it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WebhookEndpoint {
     pub id: Uuid,
     pub url: String,
-    /// Wire names such as `key.created`; `*` subscribes to every type.
     pub event_types: Vec<String>,
     pub secret_env: Option<String>,
     pub enabled: bool,
@@ -74,8 +31,6 @@ pub struct WebhookEndpoint {
     pub updated_at: Option<i64>,
 }
 
-/// Fields an edit may change. `None` leaves the field alone; `secret_env: Some(None)`
-/// clears the reference.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WebhookPatch {
     pub url: Option<String>,
@@ -84,7 +39,6 @@ pub struct WebhookPatch {
     pub enabled: Option<bool>,
 }
 
-/// One queued event. `payload` is the exact body that is signed and delivered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OutboxEvent {
     pub id: String,
@@ -98,13 +52,11 @@ pub struct OutboxEvent {
     pub delivered_at: Option<i64>,
 }
 
-/// Queue depth by state, for the admin status screen.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct OutboxStatus {
     pub pending: i64,
     pub delivering: i64,
     pub delivered: i64,
-    /// Terminal rows that matched no enabled subscriber; never counted as delivered.
     pub unmatched: i64,
     pub dead: i64,
 }
@@ -152,8 +104,6 @@ fn row_to_event(r: &Row<'_>) -> rusqlite::Result<OutboxEvent> {
 const EVENT_COLUMNS: &str = "id, type, payload, created_at, next_attempt_at, attempts, status, \
                              last_error, delivered_at";
 
-/// `https://` plus a host, no userinfo, no whitespace. The store does not resolve the
-/// host: an operator may deliberately point a webhook at an internal receiver.
 fn validate_url(raw: &str) -> Result<String> {
     let url = raw.trim();
     if url.is_empty() {
@@ -164,9 +114,6 @@ fn validate_url(raw: &str) -> Result<String> {
             "webhook url is longer than {MAX_URL_LEN} bytes"
         )));
     }
-    // `https://` is the rule. Plain `http://` is accepted only for a loopback receiver
-    // (a local sidecar or the test mock): the traffic never leaves the host, and refusing
-    // it would make every deployment need a TLS terminator just to watch events locally.
     let rest = if let Some(rest) = url.strip_prefix("https://") {
         rest
     } else if let Some(rest) = url.strip_prefix("http://") {
@@ -205,8 +152,6 @@ fn validate_url(raw: &str) -> Result<String> {
     Ok(url.to_string())
 }
 
-/// Event-type wire names: non-empty, bounded, unique, ASCII `[a-z0-9._*-]`. `*` is kept
-/// as the whole-subscription wildcard.
 fn validate_event_types(raw: Vec<String>) -> Result<Vec<String>> {
     let mut out: Vec<String> = Vec::with_capacity(raw.len());
     for entry in raw {
@@ -271,8 +216,6 @@ fn encode_types(types: &[String]) -> String {
 }
 
 impl Store {
-    /// Register a receiver. The URL and subscriptions are validated here; the caller
-    /// (the API) additionally rejects types this build does not know.
     pub async fn create_webhook(
         &self,
         url: &str,
@@ -351,8 +294,6 @@ impl Store {
             .map_err(db_err)
     }
 
-    /// Apply an edit; `Ok(None)` when the endpoint does not exist. Validation runs on the
-    /// merged row, so a partial edit cannot leave an invalid endpoint behind.
     pub async fn update_webhook(
         &self,
         id: Uuid,
@@ -436,7 +377,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Enabled receivers subscribed to `event_type`, in registration order.
     pub async fn webhooks_for(&self, event_type: &str) -> Result<Vec<WebhookEndpoint>> {
         let all = self.list_webhooks().await?;
         Ok(all
@@ -451,8 +391,6 @@ impl Store {
             .collect())
     }
 
-    /// Queue one event. The id is the idempotency key: re-enqueuing the same event (a
-    /// caller retry, a replay) inserts nothing and returns `false`.
     pub async fn enqueue_event(
         &self,
         id: &str,
@@ -488,9 +426,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Lease up to `limit` due rows in one transaction: select, mark `delivering`, bump
-    /// `attempts`, and move the lease marker forward. Another worker (or this one after a
-    /// crash) can reclaim the row once the lease expires via [`Store::recover_stale_events`].
     pub async fn claim_due_events(&self, now: i64, limit: usize) -> Result<Vec<OutboxEvent>> {
         let limit = i64::try_from(limit.clamp(1, 64)).unwrap_or(8);
         let mut conn = self.conn();
@@ -527,7 +462,6 @@ impl Store {
         Ok(events)
     }
 
-    /// Finish a claimed row as delivered.
     pub async fn complete_event(&self, id: &str, now: i64) -> Result<bool> {
         let changed = self
             .conn()
@@ -540,8 +474,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Finish a claimed row that had no enabled subscriber. Terminal and explicitly *not*
-    /// delivered: `delivered_at` stays NULL so the status screen cannot confuse the two.
     pub async fn unmatched_event(&self, id: &str, reason: &str) -> Result<bool> {
         let changed = self
             .conn()
@@ -554,10 +486,6 @@ impl Store {
         Ok(changed > 0)
     }
 
-    /// Record a failed attempt in one atomic statement. When the row has already spent
-    /// `max_attempts` it becomes `dead`; otherwise it returns to `pending` at
-    /// `next_attempt_at`. `None` means the row was not in the `delivering` state (another
-    /// worker settled it, or it was never claimed); `Some(true)` means the row is now dead.
     pub async fn fail_event(
         &self,
         id: &str,
@@ -583,8 +511,6 @@ impl Store {
         Ok(dead.map(|value| value != 0))
     }
 
-    /// Return leased rows whose worker died to `pending`. Safe to run at boot and on every
-    /// poll tick: a live lease is never earlier than `now`.
     pub async fn recover_stale_events(&self, now: i64) -> Result<usize> {
         self.conn()
             .execute(
@@ -595,7 +521,6 @@ impl Store {
             .map_err(db_err)
     }
 
-    /// Delete terminal rows older than `cutoff`. Pending work is never swept.
     pub async fn prune_events(&self, cutoff: i64) -> Result<usize> {
         self.conn()
             .execute(
@@ -630,8 +555,6 @@ impl Store {
             .map_err(db_err)
     }
 
-    /// Newest queued rows, for the operator's delivery screen. The caller decides whether
-    /// to expose `payload`.
     pub async fn recent_events(&self, limit: usize) -> Result<Vec<OutboxEvent>> {
         let limit = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
         let conn = self.conn();

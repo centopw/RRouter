@@ -1,9 +1,3 @@
-//! Opt-in capture of request and response bodies, end to end through the real app.
-//!
-//! The gateway writes captures off the response path (`tokio::spawn`), so every read here
-//! polls briefly. Both tests take one process-wide lock because the switches they flip
-//! (`capture_bodies`, `system_logs`) are atomics shared by the whole binary.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -24,15 +18,11 @@ use tower::ServiceExt;
 
 mod support;
 
-/// Serializes tests that flip process-global switches. Tokio's mutex, because the
-/// tests hold it across awaits by design.
 static SWITCHES: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 async fn lock_switches() -> tokio::sync::MutexGuard<'static, ()> {
     SWITCHES.lock().await
 }
-
-// ---------------------------------------------------------------- mock upstream
 
 #[derive(Clone)]
 struct Mock {
@@ -44,7 +34,6 @@ struct Mock {
 #[derive(Clone)]
 enum Reply {
     Json(Value),
-    /// Raw SSE frames, written as one response body.
     Sse(String),
 }
 
@@ -75,7 +64,6 @@ impl Mock {
 
 async fn handle(State(mock): State<Mock>, req: Request<Body>) -> Response {
     mock.hits.fetch_add(1, Ordering::SeqCst);
-    // Drain the request body so the client side cannot stall on a full socket buffer.
     let _ = req.into_body().collect().await;
     let reply = {
         let mut plan = mock.plan.lock().expect("plan");
@@ -112,8 +100,6 @@ fn openai_sse(content: &str) -> Reply {
     );
     Reply::Sse(format!("{delta}data: [DONE]\n\n"))
 }
-
-// ----------------------------------------------------------------------- app setup
 
 struct Harness {
     state: Arc<AppState>,
@@ -271,7 +257,6 @@ impl Harness {
         status
     }
 
-    /// One chat completion, returning the response headers (for the request id).
     async fn chat(
         &self,
         body: Value,
@@ -290,7 +275,6 @@ impl Harness {
         (status, headers)
     }
 
-    /// A streamed chat request, consumed to the last chunk so the capture is flushed.
     async fn chat_streamed(&self, body: Value) -> (StatusCode, axum::http::HeaderMap, String) {
         let req = Request::builder()
             .method("POST")
@@ -309,7 +293,6 @@ impl Harness {
         (status, headers, wire)
     }
 
-    /// Wait for the usage row the proxy writes off the response path.
     async fn usage_for(&self, request_id: uuid::Uuid) -> rrouter_store::UsageRecord {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -327,7 +310,6 @@ impl Harness {
         }
     }
 
-    /// Wait for the capture row, or prove it never appears.
     async fn capture_for(&self, request_id: uuid::Uuid) -> Option<CaptureRecord> {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -347,8 +329,6 @@ impl Harness {
         }
     }
 
-    /// Wait for the response half. The request half is written before the handler runs,
-    /// so a row can exist for a moment with `response_body` unset; both are spawned work.
     async fn captured_response_for(&self, request_id: uuid::Uuid) -> CaptureRecord {
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
@@ -392,10 +372,6 @@ fn chat_body() -> Value {
     })
 }
 
-// --------------------------------------------------------------------------- tests
-
-/// The whole opt-in story: off writes nothing, on stores redacted bodies for a JSON
-/// answer and for SSE, and deleting the usage row removes the capture with it.
 #[tokio::test]
 async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     let _guard = lock_switches().await;
@@ -409,7 +385,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     let h = harness();
     h.connect("openai", &mock).await;
 
-    // Default: capture is off, so a served request stores no capture row at all.
     let (status, headers) = h
         .chat(chat_body(), &[("cookie", "session=topsecret")])
         .await;
@@ -421,7 +396,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
         "capture off must write nothing"
     );
 
-    // Switch it on through the same admin surface the settings page uses.
     let (status, settings) = h
         .put("/api/settings", json!({"capture_bodies": true}))
         .await;
@@ -429,7 +403,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     assert_eq!(settings["capture_bodies"], true);
     assert!(rrouter_gateway::settings::capture_bodies());
 
-    // A JSON completion: both halves stored, the client cookie redacted.
     let (status, headers) = h
         .chat(chat_body(), &[("cookie", "session=topsecret")])
         .await;
@@ -454,7 +427,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     );
     assert!(!captured.request_truncated && !captured.response_truncated);
 
-    // The inspector's read endpoint returns the same row and confirms capture is on.
     let (status, view) = h.get(&format!("/api/usage/{plain}/capture")).await;
     assert_eq!(status, StatusCode::OK, "{view}");
     assert_eq!(view["captured"], true);
@@ -462,7 +434,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     assert_eq!(view["request_headers"]["cookie"], "[redacted]");
     assert!(view["response_body"].as_str().unwrap_or("").contains("on"));
 
-    // A streamed response stores the SSE frames as they passed.
     let mut body = chat_body();
     body["stream"] = json!(true);
     let (status, headers, wire) = h.chat_streamed(body).await;
@@ -477,7 +448,6 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
         "streamed content kept: {response}"
     );
 
-    // Deleting the request-log row deletes its capture in the same transaction.
     let row = h.usage_for(plain).await;
     let row_id = row.id.expect("row id");
     assert_eq!(
@@ -492,13 +462,11 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
         .await
         .expect("usage")
         .is_none());
-    // A second delete of the same id is a 404, not a silent success.
     assert_eq!(
         h.delete(&format!("/api/usage/{row_id}")).await,
         StatusCode::NOT_FOUND
     );
 
-    // And the switch really is reversible: off again, nothing new is stored.
     let (status, _) = h
         .put("/api/settings", json!({"capture_bodies": false}))
         .await;
@@ -510,21 +478,17 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
     assert!(h.capture_for(after).await.is_none());
 }
 
-/// One system-log entry can be deleted by id; an id that is gone is a 404.
 #[tokio::test]
 async fn system_log_entries_can_be_deleted_one_by_one() {
     let _guard = lock_switches().await;
     let h = harness();
     let (status, body) = h.put("/api/system/logs", json!({"enabled": true})).await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    // The tracing layer is installed by the binary, not by this harness, so emit the
-    // entry through the same buffer the layer feeds.
     rrouter_gateway::syslog::push("info", "test", "capture-test entry".into());
     let (_, body) = h.get("/api/system/logs?after=0&limit=10").await;
     let entries = body["entries"].as_array().cloned().unwrap_or_default();
     assert!(!entries.is_empty(), "no entries: {body}");
     let id = entries[0]["id"].as_u64().expect("entry id");
-    // Deleting an id that was never issued is a 404, so nothing is claimed falsely.
     assert_eq!(
         h.delete(&format!("/api/system/logs/{}", u64::MAX)).await,
         StatusCode::NOT_FOUND

@@ -1,9 +1,3 @@
-/**
- * Detailed drill-down table for `/usage`: totals row, provider rows, then accounts and
- * models inside each provider. Requests, tokens, spend, and errors cover the selected
- * range; the Quota column shows each account's current window using the shared QuotaCell.
- */
-
 import { Fragment, memo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { CaretRight } from "@phosphor-icons/react";
@@ -17,7 +11,6 @@ import { QuotaCell, worstQuotaBar, type QuotaBar } from "./quota";
 
 export type AccountInfo = { name: string | null; email: string | null; isActive: boolean | null };
 
-/** Child models shown at a time, so a 200-model account cannot bury the next account. */
 const MODEL_PAGE = 25;
 
 const HEAD_LEFT = "px-3 py-2 text-left text-caption font-medium text-faint";
@@ -29,7 +22,6 @@ function Num({ children, className }: { children: ReactNode; className?: string 
   );
 }
 
-/** Errors as a share of requests: one unit in every row, so rows compare directly. */
 function ErrorRate({ totals, className }: { totals: Totals; className?: string }) {
   return (
     <Num className={cx(totals.errors > 0 ? "text-neg" : "text-faint", className)}>
@@ -61,14 +53,8 @@ export const UsageTable = memo(function UsageTable({
   accountInfo: Map<string, AccountInfo>;
   quotaByConnection: Map<string, AccountQuotaRow>;
   subscriptionByConnection: Map<string, AccountSubscription>;
-  /** Optional catalog display names (`provider id -> display`). */
   providerDisplayMap?: ReadonlyMap<string, string>;
-  /** False for callers who cannot read quota at all: the column is not rendered. */
   showQuota: boolean;
-  /**
-   * True once both quota sources answered. Until then an account without a bar shows
-   * "—", never "Not reported", because the absence is ours, not the account's.
-   */
   quotaLoaded: boolean;
   loading: boolean;
   emptyText: string;
@@ -80,8 +66,6 @@ export const UsageTable = memo(function UsageTable({
   const [allModelsShown, setAllModelsShown] = useState<Set<string>>(() => new Set());
   const columns = showQuota ? 6 : 5;
 
-  // Worst reported window per provider, active accounts only: a disabled account at
-  // 97% says nothing about whether this provider can still serve.
   const worstByProvider = new Map<string, QuotaBar>();
   const note = (provider: string, connectionId: string, worst: QuotaBar | null) => {
     if (worst === null || accountInfo.get(connectionId)?.isActive === false) return;
@@ -367,7 +351,6 @@ function AccountRow({
   );
 }
 
-/** One account's models, paged at MODEL_PAGE with an explicit show-all control. */
 function ModelRows({
   account,
   accountKey,
@@ -420,7 +403,6 @@ function ModelRows({
   );
 }
 
-/** A known-but-idle account has no requests in range; zeros would look like real traffic. */
 function AccountNums({ account }: { account: AccountNode }) {
   if (!account.observed) {
     return (

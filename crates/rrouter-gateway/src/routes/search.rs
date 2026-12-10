@@ -1,16 +1,3 @@
-//! `POST /v1/search`: provider-native web search through an existing connection.
-//!
-//! The search *is* a model call: Anthropic's Messages endpoint with the `web_search`
-//! server tool, OpenAI's Responses endpoint with the `web_search` tool (also used by
-//! Codex and xAI), or Gemini's `generateContent` with Google Search grounding. The route
-//! therefore reuses the same planner, credentials, breaker and failover as chat, and
-//! records a normal usage row with the tokens the provider reports.
-//!
-//! Search is not translated into a chat request: the provider's search tool requires its
-//! own request shape, and the citation data it returns has no place in a chat body. One
-//! provider without a search surface is filtered out of the plan; a plan with none answers
-//! `501` instead of receiving a guessed tool.
-
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -31,41 +18,30 @@ use uuid::Uuid;
 use crate::state::{check_prompt, Slot};
 use crate::{error, metrics, overloaded_response, AppState};
 
-/// Client endpoint recorded on usage and attempt rows.
 const ENDPOINT: &str = "/v1/search";
 
-/// Search bodies are a query, not a document.
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
-/// Upstream error bodies are truncated before they are stored or echoed.
 const MAX_ERROR_BODY: usize = 4096;
 
-/// Gemini's native search surface. The model is substituted into the reviewed path, then
-/// a connection override moves the origin while keeping that path.
 const GEMINI_SEARCH_URL: &str =
     "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent";
 
-/// What every attempt and every row of one request shares.
 #[derive(Clone)]
 struct Context {
     request_id: Uuid,
     key_id: Option<Uuid>,
-    /// The routed ref the client asked for, as usage rows record it.
     model: String,
     query: String,
     max_results: u32,
     domain_filter: Vec<String>,
-    /// Serializes budgeted requests until this row is durable.
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
 }
 
-/// `POST /v1/search`.
 pub async fn search(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let inbound = Dialect::OpenAiChat;
     let request_id = Uuid::new_v4();
     let started = Instant::now();
-    // The slot is taken before the body is read: an overloaded gateway must not buffer a
-    // request it has already decided to refuse.
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
         Slot::Full => return respond(overloaded_response(inbound), request_id),
@@ -89,7 +65,6 @@ pub async fn search(State(state): State<Arc<AppState>>, req: Request) -> Respons
     }
 }
 
-/// Every `/v1/*` response carries the id its usage and attempt rows are keyed by.
 fn respond(mut response: Response, request_id: Uuid) -> Response {
     if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
         response
@@ -108,12 +83,8 @@ async fn run(
     started: Instant,
 ) -> rrouter_core::Result<Response> {
     let caller = state.authenticate(headers).await?;
-    // A malformed body is the client's fault, so it is a 400 rather than the 502 a JSON
-    // failure maps to elsewhere.
     let mut body: Value = serde_json::from_slice(raw)
         .map_err(|e| Error::BadRequest(format!("request body is not JSON: {e}")))?;
-    // The dashboard's search page sends only the query: the operator's stored default is
-    // the model to use. A client that named a model or a provider is never overridden.
     if body.get("model").is_none() && body.get("provider").is_none() {
         if let Some(default) =
             crate::settings::capability_default(crate::settings::CapabilityDefault::Search)
@@ -124,12 +95,7 @@ async fn run(
         }
     }
     let request = search::parse_request(&body)?;
-    // The key's mapping and allowlist apply to the routed ref, exactly as they do for
-    // chat. A provider id is expanded to its default search model before admission so
-    // the key is judged on the model that will actually be sent.
     let requested = state.mapped_model(caller.key_id(), &request.model).await?;
-    // Resolve one alias before provider expansion: an alias may target a provider id
-    // (`fast -> claude`), and the default search model must still be filled in.
     let requested = state.resolve_alias(&requested).await?;
     let Some(model) = routed_model(&requested) else {
         return Ok(error::not_implemented(
@@ -154,14 +120,9 @@ async fn run(
                 stream: false,
                 affinity: None,
                 strategy: config.strategy,
-                // Search has no provider-policy object: the body is a query, not a chat
-                // request. The operator's priority, strategy and key allowlist still
-                // decide the plan.
                 policy: None,
                 allowed_models: caller.allowed_models(),
                 team_id: caller.team_id(),
-                // The chat canary reorders chat candidates. Search is a different
-                // capability, so it keeps the operator's static routing.
                 canary: None,
                 canary_seed: 0,
                 combo_start: None,
@@ -170,8 +131,6 @@ async fn run(
         )
         .await?;
 
-    // Only a provider with a native search surface can answer. Asking the next candidate
-    // would answer with a NoRoute that stops the chain anyway.
     let candidates: Vec<Candidate> = plan
         .candidates
         .iter()
@@ -252,8 +211,6 @@ async fn run(
         }
     };
 
-    // Search answers are model output. A key that scans output must see the answer and
-    // every snippet before either reaches the client; a hit is a 403, not a silent drop.
     if let Some(policy) = caller.output_guardrails() {
         if let Some(term) = policy.hit(&search_text(&parsed)) {
             let error = Error::Forbidden {
@@ -296,10 +253,6 @@ async fn run(
         .into_response())
 }
 
-/// Expand a provider id to its default search model; leave a model ref or combo alone.
-///
-/// `None` means the client named a provider that has no native search surface, which is a
-/// `501` before any planning or upstream call.
 fn routed_model(requested: &str) -> Option<String> {
     if let Some((provider, _)) = requested.split_once('/') {
         if rrouter_auth::registry::get(provider).is_some() {
@@ -313,7 +266,6 @@ fn routed_model(requested: &str) -> Option<String> {
     Some(requested.to_string())
 }
 
-/// One upstream attempt: resolve the endpoint, post the provider's search body, parse it.
 async fn send_once(
     state: &AppState,
     ctx: &Context,
@@ -344,8 +296,6 @@ async fn send_once(
         domain_filter: ctx.domain_filter.clone(),
     };
     let mut wire = search::build_request(search.mode, &request);
-    // Codex answers a non-streaming Responses request with an error. Its backend is
-    // stream-only, so ask for the SSE form and reassemble the completed response below.
     if spec.stream_only {
         wire["stream"] = Value::Bool(true);
     }
@@ -391,8 +341,6 @@ async fn send_once(
             payload: None,
         })?
     };
-    // A 2xx body that is not the provider's search shape is the provider's bug, not the
-    // client's: it is a 502 so the dispatcher fails over instead of blaming the caller.
     let mut parsed = search::parse_response(search.mode, &value).map_err(|e| Error::Upstream {
         provider: candidate.provider.clone(),
         status: 502,
@@ -406,7 +354,6 @@ async fn send_once(
     Ok(parsed)
 }
 
-/// The reviewed endpoint, moved to the connection's origin when it overrides one.
 fn search_url(
     candidate: &Candidate,
     spec: &ProviderSpec,
@@ -427,8 +374,6 @@ fn search_url(
     })?;
 
     let native = if mode == search::SearchMode::Gemini {
-        // The model is part of the path. Restrict it to the character set every Gemini
-        // model id uses so a crafted `model` cannot alter the URL.
         if !candidate
             .model
             .chars()
@@ -450,10 +395,6 @@ fn search_url(
     ))
 }
 
-/// Provider headers, plus Gemini's native API-key header.
-///
-/// The generic builder presents an API key as a bearer token, which is right for every
-/// provider except Gemini's native endpoint: Google expects `x-goog-api-key` there.
 fn outbound_headers(
     spec: &ProviderSpec,
     creds: &Credentials,
@@ -484,11 +425,6 @@ fn outbound_headers(
     Ok(headers)
 }
 
-/// Reassemble a stream-only provider's SSE response.
-///
-/// Codex emits `response.completed` with the full Responses object. The event is the
-/// only place the search body exists; the individual deltas are a display concern. A
-/// plain JSON body is accepted too, so a provider that ignores `stream` still works.
 fn streamed_response(bytes: &[u8], candidate: &Candidate) -> rrouter_core::Result<Value> {
     if let Ok(value) = serde_json::from_slice(bytes) {
         return Ok(value);
@@ -531,7 +467,6 @@ fn transport_error(e: reqwest::Error) -> Error {
     }
 }
 
-/// The provider's own failure, body and payload intact.
 fn upstream_error(candidate: &Candidate, status: u16, bytes: &[u8]) -> Error {
     let text = String::from_utf8_lossy(bytes);
     let body = if text.len() > MAX_ERROR_BODY {
@@ -551,7 +486,6 @@ fn upstream_error(candidate: &Candidate, status: u16, bytes: &[u8]) -> Error {
     }
 }
 
-/// What output guardrails read: the answer and every citation's text.
 fn search_text(parsed: &SearchResponse) -> String {
     let mut text = parsed.answer.clone();
     for result in &parsed.results {
@@ -569,8 +503,6 @@ fn search_text(parsed: &SearchResponse) -> String {
     text
 }
 
-/// The client-facing body, shaped like 9Router's `/v1/search` answer where the fields
-/// overlap: provider, query, results, answer, usage, metrics, errors.
 fn client_body(ctx: &Context, candidate: &Candidate, parsed: &SearchResponse) -> Value {
     let retrieved_at = crate::now_unix();
     let results: Vec<Value> = parsed
@@ -616,8 +548,6 @@ fn client_body(ctx: &Context, candidate: &Candidate, parsed: &SearchResponse) ->
                 .saturating_add(parsed.usage.output_tokens),
         },
         "metrics": {
-            // Native search does not report a corpus-wide hit count; only the citations
-            // actually returned are known.
             "total_results_available": null,
             "returned_results": parsed.results.len(),
         },
@@ -629,9 +559,6 @@ fn elapsed_ms(started: Instant) -> u32 {
     u32::try_from(started.elapsed().as_millis()).unwrap_or(u32::MAX)
 }
 
-/// One usage row per request. A failed search records zero tokens; a successful one
-/// records what the provider reported and lets the registry price the model tokens. The
-/// search tool's own fee is not invented here.
 #[allow(clippy::too_many_arguments)]
 async fn record_usage(
     state: &AppState,
@@ -666,6 +593,7 @@ async fn record_usage(
                     cache_write_tokens: 0,
                     reasoning_tokens: 0,
                 },
+                None,
             )
             .await
         }
@@ -675,8 +603,6 @@ async fn record_usage(
         id: None,
         ts: crate::now_unix(),
         request_id: Some(ctx.request_id),
-        // This route has no W3C trace context yet: its rows join the activity log on
-        // `request_id` only. The column stays NULL rather than inventing an id.
         trace_id: None,
         provider,
         model: ctx.model.clone(),
@@ -694,8 +620,6 @@ async fn record_usage(
         status,
         streamed: false,
         error,
-        // Not a chat request: no thinking budget, and this route does not resolve an
-        // alias, so the client's model and the served model are the same string.
         requested_model: None,
         finish_reason: None,
         reasoning_effort: None,
@@ -709,7 +633,6 @@ async fn record_usage(
     if let Err(e) = state.store.record_usage(&record).await {
         tracing::warn!(error = %e, "search usage row failed");
     }
-    // Keeping the hold until here means the next budgeted request sees this row.
     let _ = &ctx.budget_hold;
 }
 
@@ -740,10 +663,6 @@ async fn record_attempt(
     }
 }
 
-/// `GET /v1/models/search`: provider ids that have native search and an active connection.
-///
-/// The list mirrors 9Router's discovery shape (`kind: "webSearch"`) without claiming a
-/// model is searchable before the provider is connected.
 pub async fn models(State(state): State<Arc<AppState>>) -> Response {
     let connections = match state.store.list_connections(None).await {
         Ok(connections) => connections,

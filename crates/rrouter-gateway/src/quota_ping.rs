@@ -1,9 +1,3 @@
-//! Background quota-window warmer for Claude/Codex OAuth accounts.
-//!
-//! The scheduler is operational, not client traffic: it sends a tiny provider request,
-//! drains the answer and records only its own ping metadata. Pings never create usage or
-//! API-key rows and a failure is a logged/recorded condition, never an HTTP failure.
-
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
@@ -68,7 +62,6 @@ fn used_percent(usage: Option<&crate::provider_usage::AccountUsage>) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// Start the process-wide 60-second scheduler.
 pub fn spawn(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(TICK).await;
@@ -103,8 +96,6 @@ async fn tick(state: &AppState) -> rrouter_core::Result<()> {
     }
     let recent = state.store.recent_request_counts(now - 86_400).await?;
 
-    // Refresh usage first: it is both the reset source and the smart input. A failed
-    // read is cached by `provider_usage` and does not prevent a schedule ping later.
     let mut usages: HashMap<Uuid, crate::provider_usage::AccountUsage> = HashMap::new();
     for conn in &connections {
         if configs.contains_key(&conn.id) {
@@ -215,8 +206,6 @@ async fn send_ping(
     creds: &rrouter_auth::Credentials,
     config: &QuotaPing,
 ) -> Result<(), String> {
-    // A keep-alive is an authenticated call on the account's own token: it must leave from
-    // the same address the account's real traffic does, or the ping itself is the mismatch.
     let http = state.http_for(creds).map_err(|error| error.to_string())?;
     match conn.provider.as_str() {
         "claude" => {
@@ -291,7 +280,6 @@ fn truncate(raw: &str) -> String {
     raw.chars().take(MAX_ERROR).collect()
 }
 
-/// Test-only request fixture used by the gateway tests.
 #[cfg(test)]
 pub(crate) fn codex_body(ping_model: Option<&str>) -> Value {
     json!({

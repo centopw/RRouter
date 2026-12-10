@@ -2,11 +2,6 @@ import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, setAdminToken } from "../lib/api";
 
-/**
- * Shown when the gateway requires `RROUTER_ADMIN_TOKEN`. The dashboard runs on the same
- * origin, so the operator pastes the token once per tab; it is held in sessionStorage and
- * sent as `x-admin-token` on admin calls.
- */
 export function AdminGate({ onUnlock }: { onUnlock: () => void }) {
   const client = useQueryClient();
   const [token, setToken] = useState("");
@@ -85,20 +80,12 @@ export function AdminGate({ onUnlock }: { onUnlock: () => void }) {
   );
 }
 
-/** The one line a bounced reader gets instead of a silently different page. */
 export const ADMIN_REQUIRED_NOTICE = "That page needs an administrator.";
 
-/**
- * Router state a guard attaches when it sends a reader away from an admin-only page:
- * `navigate("/activity", { replace: true, state: adminRequiredState })`, or
- * `<Navigate to="/activity" replace state={adminRequiredState} />`.
- */
 export type AdminRequiredState = { adminRequired: true };
 
-/** Frozen so a `Navigate state` can share one object without anyone editing it. */
 export const adminRequiredState: AdminRequiredState = Object.freeze({ adminRequired: true });
 
-/** Does this router location state carry the admin-only bounce reason? */
 export function isAdminRequiredState(state: unknown): boolean {
   return (
     typeof state === "object" &&
@@ -107,10 +94,6 @@ export function isAdminRequiredState(state: unknown): boolean {
   );
 }
 
-/**
- * Dismissible explanation for a reader who was bounced off an admin-only page.
- * `role="status"` announces it once when it appears.
- */
 export function AdminRequiredNotice({ onDismiss }: { onDismiss: () => void }) {
   return (
     <div
@@ -128,4 +111,3 @@ export function AdminRequiredNotice({ onDismiss }: { onDismiss: () => void }) {
     </div>
   );
 }
-

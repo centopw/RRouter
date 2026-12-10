@@ -1,10 +1,3 @@
-/**
- * "Requests that never reached a provider": requests RRouter rejected before trying any
- * account (unknown model, rejected key, no healthy account, …). They are not a provider, so
- * they get their own calm section under the Limits Board: one total, then one row per
- * reason with what it means and where to fix it.
- */
-
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { CaretRight } from "@phosphor-icons/react";
@@ -154,10 +147,6 @@ export function UnroutedSection({
   );
 }
 
-/**
- * Secondary collapsible disclosure for pre-dispatch failures so they stay visible and
- * explainable without intruding on the tracked-quota Providers table.
- */
 export function UnroutedDisclosure({
   summary,
   rangeLabel,

@@ -1,8 +1,3 @@
-//! Integration tests for the SQLite + AES-256-GCM store.
-//!
-//! Every test that exercises two writes opens a real file-backed database (`TempDir`), since
-//! the plaintext-leak and key-file assertions read the raw DB bytes back off disk.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::LazyLock;
@@ -10,15 +5,12 @@ use std::sync::LazyLock;
 use rrouter_store::{
     cache_key, window_start, AccountQuota, ApiKey, ApiKeyPatch, AttemptRecord, BudgetWindow,
     ComboStrategy, ConnectionScope, Credentials, Guardrails, KeyModel, KeyScope, ModelRow,
-    QuotaPing, QuotaPingMode, StatusFilter, Store, UsageQuery, UsageRecord, API_KEY_PREFIX,
-    KEY_FILE_NAME, MAX_CONNECTION_NAME,
+    ProviderProfile, QuotaPing, QuotaPingMode, StatusFilter, Store, UsageQuery, UsageRecord,
+    API_KEY_PREFIX, KEY_FILE_NAME, MAX_CONNECTION_NAME,
 };
 use tokio::runtime::Runtime;
 use uuid::Uuid;
 
-// ----- harness ---------------------------------------------------------------------
-
-/// Minimal unique temp dir; `tempfile` is not a workspace dependency.
 struct TempDir(PathBuf);
 
 impl TempDir {
@@ -40,7 +32,6 @@ impl TempDir {
         self.0.join("rrouter.db")
     }
 
-    /// Fresh store over the file DB, key file in the same dir.
     fn store(&self) -> Store {
         Store::open(&self.db(), None).expect("open store")
     }
@@ -52,8 +43,6 @@ impl Drop for TempDir {
     }
 }
 
-/// One multi-thread runtime for the whole test binary: `tokio::spawn` (test 3) needs a
-/// worker pool, and tests must not build a runtime per call.
 static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
         .worker_threads(4)
@@ -66,10 +55,6 @@ fn rt() -> &'static Runtime {
     &RT
 }
 
-/// Write the two named rows the way a pre-v48 build stored them: the operator's own
-/// spelling, no normalisation.
-/// What a v48 database holds: only the tables V49 touches, in their v48 shape, and rows
-/// with whatever the operator typed at the time.
 fn seed_legacy_named_rows(dir: &TempDir) {
     let conn = rusqlite::Connection::open(dir.db()).expect("create");
     conn.execute_batch(
@@ -124,7 +109,6 @@ fn combo_strategies_validate_and_round_robin_is_durable() {
             smart
         );
 
-        // Non-smart strategies clear the decision model.
         let round = s
             .upsert_combo_with(
                 "rr",
@@ -137,8 +121,6 @@ fn combo_strategies_validate_and_round_robin_is_durable() {
         assert_eq!(round.strategy, ComboStrategy::RoundRobin);
         assert_eq!(round.router_model, None);
 
-        // Smart needs a decision model; it cannot be this combo, an existing combo, or
-        // an alias that resolves to one.
         for (name, router) in [
             ("needs-router", None),
             ("self", Some("self")),
@@ -170,7 +152,6 @@ fn combo_strategies_validate_and_round_robin_is_durable() {
             .await
             .is_err());
 
-        // Durable rotation: each call advances exactly one model and wraps.
         s.upsert_combo_with("rotate", &models, ComboStrategy::RoundRobin, None)
             .await
             .expect("rotate");
@@ -257,9 +238,6 @@ fn combo_cursor_survives_a_restart_and_concurrent_starts_do_not_collide() {
     );
 }
 
-/// Schema artifacts added after v24. A test that rewinds `user_version` to an older number
-/// must remove these too, or the replay runs `ALTER TABLE … ADD COLUMN` on a column the
-/// file still has. Indexes go first: SQLite refuses to drop a column an index covers.
 const UNDO_AFTER_V24: &str = "\
     DROP TABLE IF EXISTS quota_ping_samples; \
     DROP TABLE IF EXISTS quota_pings; \
@@ -296,8 +274,6 @@ fn rewind_past_v24(conn: &rusqlite::Connection) {
         .expect("strip post-v24 schema");
 }
 
-// ----- 1. encryption ---------------------------------------------------------------
-
 #[test]
 fn encryption_roundtrip_distinct_ciphertexts_and_tamper_error() {
     let dir = TempDir::new("tamper");
@@ -313,7 +289,6 @@ fn encryption_roundtrip_distinct_ciphertexts_and_tamper_error() {
     assert_eq!(got.credentials.access_token.as_deref(), Some("tok-A"));
 
     let blob_a = read_blob(&dir.db(), c.id);
-    // Rewrite the identical credentials through the merge path: new nonce, new ciphertext.
     rt().block_on(store.merge_credentials(c.id, creds("tok-A")))
         .expect("merge");
     let blob_b = read_blob(&dir.db(), c.id);
@@ -325,8 +300,6 @@ fn encryption_roundtrip_distinct_ciphertexts_and_tamper_error() {
     assert!(err.is_err(), "tampered blob must error, got {err:?}");
     assert!(rt().block_on(store.list_connections(None)).is_err());
 }
-
-// ----- 2. key file -----------------------------------------------------------------
 
 #[test]
 fn key_file_is_0600_and_reused_across_opens() {
@@ -363,13 +336,11 @@ fn key_file_is_0600_and_reused_across_opens() {
         "key reused"
     );
 
-    // A wrong-length hex master key is refused with a clear store error.
     let bad = Store::open(&dir.db(), Some("abc123".to_string()));
     match bad {
         Err(e) => assert!(e.to_string().contains("master key"), "unexpected: {e}"),
         Ok(_) => panic!("short hex master key must be rejected"),
     }
-    // A 64-char hex key bypasses the key file entirely.
     let hexkey = "11".repeat(32);
     let alt = TempDir::new("hexkey");
     Store::open(&alt.db(), Some(hexkey.clone())).expect("hex key");
@@ -377,8 +348,6 @@ fn key_file_is_0600_and_reused_across_opens() {
     let s = Store::open(&alt.db(), Some(hexkey)).expect("reopen");
     assert!(rt().block_on(s.list_connections(None)).is_ok());
 }
-
-// ----- 3. concurrent merge ---------------------------------------------------------
 
 #[test]
 fn concurrent_merges_do_not_lose_updates() {
@@ -390,8 +359,6 @@ fn concurrent_merges_do_not_lose_updates() {
     let id = c.id;
     let store = &store;
 
-    // 20 tasks: 9 distinct scalar fields + 11 distinct `extra` keys, so every task patches
-    // something no sibling touches. A lost read-merge-write drops exactly one of them.
     let expected_extra: Vec<String> = (9..20).map(|n| format!("field_{n}")).collect();
     rt().block_on(async {
         let setter = |i: usize, s: Store| async move {
@@ -446,11 +413,8 @@ fn concurrent_merges_do_not_lose_updates() {
     for field in &expected_extra {
         assert!(k.extra.contains_key(field), "lost update on {field}");
     }
-    // `account_label` also denormalises into the email column.
     assert_eq!(final_row.email.as_deref(), Some("a@b.c"));
 }
-
-// ----- 4. API keys -----------------------------------------------------------------
 
 #[test]
 fn api_key_lifecycle_and_no_plaintext_in_db_file() {
@@ -480,7 +444,6 @@ fn api_key_lifecycle_and_no_plaintext_in_db_file() {
         None
     );
 
-    // Second key differs; list is ordered by creation.
     let (plain2, key2) = rt().block_on(store.create_api_key(None)).expect("create");
     assert_ne!(plain, plain2);
     let listed: Vec<ApiKey> = rt().block_on(store.list_api_keys()).expect("list");
@@ -488,7 +451,6 @@ fn api_key_lifecycle_and_no_plaintext_in_db_file() {
     assert_eq!(listed[1].id, key2.id);
     assert_eq!(rt().block_on(store.count_api_keys()).expect("count"), 2);
 
-    // Deleted keys stop verifying.
     assert!(rt().block_on(store.delete_api_key(key.id)).expect("delete"));
     assert!(!rt()
         .block_on(store.delete_api_key(key.id))
@@ -499,7 +461,6 @@ fn api_key_lifecycle_and_no_plaintext_in_db_file() {
     );
     assert_eq!(rt().block_on(store.count_api_keys()).expect("count"), 1);
 
-    // The raw DB bytes must not contain either plaintext.
     drop(store);
     let bytes = std::fs::read(dir.db()).expect("read db file");
     assert!(
@@ -515,8 +476,6 @@ fn api_key_lifecycle_and_no_plaintext_in_db_file() {
         "hash should be stored"
     );
 }
-
-// ----- 4b. virtual-key governance ---------------------------------------------------
 
 #[test]
 fn api_key_name_can_be_renamed_trimmed_and_cleared() {
@@ -551,7 +510,6 @@ fn api_key_name_can_be_renamed_trimmed_and_cleared() {
             .expect("exists");
         assert_eq!(cleared.name, None);
 
-        // Whitespace only is the same instruction as `null`: nothing to display.
         let named = s
             .update_api_key(
                 key.id,
@@ -606,14 +564,12 @@ fn api_key_limits_default_then_patch_merges_and_clears() {
     let s = &store;
     rt().block_on(async {
         let (plain, key) = s.create_api_key(Some("laptop")).await.expect("create");
-        // A brand new key carries no limits at all.
         assert_eq!((key.rpm, key.tpm, key.budget_tokens), (0, 0, 0));
         assert_eq!(key.allowed_models, None);
         assert_eq!(key.expires_at, None);
         assert!(key.is_active);
         assert_eq!(s.api_key_spend(key.id, None).await.expect("spend"), 0);
 
-        // A partial patch changes only the named field.
         let patched = s
             .update_api_key(
                 key.id,
@@ -654,13 +610,11 @@ fn api_key_limits_default_then_patch_merges_and_clears() {
         assert_eq!(patched.expires_at, Some(1_800_000_000));
         assert_eq!(patched.rpm, 60, "the earlier patch survived");
 
-        // The merged row is what SQLite holds, not just what the call returned.
         assert_eq!(
             s.list_api_keys().await.expect("list"),
             vec![patched.clone()]
         );
 
-        // `Some(None)` clears a nullable column and leaves the rest alone.
         let cleared = s
             .update_api_key(
                 key.id,
@@ -677,7 +631,6 @@ fn api_key_limits_default_then_patch_merges_and_clears() {
         assert_eq!(cleared.expires_at, None);
         assert_eq!(cleared.tpm, 90_000, "clearing did not touch other fields");
 
-        // A disabled key is still found, so the gateway can answer 403 instead of 401.
         let off = s
             .update_api_key(
                 key.id,
@@ -707,8 +660,6 @@ fn api_key_limits_default_then_patch_merges_and_clears() {
     });
 }
 
-/// A key is an inference key until an operator says otherwise, and scope survives a
-/// patch round-trip without disturbing the other fields.
 #[test]
 fn api_key_scope_defaults_to_inference_and_patches_round_trip() {
     let store = Store::open_in_memory().expect("mem");
@@ -746,7 +697,6 @@ fn api_key_scope_defaults_to_inference_and_patches_round_trip() {
             Some("dash"),
             "the scope patch touched nothing else"
         );
-        // The stored row is what reads back, not just the in-memory merge.
         assert_eq!(
             s.verify_api_key(&plain)
                 .await
@@ -757,7 +707,6 @@ fn api_key_scope_defaults_to_inference_and_patches_round_trip() {
         );
         assert_eq!(s.list_api_keys().await.expect("list"), vec![admin.clone()]);
 
-        // Scope is not a one-way door: revoking administration needs no new key.
         let back = s
             .update_api_key(
                 key.id,
@@ -774,8 +723,6 @@ fn api_key_scope_defaults_to_inference_and_patches_round_trip() {
     });
 }
 
-/// An unrecognised scope must never widen authority: it reads as `inference`, and client
-/// input is strict, so a typo cannot silently create an administrator.
 #[test]
 fn an_unknown_stored_scope_reads_as_inference() {
     assert_eq!(KeyScope::parse("root"), None, "client input is strict");
@@ -806,18 +753,15 @@ fn an_unknown_stored_scope_reads_as_inference() {
     assert_eq!(read.scope, KeyScope::Inference);
 }
 
-/// v15 shipped no scope column; opening a v15 database adds it and every existing key
-/// becomes an inference key, which the admin gate refuses.
 #[test]
 fn v15_database_migrates_to_current_with_the_scope_column() {
     let dir = TempDir::new("v15");
     let id = Uuid::new_v4();
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
-        // Start from the current schema, then remove exactly what v16 adds.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         rewind_past_v24(&conn);
-        conn.execute_batch("ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 15;")
+        conn.execute_batch("ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 15;")
             .expect("rewind to v15");
         conn.execute(
             "INSERT INTO api_keys (id, key_hash, name, is_active, created_at) \
@@ -837,7 +781,6 @@ fn v15_database_migrates_to_current_with_the_scope_column() {
         KeyScope::Inference,
         "a v15 key may spend, not administer"
     );
-    // The upgraded column is writable, not just a read-time default.
     let patched = rt()
         .block_on(store.update_api_key(
             id,
@@ -904,7 +847,6 @@ fn spent_tokens_sums_only_that_key() {
             resolved_ref: None,
             route_trail: None,
         };
-        // a: 100 + 20 + 5 + 5 = 130 across two rows; b: 7; anonymous: excluded.
         s.record_usage(&rec(Some(a.id), 100, 60, 10, 5, 5))
             .await
             .expect("a1");
@@ -930,7 +872,6 @@ fn spent_tokens_sums_only_that_key() {
         assert_eq!(all.get(&b.id).copied(), Some(7));
         assert_eq!(all.len(), 2, "anonymous rows belong to no key");
 
-        // Attribution is readable back, which is what `/api/usage` exposes.
         let recent = s.recent_usage(&query(10)).await.expect("recent");
         assert_eq!(recent[0].key_id, None, "newest row is the anonymous one");
         assert!(recent.iter().any(|r| r.key_id == Some(a.id)));
@@ -938,8 +879,6 @@ fn spent_tokens_sums_only_that_key() {
     });
 }
 
-/// Money is recorded beside the tokens: a row's micro-USD cost round-trips, and a key's
-/// spend is the sum of only its own rows.
 #[test]
 fn cost_micros_round_trips_and_sums_per_key() {
     let store = Store::open_in_memory().expect("mem");
@@ -998,15 +937,12 @@ fn cost_micros_round_trips_and_sums_per_key() {
         assert_eq!(all.get(&b.id).copied(), Some(500));
         assert_eq!(all.len(), 2, "anonymous rows belong to no key");
 
-        // The cost is stored with the row, not recomputed on read.
         let recent = s.recent_usage(&query(10)).await.expect("recent");
         assert_eq!(recent[0].cost_micros, 9_999);
         assert!(recent.iter().any(|r| r.cost_micros == 3_000));
     });
 }
 
-/// The accounting lookup sees only rows that publish a price, and only for the
-/// providers it is asked about — the two ids a request can be priced under.
 #[test]
 fn model_costs_returns_published_rows_for_the_named_providers() {
     let store = Store::open_in_memory().expect("mem");
@@ -1070,11 +1006,9 @@ fn model_costs_returns_published_rows_for_the_named_providers() {
 #[test]
 fn v6_database_migrates_to_current() {
     let dir = TempDir::new("v6");
-    // A real v6 database: api_keys before the governance columns, usage before key_id.
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
         conn.execute_batch(
-            // V9 alters `connections`, so the fixture must carry the table V1 created.
             "CREATE TABLE connections (
                id              TEXT PRIMARY KEY,
                provider        TEXT NOT NULL,
@@ -1168,7 +1102,6 @@ fn v6_database_migrates_to_current() {
         recent[0].request_id, None,
         "rows from before request ids existed read back as unknown, not as a bogus id"
     );
-    // The attempt table exists and is empty: no request had a fallback yet.
     assert_eq!(
         rt().block_on(store.attempts_for(Uuid::new_v4()))
             .expect("attempts")
@@ -1204,9 +1137,6 @@ fn v6_database_migrates_to_current() {
     }
 }
 
-/// A v8 database gains the routing inputs without touching existing rows: every
-/// connection defaults to weight 100 (the plain round-robin share), and the two new
-/// tables start empty.
 #[test]
 fn v8_database_migrates_to_current() {
     let dir = TempDir::new("v8");
@@ -1328,8 +1258,6 @@ fn v8_database_migrates_to_current() {
     }
 }
 
-/// A v9 database gains the money columns without touching existing rows: spend recorded
-/// before v10 stays at "unknown price", and every key stays unlimited.
 #[test]
 fn v9_database_migrates_to_current() {
     let dir = TempDir::new("v9");
@@ -1448,21 +1376,17 @@ fn v9_database_migrates_to_current() {
     assert_eq!(version, rrouter_store::SCHEMA_VERSION);
 }
 
-/// A v10 database gains the response cache in place: the migration only adds a table and
-/// its index, so every existing row is untouched and the version reaches 13.
 #[test]
 fn v10_database_migrates_to_current() {
     let dir = TempDir::new("v10");
     {
-        // A real v10 database: the current schema with the v11 table and the v12 column
-        // removed, so the upgrade path is the one a deployed v10 database takes.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
         rewind_past_v24(&conn);
         conn.execute_batch(
             "DROP TABLE response_cache; ALTER TABLE api_keys DROP COLUMN budget_window; \
              ALTER TABLE api_keys DROP COLUMN guardrails; \
-             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 10;",
+             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 10;",
         )
         .expect("rewind to v10");
     }
@@ -1493,8 +1417,6 @@ fn v10_database_migrates_to_current() {
         assert_eq!(found, 1, "v11 must create the {kind} {name}");
     }
 }
-
-// ----- 4c. routing inputs (phase 4) -------------------------------------------------
 
 #[test]
 fn connection_weight_is_clamped_into_the_supported_range() {
@@ -1642,7 +1564,6 @@ fn latency_ewma_is_old_times_zero_point_eight_plus_sample_times_zero_point_two()
             .await
             .expect("connection");
 
-        // First sample seeds the EWMA; later samples move it by 20%.
         store
             .record_connection_latency(c.id, 100)
             .await
@@ -1664,7 +1585,6 @@ fn latency_ewma_is_old_times_zero_point_eight_plus_sample_times_zero_point_two()
         let ewma = store.connection_latencies().await.expect("latencies");
         assert_eq!(ewma.get(&c.id).copied(), Some(156.0), "120*0.8 + 300*0.2");
 
-        // A deleted connection takes its sample with it.
         assert!(store.delete_connection(c.id).await.expect("delete"));
         assert!(store
             .connection_latencies()
@@ -1730,7 +1650,6 @@ fn key_models_replace_whole_map_and_reject_duplicates() {
             .await
             .expect("put"));
 
-        // Read back in `from` order, and findable by exact client model.
         assert_eq!(
             store.key_models(key.id).await.expect("models"),
             vec![haiku.clone(), sonnet]
@@ -1751,7 +1670,6 @@ fn key_models_replace_whole_map_and_reject_duplicates() {
             None
         );
 
-        // A second PUT replaces the whole map rather than merging into it.
         let only = KeyModel {
             from: "default".into(),
             to: "openai/gpt-5".into(),
@@ -1764,12 +1682,9 @@ fn key_models_replace_whole_map_and_reject_duplicates() {
         let all = store.key_models_all().await.expect("all");
         assert_eq!(all.get(&key.id).map(Vec::len), Some(1));
 
-        // An empty list clears it.
         store.replace_key_models(key.id, &[]).await.expect("clear");
         assert!(store.key_models(key.id).await.expect("models").is_empty());
 
-        // A duplicate `from` is refused by the primary key, and the previous state is
-        // left alone because the whole write is one transaction.
         store
             .replace_key_models(key.id, std::slice::from_ref(&haiku))
             .await
@@ -1797,13 +1712,10 @@ fn key_models_replace_whole_map_and_reject_duplicates() {
             "an unknown key is reported, not created"
         );
 
-        // Deleting the key drops its mappings.
         assert!(store.delete_api_key(key.id).await.expect("delete key"));
         assert!(store.key_models_all().await.expect("all").is_empty());
     });
 }
-
-// ----- 5. credentials never plaintext ----------------------------------------------
 
 #[test]
 fn credentials_never_stored_in_plaintext() {
@@ -1821,14 +1733,12 @@ fn credentials_never_stored_in_plaintext() {
             Some("acct"),
         ))
         .expect("create");
-    // Round-trips through the cipher...
     let back = rt()
         .block_on(store.get_connection(c.id))
         .expect("get")
         .expect("row");
     assert_eq!(back.credentials.access_token.as_deref(), Some("SECRET-XYZ"));
 
-    // ...but not through the file. Close every handle first so WAL is checkpointed.
     drop(store);
     let bytes = std::fs::read(dir.db()).expect("read db");
     assert!(
@@ -1839,12 +1749,9 @@ fn credentials_never_stored_in_plaintext() {
         !contains(&bytes, b"REFRESH-SECRET-ABC"),
         "refresh token leaked"
     );
-    // The key file must not be the plaintext either.
     let key = std::fs::read(dir.path().join(KEY_FILE_NAME)).expect("key");
     assert!(!contains(&key, b"SECRET-XYZ"));
 }
-
-// ----- 6. config + usage -----------------------------------------------------------
 
 #[test]
 fn aliases_and_disabled_models_upsert_list_delete() {
@@ -1883,9 +1790,6 @@ fn aliases_and_disabled_models_upsert_list_delete() {
     });
 }
 
-/// A name an operator typed is stored in its canonical spelling, and every later call
-/// reaches that row whichever way the spelling is typed — the mixed case the pre-v48 rows
-/// hold is resolved by comparing canonical forms, not by rewriting the row.
 #[test]
 fn combo_and_alias_names_are_canonical_and_lookups_tolerate_case() {
     let store = Store::open_in_memory().expect("mem");
@@ -1908,7 +1812,6 @@ fn combo_and_alias_names_are_canonical_and_lookups_tolerate_case() {
             "no second spelling of one combo"
         );
 
-        // Re-posting under another spelling is the same combo, not a new one.
         let again = s
             .upsert_combo("main combo", &["fast".to_string(), "slow".to_string()])
             .await
@@ -1932,16 +1835,11 @@ fn combo_and_alias_names_are_canonical_and_lookups_tolerate_case() {
         assert!(s.delete_alias("Fast Path").await.expect("delete"));
         assert!(s.list_aliases().await.expect("aliases").is_empty());
 
-        // A name with nothing left after normalisation is refused, not stored unreachable.
         assert!(s.upsert_combo("///", &["fast".to_string()]).await.is_err());
         assert!(s.upsert_alias(" - ", "openai/gpt-4.1").await.is_err());
     });
 }
 
-/// V49 rewrites what a v48 database holds to canonical spelling and keeps the old names
-/// answering, so a client compiled against `Main Combo` keeps resolving after the upgrade.
-///
-/// Seeded before the first open so the open *is* the upgrade, the way a deployment sees it.
 #[test]
 fn legacy_rows_are_rewritten_by_the_backfill_and_their_old_names_still_resolve() {
     let dir = TempDir::new("legacy-rows");
@@ -1949,7 +1847,6 @@ fn legacy_rows_are_rewritten_by_the_backfill_and_their_old_names_still_resolve()
     let store = Store::open(&dir.db(), None).expect("open");
     let s = &store;
 
-    // The rows on disk are canonical now, and the old spelling is parked on the row.
     let conn = rusqlite::Connection::open(dir.db()).expect("reopen");
     let combo: (String, String) = conn
         .query_row("SELECT name, legacy_names FROM combos", [], |r| {
@@ -1972,7 +1869,6 @@ fn legacy_rows_are_rewritten_by_the_backfill_and_their_old_names_still_resolve()
     drop(conn);
 
     rt().block_on(async {
-        // Every spelling the row used to answer to still reaches it.
         for spelling in ["Main Combo", "main combo", "MAIN-COMBO", "main-combo"] {
             let hit = s.get_combo(spelling).await.expect("get").expect(spelling);
             assert_eq!(hit.name, "main-combo", "{spelling} resolves");
@@ -1990,7 +1886,6 @@ fn legacy_rows_are_rewritten_by_the_backfill_and_their_old_names_still_resolve()
             "the routing list is canonical"
         );
 
-        // A re-post under another case updates the same row; nothing is duplicated.
         s.upsert_combo(" Main Combo ", &["slow".to_string()])
             .await
             .expect("repost");
@@ -2000,14 +1895,11 @@ fn legacy_rows_are_rewritten_by_the_backfill_and_their_old_names_still_resolve()
             Some(0)
         );
 
-        // Deleting by the old spelling deletes the renamed row.
         assert!(s.delete_alias("Fast Path").await.expect("delete"));
         assert!(s.alias_target("fast-path").await.expect("gone").is_none());
     });
 }
 
-/// Two names that collapse onto one are reported, naming both, rather than one row being
-/// silently lost. Seeded before the first open like the upgrade above.
 #[test]
 fn backfill_refuses_names_that_collide_instead_of_dropping_one() {
     let dir = TempDir::new("collide");
@@ -2028,8 +1920,6 @@ fn backfill_refuses_names_that_collide_instead_of_dropping_one() {
     );
 }
 
-/// A preset and its free-form group are stored canonical, the old spelling keeps
-/// resolving, and a second preset cannot take the name back in another case.
 #[test]
 fn preset_and_group_names_are_canonical_and_legacy_spellings_resolve() {
     let store = Store::open_in_memory().expect("mem");
@@ -2056,11 +1946,9 @@ fn preset_and_group_names_are_canonical_and_legacy_spellings_resolve() {
         assert_eq!(preset.layout.groups[0].name, "main-board");
         assert_eq!(preset.layout.groups[0].slug.as_deref(), Some("main-board"));
 
-        // The pre-rename spelling reaches the preset.
         let found = s.model_presets_named("Ops Board").await.expect("lookup");
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].id, preset.id);
-        // And so does another case of its canonical name.
         assert_eq!(
             s.model_presets_named("OPS-BOARD")
                 .await
@@ -2069,7 +1957,6 @@ fn preset_and_group_names_are_canonical_and_legacy_spellings_resolve() {
             1
         );
 
-        // A live preset holding the name refuses a rename onto it instead of shadowing it.
         let copy = s
             .duplicate_model_preset(preset.id, "Copy", "test")
             .await
@@ -2081,7 +1968,6 @@ fn preset_and_group_names_are_canonical_and_legacy_spellings_resolve() {
             .expect_err("name taken");
         assert!(err.to_string().contains("ops-board"), "{err}");
 
-        // Renaming keeps the old spelling as a name that still resolves.
         let renamed = s
             .update_model_preset_meta(copy.id, Some("Copied Board"), None, "test")
             .await
@@ -2094,8 +1980,6 @@ fn preset_and_group_names_are_canonical_and_legacy_spellings_resolve() {
     });
 }
 
-/// Usage rows store the model columns in the V49 spelling (case and whitespace folded), so
-/// a filter matches rows written before and after the backfill.
 #[test]
 fn usage_model_columns_are_stored_folded() {
     let store = Store::open_in_memory().expect("mem");
@@ -2143,7 +2027,6 @@ fn usage_model_columns_are_stored_folded() {
         assert_eq!(events[0].model, "deepseek-v4.1-flash-1017");
         assert_eq!(events[0].requested_model.as_deref(), Some("main combo"));
 
-        // A name that is already folded is stored unchanged.
         row.ts = 2;
         row.model = "openai/gpt-4.1".into();
         row.requested_model = None;
@@ -2182,7 +2065,6 @@ fn quota_ping_config_round_trips_validates_and_samples_prune() {
         assert!(saved.updated_at > 0);
         assert_eq!(s.quota_pings().await.expect("list"), vec![saved.clone()]);
 
-        // Configuration saves never clobber the last outcome.
         s.record_quota_ping(id, Some(10), None, Some("slot:1"), None)
             .await
             .expect("record");
@@ -2206,7 +2088,7 @@ fn quota_ping_config_round_trips_validates_and_samples_prune() {
             },
             {
                 let mut p = ping.clone();
-                p.slots_per_day = 5; // 24 / 5 == 4
+                p.slots_per_day = 5;
                 p
             },
         ] {
@@ -2283,11 +2165,10 @@ fn usage_records_summary_and_recent_order() {
     let store = Store::open_in_memory().expect("mem");
     let s = &store;
     let conn_id = Uuid::new_v4();
-    let rec = |ts: i64, provider: &str, model: &str, inp: u32, out: u32, ms: u32, st: u16| {
-        UsageRecord {
+    let rec =
+        |ts: i64, provider: &str, model: &str, inp: u32, out: u32, ms: u32, st: u16| UsageRecord {
             id: None,
             ts,
-            // Deterministic per row, so the audit trail is assertable after the read.
             request_id: Some(Uuid::from_u128(ts as u128)),
             trace_id: None,
             provider: provider.to_string(),
@@ -2298,7 +2179,6 @@ fn usage_records_summary_and_recent_order() {
             cost_micros: 0,
             input_tokens: inp,
             output_tokens: out,
-            // Prompt-cache counters are priced separately; keep them per row.
             cache_read_tokens: if ts == 100 { 900 } else { 0 },
             cache_write_tokens: if ts == 100 { 100 } else { 0 },
             latency_ms: ms,
@@ -2316,8 +2196,7 @@ fn usage_records_summary_and_recent_order() {
             unrouted_reason: None,
             resolved_ref: None,
             route_trail: None,
-        }
-    };
+        };
     rt().block_on(async {
         s.record_usage(&rec(100, "claude", "sonnet", 10, 20, 100, 200))
             .await
@@ -2372,14 +2251,11 @@ fn usage_records_summary_and_recent_order() {
             (1, 0, 400)
         );
 
-        // A range-scoped summary is what the Activity page shows; it must not leak
-        // older traffic into the window.
         let recent_only = s.usage_summary(Some(250)).await.expect("scoped");
         assert_eq!(recent_only.len(), 2);
         assert_eq!(recent_only[0].requests, 1, "claude rows at 300 only");
         assert_eq!(recent_only[1].requests, 1, "groq row at 400 only");
 
-        // Rows read back carry the id the log copies, and the endpoint they came from.
         let newest = &recent[0];
         assert!(
             newest.id.is_some(),
@@ -2392,7 +2268,6 @@ fn usage_records_summary_and_recent_order() {
             "the request id the client saw round-trips"
         );
 
-        // Stacked chart data: one row per bucket and model, with its own counters.
         let by_model = s.usage_series_by_model(0, 200).await.expect("by model");
         assert_eq!(by_model.len(), 3, "claude@0, claude@200+300, groq@400");
         let claude_bucket = by_model
@@ -2405,8 +2280,6 @@ fn usage_records_summary_and_recent_order() {
     });
 }
 
-/// Request context round-trips through the row: the model the client asked for, how
-/// the answer ended, the thinking split, and the conversation id.
 #[test]
 fn usage_record_keeps_request_context() {
     let store = Store::open_in_memory().expect("mem");
@@ -2471,10 +2344,6 @@ fn usage_record_keeps_request_context() {
     });
 }
 
-// ----- request ids and the attempt log ----------------------------------------------
-
-/// One request, two candidates: the failing attempt and the one that served are both
-/// kept, ordered, and reachable from the same id as the usage row.
 #[test]
 fn attempts_round_trip_under_the_request_id() {
     let store = Store::open_in_memory().expect("mem");
@@ -2511,7 +2380,6 @@ fn attempts_round_trip_under_the_request_id() {
             .await
             .expect("attempt");
         }
-        // A different request must not leak into this one's log.
         s.record_attempt(&AttemptRecord {
             id: None,
             request_id: Uuid::new_v4(),
@@ -2550,7 +2418,6 @@ fn attempts_round_trip_under_the_request_id() {
         assert_eq!(rows[1].connection_id, Some(second_conn));
         assert!(rows.iter().all(|r| r.request_id == request_id));
 
-        // The usage row is found by the same id the client was given.
         s.record_usage(&UsageRecord {
             id: None,
             ts: 1_700_000_010,
@@ -2602,8 +2469,6 @@ fn attempts_round_trip_under_the_request_id() {
     });
 }
 
-// ----- connection CRUD, status, list filter ----------------------------------------
-
 #[test]
 fn connection_crud_status_and_list_filter() {
     let store = Store::open_in_memory().expect("mem");
@@ -2647,7 +2512,6 @@ fn connection_crud_status_and_list_filter() {
             .await
             .is_err());
 
-        // merge never erases with None
         s.merge_credentials(b.id, Credentials::default())
             .await
             .expect("noop merge");
@@ -2660,8 +2524,6 @@ fn connection_crud_status_and_list_filter() {
     });
 }
 
-/// A provider retirement is a different fact from an operator switching an account off:
-/// it leaves a refusal token behind, and only re-enabling the account clears it.
 #[test]
 fn a_terminated_connection_records_why_it_left_rotation() {
     let store = Store::open_in_memory().expect("mem");
@@ -2699,10 +2561,8 @@ fn a_terminated_connection_records_why_it_left_rotation() {
             "the provider's own wording is what makes the row actionable"
         );
         assert_eq!(retired.backoff_level, 0, "a retired row needs no cooldown");
-        // It is still listed: an admin read is how an operator finds it again.
         assert_eq!(s.list_connections(None).await.expect("list").len(), 1);
 
-        // Re-enabling is the operator's override and clears the verdict.
         s.set_connection_active(conn.id, true)
             .await
             .expect("enable");
@@ -2710,7 +2570,6 @@ fn a_terminated_connection_records_why_it_left_rotation() {
         assert!(back.is_active);
         assert_eq!(back.refusal, None);
 
-        // Disabling by hand is not a refusal, so it leaves the token alone (here: absent).
         s.set_connection_active(conn.id, false)
             .await
             .expect("disable");
@@ -2725,10 +2584,6 @@ fn a_terminated_connection_records_why_it_left_rotation() {
     });
 }
 
-/// A recoverable refusal — the provider asking for a browser round-trip — must be visible
-/// on the row after a restart *without* changing what the row means to routing: `is_active`
-/// and `refusal` are the permanent verdict's columns, so the reason lands in the last-error
-/// triple instead and the account stays a candidate for every model.
 #[test]
 fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
     let store = Store::open_in_memory().expect("mem");
@@ -2777,7 +2632,6 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
         assert_eq!(row.last_error_code, Some(403));
         assert!(row.last_error_at.is_some());
 
-        // Still a candidate: routing selects from the active rows, and this one never left.
         let listed = s
             .list_connections(Some("google-antigravity"))
             .await
@@ -2785,8 +2639,6 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
         assert_eq!(listed.len(), 1);
         assert!(listed[0].is_active, "the account still serves the planner");
 
-        // Idempotent: the same refusal arrives on every request behind the cooldown and must
-        // not rewrite the row. Timestamps are second-resolution, so one tick proves it.
         let first = row.last_error_at;
         std::thread::sleep(std::time::Duration::from_millis(1_100));
         s.record_connection_refusal_reason(
@@ -2807,7 +2659,6 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
             "and must not pile the token up twice"
         );
 
-        // Different wording is a different fact, so the guard only skips identical writes.
         s.record_connection_refusal_reason(
             conn.id,
             "account_verification_required",
@@ -2841,10 +2692,6 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
     });
 }
 
-// ----- response cache (phase 8) ------------------------------------------------------
-
-/// The table is a bounded, expiring key/value store: a hit is served until `expires_at`,
-/// an expired read deletes the row, and inserts past the cap drop the oldest first.
 #[test]
 fn response_cache_expires_lazily_and_evicts_the_oldest() {
     let store = Store::open_in_memory().expect("mem");
@@ -2865,14 +2712,12 @@ fn response_cache_expires_lazily_and_evicts_the_oldest() {
         assert_eq!(entries[0].hits, 1, "a served entry counts its hits");
         assert_eq!(entries[0].expires_at, 1_100);
 
-        // The second read is at the expiry second: no longer servable, and gone.
         assert_eq!(s.cache_get(&key, 1_100).await.expect("expired"), None);
         assert!(
             s.cache_entries().await.expect("entries").is_empty(),
             "an expired read deletes the row"
         );
 
-        // Three fresh entries under a cap of two: the oldest is evicted, not the newest.
         for (i, payload) in ["a", "b", "c"].iter().enumerate() {
             s.cache_put(&cache_key(payload), payload, 2_000 + i as i64, 9_000, 2)
                 .await
@@ -2897,8 +2742,6 @@ fn response_cache_expires_lazily_and_evicts_the_oldest() {
     });
 }
 
-/// Re-storing an existing key replaces the body and restarts its clock: a retried
-/// request must not keep serving the earlier (possibly failing) answer.
 #[test]
 fn response_cache_upsert_replaces_the_body_and_hits() {
     let store = Store::open_in_memory().expect("mem");
@@ -2926,10 +2769,6 @@ fn response_cache_upsert_replaces_the_body_and_hits() {
     });
 }
 
-// ----- usage retention (phase 14) ----------------------------------------------------
-
-/// One sweep removes `usage` and `attempts` before the cutoff and keeps the boundary
-/// row, in one report; a second sweep over the same cutoff finds nothing.
 #[test]
 fn prune_usage_deletes_history_older_than_the_cutoff() {
     let store = Store::open_in_memory().expect("mem");
@@ -2965,7 +2804,6 @@ fn prune_usage_deletes_history_older_than_the_cutoff() {
         resolved_ref: None,
         route_trail: None,
     };
-    // Attempts carry their own request id, so each timestamp is separately reachable.
     let attempt_request = |ts: i64| Uuid::from_u128(0xa000 + ts as u128);
     rt().block_on(async {
         for ts in [100i64, 200, 300] {
@@ -3046,13 +2884,10 @@ fn prune_usage_deletes_history_older_than_the_cutoff() {
             2
         );
 
-        // The maintenance pass runs against the same connection without failing.
         s.optimize().await.expect("optimize");
     });
 }
 
-/// Expired cache rows are swept independently of the usage cutoff, and the unexpired
-/// entry stays servable.
 #[test]
 fn prune_expired_cache_drops_only_expired_rows() {
     let store = Store::open_in_memory().expect("mem");
@@ -3086,8 +2921,6 @@ fn prune_expired_cache_drops_only_expired_rows() {
     });
 }
 
-// ----- helpers ---------------------------------------------------------------------
-
 fn read_blob(db: &Path, id: Uuid) -> Vec<u8> {
     let c = rusqlite::Connection::open(db).expect("open");
     c.query_row(
@@ -3114,25 +2947,18 @@ fn contains(haystack: &[u8], needle: &[u8]) -> bool {
     haystack.windows(needle.len()).any(|w| w == needle)
 }
 
-// ----- 4d. budget windows (phase 9) -------------------------------------------------
-
-/// A v11 database gains `budget_window` in place: an existing key reads as `total`
-/// (lifetime, unchanged behaviour), and the version reaches 14.
 #[test]
 fn v11_database_migrates_to_current_with_total_windows() {
     let dir = TempDir::new("v11");
     let id = Uuid::new_v4();
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
-        // Build the v11 schema by running the real migrations up to 11, then rewind the
-        // marker and drop the columns added since so the table is exactly what v11
-        // shipped.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         rewind_past_v24(&conn);
         conn.execute_batch(
             "ALTER TABLE api_keys DROP COLUMN budget_window; \
              ALTER TABLE api_keys DROP COLUMN guardrails; \
-             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 11;",
+             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 11;",
         )
         .expect("rewind to v11");
         conn.execute(
@@ -3160,19 +2986,16 @@ fn v11_database_migrates_to_current_with_total_windows() {
     assert_eq!(version, rrouter_store::SCHEMA_VERSION);
 }
 
-/// v12 shipped no `attempts(ts)` index; the retention sweep deletes by `ts`, so opening
-/// a v12 database adds the index and bumps the marker.
 #[test]
 fn v12_database_migrates_to_current_with_the_attempt_ts_index() {
     let dir = TempDir::new("v12");
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
-        // Start from the current schema, then remove exactly what v13 and v14 add.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         rewind_past_v24(&conn);
         conn.execute_batch(
             "DROP INDEX idx_attempts_ts; ALTER TABLE api_keys DROP COLUMN guardrails; \
-             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 12;",
+             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 12;",
         )
         .expect("rewind to v12");
     }
@@ -3198,8 +3021,6 @@ fn v12_database_migrates_to_current_with_the_attempt_ts_index() {
     );
 }
 
-/// Spend queries honour `since`: a key with rows inside and outside the window reports
-/// only the inside ones, for tokens and micros alike, and `None` still means all time.
 #[test]
 fn spend_since_counts_only_rows_inside_the_window() {
     let store = Store::open_in_memory().expect("mem");
@@ -3274,7 +3095,6 @@ fn spend_since_counts_only_rows_inside_the_window() {
     });
 }
 
-/// `budget_window` round-trips through create, patch and read.
 #[test]
 fn budget_window_round_trips_through_patch() {
     let store = Store::open_in_memory().expect("mem");
@@ -3299,8 +3119,6 @@ fn budget_window_round_trips_through_patch() {
     });
 }
 
-/// Guardrails are one JSON document per key: absent on a new key, written whole by a
-/// PATCH, and clearable back to NULL.
 #[test]
 fn guardrails_round_trip_through_patch_and_clear() {
     let store = Store::open_in_memory().expect("mem");
@@ -3327,12 +3145,10 @@ fn guardrails_round_trip_through_patch_and_clear() {
             .expect("patch")
             .expect("exists");
         assert_eq!(patched.guardrails, Some(policy.clone()));
-        // What SQLite holds is what the patch returned, not just what the call built.
         let read = s.get_api_key(key.id).await.expect("read").expect("row");
         assert_eq!(read.guardrails, Some(policy.clone()));
         assert_eq!(s.list_api_keys().await.expect("list"), vec![read]);
 
-        // One field at a time: the rest of the policy survives.
         let patched = s
             .update_api_key(
                 key.id,
@@ -3356,8 +3172,6 @@ fn guardrails_round_trip_through_patch_and_clear() {
             "an empty document replaces the policy, it does not merge into it"
         );
 
-        // `{}` is the same policy as `null`: none. Storing it must not create a row that
-        // reads back as Some(empty).
         let cleared = s
             .update_api_key(
                 key.id,
@@ -3379,7 +3193,6 @@ fn guardrails_round_trip_through_patch_and_clear() {
             None
         );
 
-        // And an explicit null clears a stored policy.
         s.update_api_key(
             key.id,
             &ApiKeyPatch {
@@ -3405,8 +3218,6 @@ fn guardrails_round_trip_through_patch_and_clear() {
     });
 }
 
-/// A policy the gateway could not enforce as written is refused, and the stored key is
-/// left exactly as it was: an operator must never think traffic is filtered.
 #[test]
 fn guardrails_reject_an_unenforceable_policy() {
     let store = Store::open_in_memory().expect("mem");
@@ -3465,7 +3276,6 @@ fn guardrails_reject_an_unenforceable_policy() {
             "nothing was stored"
         );
 
-        // The limits themselves are accepted at the boundary.
         let ok = s
             .update_api_key(
                 key.id,
@@ -3484,9 +3294,6 @@ fn guardrails_reject_an_unenforceable_policy() {
     });
 }
 
-/// A blob SQLite hands back that is not a policy is a storage failure, never a silent
-/// "no policy": the key's traffic would run unfiltered while the operator believes it
-/// is guarded.
 #[test]
 fn malformed_guardrails_blob_is_a_storage_failure() {
     let dir = TempDir::new("badpolicy");
@@ -3510,8 +3317,6 @@ fn malformed_guardrails_blob_is_a_storage_failure() {
     );
 }
 
-/// Matching is a plain case-insensitive substring search: no regex, and Unicode case
-/// folding rather than ASCII-only.
 #[test]
 fn guardrails_match_case_insensitively_and_name_the_term() {
     let policy = Guardrails {
@@ -3521,7 +3326,6 @@ fn guardrails_match_case_insensitively_and_name_the_term() {
     assert_eq!(policy.hit("my SECRET token"), Some("Secret"));
     assert_eq!(policy.hit("kein ÄRGER hier"), Some("ärger"));
     assert_eq!(policy.hit("nothing to see"), None);
-    // A term is reported as the operator wrote it, not as it was found.
     assert_eq!(
         policy.hit("CLASSIFIED secret"),
         Some("Secret"),
@@ -3549,20 +3353,17 @@ fn policy_with_term() -> Guardrails {
     }
 }
 
-/// v13 shipped no guardrails column; opening a v13 database adds it, and the key that
-/// existed before it keeps the only policy a pre-v14 key can have: none.
 #[test]
 fn v13_database_migrates_to_current_with_the_guardrails_column() {
     let dir = TempDir::new("v13");
     let id = Uuid::new_v4();
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
-        // Start from the current schema, then remove exactly what v14 adds.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         rewind_past_v24(&conn);
         conn.execute_batch(
             "ALTER TABLE api_keys DROP COLUMN guardrails; \
-             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 13;",
+             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 13;",
         )
         .expect("rewind to v13");
         conn.execute(
@@ -3597,20 +3398,17 @@ fn v13_database_migrates_to_current_with_the_guardrails_column() {
     assert_eq!(columns, 1, "the policy column exists after the migration");
 }
 
-/// v14 shipped no template tables; opening a v14 database adds them at v15, writable,
-/// and leaves everything a v14 database already held alone.
 #[test]
 fn v14_database_migrates_to_current_with_the_template_tables() {
     let dir = TempDir::new("v14");
     let key = Uuid::new_v4();
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("open raw");
-        // Start from the current schema, then remove exactly what v15 adds.
         drop(Store::open(&dir.db(), None).expect("current schema"));
         rewind_past_v24(&conn);
         conn.execute_batch(
             "DROP TABLE prompt_template_versions; DROP TABLE prompt_templates; \
-             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 14;",
+             ALTER TABLE api_keys DROP COLUMN scope; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 14;",
         )
         .expect("rewind to v14");
         conn.execute(
@@ -3661,8 +3459,6 @@ fn v14_database_migrates_to_current_with_the_template_tables() {
     }
 }
 
-/// A minimal usage row at `ts`, identified by `marker` in the model name so a test can
-/// tell which rows a page returned.
 fn page_row(ts: i64, marker: &str) -> UsageRecord {
     UsageRecord {
         id: None,
@@ -3697,7 +3493,6 @@ fn page_row(ts: i64, marker: &str) -> UsageRecord {
     }
 }
 
-/// Walks every page with the `(ts, id)` cursor and returns the rows in page order.
 fn walk_pages(s: &Store, limit: usize, since: Option<i64>) -> Vec<UsageRecord> {
     rt().block_on(async {
         let mut all = Vec::new();
@@ -3764,7 +3559,6 @@ fn usage_cursor_pages_disjoint_and_ordered() {
 fn usage_cursor_equal_timestamps_neither_drop_nor_repeat() {
     let store = Store::open_in_memory().expect("mem");
     rt().block_on(async {
-        // Five rows share ts=100; with limit 2 every page boundary splits the group.
         for m in ["a", "b", "c", "d", "e"] {
             store.record_usage(&page_row(100, m)).await.expect("insert");
         }
@@ -3780,7 +3574,6 @@ fn usage_cursor_equal_timestamps_neither_drop_nor_repeat() {
     ids.dedup();
     assert_eq!(ids.len(), 6, "no row repeats across pages");
     assert_eq!(all[0].model, "newer");
-    // Within the tied group the id order is strictly descending across pages.
     let tied: Vec<i64> = all
         .iter()
         .filter(|r| r.ts == 100)
@@ -3802,7 +3595,6 @@ fn usage_cursor_composes_with_hours_window() {
                 .await
                 .expect("insert");
         }
-        // `since` keeps ts >= 200; the pair cursor then pages strictly past the ts-400 row.
         let at_400 = store
             .recent_usage(&UsageQuery {
                 limit: 10,
@@ -3858,9 +3650,6 @@ fn usage_cursor_composes_with_hours_window() {
     });
 }
 
-// ----- usage filters ----------------------------------------------------------------
-
-/// An unfiltered query for the first `limit` rows.
 fn query(limit: usize) -> UsageQuery {
     UsageQuery {
         limit,
@@ -3868,7 +3657,6 @@ fn query(limit: usize) -> UsageQuery {
     }
 }
 
-/// A usage row whose provider, model, key, and outcome are what the filters inspect.
 fn filter_row(
     ts: i64,
     provider: &str,
@@ -3887,7 +3675,6 @@ fn filter_row(
     }
 }
 
-/// Timestamps of the rows a query returns, in page order.
 fn ts_of(s: &Store, q: &UsageQuery) -> Vec<i64> {
     rt().block_on(s.recent_usage(q))
         .expect("recent")
@@ -3896,7 +3683,6 @@ fn ts_of(s: &Store, q: &UsageQuery) -> Vec<i64> {
         .collect()
 }
 
-/// Walks the filtered set with the `(ts, id)` cursor, `limit` rows at a time.
 fn walk_filtered(s: &Store, limit: usize, base: UsageQuery) -> Vec<UsageRecord> {
     rt().block_on(async {
         let mut all = Vec::new();
@@ -3942,44 +3728,37 @@ fn usage_filters_select_provider_model_key_and_status() {
         }
     });
 
-    // Provider is an exact match.
     let openai = UsageQuery {
         provider: Some("openai".into()),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &openai), vec![50, 40, 20, 10]);
-    // Model alone matches the stored string exactly; the ref row (ts 50) is not `gpt-4.1`.
     let exact = UsageQuery {
         model: Some("gpt-4.1".into()),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &exact), vec![20, 10]);
-    // A ref matches itself exactly and its bare id.
     let both = UsageQuery {
         model: Some("openai/gpt-4.1".into()),
         bare_model: Some("gpt-4.1".into()),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &both), vec![50, 20, 10]);
-    // Key filter.
     let by_key = UsageQuery {
         key_id: Some(key),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &by_key), vec![50, 30, 10]);
-    // Error: status >= 400 or error text, even when the status is 2xx.
     let errors = UsageQuery {
         status: Some(StatusFilter::Error),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &errors), vec![30, 20]);
-    // Success: 2xx with no error text.
     let success = UsageQuery {
         status: Some(StatusFilter::Success),
         ..query(10)
     };
     assert_eq!(ts_of(&store, &success), vec![50, 40, 10]);
-    // Combinations.
     let openai_key = UsageQuery {
         provider: Some("openai".into()),
         key_id: Some(key),
@@ -4026,7 +3805,6 @@ fn usage_filters_select_provider_model_key_and_status() {
 fn usage_filters_compose_with_the_cursor() {
     let store = Store::open_in_memory().expect("mem");
     rt().block_on(async {
-        // Odd positions fail; timestamps tie so the cursor's id half is exercised.
         for (i, ts) in [100, 100, 100, 200, 200, 300, 300, 300]
             .into_iter()
             .enumerate()
@@ -4068,7 +3846,6 @@ fn usage_filters_compose_with_the_cursor() {
         "every page stays filtered"
     );
 
-    // The filtered walk equals the unfiltered walk restricted to failures.
     let filtered: Vec<i64> = walk_filtered(
         &store,
         2,
@@ -4088,8 +3865,6 @@ fn usage_filters_compose_with_the_cursor() {
     assert_eq!(filtered, oracle, "same rows, same order");
     assert_eq!(filtered.len(), 4);
 }
-
-// ----- prompt templates -------------------------------------------------------------
 
 #[test]
 fn templates_create_list_get_rename_delete() {
@@ -4217,7 +3992,6 @@ fn deleting_a_template_removes_its_versions() {
             "the history rows go with the template"
         );
 
-        // A new template under the same name starts its own history.
         let again = s
             .create_template("auditor", "fresh")
             .await
@@ -4248,7 +4022,6 @@ fn template_duplicate_names_and_lengths_are_rejected() {
             .await
             .expect_err("rename onto a taken name");
         assert_eq!(err.status(), 400, "{err}");
-        // Renaming to the name it already has is not a conflict.
         s.update_template(&first.id, Some("dup"), "body")
             .await
             .expect("same name");
@@ -4259,7 +4032,6 @@ fn template_duplicate_names_and_lengths_are_rejected() {
             .expect_err("unknown id");
         assert_eq!(err.status(), 404, "{err}");
 
-        // Name: empty/blank and 101 characters are refused, 100 is accepted.
         assert_eq!(
             s.create_template("", "b")
                 .await
@@ -4286,7 +4058,6 @@ fn template_duplicate_names_and_lengths_are_rejected() {
             .await
             .expect("100-char name");
 
-        // Body: exactly 100k characters is accepted, one more is not.
         s.create_template("max-body", &"x".repeat(100_000))
             .await
             .expect("max body");
@@ -4305,10 +4076,6 @@ fn template_duplicate_names_and_lengths_are_rejected() {
     });
 }
 
-// ----- account quotas --------------------------------------------------------------
-
-/// A quota is written, read back, and removable; a stored window it does not know reads
-/// as all time — the strictest window, so a row from a newer build can only refuse more.
 #[test]
 fn account_quota_round_trips_and_unknown_windows_read_as_total() {
     let dir = TempDir::new("quota-crud");
@@ -4331,7 +4098,6 @@ fn account_quota_round_trips_and_unknown_windows_read_as_total() {
             vec![quota.clone()]
         );
 
-        // Replacing the same account updates in place.
         let replaced = AccountQuota {
             window: BudgetWindow::Monthly,
             ..quota
@@ -4351,7 +4117,6 @@ fn account_quota_round_trips_and_unknown_windows_read_as_total() {
             .expect("clear is idempotent");
     });
 
-    // A row written with an unknown window spelling reads as all time, not as unlimited.
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("raw");
         conn.execute(
@@ -4365,9 +4130,6 @@ fn account_quota_round_trips_and_unknown_windows_read_as_total() {
     assert_eq!(quotas[0].window, BudgetWindow::Total);
 }
 
-/// Spend inside the quota's own window exhausts it; rows before the window start and
-/// connections without a quota never do. The planner's skip set and the wait it
-/// advertises come from the same read.
 #[test]
 fn account_quota_exhausts_only_on_usage_inside_its_window() {
     let store = Store::open_in_memory().expect("mem");
@@ -4444,7 +4206,6 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
             route_trail: None,
         };
 
-        // Yesterday's rows are outside today's window but inside this week's.
         store
             .record_usage(&rec(daily.id, day_start - 1))
             .await
@@ -4460,7 +4221,6 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
         );
         assert!(!daily_state.exhausted);
 
-        // One request inside the window reaches the limit.
         store
             .record_usage(&rec(daily.id, day_start + 1))
             .await
@@ -4489,7 +4249,6 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
         );
         assert!(exhausted.retry_after_secs.is_some_and(|wait| wait > 0));
 
-        // A request inside the week exhausts the weekly account too.
         store
             .record_usage(&rec(weekly.id, week_start + 1))
             .await
@@ -4499,8 +4258,6 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
     });
 }
 
-/// Tokens and cost are dimensions of their own: hitting either limit exhausts, and the
-/// stored byte counts come back as one token total.
 #[test]
 fn account_quota_enforces_token_and_cost_limits() {
     let store = Store::open_in_memory().expect("mem");
@@ -4586,7 +4343,6 @@ fn account_quota_enforces_token_and_cost_limits() {
             "100 tokens of 100"
         );
 
-        // Crossing the cost limit exhausts too, and the sum is per-connection.
         store
             .record_usage(&rec(cost.id, 600, 1, 1))
             .await
@@ -4602,8 +4358,6 @@ fn account_quota_enforces_token_and_cost_limits() {
     });
 }
 
-/// v16 had no quota table; opening a v16 database adds it without touching connections
-/// or usage, and the version lands on 17.
 #[test]
 fn v16_database_migrates_to_current_with_account_quotas() {
     let dir = TempDir::new("v16-quotas");
@@ -4611,7 +4365,7 @@ fn v16_database_migrates_to_current_with_account_quotas() {
     {
         let conn = rusqlite::Connection::open(dir.db()).expect("raw");
         rewind_past_v24(&conn);
-        conn.execute_batch("DROP TABLE account_quotas; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 16;")
+        conn.execute_batch("DROP TABLE account_quotas; ALTER TABLE usage DROP COLUMN upstream_ms; ALTER TABLE user_sessions DROP COLUMN remember; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 16;")
             .expect("rewind to v16");
     }
     let store = Store::open(&dir.db(), None).expect("open runs the v17 step");
@@ -4647,8 +4401,6 @@ fn v16_database_migrates_to_current_with_account_quotas() {
     assert_eq!(columns, 6);
 }
 
-/// v17 had no users; opening a v17 database adds users, sessions, recovery codes and
-/// invitations, and the version lands on 18.
 #[test]
 fn v17_database_migrates_to_current_with_users() {
     let dir = TempDir::new("v17-users");
@@ -4658,7 +4410,7 @@ fn v17_database_migrates_to_current_with_users() {
         rewind_past_v24(&conn);
         conn.execute_batch(
             "DROP TABLE invites; DROP TABLE user_recovery_codes; DROP TABLE user_sessions; \
-             DROP TABLE users; ALTER TABLE usage DROP COLUMN upstream_ms; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 17;",
+             DROP TABLE users; ALTER TABLE usage DROP COLUMN upstream_ms; DROP TABLE IF EXISTS team_members; DROP TABLE IF EXISTS teams; DROP INDEX IF EXISTS idx_usage_team_ts; DROP INDEX IF EXISTS idx_usage_connection_ts; ALTER TABLE api_keys DROP COLUMN team_id; ALTER TABLE usage DROP COLUMN team_id; DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 17;",
         )
         .expect("rewind to v17");
     }
@@ -4719,7 +4471,6 @@ fn ephemeral_sessions_are_pruned_on_boot_but_remember_me_survives() {
     });
 }
 
-/// Device metadata is optional, bounded on write and returned verbatim on read.
 #[test]
 fn session_device_metadata_is_bounded_and_optional() {
     let dir = TempDir::new("session-device");
@@ -4771,15 +4522,10 @@ fn session_device_metadata_is_bounded_and_optional() {
             bounded.user_agent.as_deref().map(str::len),
             Some(rrouter_store::MAX_SESSION_USER_AGENT)
         );
-        // A paginated session list never leaks the token hash through its shape either:
-        // it is the caller's job, but the store returns it for that derivation only.
         assert!(!rows.is_empty());
     });
 }
 
-/// A v24 file that already holds a connection, a key and a usage row upgrades in place:
-/// both rows still load through the public API, ownership reads as unset (shared), and the
-/// version lands on 27.
 #[test]
 fn v24_database_upgrades_with_legacy_rows_shared() {
     let dir = TempDir::new("v24-legacy");
@@ -4797,7 +4543,7 @@ fn v24_database_upgrades_with_legacy_rows_shared() {
         let conn = rusqlite::Connection::open(dir.db()).expect("raw");
         rewind_past_v24(&conn);
         conn.execute_batch(
-            "DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; PRAGMA user_version = 24;",
+            "DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE provider_profiles DROP COLUMN currency; ALTER TABLE provider_profiles DROP COLUMN usd_rate; PRAGMA user_version = 24;",
         )
         .expect("rewind to v24");
         conn.execute(
@@ -4867,9 +4613,6 @@ fn v24_database_upgrades_with_legacy_rows_shared() {
     }
 }
 
-// ----- connection scoping ----------------------------------------------------------
-
-/// One team-owned (or shared) account, for the scoping tests below.
 fn owned_connection(
     store: &Store,
     provider: &str,
@@ -4887,7 +4630,6 @@ fn owned_connection(
     .expect("connection")
 }
 
-/// Global listing is the instance view: shared accounts and every team's accounts.
 #[test]
 fn connection_scope_global_sees_shared_and_team_owned_accounts() {
     let dir = TempDir::new("conn-scope-global");
@@ -4919,7 +4661,6 @@ fn connection_scope_global_sees_shared_and_team_owned_accounts() {
     );
 }
 
-/// A team sees exactly its own rows: never the shared account, never another team's.
 #[test]
 fn connection_scope_team_isolates_tenants() {
     let dir = TempDir::new("conn-scope-team");
@@ -4950,7 +4691,6 @@ fn connection_scope_team_isolates_tenants() {
         vec![beta_conn.id]
     );
 
-    // The provider filter composes with the scope instead of replacing it.
     let alpha_claude = rt()
         .block_on(store.list_connections_scoped(ConnectionScope::Team(alpha.id), Some("claude")))
         .expect("alpha/claude");
@@ -4965,8 +4705,6 @@ fn connection_scope_team_isolates_tenants() {
     );
 }
 
-/// Reassigning and clearing the owner is the insert/update mapping's other half: the
-/// account moves between the global view and one team's view, never both.
 #[test]
 fn connection_owner_can_be_reassigned_and_cleared() {
     let dir = TempDir::new("conn-scope-update");
@@ -5014,8 +4752,6 @@ fn connection_owner_can_be_reassigned_and_cleared() {
     );
 }
 
-/// Deleting a team releases its provider accounts to the instance, exactly as it releases
-/// keys: nothing is deleted and nothing keeps a dangling team id.
 #[test]
 fn deleting_a_team_releases_its_provider_accounts() {
     let dir = TempDir::new("conn-scope-delete");
@@ -5039,11 +4775,6 @@ fn deleting_a_team_releases_its_provider_accounts() {
     );
 }
 
-// ----- usage trace id --------------------------------------------------------------
-
-/// The v25 `usage.trace_id` column is written from the record and read back with the row;
-/// a record with no trace context stores `NULL` rather than an empty string, so "no
-/// trace" stays distinguishable from a malformed one.
 #[test]
 fn usage_trace_id_roundtrips_and_absent_stays_null() {
     let dir = TempDir::new("usage-trace");
@@ -5098,8 +4829,6 @@ fn usage_trace_id_roundtrips_and_absent_stays_null() {
     assert_eq!(row.trace_id, None, "no trace context means NULL");
 }
 
-// ----- semantic response cache -----------------------------------------------------
-
 fn semantic_entry(
     embedding_model: &str,
     provider: &str,
@@ -5122,9 +4851,6 @@ fn semantic_entry(
     }
 }
 
-/// Every scope dimension is an equality filter: another embedding model is another vector
-/// space, another provider/model is another response, and a team row is invisible to the
-/// instance view (and vice versa).
 #[test]
 fn semantic_cache_scan_is_scoped_and_expires() {
     let dir = TempDir::new("semantic-scope");
@@ -5219,8 +4945,6 @@ fn semantic_cache_scan_is_scoped_and_expires() {
     );
 }
 
-/// Re-storing the same canonical prompt in one scope refreshes the row instead of
-/// duplicating it, and the retention sweep drops expired semantic rows.
 #[test]
 fn semantic_cache_refreshes_and_prunes_expired_rows() {
     let dir = TempDir::new("semantic-prune");
@@ -5286,7 +5010,6 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
     });
 }
 
-/// The entry cap is a bound, not a contract: the oldest rows go first.
 #[test]
 fn semantic_cache_evicts_over_the_entry_cap() {
     let dir = TempDir::new("semantic-cap");
@@ -5315,10 +5038,6 @@ fn semantic_cache_evicts_over_the_entry_cap() {
     });
 }
 
-// ----- usage by connection ---------------------------------------------------------
-
-/// `group_by=connection` must split one provider+model into one row per account and
-/// sum each bucket's counters independently; a NULL connection is its own bucket.
 #[test]
 fn usage_summary_by_connection_splits_and_sums() {
     let store = Store::open_in_memory().expect("mem");
@@ -5376,7 +5095,6 @@ fn usage_summary_by_connection_splits_and_sums() {
             .expect("summary by connection");
         assert_eq!(rows.len(), 3, "one row per (connection, provider, model)");
 
-        // Ordering is provider, model, connection_id — NULL sorts first.
         assert_eq!(rows[0].connection_id, None);
         assert_eq!((rows[0].requests, rows[0].errors), (1, 1));
         assert_eq!((rows[0].input_tokens, rows[0].output_tokens), (7, 8));
@@ -5399,7 +5117,6 @@ fn usage_summary_by_connection_splits_and_sums() {
             .expect("second connection row");
         assert_eq!((second_row.requests, second_row.input_tokens), (1, 5));
 
-        // The time filter applies exactly as it does for the provider+model summary.
         let recent = s
             .usage_summary_by_connection(Some(250), None)
             .await
@@ -5409,9 +5126,6 @@ fn usage_summary_by_connection_splits_and_sums() {
     });
 }
 
-/// `unrouted_reasons_in_teams` buckets only the pre-dispatch failures (`provider` empty)
-/// by their stable reason, leaves served rows out, and folds legacy `NULL` reasons into
-/// `other` so pre-v47 rows still show up instead of vanishing from the breakdown.
 #[test]
 fn unrouted_reasons_buckets_pre_dispatch_failures_by_reason() {
     let store = Store::open_in_memory().expect("mem");
@@ -5457,9 +5171,7 @@ fn unrouted_reasons_buckets_pre_dispatch_failures_by_reason() {
         s.record_usage(&rec(300, "", Some("auth")))
             .await
             .expect("auth");
-        // Legacy pre-v47 row: unrouted, but no reason recorded.
         s.record_usage(&rec(400, "", None)).await.expect("legacy");
-        // A served request must not appear in the breakdown.
         s.record_usage(&rec(500, "openai", None))
             .await
             .expect("served");
@@ -5468,7 +5180,6 @@ fn unrouted_reasons_buckets_pre_dispatch_failures_by_reason() {
             .unrouted_reasons_in_teams(None, None)
             .await
             .expect("breakdown");
-        // Three buckets: unknown_model (2), auth (1), other (1 legacy). Served is out.
         assert_eq!(rows.len(), 3, "rows: {rows:?}");
         let by_reason = |reason: &str| {
             rows.iter()
@@ -5480,11 +5191,9 @@ fn unrouted_reasons_buckets_pre_dispatch_failures_by_reason() {
         assert_eq!(by_reason("auth"), 1);
         assert_eq!(by_reason("other"), 1, "legacy NULL reason folds into other");
 
-        // Most recent ts per reason is exact.
         let unknown = rows.iter().find(|r| r.reason == "unknown_model").unwrap();
         assert_eq!(unknown.last_ts, Some(200));
 
-        // The time filter applies.
         let recent = s
             .unrouted_reasons_in_teams(Some(250), None)
             .await
@@ -5497,7 +5206,6 @@ fn unrouted_reasons_buckets_pre_dispatch_failures_by_reason() {
     });
 }
 
-/// The last-used stamp is throttled in SQL: one write per minute, never one per request.
 #[test]
 fn api_key_last_used_stamps_at_most_once_per_minute() {
     let store = Store::open_in_memory().expect("mem");
@@ -5522,7 +5230,6 @@ fn api_key_last_used_stamps_at_most_once_per_minute() {
     );
     assert_eq!(stamped(&store), 1_000);
 
-    // Inside the 60 s floor the UPDATE matches no row and the value is untouched.
     assert!(
         !rt()
             .block_on(store.touch_api_key_last_used(key.id, 1_030))
@@ -5531,7 +5238,6 @@ fn api_key_last_used_stamps_at_most_once_per_minute() {
     );
     assert_eq!(stamped(&store), 1_000);
 
-    // Exactly 60 s later the floor opens again.
     assert!(
         rt().block_on(store.touch_api_key_last_used(key.id, 1_060))
             .expect("after floor"),
@@ -5539,10 +5245,63 @@ fn api_key_last_used_stamps_at_most_once_per_minute() {
     );
     assert_eq!(stamped(&store), 1_060);
 
-    // The authentication read sees the same value; nothing about revoke changed.
     let seen = rt()
         .block_on(store.verify_api_key(&_plain))
         .expect("verify")
         .expect("known key");
     assert_eq!(seen.last_used_at, 1_060);
+}
+
+#[test]
+fn provider_profiles_keep_a_currency_and_usd_rate_across_edits_and_restarts() {
+    let dir = TempDir::new("profile-currency");
+    let profile = ProviderProfile {
+        provider: "vilao".into(),
+        code: "vilao".into(),
+        display: Some("Vilao".into()),
+        dialect: Some("openai".into()),
+        base_url: Some("https://vilao.example/v1".into()),
+        created_at: 1,
+        currency: "USD".into(),
+        usd_rate: 1.0,
+    };
+    {
+        let store = dir.store();
+        rt().block_on(store.create_custom_provider(&profile))
+            .expect("create");
+        let found = rt()
+            .block_on(store.provider_profile("vilao"))
+            .expect("read")
+            .expect("row");
+        assert_eq!((found.currency.as_str(), found.usd_rate), ("USD", 1.0));
+        let rate = 1.0 / 26000.0;
+        assert!(rt()
+            .block_on(store.set_provider_currency("vilao", "VND", rate))
+            .expect("set"));
+        assert!(!rt()
+            .block_on(store.set_provider_currency("nobody", "VND", rate))
+            .expect("set"));
+    }
+    let store = dir.store();
+    let found = rt()
+        .block_on(store.provider_profile("vilao"))
+        .expect("read")
+        .expect("row");
+    assert_eq!(found.currency, "VND");
+    assert_eq!(found.usd_rate, 1.0 / 26000.0);
+    let edited = ProviderProfile {
+        display: Some("Vilao 2".into()),
+        ..found
+    };
+    assert!(rt()
+        .block_on(store.update_custom_provider(&edited))
+        .expect("update"));
+    let again = rt()
+        .block_on(store.provider_profile("vilao"))
+        .expect("read")
+        .expect("row");
+    assert_eq!(
+        (again.currency.as_str(), again.usd_rate),
+        ("VND", 1.0 / 26000.0)
+    );
 }

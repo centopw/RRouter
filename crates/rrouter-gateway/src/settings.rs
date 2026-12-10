@@ -1,13 +1,3 @@
-//! Gateway-wide settings blob: the brand keys, the `compression` block
-//! (`rtk`, `caveman`, `caveman_level`), the `capability_defaults` block (the operator's
-//! default provider/model for search, rerank and embeddings), the switches and the
-//! retention knobs.
-//!
-//! `rrouter-store` has no key/value accessor, and this crate owns the settings surface,
-//! so the table lives here: one row (`key TEXT PRIMARY KEY, value TEXT`). It is only
-//! touched by admin requests — never on the proxy path: the switches the proxy reads are
-//! mirrored into atomics by [`prime`] and [`merge`].
-
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 
@@ -17,35 +7,20 @@ use serde_json::{json, Map, Value};
 
 use crate::state::AppState;
 
-/// Keys a white-label deployment may set on `brand`.
 pub const BRAND_KEYS: &[&str] = &["brand_name", "brand_color", "logo_url", "footer_text"];
 
-/// Token Saver (RTK) switch, readable on the proxy path without touching the settings
-/// database. Default on; a request can opt out with `x-rrouter-rtk: off`.
 static RTK: AtomicBool = AtomicBool::new(true);
 
-/// Caveman terse-output switch, readable on the proxy path. Default off: the injected
-/// instruction changes how every model reply reads, so it is an explicit choice.
 static CAVEMAN: AtomicBool = AtomicBool::new(false);
 
-/// Caveman level, stored as [`rrouter_caveman::Level`]'s index (`0` lite, `1` full,
-/// `2` ultra). Default `full`.
 static CAVEMAN_LEVEL: AtomicU8 = AtomicU8::new(1);
 
-/// Opt-in storage of request and response bodies, readable on the proxy path. Default
-/// off: while off the proxy writes no capture row at all, so nothing needs to be cleaned
-/// up when an operator changes their mind.
 static CAPTURE_BODIES: AtomicBool = AtomicBool::new(false);
 
-/// Per-attempt traces, readable on the proxy path. Default on: the request drawer's
-/// fallback trail is the first thing an operator reaches for when a model misbehaves.
 static RECORD_ATTEMPTS: AtomicBool = AtomicBool::new(true);
 
-/// The security audit trail, readable on every mutating handler. Default on: turning it
-/// off is a deliberate trade of accountability for disk, never an accident.
 static RECORD_AUDIT: AtomicBool = AtomicBool::new(true);
 
-/// Which non-chat endpoint a stored default applies to.
 #[derive(Clone, Copy)]
 pub enum CapabilityDefault {
     Search,
@@ -56,7 +31,6 @@ pub enum CapabilityDefault {
 impl CapabilityDefault {
     const ALL: [Self; 3] = [Self::Search, Self::Rerank, Self::Embeddings];
 
-    /// The settings sub-key and wire name for this capability.
     pub fn key(self) -> &'static str {
         match self {
             Self::Search => "search",
@@ -74,12 +48,8 @@ impl CapabilityDefault {
     }
 }
 
-/// The stored capability defaults, mirrored out of SQLite so a request that omits its
-/// model reads one lock instead of the settings database.
 static CAPABILITY_DEFAULTS: RwLock<[Option<String>; 3]> = RwLock::new([None, None, None]);
 
-/// The operator's default `provider` or `provider/model` for `cap`, or `None` when the
-/// endpoint keeps its own "missing model" answer.
 pub fn capability_default(cap: CapabilityDefault) -> Option<String> {
     CAPABILITY_DEFAULTS
         .read()
@@ -87,19 +57,16 @@ pub fn capability_default(cap: CapabilityDefault) -> Option<String> {
     .clone()
 }
 
-/// Ten years, the ceiling the environment knob already enforces.
 pub const MAX_RETENTION_DAYS: usize = 3650;
 
 pub fn rtk() -> bool {
     RTK.load(Ordering::Relaxed)
 }
 
-/// Whether the proxy should append the Caveman instruction to an inbound request.
 pub fn caveman() -> bool {
     CAVEMAN.load(Ordering::Relaxed)
 }
 
-/// The configured Caveman level, readable on the proxy path.
 pub fn caveman_level() -> rrouter_caveman::Level {
     match CAVEMAN_LEVEL.load(Ordering::Relaxed) {
         0 => rrouter_caveman::Level::Lite,
@@ -108,17 +75,14 @@ pub fn caveman_level() -> rrouter_caveman::Level {
     }
 }
 
-/// Whether the proxy should store request and response bodies for a request.
 pub fn capture_bodies() -> bool {
     CAPTURE_BODIES.load(Ordering::Relaxed)
 }
 
-/// Whether each dispatch attempt is written to `attempts`.
 pub fn record_attempts() -> bool {
     RECORD_ATTEMPTS.load(Ordering::Relaxed)
 }
 
-/// Whether mutating handlers write their row to `audit_events`.
 pub fn record_audit() -> bool {
     RECORD_AUDIT.load(Ordering::Relaxed)
 }
@@ -139,23 +103,16 @@ pub fn defaults() -> Value {
     })
 }
 
-/// The compression defaults: RTK on (preserving the behaviour that predates the
-/// `compression` block), Caveman off at `full`.
 fn compression_defaults() -> Value {
     json!({ "rtk": true, "caveman": false, "caveman_level": "full" })
 }
 
-/// The boolean sub-keys of `compression`; every other sub-key is ignored.
 const COMPRESSION_BOOL_KEYS: &[&str] = &["rtk", "caveman"];
 const CAVEMAN_LEVEL_KEY: &str = "caveman_level";
 
-/// Resolve the effective compression block: the defaults, then the stored sub-keys, and —
-/// when the block itself is absent — the legacy top-level `rtk` switch. The old key is
-/// left in the stored blob untouched so a rollback still honours it.
 fn compression_of(settings: &Value) -> Value {
     let mut compression = compression_defaults();
     let Some(out) = compression.as_object_mut() else {
-        // `json!` above is always an object; degrade instead of panicking.
         return compression;
     };
     match settings.get("compression") {
@@ -185,7 +142,6 @@ fn compression_of(settings: &Value) -> Value {
     compression
 }
 
-/// Fold a validated partial `compression` patch over the current block.
 fn merge_compression(current: Option<&Value>, patch: &Map<String, Value>) -> Value {
     let mut compression = current.cloned().unwrap_or_else(compression_defaults);
     let Some(out) = compression.as_object_mut() else {
@@ -202,7 +158,6 @@ fn merge_compression(current: Option<&Value>, patch: &Map<String, Value>) -> Val
     compression
 }
 
-/// Mirror the compression block into the atomics the proxy reads.
 fn apply_compression(settings: &Value) {
     let compression = compression_of(settings);
     RTK.store(
@@ -220,25 +175,18 @@ fn apply_compression(settings: &Value) {
     CAVEMAN_LEVEL.store(level as u8, Ordering::Relaxed);
 }
 
-/// Longest accepted capability default, in characters.
 const MAX_CAPABILITY_DEFAULT_CHARS: usize = 200;
 
-/// The `capability_defaults` block with every capability present and unset.
 fn capability_defaults_defaults() -> Value {
     json!({ "search": null, "rerank": null, "embeddings": null })
 }
 
-/// A stored value the request path may use: non-empty, already trimmed, and short enough
-/// to be a reference rather than a body. Validation rejects anything else on write; this
-/// is the read-side guard for a blob edited by hand.
 fn is_valid_capability_default(value: &str) -> bool {
     !value.is_empty()
         && value.trim() == value
         && value.chars().count() <= MAX_CAPABILITY_DEFAULT_CHARS
 }
 
-/// Resolve the effective `capability_defaults` block: unknown sub-keys dropped, invalid
-/// values read as unset.
 fn capability_defaults_of(settings: &Value) -> Value {
     let mut out = capability_defaults_defaults();
     let stored = settings
@@ -258,8 +206,6 @@ fn capability_defaults_of(settings: &Value) -> Value {
     out
 }
 
-/// Fold a validated partial `capability_defaults` patch over the current block: a patch
-/// that names one capability keeps the other two, exactly as `compression` does.
 fn merge_capability_defaults(current: Option<&Value>, patch: &Map<String, Value>) -> Value {
     let mut block = capability_defaults_defaults();
     let Some(out) = block.as_object_mut() else {
@@ -284,7 +230,6 @@ fn merge_capability_defaults(current: Option<&Value>, patch: &Map<String, Value>
     block
 }
 
-/// Mirror the capability defaults into the lock the proxy and the API read.
 fn apply_capability_defaults(settings: &Value) {
     let block = capability_defaults_of(settings);
     let mut slots: [Option<String>; 3] = [None, None, None];
@@ -299,7 +244,6 @@ fn apply_capability_defaults(settings: &Value) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = slots;
 }
 
-/// Load the stored switch once at startup (and after a settings write).
 pub async fn prime(state: &Arc<AppState>) -> Result<()> {
     let stored = load(state).await?;
     apply_compression(&stored);
@@ -334,7 +278,6 @@ pub async fn prime(state: &Arc<AppState>) -> Result<()> {
     Ok(())
 }
 
-/// Switches the dashboard may flip; each must stay a boolean.
 const TOGGLE_KEYS: &[&str] = &[
     "system_logs",
     "capture_bodies",
@@ -342,8 +285,6 @@ const TOGGLE_KEYS: &[&str] = &[
     "record_audit",
 ];
 
-/// Retention knobs, in days. `null` (or absent) means "follow the usage window", which is
-/// the behaviour that existed before each store got its own answer.
 const RETENTION_KEYS: &[&str] = &[
     "usage_retention_days",
     "attempts_retention_days",
@@ -352,7 +293,6 @@ const RETENTION_KEYS: &[&str] = &[
     "system_log_retention_days",
 ];
 
-/// How long each stored artifact is kept, resolved for one sweep.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Retention {
     pub usage_days: usize,
@@ -362,8 +302,6 @@ pub struct Retention {
     pub system_logs_days: usize,
 }
 
-/// Resolve the retention policy: the stored blob wins over the environment, and a store
-/// without its own number follows the usage window. `0` means keep until deleted by hand.
 pub async fn retention(state: &Arc<AppState>) -> Result<Retention> {
     let stored = read_blob(state).await?.unwrap_or(Value::Null);
     let usage_days = days_of(&stored, "usage_retention_days")
@@ -385,7 +323,6 @@ fn days_of(settings: &Value, key: &str) -> Option<usize> {
     })
 }
 
-/// The stored settings merged over the defaults, with the compression block resolved.
 pub async fn load(state: &Arc<AppState>) -> Result<Value> {
     let mut settings = defaults();
     if let Some(stored) = read_blob(state).await? {
@@ -406,7 +343,6 @@ pub async fn load(state: &Arc<AppState>) -> Result<Value> {
     Ok(settings)
 }
 
-/// Merge a patch into the stored settings and return the merged value.
 pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     let Value::Object(patch) = patch else {
         return Err(Error::BadRequest("settings must be a JSON object".into()));
@@ -416,21 +352,15 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         Value::Object(map) => map,
         _ => Map::new(),
     };
-    // `compression` is the one object that deep-merges: a partial patch keeps the
-    // sub-keys it does not mention.
     if let Some(patch_compression) = patch.get("compression") {
         let Value::Object(patch_compression) = patch_compression else {
-            // `validate` rejects any non-object; unreachable, but fail safe.
             return Err(Error::BadRequest("compression must be an object".into()));
         };
         let compression = merge_compression(current.get("compression"), patch_compression);
         current.insert("compression".to_string(), compression);
     }
-    // `capability_defaults` deep-merges the same way: a patch naming one endpoint keeps
-    // the operator's default for the other two.
     if let Some(patch_defaults) = patch.get("capability_defaults") {
         let Value::Object(patch_defaults) = patch_defaults else {
-            // `validate` rejects any non-object; unreachable, but fail safe.
             return Err(Error::BadRequest(
                 "capability_defaults must be an object".into(),
             ));
@@ -464,10 +394,6 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     Ok(merged)
 }
 
-/// Refuse a patch the sweep cannot honour: a switch that is not a boolean, or a retention
-/// that is neither `null` nor a day count inside the ceiling. A silently clamped value
-/// would report a policy the gateway is not running. `compression` is validated here too:
-/// its booleans must stay booleans and the level must be one of the three names.
 fn validate(patch: &Map<String, Value>) -> Result<()> {
     for key in TOGGLE_KEYS {
         match patch.get(*key) {
@@ -541,8 +467,6 @@ fn validate(patch: &Map<String, Value>) -> Result<()> {
     Ok(())
 }
 
-/// The `ui` settings object: `{brand: {...}, panels: [...], compression: {...}}` with
-/// defaults applied.
 pub async fn ui_settings(state: &Arc<AppState>) -> Result<Value> {
     let stored = load(state).await?;
     let brand = brand_of(&stored);
@@ -558,11 +482,9 @@ pub async fn ui_settings(state: &Arc<AppState>) -> Result<Value> {
     Ok(json!({ "brand": brand, "panels": panels, "compression": compression }))
 }
 
-/// Only the four documented brand keys, with `RRouter` defaults.
 pub fn brand_of(settings: &Value) -> Value {
     let mut brand = json!({ "brand_name": "RRouter", "brand_color": "#7c5cff" });
     let Some(obj) = brand.as_object_mut() else {
-        // `json!` above is always an object; degrade instead of panicking if that changes.
         return brand;
     };
     for key in BRAND_KEYS {
@@ -573,9 +495,6 @@ pub fn brand_of(settings: &Value) -> Value {
     brand
 }
 
-/// Settings live in their own SQLite file beside the main DB, not in it: `rrouter-store`
-/// owns the main connection and has no key/value surface, and a second writer on the same
-/// file would only add lock contention.
 fn settings_path(state: &AppState) -> std::path::PathBuf {
     state.config.load().data_dir.join("settings.db")
 }
@@ -641,8 +560,6 @@ mod tests {
         assert!(brand.get("junk").is_none());
     }
 
-    /// A retention the sweep cannot honour is refused rather than clamped: reporting a
-    /// policy the gateway is not running is worse than rejecting the write.
     #[test]
     fn retention_patches_are_validated() {
         let ok = serde_json::json!({"usage_retention_days": 30, "audit_retention_days": null});
@@ -661,8 +578,6 @@ mod tests {
         assert!(validate(wrong_toggle.as_object().expect("object")).is_err());
     }
 
-    /// A store without its own number follows the usage window; `0` is kept, not turned
-    /// into a cutoff of "now".
     #[test]
     fn days_follow_usage_until_overridden() {
         let stored = serde_json::json!({"attempts_retention_days": 7});
@@ -680,16 +595,12 @@ mod tests {
         );
     }
 
-    /// Capture of request/response bodies is opt-in: the default blob says off and the
-    /// atomic the proxy reads starts off, so an untouched install stores no bodies.
     #[test]
     fn capture_is_off_by_default() {
         assert_eq!(defaults()["capture_bodies"], json!(false));
         assert!(!capture_bodies());
     }
 
-    /// Runtime-only defaults live in the resolved block, never in the stored keys: the
-    /// legacy top-level `rtk` switch keeps its meaning until the new block is written.
     #[test]
     fn compression_resolves_defaults_and_legacy_rtk() {
         assert!(defaults().get("rtk").is_none());
@@ -700,12 +611,10 @@ mod tests {
             json!({"rtk": true, "caveman": false, "caveman_level": "full"})
         );
         assert_eq!(compression_of(&json!({"rtk": false}))["rtk"], json!(false));
-        // A present block wins over the legacy key, including its own sub-key defaults.
         let both = compression_of(&json!({"rtk": false, "compression": {"caveman": true}}));
         assert_eq!(both["rtk"], json!(true));
         assert_eq!(both["caveman"], json!(true));
         assert_eq!(both["caveman_level"], json!("full"));
-        // A junk stored block degrades to the defaults.
         assert_eq!(
             compression_of(&json!({"compression": 7})),
             json!({"rtk": true, "caveman": false, "caveman_level": "full"})
@@ -744,8 +653,6 @@ mod tests {
         );
     }
 
-    /// `GET /api/settings` always answers a full block, so the dashboard never has to
-    /// distinguish "unset" from "absent".
     #[test]
     fn capability_defaults_are_present_null_and_validated() {
         assert_eq!(
@@ -772,8 +679,6 @@ mod tests {
         }
     }
 
-    /// A patch that names one capability keeps the other two, and the resolved block is
-    /// what the request path reads back through `capability_default`.
     #[test]
     fn capability_defaults_deep_merge_and_reach_the_request_path() {
         let current = json!({"search": "claude", "rerank": "cohere/rerank-v3.5"});

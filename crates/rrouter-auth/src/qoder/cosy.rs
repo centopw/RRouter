@@ -1,37 +1,3 @@
-//! COSY: Qoder's per-request request signing (AES-128-CBC + RSA PKCS#1 v1.5 + MD5).
-//!
-//! Every call to `api3.qoder.sh` carries a fingerprint of the client and a signature over
-//! the *encoded* body bytes. Nothing here is a bearer token in the usual sense: the device
-//! token travels **inside** an AES blob, the AES key travels RSA-encrypted, and the MD5
-//! signature ties all of it to the exact request.
-//!
-//! Per request:
-//!
-//! 1. `aesKey` = the first 16 characters of a fresh UUID (hyphens included) — 16 ASCII
-//!    bytes, which is exactly an AES-128 key. The IV is the key itself.
-//! 2. `info` = AES-128-CBC(PKCS#7(`{"uid", "security_oauth_token", "name", "aid", "email"}`)),
-//!    base64.
-//! 3. `cosyKey` = RSA PKCS#1 v1.5(`aesKey`), base64.
-//! 4. `payload` = base64(`{"version":"v1","requestId","info","cosyVersion","ideVersion"}`).
-//! 5. `sig` = md5(`payload` ⧺ `\n` ⧺ `cosyKey` ⧺ `\n` ⧺ timestamp ⧺ `\n` ⧺ body ⧺ `\n` ⧺ sigPath),
-//!    where `timestamp` is unix seconds and `sigPath` is the URL path with `/algo` removed.
-//! 6. `Authorization: Bearer COSY.<payload>.<sig>` plus ~17 `Cosy-*` headers, including the
-//!    body's own MD5 (`Cosy-Bodyhash`) and length, and a stable machine id.
-//!
-//! Consequences that shape the callers:
-//!
-//! - **The signature covers the body bytes.** A retry, a repaired envelope or a fallback
-//!   URL must be re-encoded and re-signed; replaying a signature reuses its `requestId` and
-//!   the server answers `403` / code `103`.
-//! - **`Cosy-Date` is unix seconds.** Two requests in the same second still differ, because
-//!   `requestId` and the AES key are random, so the signature is unique per attempt.
-//! - **A GET is signed over an empty body** (`Cosy-Bodyhash` = md5 of nothing). The model
-//!   catalogue uses that.
-//!
-//! The RSA public key is the one Qoder IDE v0.9 ships. It is only ever the *public* half;
-//! `RROUTER_QODER_RSA_PUBLIC_KEY` replaces it (PEM) for tests and for a deployment that has
-//! to follow a key rotation.
-
 use std::sync::LazyLock;
 
 use base64::Engine as _;
@@ -45,23 +11,14 @@ use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-/// Qoder IDE version the client claims. The backend cross-checks it against the signature.
 pub const IDE_VERSION: &str = "1.0.0";
-/// `Cosy-Clienttype`: the CLI/agent client.
 pub const CLIENT_TYPE: &str = "5";
-/// `Cosy-Data-Policy`. qodercli submits `disagree`; anything else changes the account's
-/// training opt-in, so it is not configurable here.
 pub const DATA_POLICY: &str = "disagree";
-/// `Login-Version` header.
 pub const LOGIN_VERSION: &str = "v2";
-/// `Cosy-Machineos`. Part of the client fingerprint the server validates.
 pub const MACHINE_OS: &str = "x86_64_windows";
-/// `Cosy-Machinetype`.
 pub const MACHINE_TYPE: &str = "5";
-/// `Cosy-Clientip`. Sent as a constant even when the request comes from elsewhere.
 pub const CLIENT_IP: &str = "127.0.0.1";
 
-/// PEM public key extracted from Qoder IDE v0.9 and used by qodercli for the AES key wrap.
 pub const RSA_PUBLIC_KEY_PEM: &str = "-----BEGIN PUBLIC KEY-----
 MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDA8iMH5c02LilrsERw9t6Pv5Nc
 4k6Pz1EaDicBMpdpxKduSZu5OANqUq8er4GM95omAGIOPOh+Nx0spthYA2BqGz+l
@@ -69,35 +26,17 @@ MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDA8iMH5c02LilrsERw9t6Pv5Nc
 XcW+ML9FoCI6AOvOzwIDAQAB
 -----END PUBLIC KEY-----";
 
-/// Env override for [`RSA_PUBLIC_KEY_PEM`], for tests and key rotations.
 pub const ENV_RSA_PUBLIC_KEY: &str = "RROUTER_QODER_RSA_PUBLIC_KEY";
 
-/// Everything one signed request needs. Built once per connection from
-/// [`Credentials`](crate::Credentials).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QoderCredentials {
-    /// Credential sealed inside the AES blob: the device access token (`dt-…`) or the job
-    /// token (`jt-…`) a PAT was exchanged for.
     pub token: String,
-    /// Stable Qoder user id. Sent in clear as `Cosy-User` and inside the AES blob.
     pub user_id: String,
-    /// Stable machine id. Qoder tracks queue position per device, so a fresh id per request
-    /// makes the caller look like a new device and rejoin the back of the queue.
     pub machine_id: String,
-    /// Optional display name, carried in the AES blob.
     pub name: String,
-    /// Optional email, carried in the AES blob.
     pub email: String,
 }
 
-/// Parse a signer for one connection.
-///
-/// The operator supplies `credentials.api_key` (or `access_token`) plus
-/// `credentials.extra.user_id`; `credentials.extra.machine_id` is optional and derived
-/// deterministically from the user id when absent. A `pt-` personal access token may omit
-/// `user_id`: [`crate::qoder::pat::resolve`] fills it from `userinfo` and derives the
-/// machine id from the resolved id. See the module docs on the provider module for what to
-/// paste and where qodercli keeps it.
 pub fn signer(source: &crate::credentials::Credentials) -> Result<QoderCredentials> {
     let token = source
         .api_key
@@ -136,8 +75,6 @@ pub fn signer(source: &crate::credentials::Credentials) -> Result<QoderCredentia
         .map(str::trim)
         .filter(|id| !id.is_empty())
         .map(str::to_string)
-        // Without a user id there is nothing to derive from yet; `pat::resolve` derives it
-        // once `userinfo` answers.
         .unwrap_or_else(|| {
             if user_id.is_empty() {
                 String::new()
@@ -159,11 +96,6 @@ pub fn signer(source: &crate::credentials::Credentials) -> Result<QoderCredentia
     })
 }
 
-/// The header set one signed request carries: `Authorization` first, then the `Cosy-*`
-/// fingerprint. Returned as pairs so the caller can merge them into its own header map.
-///
-/// `body` must be the exact bytes that go on the wire (the obfuscated form); `url` is the
-/// full request URL, used for `Cosy-Sigpath`.
 pub fn sign_headers(
     body: &[u8],
     url: &str,
@@ -213,7 +145,6 @@ pub fn sign_headers(
         ("cosy-bodylength".to_string(), body.len().to_string()),
         ("cosy-sigpath".to_string(), sig_path),
         ("cosy-data-policy".to_string(), DATA_POLICY.to_string()),
-        // qodercli sends both organization headers empty on a personal account.
         ("cosy-organization-id".to_string(), String::new()),
         ("cosy-organization-tags".to_string(), String::new()),
         ("login-version".to_string(), LOGIN_VERSION.to_string()),
@@ -221,7 +152,6 @@ pub fn sign_headers(
     ])
 }
 
-/// `md5(payload \n cosyKey \n timestamp \n body \n sigPath)`, hex.
 fn signature_hex(
     payload: &str,
     cosy_key: &str,
@@ -242,7 +172,6 @@ fn signature_hex(
     hex(&hasher.finalize())
 }
 
-/// `(base64(RSA(aesKey)), base64(AES-CBC(userInfo)))`.
 fn encrypt_user_info(credentials: &QoderCredentials) -> Result<(String, String)> {
     let aes_key = Uuid::new_v4().to_string();
     let aes_key = &aes_key[..16];
@@ -261,7 +190,6 @@ fn encrypt_user_info(credentials: &QoderCredentials) -> Result<(String, String)>
     Ok((base64_encode(&wrapped), info))
 }
 
-/// AES-128-CBC with PKCS#7 padding, key and IV both the 16 key characters.
 fn aes_cbc_encrypt(plaintext: &[u8], key: &str) -> Result<Vec<u8>> {
     if key.len() != 16 {
         return Err(Error::Translation(format!(
@@ -275,11 +203,6 @@ fn aes_cbc_encrypt(plaintext: &[u8], key: &str) -> Result<Vec<u8>> {
         .encrypt_padded_vec_mut::<Pkcs7>(plaintext))
 }
 
-/// Public key for the AES wrap: the env override wins, then the built-in constant.
-///
-/// Parsed once per process. A test that swaps the key must be the only reader in its
-/// process before the first signature (integration tests are their own process, so the
-/// signing round-trip in `tests/qoder_cosy.rs` is unaffected by the unit tests here).
 fn rsa_public_key() -> Result<&'static PublicKey> {
     static KEY: LazyLock<Result<PublicKey, String>> = LazyLock::new(|| {
         let env = std::env::var(ENV_RSA_PUBLIC_KEY).ok();
@@ -297,8 +220,6 @@ fn rsa_public_key() -> Result<&'static PublicKey> {
     }
 }
 
-/// Machine id derived from the user id, formatted as a UUID so it is indistinguishable from
-/// a generated one. Stable without extra storage: a new device rejoins the model queue.
 pub fn derive_machine_id(seed: &str) -> String {
     let digest = sha2::Sha256::digest(format!("qoder-machine\0{seed}").as_bytes());
     let hex = hex(&digest);
@@ -383,7 +304,6 @@ mod tests {
         );
         assert!(authorization.ends_with(&expected));
 
-        // Every attempt must be able to differ: the signature is unique per call.
         let again = sign_headers(body, &url, &fixture()).expect("sign");
         assert_ne!(again[0].1, authorization);
     }

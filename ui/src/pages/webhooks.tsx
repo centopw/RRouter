@@ -27,13 +27,6 @@ import {
 } from "../lib/queries";
 import type { Webhook, WebhookAttempt, WebhookStatus } from "../lib/api";
 
-/**
- * Webhooks: outbound deliveries for events this gateway records.
- *
- * The registry is admin surface. A row exposes the *name* of the signing secret's
- * environment variable and whether it is set — never a value — and the status screen lists
- * attempts without payloads, because the queue does not carry them to the API.
- */
 export default function Webhooks() {
   const isAdmin = useIsAdmin();
   const list = useWebhooks(isAdmin);
@@ -49,15 +42,12 @@ export default function Webhooks() {
   const vocabulary = useMemo(() => {
     const types = list.data?.event_types;
     if (Array.isArray(types) && types.length > 0) return types;
-    // A server build that predates the array contract still answers with the csv copy.
     return (list.data?.event_types_csv ?? "")
       .split(",")
       .map((entry) => entry.trim())
       .filter(Boolean);
   }, [list.data]);
 
-  // Enabled but unable to deliver: the named environment variable is not set on the
-  // gateway host, so every matching event would fail its first attempt.
   const unready = rows.filter((row) => row.enabled && !row.secret_configured);
 
   if (!isAdmin) {
@@ -386,7 +376,6 @@ const attemptColumns: Array<Column<WebhookAttempt>> = [
       <span
         className={cx(
           "block max-w-[360px] truncate font-mono text-caption",
-          // `unmatched` records a reason, not a failure: keep it quiet.
           row.status === "unmatched" ? "text-muted" : row.last_error ? "text-neg" : "text-faint",
         )}
         title={row.last_error ?? ""}
@@ -471,7 +460,6 @@ function Figure({
   );
 }
 
-/** The signing variable is a name; the value lives in the gateway's environment. */
 function secretProblem(value: string, required: boolean): string | null {
   const trimmed = value.trim();
   if (trimmed === "") return required ? "Name the environment variable that holds the signing secret." : null;
@@ -519,7 +507,6 @@ function WebhookModal({
   const urlIssue = url.trim() === "" ? null : urlProblem(url);
   const secretIssue = secretProblem(secret, webhook === null);
   const events = star ? ["*"] : selected;
-  // Escape, the X and a backdrop click must not throw away a half-filled endpoint.
   const openedEvents = (webhook?.event_types ?? []).filter((type) => type !== "*");
   const dirty =
     url !== (webhook?.url ?? "") ||
@@ -552,7 +539,6 @@ function WebhookModal({
             url: url.trim(),
             event_types: events,
             enabled,
-            // Blank means "keep the current variable": the API cannot clear it.
             ...(secret.trim() ? { secret_env: secret.trim() } : {}),
           },
         },

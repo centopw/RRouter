@@ -3,12 +3,6 @@ import { Heading } from "../atoms/Heading";
 import { Inline } from "../atoms/Inline";
 import { Text } from "../atoms/Text";
 
-/**
- * The one h1 of a page, and the focus stop that tells a screen reader the page changed.
- * The routed subtree is re-keyed by pathname in `Shell`, so this remounts on navigation;
- * focusing the heading announces "Audit, heading level 1" and leaves the reader at the
- * top of the new content instead of on the sidebar link they just pressed.
- */
 export function PageHeader({
   title,
   subtitle,
@@ -23,13 +17,10 @@ export function PageHeader({
   const header = useRef<HTMLElement>(null);
 
   useEffect(() => {
-    // One frame after mount, so a dialog belonging to the page we just left has finished
-    // unmounting and cannot veto the focus stop; a dialog that is still open keeps it.
     const frame = requestAnimationFrame(() => {
       const heading = header.current?.querySelector<HTMLElement>('h1[tabindex="-1"]');
       if (!heading) return;
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
-      // A control that autofocused itself while mounting wins over the heading.
       const active = document.activeElement;
       if (
         active instanceof HTMLElement &&

@@ -20,7 +20,6 @@ import {
 import { Button } from "../../components/ui";
 import { Heading } from "../../components/atoms";
 
-/** A1 first run, then A2 recovery codes. The setup code proves control of the machine. */
 export default function SetupAdmin() {
   const state = useAuthState();
   const client = useQueryClient();

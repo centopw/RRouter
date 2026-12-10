@@ -27,22 +27,13 @@ export type OAuthFlowPhase =
 
 export type UseOAuthFlowOptions = {
   provider: OAuthProvider;
-  /** Request manual paste-back mode for PKCE providers when supported by the gateway. */
   manual?: boolean;
-  /** Stop status polling and enter the `expired` phase when a device code hits 0s. */
   stopOnExpire?: boolean;
   onStartError?: (error: unknown) => void;
   onComplete?: (result: OAuthCompleteResult) => void;
   onCompleteError?: (error: unknown) => void;
 };
 
-/**
- * What is wrong with a pasted callback URL, before the gateway ever sees it.
- *
- * The gateway is still the authority (it owns the `state` it issued); this only catches the
- * three mistakes an operator on a VPS actually makes: pasting the authorize URL, pasting a
- * fragment of the address, or pasting a callback from a different sign-in.
- */
 export function callbackProblem(value: string, redirect: string): string | null {
   const raw = value.trim();
   if (raw === "") return null;
@@ -61,7 +52,6 @@ export function callbackProblem(value: string, redirect: string): string | null 
   return null;
 }
 
-/** The `{error:{code}}` envelope the admin API uses, narrowed rather than asserted. */
 function apiErrorCode(error: unknown): string | null {
   if (!(error instanceof ApiError)) return null;
   const body = error.body;
@@ -71,7 +61,6 @@ function apiErrorCode(error: unknown): string | null {
   return typeof inner.code === "string" ? inner.code : null;
 }
 
-/** Turn the gateway's manual-completion failure into one sentence an operator can act on. */
 export function callbackErrorText(error: unknown): string {
   const code = apiErrorCode(error) ?? "";
   const message = error instanceof Error ? error.message : String(error);
@@ -90,7 +79,6 @@ export function callbackErrorText(error: unknown): string {
   return message;
 }
 
-/** Format remaining device-code seconds as `m:ss`. */
 export function formatOAuthClock(secs: number): string {
   const clamped = Math.max(0, Math.floor(secs));
   const m = Math.floor(clamped / 60);
@@ -102,10 +90,6 @@ function cancelFlow(providerId: string, id: string): void {
   void api.del<{ cancelled: boolean }>(`/api/oauth/${providerId}/${id}`).catch(() => {});
 }
 
-/**
- * Shared OAuth state machine for both the provider dialog (manual paste-back + loopback +
- * device code) and the setup wizard (loopback PKCE + device code with expiry timer).
- */
 export function useOAuthFlow({
   provider,
   manual = false,
@@ -122,7 +106,6 @@ export function useOAuthFlow({
   const [totalSeconds, setTotalSeconds] = useState(0);
   const [autoTriggered, setAutoTriggered] = useState(false);
 
-  // Refs prevent inline callbacks from resetting an in-flight attempt or double-cancelling.
   const settledRef = useRef(false);
   const startIdRef = useRef<string | null>(null);
   const onStartErrorRef = useRef(onStartError);
@@ -174,7 +157,6 @@ export function useOAuthFlow({
   const resetComplete = completeMutation.reset;
   const resetCompleteManual = completeManualMutation.reset;
 
-  // (Re)start whenever the provider or manual mode changes; cancel unsettled attempts on cleanup.
   useEffect(() => {
     let live = true;
     let mine: string | null = null;
@@ -220,12 +202,10 @@ export function useOAuthFlow({
   }, [provider.id, manual, resetComplete, resetCompleteManual]);
 
   const challenge: OAuthChallenge | null = start?.challenge ?? null;
-  // Echoed `manual` confirms the gateway supports paste-back; otherwise fall back to loopback.
   const manualRefused =
     manual && challenge !== null && (challenge.kind !== "pkce" || challenge.manual !== true);
   const paste = manual && !manualRefused;
 
-  // Device-code countdown timer.
   useEffect(() => {
     if (challenge?.kind !== "device_code" || connected !== null) return;
     setTotalSeconds(Math.max(challenge.expires_in, 1));
@@ -261,7 +241,6 @@ export function useOAuthFlow({
   const runComplete = completeMutation.mutate;
   const isCompletePending = completeMutation.isPending;
 
-  // Exchange automatically once the server reports the provider callback has landed.
   useEffect(() => {
     if (
       paste ||
