@@ -1,0 +1,27 @@
+{
+  "provider": "OpenAI",
+  "endpoint": "GET https://api.openai.com/v1/models",
+  "source_urls": [
+    "https://developers.openai.com/api/reference/resources/models/methods/list"
+  ],
+  "units_notes": "Ids only (+created unix seconds, owned_by, shutdown_date). No context, pricing or capabilities. Values illustrative; shape per official example.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "gpt-5.5",
+        "object": "model",
+        "created": 1686935002,
+        "owned_by": "openai",
+        "shutdown_date": null
+      },
+      {
+        "id": "gpt-4o-old",
+        "object": "model",
+        "created": 1686935002,
+        "owned_by": "openai",
+        "shutdown_date": "2026-10-23"
+      }
+    ]
+  }
+}

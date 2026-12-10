@@ -1,0 +1,29 @@
+{
+  "provider": "Together AI",
+  "endpoint": "GET https://api.together.xyz/v1/models",
+  "source_urls": [
+    "https://docs.together.ai/docs/serverless/models (catalog table only)",
+    "legacy Together API reference ModelInfo (not re-verifiable: current docs/openapi have no GET /v1/models schema; endpoint needs API key)"
+  ],
+  "units_notes": "UNVERIFIED shape (from earlier official reference / SDK ModelInfo). Response is a bare JSON array. context_length tokens. pricing.input/output = USD per 1M tokens; pricing.hourly = USD/hour (dedicated); base/finetune = fine-tune related. type = chat|language|image|embedding|rerank|moderation|audio|transcribe|video. No capability flags in list (function calling / structured output only in docs catalog table). Values illustrative.",
+  "response": [
+    {
+      "id": "Qwen/Qwen3.5-9B",
+      "object": "model",
+      "created": 1741000000,
+      "type": "chat",
+      "display_name": "Qwen3.5 9B",
+      "organization": "Qwen",
+      "link": "",
+      "license": "apache-2.0",
+      "context_length": 262144,
+      "pricing": {
+        "hourly": 0,
+        "input": 0.17,
+        "output": 0.25,
+        "base": 0,
+        "finetune": 0
+      }
+    }
+  ]
+}

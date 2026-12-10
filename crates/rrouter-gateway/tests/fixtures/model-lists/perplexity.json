@@ -1,0 +1,25 @@
+{
+  "provider": "Perplexity",
+  "endpoint": "GET https://api.perplexity.ai/v1/models",
+  "source_urls": [
+    "https://docs.perplexity.ai/api-reference/models-get"
+  ],
+  "units_notes": "Exists (Agent API model ids). OpenAI list format, ids only (created=0). Ids carry provider prefix (anthropic/..., perplexity/sonar).",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "anthropic/claude-opus-5",
+        "object": "model",
+        "created": 0,
+        "owned_by": "anthropic"
+      },
+      {
+        "id": "perplexity/sonar",
+        "object": "model",
+        "created": 0,
+        "owned_by": "perplexity"
+      }
+    ]
+  }
+}

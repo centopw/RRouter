@@ -1,0 +1,51 @@
+{
+  "provider": "LiteLLM proxy",
+  "endpoint": "GET /model/info (also /v1/model/info) and GET /v1/models",
+  "source_urls": [
+    "https://docs.litellm.ai/docs/proxy/model_management (no example shown)",
+    "https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json (source of model_info fields, sample_spec verified)"
+  ],
+  "units_notes": "UNVERIFIED wrapper (docs show no example): /model/info => {data:[{model_name, litellm_params, model_info}]}; model_info keys are the cost-map keys (verified from sample_spec): max_input_tokens, max_output_tokens (tokens), input_cost_per_token / output_cost_per_token / cache_read_input_token_cost / cache_creation_input_token_cost / output_cost_per_reasoning_token (USD PER SINGLE TOKEN), *_above_200k_tokens variants for tiers, input_cost_per_image, output_cost_per_image, *_per_second, *_per_query, mode (chat|embedding|completion|image_generation|audio_transcription|...), supports_vision, supports_function_calling, supports_parallel_function_calling, supports_response_schema, supports_reasoning, supports_prompt_caching, supports_pdf_input, supports_audio_input/output, supports_web_search, supports_tool_choice, supports_system_messages, supported_modalities[], supported_output_modalities[], supported_endpoints[]. Note max_tokens legacy field = output limit. /v1/models => plain OpenAI ids {id,object:'model',created,owned_by:'openai'}.",
+  "response": {
+    "model_info_response": {
+      "data": [
+        {
+          "model_name": "claude-haiku-4-5",
+          "litellm_params": {
+            "model": "anthropic/claude-haiku-4-5-20251001",
+            "api_key": "os.environ/ANTHROPIC_API_KEY"
+          },
+          "model_info": {
+            "id": "6f1c...",
+            "litellm_provider": "anthropic",
+            "mode": "chat",
+            "max_input_tokens": 200000,
+            "max_output_tokens": 64000,
+            "input_cost_per_token": 1e-06,
+            "output_cost_per_token": 5e-06,
+            "cache_read_input_token_cost": 1e-07,
+            "cache_creation_input_token_cost": 1.25e-06,
+            "supports_vision": true,
+            "supports_function_calling": true,
+            "supports_pdf_input": true,
+            "supports_prompt_caching": true,
+            "supports_reasoning": true,
+            "supports_response_schema": true,
+            "supports_tool_choice": true
+          }
+        }
+      ]
+    },
+    "v1_models_response": {
+      "object": "list",
+      "data": [
+        {
+          "id": "claude-haiku-4-5",
+          "object": "model",
+          "created": 1677610602,
+          "owned_by": "openai"
+        }
+      ]
+    }
+  }
+}

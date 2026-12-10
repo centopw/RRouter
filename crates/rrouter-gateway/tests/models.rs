@@ -1,7 +1,3 @@
-//! Model registry tests: merge precedence, the admin routes, and the models.dev parser.
-//! Same harness style as `tests/proxy.rs`: the real router over `oneshot`, plus a real
-//! local mock upstream where a provider call is involved.
-
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -23,8 +19,6 @@ use serde_json::{json, Value};
 use tower::ServiceExt;
 
 mod support;
-
-// ---------------------------------------------------------------- mock upstream
 
 #[derive(Clone)]
 struct Mock;
@@ -65,7 +59,6 @@ async fn slow_models(State(mock): State<SlowMock>) -> Response {
     mock_models(State(Mock)).await
 }
 
-/// A catalogue that answers after `delay`, for the bounded-wait test.
 async fn start_slow_mock(delay: Duration) -> (String, Arc<AtomicUsize>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -84,7 +77,6 @@ async fn start_slow_mock(delay: Duration) -> (String, Arc<AtomicUsize>) {
     (format!("http://{addr}"), hits)
 }
 
-/// Serve both the model list and a chat completion on one origin.
 async fn start_mock() -> String {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -100,7 +92,6 @@ async fn start_mock() -> String {
     format!("http://{addr}")
 }
 
-/// A DeepSeek/9router-shaped catalogue: limits, modalities, effort and API quirks.
 async fn rich_models() -> Response {
     axum::Json(json!({
         "object": "list",
@@ -139,8 +130,6 @@ async fn start_rich_mock() -> String {
     });
     format!("http://{addr}")
 }
-
-// ----------------------------------------------------------------------- harness
 
 struct Harness {
     state: Arc<AppState>,
@@ -340,8 +329,6 @@ const CAPABILITY_KEYS: [&str; 9] = [
     "search",
 ];
 
-// ------------------------------------------------------------------------- tests
-
 #[tokio::test]
 async fn catalog_rows_have_nine_capabilities_and_are_sorted_newest_first() {
     let h = harness();
@@ -368,8 +355,6 @@ async fn catalog_rows_have_nine_capabilities_and_are_sorted_newest_first() {
             )
         })
         .collect();
-    // Newest family first inside a provider: 6 > 5.6 > an unversioned id. Retired rows
-    // (none in this catalog) would sort last.
     let newest: Vec<(String, String)> = vec![
         ("codex".into(), "gpt-6-luna".into()),
         ("codex".into(), "gpt-6-sol".into()),
@@ -396,8 +381,6 @@ async fn catalog_rows_have_nine_capabilities_and_are_sorted_newest_first() {
     assert_eq!(codex["max_output"], 128_000);
 }
 
-/// A shared id lists once per provider in `/v1/models`, each entry pinned to the
-/// provider that serves it. There is no hidden "preferred" provider any more.
 #[tokio::test]
 async fn shared_id_lists_one_v1_entry_per_provider() {
     let h = harness();
@@ -433,7 +416,6 @@ async fn shared_id_lists_one_v1_entry_per_provider() {
     ids.sort_unstable();
     assert_eq!(ids, vec!["gh/shared-model", "oai/shared-model"]);
 
-    // The removed admin surface is gone, not silently accepting writes.
     let (status, _) = h
         .send(
             "PUT",
@@ -447,8 +429,6 @@ async fn shared_id_lists_one_v1_entry_per_provider() {
     );
 }
 
-/// `/v1/models` carries what the registry knows: limits, modalities, the nine flags,
-/// provider-native reasoning keys, and the conservative intersection for a combo.
 #[tokio::test]
 async fn v1_models_carry_limits_capabilities_and_native_metadata() {
     let h = harness();
@@ -569,8 +549,6 @@ async fn v1_models_carry_limits_capabilities_and_native_metadata() {
     );
 }
 
-/// A free-form group's name is a model-id prefix: `/v1/models` advertises it, the
-/// by-id lookup resolves it, and a chat request routes through the group's members.
 #[tokio::test]
 async fn free_form_group_name_is_a_routable_alias() {
     let h = harness();
@@ -641,7 +619,6 @@ async fn free_form_group_name_is_a_routable_alias() {
     assert_eq!(body["choices"][0]["message"]["content"], "pong");
 }
 
-/// Group grants scope discovery, the by-id lookup and the group alias itself.
 #[tokio::test]
 async fn group_access_scopes_discovery_lookup_and_routing() {
     let h = harness();
@@ -748,9 +725,6 @@ async fn group_access_scopes_discovery_lookup_and_routing() {
     assert_eq!(body["choices"][0]["message"]["content"], "pong");
 }
 
-/// `/v1/models` stays an OpenAI list but carries additive group metadata. With no
-/// customized preset every provider is an implicit bucket; a default preset can rename
-/// the buckets, add a mixed group and reorder them without changing the model set.
 #[tokio::test]
 async fn v1_models_groups_follow_the_default_preset() {
     let h = harness();
@@ -867,14 +841,11 @@ async fn v1_models_groups_follow_the_default_preset() {
         Some(Value::String("fast/oai/gpt-4.1".into())),
         "the custom group is first: {body}"
     );
-    // Grouping does not hide models: every entry still reports a group.
     assert!(
         data.iter().all(|model| model["group"].is_string()),
         "{body}"
     );
 
-    // A removed provider leaves rows behind in the preset (reconnect restores them), but
-    // neither the model nor its provider bucket may appear in the live list.
     let current = h
         .state
         .store
@@ -923,8 +894,6 @@ async fn v1_models_groups_follow_the_default_preset() {
         "a disconnected provider's stale model is not advertised: {body}"
     );
 
-    // The default preset is also the discovery policy: a hidden item and every model in
-    // a group toggled off disappear from `/v1/models`, while routing is untouched.
     let current = h
         .state
         .store
@@ -1003,8 +972,6 @@ async fn v1_models_groups_follow_the_default_preset() {
         "a hidden group is not advertised: {body}"
     );
 
-    // Aliases and combos are routable names too: they join the default group by default
-    // and can be hidden or assigned through the same layout items.
     h.state
         .store
         .upsert_alias("fast", "openai/gpt-4.1")
@@ -1106,7 +1073,6 @@ async fn custom_row_wins_over_a_catalog_id_of_the_same_provider() {
     assert_eq!(item["display"], "My Own GPT");
     assert_eq!(item["context"], 999_999);
     assert_eq!(item["max_output"], 4_096);
-    // `vision` came from the custom row, `tools` fell through to the catalog default.
     assert_eq!(item["capabilities"]["vision"], true);
     assert_eq!(item["capabilities"]["tools"], true);
     assert_eq!(item["capabilities"]["pdf"], false);
@@ -1192,7 +1158,6 @@ async fn deleting_a_non_custom_row_is_a_404() {
         .delete("/api/models/custom?provider=openai&id=synced-only")
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
-    // models.dev rows describe models; they never become entries of their own.
     assert!(
         !h.models()
             .await
@@ -1207,8 +1172,6 @@ async fn disabled_models_flips_enabled_to_false() {
     let h = harness();
     h.connect("codex", "http://127.0.0.1:9").await;
     h.connect("openai", "http://127.0.0.1:9").await;
-    // Two providers serving the same id: disabling is keyed by model id alone, so
-    // both must flip. Custom rows make the test independent of catalog contents.
     for provider in ["codex", "openai"] {
         let (status, body) = h
             .post(
@@ -1233,8 +1196,6 @@ async fn disabled_models_flips_enabled_to_false() {
     assert_eq!(h.item("codex/shared-id").await["enabled"], true);
 }
 
-/// `/v1/models` must not advertise a disabled model, and re-enabling restores it.
-/// A shared id stays listed while one of its providers is connected.
 #[tokio::test]
 async fn v1_models_omits_disabled_models_and_keeps_preferred_ownership() {
     let h = harness();
@@ -1292,7 +1253,6 @@ async fn v1_models_omits_disabled_models_and_keeps_preferred_ownership() {
         .expect("re-enabled id returns");
     assert_eq!(shared["owned_by"], "github");
 
-    // One provider disconnected: the id still lists through the other, pinned to it.
     h.state
         .store
         .set_connection_active(
@@ -1316,8 +1276,6 @@ async fn v1_models_omits_disabled_models_and_keeps_preferred_ownership() {
     assert_eq!(shared["owned_by"], "openai");
 }
 
-/// Auto-ping API: one row per active Claude/Codex OAuth account, defaults off, and
-/// validated schedule edits.
 #[tokio::test]
 async fn quota_ping_api_lists_supported_accounts_and_validates_edits() {
     let h = harness();
@@ -1435,13 +1393,11 @@ async fn quota_ping_api_lists_supported_accounts_and_validates_edits() {
     assert_eq!(status, StatusCode::NOT_FOUND);
 }
 
-/// The registry answers one question: what can this gateway call right now.
 #[tokio::test]
 async fn registry_lists_nothing_until_a_provider_is_connected() {
     let h = harness();
     assert!(h.models().await.is_empty(), "no connection means no models");
 
-    // models.dev rows are metadata: they describe a model, they do not add one.
     h.state
         .store
         .upsert_model(&ModelRow {
@@ -1465,7 +1421,6 @@ async fn registry_lists_nothing_until_a_provider_is_connected() {
     h.connect("openai", "http://127.0.0.1:9").await;
     let item = h.item("openai/gpt-4.1").await;
     assert_eq!(item["source"], "catalog", "the catalog is why it exists");
-    // ...and models.dev is why we know its limits and price.
     assert_eq!(item["context"], 400_000);
     assert_eq!(item["max_output"], 32_768);
     assert_eq!(item["capabilities"]["vision"], true);
@@ -1473,8 +1428,6 @@ async fn registry_lists_nothing_until_a_provider_is_connected() {
     assert_eq!(item["cost"]["output"], 8.0);
 }
 
-/// A custom definition outlives the account: it is hidden from the list while its
-/// provider is disconnected, and echoed by the POST that created it.
 #[tokio::test]
 async fn custom_row_is_hidden_until_its_provider_is_connected() {
     let h = harness();
@@ -1543,7 +1496,6 @@ async fn fetch_stores_upstream_ids_and_never_beats_custom() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["provider"], "openai");
     assert_eq!(body["status"], 200);
-    // The mock repeats "alpha" and includes an empty id; both are dropped.
     assert_eq!(body["count"], 2);
     assert_eq!(body["added"], 2);
     assert_eq!(body["data"], json!(["alpha", "beta"]));
@@ -1552,14 +1504,11 @@ async fn fetch_stores_upstream_ids_and_never_beats_custom() {
     assert_eq!(item["source"], "upstream");
     assert_eq!(item["available"], true);
 
-    // A second fetch adds nothing.
     let (_, body) = h
         .post("/api/models/fetch", json!({"connection_id": connection_id}))
         .await;
     assert_eq!(body["added"], 0);
 
-    // An operator row for the same id outranks the upstream row, and a later fetch
-    // must not demote it.
     h.post(
         "/api/models/custom",
         json!({"provider": "openai", "id": "alpha", "display": "Alpha Custom"}),
@@ -1685,8 +1634,6 @@ fn sync_parser_maps_models_dev_into_rows() {
         "search is never derived"
     );
 
-    // The alias map mirrors the vendor's models under product lines that serve the same
-    // catalog, but never under codex: that account cannot call OpenAI's full list.
     assert!(
         !rows.iter().any(|row| row.provider == "codex"),
         "codex must not inherit the vendor catalog"
@@ -1695,8 +1642,6 @@ fn sync_parser_maps_models_dev_into_rows() {
     assert_eq!(find("gemini", "gemini-2.5-pro").caps["pdf"], true);
     assert_eq!(find("gemini", "gemini-2.5-pro").caps["reasoning"], true);
 
-    // A vendor this binary cannot route is dropped: storing 240 providers' models
-    // floods every list and model select with entries nobody can call.
     assert!(
         !rows.iter().any(|row| row.provider == "some-new-vendor"),
         "unroutable provider kept: {:?}",
@@ -1711,10 +1656,6 @@ fn sync_parser_ignores_a_non_object_document() {
     assert_eq!(MAX_FETCHED_IDS, 5000);
 }
 
-// ------------------------------------------------------------ provider base URLs
-
-/// The provider row carries the two facts the add-provider form needs: whether a base URL
-/// is mandatory, and a shape to type into the field.
 #[tokio::test]
 async fn providers_payload_flags_the_override_requirement() {
     let h = harness();
@@ -1740,21 +1681,17 @@ async fn providers_payload_flags_the_override_requirement() {
         "Azure publishes no plain model list"
     );
 
-    // Every other provider keeps its old answer and gains `false`, not a missing key.
     let openai = row("openai");
     assert_eq!(openai["requires_base_url_override"], false);
     assert_eq!(openai["base_url_example"], "https://api.openai.com");
     assert_eq!(openai["listed"], true);
     assert_eq!(openai["has_connection"], false);
 
-    // Nothing in the payload is credential material.
     let text = body.to_string();
     assert!(!text.contains("api-key"), "{text}");
     assert!(!text.contains("Bearer "), "{text}");
 }
 
-/// Saving Azure without a resource URL is refused before the row exists, and the message
-/// names what the operator must supply.
 #[tokio::test]
 async fn an_azure_connection_needs_a_resource_url() {
     let h = harness();
@@ -1788,7 +1725,6 @@ async fn an_azure_connection_needs_a_resource_url() {
     );
 }
 
-/// A resource URL is what makes the account usable; the view reports it without the key.
 #[tokio::test]
 async fn an_azure_connection_accepts_a_resource_url() {
     let h = harness();
@@ -1830,8 +1766,6 @@ async fn an_azure_connection_accepts_a_resource_url() {
     assert_eq!(azure["has_connection"], true);
 }
 
-/// Copying the manifest placeholder into the field is the same mistake spelled out, and it
-/// is caught even though the UI would have blocked it.
 #[tokio::test]
 async fn an_azure_placeholder_override_is_refused() {
     let h = harness();
@@ -1864,8 +1798,6 @@ async fn an_azure_placeholder_override_is_refused() {
     assert_eq!(list["data"].as_array().expect("data").len(), 0);
 }
 
-/// An update validates what the row would keep: omitting the URL keeps it, sending a new
-/// one replaces it, and an explicitly empty value is refused instead of breaking dispatch.
 #[tokio::test]
 async fn updating_a_connection_keeps_or_replaces_the_override() {
     let h = harness();
@@ -1885,7 +1817,6 @@ async fn updating_a_connection_keeps_or_replaces_the_override() {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let id = created["id"].as_str().expect("id");
 
-    // Touching another credential field leaves the base URL alone.
     let (status, kept) = h
         .send(
             "PATCH",
@@ -1900,7 +1831,6 @@ async fn updating_a_connection_keeps_or_replaces_the_override() {
     );
     assert_eq!(kept["has_api_key"], true);
 
-    // A new resource replaces it.
     let (status, replaced) = h
         .send(
             "PATCH",
@@ -1914,7 +1844,6 @@ async fn updating_a_connection_keeps_or_replaces_the_override() {
         "https://fabrikam.openai.azure.com"
     );
 
-    // Replacing it with the placeholder is refused, and the good value survives.
     let (status, body) = h
         .send(
             "PATCH",
@@ -1924,8 +1853,6 @@ async fn updating_a_connection_keeps_or_replaces_the_override() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-    // `null` means "no change" for credentials (the merge model), and `""` is refused
-    // rather than stored as a URL that would dispatch to the origin root.
     let (status, kept) = h
         .send(
             "PATCH",
@@ -1957,8 +1884,6 @@ async fn updating_a_connection_keeps_or_replaces_the_override() {
     );
 }
 
-/// Providers whose manifest host is real keep working exactly as before: no override is
-/// required, and one that is supplied still wins.
 #[tokio::test]
 async fn providers_without_the_flag_stay_unchanged() {
     let h = harness();
@@ -1991,8 +1916,6 @@ async fn providers_without_the_flag_stay_unchanged() {
     assert_eq!(status, StatusCode::OK, "{override_url}");
     assert_eq!(override_url["base_url_override"], mock);
 
-    // A placeholder is still refused even for a provider that does not require an
-    // override: the host would never resolve.
     let (status, body) = h
         .send(
             "PATCH",
@@ -2003,8 +1926,6 @@ async fn providers_without_the_flag_stay_unchanged() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
-/// Creating a connection waits for the catalogue, so a dashboard invalidation fired
-/// immediately after the 201 sees the provider's rows.
 #[tokio::test]
 async fn connection_create_returns_after_the_model_fetch() {
     let h = harness();
@@ -2032,8 +1953,6 @@ async fn connection_create_returns_after_the_model_fetch() {
     );
 }
 
-/// A provider's own catalogue metadata survives the fetch, storage and `/v1/models`
-/// without a models.dev row supplying it.
 #[tokio::test]
 async fn connection_fetch_stores_and_lists_native_model_metadata() {
     let h = harness();
@@ -2093,7 +2012,6 @@ async fn connection_fetch_stores_and_lists_native_model_metadata() {
     );
 }
 
-/// Credential edits refresh the catalogue; name-only edits do not need a provider call.
 #[tokio::test]
 async fn connection_update_refreshes_models_on_credential_change() {
     let h = harness();
@@ -2139,8 +2057,6 @@ async fn connection_update_refreshes_models_on_credential_change() {
     );
 }
 
-/// The wait is a bound, not a cancellation: a timed-out fetch keeps running and writes
-/// its rows afterwards.
 #[tokio::test]
 async fn a_timed_out_initial_fetch_is_detached_not_aborted() {
     let h = harness();
@@ -2169,10 +2085,6 @@ async fn a_timed_out_initial_fetch_is_detached_not_aborted() {
     );
 }
 
-/// An operator-defined provider is a first-class route: its own id, its own shorthand,
-/// its own models, and a request that names either the code or the id reaches its
-/// endpoint. Built-in shorthands are curated, so two providers serving one model id can
-/// never share a ref.
 #[tokio::test]
 async fn custom_provider_routes_by_code() {
     let h = harness();
@@ -2224,7 +2136,6 @@ async fn custom_provider_routes_by_code() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
 
-    // The code is a label, not the identity: renaming it keeps the models and accounts.
     let (status, body) = h
         .send(
             "PATCH",
@@ -2243,7 +2154,6 @@ async fn custom_provider_routes_by_code() {
         "the renamed code is advertised: {models}"
     );
 
-    // A code that already names a compiled provider would make every ref ambiguous.
     let (status, body) = h
         .send(
             "PATCH",
@@ -2254,9 +2164,6 @@ async fn custom_provider_routes_by_code() {
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
 
-// ------------------------------------------------- combo metadata (target sets)
-
-/// One upstream row with limits, capabilities and an optional price.
 fn combo_row(
     provider: &str,
     model: &str,
@@ -2295,8 +2202,6 @@ fn find_combo<'a>(body: &'a Value, name: &str) -> &'a Value {
         .unwrap_or_else(|| panic!("{name} missing: {body}"))
 }
 
-/// The reported defect: a shorthand ref was re-resolved on another provider, so a 1M
-/// member advertised the other provider's 256k. The provider segment now pins the row.
 #[tokio::test]
 async fn combo_with_a_1m_member_advertises_1m_when_every_target_supports_it() {
     let h = harness();
@@ -2334,8 +2239,6 @@ async fn combo_with_a_1m_member_advertises_1m_when_every_target_supports_it() {
     assert_eq!(member["targets"].as_array().expect("targets").len(), 1);
     assert_eq!(member["targets"][0]["ref"], "openai/shared");
 
-    // The same two rows in one chain: the floor is the smaller member, the ceiling is
-    // the larger one. `min` alone used to hide the second number.
     h.state
         .store
         .upsert_combo("both", &["oai/shared".into(), "ant/shared".into()])
@@ -2348,8 +2251,6 @@ async fn combo_with_a_1m_member_advertises_1m_when_every_target_supports_it() {
     assert_eq!(body["aggregate"]["context"]["max"], 1_048_576);
 }
 
-/// Routing fans a bare id out to every provider serving it, so the advertised metadata
-/// must describe all of them instead of one sampled row.
 #[tokio::test]
 async fn fanout_combo_advertises_the_guaranteed_floor_and_the_best_case() {
     let h = harness();
@@ -2392,7 +2293,6 @@ async fn fanout_combo_advertises_the_guaranteed_floor_and_the_best_case() {
     );
 }
 
-/// Price lives on the target rows; the combo advertises a range plus a coverage count.
 #[tokio::test]
 async fn combo_members_carry_per_target_price_and_capabilities() {
     let h = harness();
@@ -2429,8 +2329,6 @@ async fn combo_members_carry_per_target_price_and_capabilities() {
     assert_eq!(combo["aggregate"]["availability"], "ok");
 }
 
-/// An unresolved member makes the guarantees unknown but must not drop the combo or hide
-/// the members that did resolve.
 #[tokio::test]
 async fn unresolved_member_keeps_legacy_fields_omitted_but_lists_the_member() {
     let h = harness();
@@ -2460,7 +2358,6 @@ async fn unresolved_member_keeps_legacy_fields_omitted_but_lists_the_member() {
     assert!(combo.get("capabilities").is_none(), "{combo}");
     assert!(combo["aggregate"]["context"].is_null(), "{combo}");
     assert!(combo["aggregate"]["guaranteed_capabilities"].is_null());
-    // Pricing is accounting data, not a guarantee: it survives and states its coverage.
     assert_eq!(combo["aggregate"]["pricing"]["known"], 1);
     assert_eq!(combo["aggregate"]["pricing"]["total"], 1);
     let members = combo["members"].as_array().expect("members");
@@ -2471,8 +2368,6 @@ async fn unresolved_member_keeps_legacy_fields_omitted_but_lists_the_member() {
     assert_eq!(members[1]["targets"].as_array().expect("targets").len(), 0);
 }
 
-/// Routing prefers a combo over a registry row with the same spelling, so discovery must
-/// advertise the combo for that name.
 #[tokio::test]
 async fn combo_named_like_a_model_is_advertised_as_the_combo() {
     let h = harness();
@@ -2506,12 +2401,6 @@ async fn combo_named_like_a_model_is_advertised_as_the_combo() {
     assert_eq!(body["members"][0]["ref"], "oai/shadowed");
 }
 
-// ------------------------------------------------- alias / combo name collisions
-
-/// A name has one owner and routing resolves the alias first, so the admin routes keep
-/// the namespace disjoint: a fresh alias over a combo name and a fresh combo over an
-/// alias name are both refused, naming the owner. A name re-posted by its own owner
-/// still upserts.
 #[tokio::test]
 async fn alias_and_combo_cannot_claim_one_name() {
     let h = harness();
@@ -2552,7 +2441,6 @@ async fn alias_and_combo_cannot_claim_one_name() {
     let message = body["error"]["message"].as_str().unwrap_or_default();
     assert!(message.contains("combo"), "owner named in {body}");
 
-    // The same name from its owner is an update, not a collision.
     let (status, body) = h
         .post(
             "/api/combos",
@@ -2572,9 +2460,6 @@ async fn alias_and_combo_cannot_claim_one_name() {
     assert_eq!(body["target"], "openai/gpt-4.2");
 }
 
-/// The write paths store the canonical spelling and routing finds it: a client typing the
-/// operator's mixed-case name reaches the row the API created, and the owner check runs on
-/// that canonical name so a spelling cannot smuggle a second owner past it.
 #[tokio::test]
 async fn names_are_stored_canonically_and_mixed_case_calls_still_resolve() {
     let mock = start_mock().await;
@@ -2590,8 +2475,6 @@ async fn names_are_stored_canonically_and_mixed_case_calls_still_resolve() {
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["name"], json!("main-combo"));
 
-    // The alias path sees the combo under its canonical name, so another case cannot
-    // claim it.
     let (status, body) = h
         .send(
             "PUT",
@@ -2601,8 +2484,6 @@ async fn names_are_stored_canonically_and_mixed_case_calls_still_resolve() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
-    // The combo lists the canonical spelling, so a client listing models finds what it
-    // was told to call.
     let (status, body) = h.get("/api/combos").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let names: Vec<&str> = body["data"]
@@ -2613,7 +2494,6 @@ async fn names_are_stored_canonically_and_mixed_case_calls_still_resolve() {
         .collect();
     assert_eq!(names, vec!["main-combo"]);
 
-    // A custom model id is a path segment, so it is stored canonical too.
     let (status, body) = h
         .post(
             "/api/models/custom",
@@ -2624,9 +2504,6 @@ async fn names_are_stored_canonically_and_mixed_case_calls_still_resolve() {
     assert_eq!(body["id"], json!("my-model"));
 }
 
-/// Rows written before the validation (or straight into the store) can still collide.
-/// Discovery then advertises the alias entry once, and the combo stays callable as
-/// `combo:<name>`.
 #[tokio::test]
 async fn colliding_alias_and_combo_list_once_and_the_combo_still_routes() {
     let mock = start_mock().await;
@@ -2673,10 +2550,6 @@ async fn colliding_alias_and_combo_list_once_and_the_combo_still_routes() {
     assert_eq!(body["choices"][0]["message"]["content"], "pong", "{body}");
 }
 
-/// S2: `/api/models` emits canonical `reference` + `also_matches` (keeping `ref` as
-/// `provider/id`), `/v1/models` advertises the stable `slug`, and renaming a group's
-/// display name never breaks slug or legacy-name routing while usage logs keep the
-/// client's literal `requested_model`.
 #[tokio::test]
 async fn stable_group_slug_reference_also_matches_and_normalization() {
     let h = harness();
@@ -2722,8 +2595,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
     };
     assert_eq!(saved.layout.groups[0].slug.as_deref(), Some("main"));
 
-    // Rename display name from "main" to "Primary": slug remains "main", and the stored
-    // display name is the canonical "primary".
     let mut renamed = saved.layout.clone();
     renamed.groups[0].name = "Primary".into();
     h.state
@@ -2732,7 +2603,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
         .await
         .expect("rename");
 
-    // GET /api/models emits `reference` and `also_matches` for both grouped and ungrouped rows.
     let (status, body) = h.get("/api/models").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let rows = body["data"].as_array().expect("data");
@@ -2776,7 +2646,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
         "{ungrouped_also:?}"
     );
 
-    // GET /v1/models advertises stable slug, not renamed display name.
     let (status, body) = h.get("/v1/models").await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let group_entry = body["groups"]
@@ -2799,7 +2668,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
         "v1/models uses stable slug: {body}"
     );
 
-    // GET /v1/models/{id} accepts both slug and display name and returns canonical id.
     for path in [
         "/v1/models/main/oai/gpt-4.1",
         "/v1/models/Primary/oai/gpt-4.1",
@@ -2809,8 +2677,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
         assert_eq!(body["id"], "main/oai/gpt-4.1");
     }
 
-    // Inbound legacy display-name prefix routes and normalizes for routing while
-    // `requested_model` in usage logs keeps the client's literal string.
     let (status, body) = h
         .post(
             "/v1/chat/completions",
@@ -2849,8 +2715,6 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
     );
 }
 
-/// S3: per-key `default_group` CRUD validation, access enforcement in `admit`, and
-/// bare-model scoping in `plan`.
 #[tokio::test]
 async fn key_default_group_crud_and_admit_enforcement() {
     let h = harness();
@@ -2907,7 +2771,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
         .await
         .expect("save layout");
 
-    // POST /api/keys with valid default_group (accepts display name, stores canonical slug).
     let (status, created) = h
         .post(
             "/api/keys",
@@ -2918,7 +2781,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
     assert_eq!(created["default_group"], "main-pool");
     let created_id = created["id"].as_str().expect("id");
 
-    // POST /api/keys with unknown default_group -> 400.
     let (status, bad) = h
         .post(
             "/api/keys",
@@ -2927,7 +2789,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{bad}");
 
-    // PATCH /api/keys/{id} clears default_group with null.
     let (status, patched) = h
         .patch(
             &format!("/api/keys/{created_id}"),
@@ -2937,7 +2798,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
     assert_eq!(status, StatusCode::OK, "{patched}");
     assert!(patched["default_group"].is_null(), "{patched}");
 
-    // Assign default_group to both keys via PATCH.
     for id in [allowed_key.id, denied_key.id] {
         let (status, body) = h
             .patch(
@@ -2949,7 +2809,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
         assert_eq!(body["default_group"], "main-pool");
     }
 
-    // Allowed key succeeds with bare model name; denied key gets 403 model_not_allowed.
     let (status, ok_body) = h
         .post_as(
             "/v1/chat/completions",
@@ -2975,9 +2834,6 @@ async fn key_default_group_crud_and_admit_enforcement() {
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied_body}");
 }
 
-// ---------------------------------------- legacy custom endpoints (v50 data migration)
-
-/// A registry row with only the fields the legacy-endpoint move cares about.
 fn legacy_model_row(provider: &str, model: &str, source: &str) -> ModelRow {
     ModelRow {
         provider: provider.to_string(),
@@ -2992,8 +2848,6 @@ fn legacy_model_row(provider: &str, model: &str, source: &str) -> ModelRow {
     }
 }
 
-/// A named api-key account carrying its own endpoint, the shape the old dashboard wrote
-/// for "custom endpoint".
 async fn legacy_endpoint(
     h: &Harness,
     protocol: &str,
@@ -3019,7 +2873,6 @@ async fn legacy_endpoint(
 #[tokio::test]
 async fn legacy_named_endpoint_moves_onto_a_custom_provider() {
     let h = harness();
-    // The real startup loads the catalog before the migration runs.
     h.state.reload_providers().await.expect("catalog");
     let free = legacy_endpoint(&h, "openai", "freellm", "https://freellm.example/v1/").await;
 
@@ -3057,8 +2910,6 @@ async fn legacy_named_endpoint_moves_onto_a_custom_provider() {
         "one endpoint moves, nothing is skipped: {report:?}"
     );
 
-    // Same derivation `POST /api/models/providers` would have made: slug id, name as
-    // display, the account's protocol as dialect, the override as base URL.
     let profile = h
         .state
         .store
@@ -3094,7 +2945,6 @@ async fn legacy_named_endpoint_moves_onto_a_custom_provider() {
         "the account keeps the address dispatch actually uses"
     );
 
-    // The only account on `openai` was the endpoint, so its rows can be attributed to it.
     let models = h.state.store.list_models().await.expect("models");
     let owner = |provider: &str, model: &str| {
         models
@@ -3115,7 +2965,6 @@ async fn legacy_named_endpoint_moves_onto_a_custom_provider() {
         "a discovered free row follows the account that proved it: {free_rows:?}"
     );
 
-    // The ledger marks the pass: a restart (or a new look-alike account) does nothing.
     let again = migrate_legacy_custom_endpoints(&h.state)
         .await
         .expect("second migration");
@@ -3142,10 +2991,7 @@ async fn legacy_migration_leaves_plain_accounts_alone() {
     h.state.reload_providers().await.expect("catalog");
     let official = rrouter_auth::get("openai").expect("openai spec").base_url;
 
-    // A named key pointed at the provider's own host is a redundant override, not a
-    // custom endpoint.
     let plain = legacy_endpoint(&h, "openai", "prod-key", official).await;
-    // An unnamed account has no endpoint identity to carry.
     let unnamed = h
         .state
         .store
@@ -3161,10 +3007,7 @@ async fn legacy_migration_leaves_plain_accounts_alone() {
         )
         .await
         .expect("unnamed account");
-    // A name/URL pair that cannot make a provider is skipped, not half-created.
     let broken = legacy_endpoint(&h, "openai", "Broken", "not a url").await;
-    // An endpoint name that collides with a compiled provider id/code gets a suffixed id
-    // and code, exactly as the create route's `unique_id` does.
     let colliding = legacy_endpoint(&h, "openai", "OpenAI", "https://second.example/v1").await;
 
     let report = migrate_legacy_custom_endpoints(&h.state)
@@ -3218,7 +3061,6 @@ async fn legacy_migration_leaves_plain_accounts_alone() {
     assert_eq!(profile.code, "openai-2");
     assert_eq!(profile.display.as_deref(), Some("OpenAI"));
 
-    // `openai` still has four accounts, so its rows cannot be attributed to one endpoint.
     let models = h.state.store.list_models().await.expect("models");
     assert!(
         models.iter().all(|row| row.provider != "openai-2"),
@@ -3244,7 +3086,6 @@ async fn custom_provider_connection_needs_no_base_url_override() {
     assert_eq!(status, StatusCode::OK, "{created}");
     let id = created["id"].as_str().expect("provider id").to_string();
 
-    // The provider owns the endpoint: an account without the field is complete.
     let (status, body) = h
         .post(
             "/api/connections",
@@ -3254,8 +3095,6 @@ async fn custom_provider_connection_needs_no_base_url_override() {
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["base_url_override"], mock, "{body}");
 
-    // An explicit empty value means the same thing, not a 400: there is nothing to clear
-    // and nothing to guess.
     let (status, body) = h
         .post(
             "/api/connections",

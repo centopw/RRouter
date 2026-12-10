@@ -1,0 +1,145 @@
+{
+  "provider": "models.dev",
+  "endpoint": "GET https://models.dev/api.json",
+  "source_urls": [
+    "https://models.dev",
+    "https://github.com/sst/models.dev",
+    "https://models.dev/api.json (live)"
+  ],
+  "units_notes": "Top-level object keyed by provider id; each provider {id,env,npm,api,name,doc,models{id->model}}. cost.* = USD per 1M tokens (input, output, reasoning, cache_read, cache_write, input_audio, output_audio); cost.tiers[] = [{input,output,cache_read,tier:{type:'context',size:200000}}]; cost.context_over_200k legacy tier. limit.context / limit.output / (sometimes limit.input) in tokens. Capabilities booleans: reasoning, tool_call, structured_output, attachment, temperature; reasoning_options[] ({type:toggle}|{type:effort,values}); interleaved{field}; modalities{input[],output[]}; open_weights; knowledge; status; canonical_model_id.",
+  "response": {
+    "deepseek": {
+      "id": "deepseek",
+      "env": [
+        "DEEPSEEK_API_KEY"
+      ],
+      "npm": "@ai-sdk/openai-compatible",
+      "api": "https://api.deepseek.com",
+      "name": "DeepSeek",
+      "doc": "https://api-docs.deepseek.com/quick_start/pricing",
+      "models": {
+        "deepseek-v4-flash": {
+          "id": "deepseek-v4-flash",
+          "name": "DeepSeek V4 Flash",
+          "description": "October 17 update of DeepSeek V4.1 Flash with improved reasoning, coding, agentic tasks, and visual understanding",
+          "family": "deepseek-flash",
+          "attachment": true,
+          "reasoning": true,
+          "reasoning_options": [
+            {
+              "type": "toggle"
+            },
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "high",
+                "max"
+              ]
+            }
+          ],
+          "tool_call": true,
+          "interleaved": {
+            "field": "reasoning_content"
+          },
+          "structured_output": true,
+          "temperature": true,
+          "knowledge": "2025-05",
+          "release_date": "2026-10-17",
+          "last_updated": "2026-10-17",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "open_weights": true,
+          "limit": {
+            "context": 1048576,
+            "output": 393216
+          },
+          "status": "deprecated",
+          "cost": {
+            "input": 0.15,
+            "output": 0.6,
+            "reasoning": 0.6,
+            "cache_read": 0.003
+          },
+          "canonical_model_id": "deepseek/deepseek-v4.1-flash-1017"
+        }
+      }
+    },
+    "xai-example-with-tiers": {
+      "models": {
+        "grok-4.6": {
+          "id": "grok-4.6",
+          "name": "Grok 4.6",
+          "description": "xAI's frontier model for long-running agents, coding, knowledge work, and visual projects",
+          "family": "grok",
+          "attachment": true,
+          "reasoning": true,
+          "reasoning_options": [
+            {
+              "type": "effort",
+              "values": [
+                "low",
+                "medium",
+                "high",
+                "xhigh"
+              ]
+            }
+          ],
+          "tool_call": true,
+          "structured_output": true,
+          "temperature": true,
+          "knowledge": "2026-02-01",
+          "release_date": "2026-08-12",
+          "last_updated": "2026-08-12",
+          "modalities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "open_weights": false,
+          "limit": {
+            "context": 500000,
+            "output": 500000
+          },
+          "provider": {
+            "npm": "@ai-sdk/openai",
+            "api": "https://opencode.ai/inference/openai/v1"
+          },
+          "cost": {
+            "input": 2,
+            "output": 6,
+            "cache_read": 0.5,
+            "tiers": [
+              {
+                "input": 4,
+                "output": 12,
+                "cache_read": 1,
+                "tier": {
+                  "type": "context",
+                  "size": 200000
+                }
+              }
+            ],
+            "context_over_200k": {
+              "input": 4,
+              "output": 12,
+              "cache_read": 1
+            }
+          },
+          "canonical_model_id": "xai/grok-4.6"
+        }
+      }
+    }
+  }
+}

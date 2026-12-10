@@ -1,0 +1,19 @@
+{
+  "provider": "SiliconFlow",
+  "endpoint": "GET https://api.siliconflow.com/v1/models?type=text&sub_type=chat",
+  "source_urls": [
+    "https://docs.siliconflow.com/en/api-reference/models/get-model-list"
+  ],
+  "units_notes": "Ids only (id, object, created, owned_by). Filter with type/sub_type query params (text|image|audio|video; chat|embedding|reranker|...). Limits and prices only on web pricing pages.",
+  "response": {
+    "object": "list",
+    "data": [
+      {
+        "id": "deepseek-ai/DeepSeek-V3",
+        "object": "model",
+        "created": 0,
+        "owned_by": ""
+      }
+    ]
+  }
+}

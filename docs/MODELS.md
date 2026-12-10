@@ -6,6 +6,14 @@ call right now, from connected providers.
 - **Provider lists** — adding a provider fetches its own `/models` endpoint; Fetch re-runs it.
   Limits, modalities, reasoning effort and API quirks published there are kept and echoed by
   `/v1/models`. Codex cannot enumerate, so its verified ids come from the built-in catalog.
+- **Layout detection** — limits, capabilities, efforts and prices are read from many list
+  layouts (OpenRouter, Together, Novita, xAI, DeepInfra, LiteLLM, Ollama, LM Studio, vLLM and
+  more) through one alias table; fields a provider does not publish stay unknown. See
+  ADR 0079.
+- **Prices** — per-token (USD per 1M), per-request (a flat price per call), a per-call floor,
+  and service tiers (the request's `service_tier`, else the first listed). A provider's
+  currency and its USD-per-unit rate are set in the provider settings; prices convert to USD
+  when a list is fetched, so re-fetch after changing the rate. See ADR 0078.
 - **models.dev sync** — metadata only: context, output cap, capabilities and price. It never
   adds a model. It overlays provider-native metadata field by field.
 - **Custom models** — any id with limits/capabilities/price for providers without a list.
