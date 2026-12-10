@@ -1,0 +1,392 @@
+# Verification and test strategy
+
+Owner: p-quality. Status: draft for production round 1 (`design/production/PLAN.md`).
+Inputs: [core-robustness-audit.md](core-robustness-audit.md) (findings F1–F15),
+[competitor-gap-analysis.md](competitor-gap-analysis.md),
+[PLAN.md](PLAN.md).
+
+Every statement about what RRouter does **today** was read out of the working tree on
+2026-12-11 and cites a file and symbol. Statements about work that lands in round 1 name
+the slice that owns the file. Numbers that have not been measured are labelled
+`unmeasured`.
+
+The document has three consumers:
+
+1. **Slice authors** — §4 and §7.1 are the exit criteria; a slice is not done until its
+   row passes.
+2. **The verifier** — §3 and §8 say which gate runs what and with which budget.
+3. **Release** — §7.2 is the round-1 acceptance gate. Nothing is called production-ready
+   outside it.
+
+---
+
+## 1. Method and rules
+
+- A test must fail on the parent commit before the fix lands. The slice report pastes
+  that failing output; the verifier re-runs the test, not the story.
+- A test that would pass under the old bug is not a regression test. Where a current test
+  pins the broken behaviour (F1 and F3 do), the test is **updated in the same change**,
+  and the slice report names it.
+- Time-dependent behaviour is tested with `tokio::time::pause()` or the chaos harness's
+  `paced`/`delayed` builders (`crates/rrouter-gateway/tests/support/chaos.rs:175,179`),
+  never with sleeps over one second.
+- Flaky is a bug: a test that fails intermittently is quarantined and fixed, not retried
+  in CI.
+- Proptest failures are committed as seed regressions under
+  `crates/<crate>/proptest-regressions/`.
+- Benchmarks run on one documented Linux runner, not developer laptops; macOS numbers are
+  informational only.
+
+---
+
+## 2. What exists today (verified)
+
+Test count method: `grep -rE '^\s*#\[(tokio::test|test)'` per crate, read on 2026-12-11
+after the round-1 slices landed (`fuzz/` is its own workspace and is not counted).
+Total **1,538** test functions, of which 3 are `#[ignore]`d pins (the `Retry-After`
+trio in `tests/chaos.rs`, round 1b).
+
+| Crate | Unit (`src/`) | Integration (`tests/`) | Integration files |
+| --- | --- | --- | --- |
+| `rrouter-gateway` | 306 | 535 | 33 |
+| `rrouter-auth` | 131 | 30 | 4 |
+| `rrouter-translate` | 107 | 56 | 3 |
+| `rrouter-store` | 73 | 109 | 5 |
+| `rrouter-router` | 78 | 88 | 2 |
+| `rrouter-core` | 12 | 0 | 0 |
+| `rrouter-caveman` | 9 | 0 | 0 |
+| `rrouter-rtk` | 4 | 0 | 0 |
+| `rrouter-ui` | 0 | 0 | 0 |
+
+The gateway integration suite is the centre of gravity: `tests/proxy.rs` alone is 9,457
+lines and 186 tests, plus 32 more files (`auth.rs`, `models.rs`, `reload.rs`, `egress.rs`,
+`free_mode.rs`, `otel.rs`, `webhooks.rs`, `chaos.rs`, …). It drives the real `app()` router through
+`tower::ServiceExt::oneshot` (`crates/rrouter-gateway/tests/support/gateway.rs:1-45`:
+`Gateway`, `Exchange`), not a hand-rolled fake.
+
+### 2.1 Layers and where they run
+
+| Layer | What it is | Location | In `scripts/verify.sh`? |
+| --- | --- | --- | --- |
+| Static | `cargo fmt --check`, `cargo clippy --workspace --all-targets --all-features -D warnings`, `scripts/no-comments.py --check` | gate steps 1–3 | yes |
+| Unit + integration | `cargo test --workspace --locked` | steps 4 | yes |
+| Dashboard unit | `node --test` via `tsx --test`, ~100 assertions in 12 files | `ui/tests/*.test.ts`, `ui/package.json:10` | yes (step 5) |
+| Dashboard flows | Playwright, 12 tests in 4 specs | `ui/tests/browser/*.spec.ts`, `ui/package.json:11` | yes (step 9, only when UI is built) |
+| Config refusals | three startup refusals: wildcard CORS, remote bind without opt-in, remote admin without token | step 7 | yes |
+| Surface map | routes/handlers/docs/screenshots consistency | `scripts/test-surface-map.sh` | yes (step 8) |
+| End-to-end | real release binary + mock upstreams: `e2e_smoke.py` (279 lines), `oauth_smoke.py` (266), `free_mode_smoke.py` (535) | steps 9 | yes |
+| Backup/restore drill | `backup_restore_smoke.py` (247) | step 10 | yes |
+| Fault matrix | `cargo test -p rrouter-gateway --test chaos`: 23 asserting tests over the `Fault` catalogue, 3 `#[ignore]`d for round 1b | `crates/rrouter-gateway/tests/chaos.rs` + `tests/support/chaos.rs` | yes (inside step 4) |
+| Property tests | 2 `proptest!` blocks (no-panic on arbitrary bytes, chunk-boundary invariance, bounded allocation, huge index rejected) | `crates/rrouter-translate/tests/properties.rs` | yes (inside step 4) |
+| Manual load probe | `scripts/load_test.py` (156 lines) | not wired | **no** |
+| Soak (manual) | `scripts/soak.sh` — RSS/fd/thread deltas after warm-up, usage-row completeness | not wired | **no** |
+| Un-gated smokes | `combo_smoke.py` (497), `model_presets_smoke.py` (514), `antigravity_smoke.py` (603), `image_smoke.sh` | not wired | **no** |
+
+Gate order is `scripts/verify.sh` steps 1–10; `--quick` skips the release build and steps
+9–10, `--no-ui` skips the dashboard build. A missing tool fails the gate rather than
+skipping it (`need()` at `scripts/verify.sh:78-81`).
+
+### 2.2 What the existing layers actually prove
+
+- **In-process integration is real**: the `Gateway` support type builds the production
+  router with a temp data dir, registers providers, and returns body bytes, timing,
+  `first_byte` and `body_error` (`tests/support/gateway.rs:20-50`), so stream framing and
+  usage rows are observable.
+- **Smoke coverage is narrow but end-to-end**: `e2e_smoke.py` proves one dialect pair
+  (Anthropic client, OpenAI-speaking provider) at `scripts/e2e_smoke.py:199-212`, 401
+  fallback inside 2 s (:178-179), admin key redaction (:187), and search citations
+  (:220-223). It does not cover the other pairs.
+- **Chaos faults are assertions now**: `tests/chaos.rs` covers truncation, reset,
+  stall-before-headers, stall-after-first-frame, error-after-200 before and after content,
+  HTML 200, JSON 200 on a stream request, a 256 KiB unframed first frame, gzip and huge
+  bodies, and Anthropic `overloaded_error` (`tests/chaos.rs`, 23 green).
+- **Property tests exist**: `crates/rrouter-translate/tests/properties.rs` proves no panic
+  on arbitrary bytes and chunk-boundary invariance for the decoders, plus a counting global
+  allocator bound (`MAX_STREAM_SLOTS = 128`, `crates/rrouter-translate/src/lib.rs:196`).
+- **Fuzzing exists**: `fuzz/` (own workspace, 6 targets: `sse_framer` and the five
+  decoders), run commands in ADR 0080.
+- **`load_test.py` measures**: request latency p50/p95/max, stream TTFB median/max,
+  wall-clock rps, token throughput, status histogram (`scripts/load_test.py:112-140`).
+  It spends provider tokens, so it is not in the gate.
+
+### 2.3 Gaps that remain after round 1
+
+| Gap | Evidence |
+| --- | --- |
+| Property coverage is thin, not absent | `crates/rrouter-translate/tests/properties.rs` covers the decoders only; the SSE framer, the redactor and the request parsers have no proptest, and `rrouter-core` has no proptest dev-dependency. |
+| Fuzzing is not scheduled | `fuzz/` exists with 6 targets but nothing runs them: no nightly job, no corpus in the repo, no seed regression file. |
+| Chaos covers the gateway, not the codec cap | the huge-frame pin passes via `peek_first_frame`'s 256 KiB limit; `rrouter-core`'s `SseCodec` still has no `MAX_FRAME_BYTES` (grep count 0 in `sse.rs`), so F13's memory ceiling is open. |
+| Soak exists but is manual | `scripts/soak.sh` is not referenced by `scripts/verify.sh` and nothing reads a tokio task gauge (none exists in `metrics.rs`). |
+| `Retry-After` trio still ignored | 3 `#[ignore]`d tests in `tests/chaos.rs`; the gateway emits no `Retry-After` header today. |
+| No benchmark harness | no `criterion`, `[[bench]]`, `tokio-metrics` or `dhat` in any manifest; `load_test.py` reports no p99, no memory, no added-overhead baseline. |
+| No dialect-pair matrix | the only cross-dialect end-to-end assertion is one pair in `e2e_smoke.py:203-214`; the 6-dialect matrix in §5 does not exist. |
+| Four acceptance scripts are not gated | `combo_smoke.py`, `model_presets_smoke.py`, `antigravity_smoke.py`, `image_smoke.sh` — none referenced by `scripts/verify.sh`. |
+| No stream/TTFB metrics | `crates/rrouter-gateway/src/metrics.rs` exports counters and one request-duration histogram (`rrouter_request_duration_seconds`); there is no in-flight gauge and no TTFB histogram, so soak cannot assert back-pressure from `/metrics` alone. |
+
+---
+
+## 3. Target pyramid
+
+| Level | Contents | Runtime budget (goal) | Runs on |
+| --- | --- | --- | --- |
+| L0 static | fmt, clippy `-D warnings`, no-comments, surface map | ≤ 3 min | every PR |
+| L1 unit + property | crate unit tests + proptest in `rrouter-core` and `rrouter-translate` | ≤ 4 min | every PR |
+| L2 integration | `cargo test --workspace`, incl. chaos fault matrix | ≤ 12 min | every PR |
+| L3 dashboard | node unit tests, vite build, Playwright flows | ≤ 8 min | every PR |
+| L4 end-to-end | release binary against mock providers, every dialect pair | ≤ 6 min | every PR |
+| L5 fuzz | `cargo fuzz run <target>` with corpus | 10 min/target | nightly |
+| L6 soak + bench | fault-mixed load, invariants, benchmark table | 1 h nightly, 24 h pre-release | nightly / release |
+
+PR gate = L0–L4 (`scripts/verify.sh`). Nightly = L5 + L6-soak-1h. Pre-release = L6 24 h +
+the benchmark table within targets (§6.2).
+
+---
+
+## 4. Finding → test acceptance matrix
+
+Each row is the minimum proof that the finding is closed. **Status** is read from the
+working tree on 2026-12-11; a `landed` row cites the test that exists now, an `open` row
+cites the test that must be written.
+
+| Finding | Status | Test (landed) / test to write | Where | Pass condition |
+| --- | --- | --- | --- | --- |
+| F1 truncated/failed streams as success | **landed** | `openai_stream_without_terminal_is_an_error`, `openai_stream_cut_inside_a_tool_call_is_an_error`, `responses_failed_event_surfaces_the_message`, `anthropic_stream_without_message_stop_is_an_error`; gateway: `a_stream_without_its_terminal_frame_is_not_a_clean_stop` | `crates/rrouter-translate/tests/hardening.rs`, `crates/rrouter-gateway/tests/chaos.rs` | decoder errors with the provider message; client stream ends abnormally |
+| F2 unbounded index allocation | **landed** | `openai_huge_tool_index_is_rejected`, `anthropic_huge_block_index_is_rejected`, `encoders_tolerate_an_absurd_tool_index`, `a_huge_stream_index_is_rejected_without_a_large_allocation` (counting allocator) | `tests/hardening.rs`, `tests/properties.rs`, `MAX_STREAM_SLOTS = 128` at `crates/rrouter-translate/src/lib.rs:196` | index ≥ 128 rejected; allocation bounded |
+| F3 commit at headers | **landed** | `an_openai_error_frame_before_the_first_content_fails_over`, `a_failed_responses_event_before_the_first_content_fails_over`; `an_error_after_a_200_fails_over_to_the_next_account` | `crates/rrouter-gateway/tests/dispatch_faults.rs`, `tests/chaos.rs` | 200 + error frame reaches candidate 2 with no client bytes spent |
+| F4 breaker success on failed streams / stale epoch | **landed** (gateway path) | `retries_count_as_one_breaker_failure`, `streamed_success_settles_the_breaker_on_drop`, `breaker_trips_opens_probes_and_reopens`, `fallback_uses_second_candidate_and_opens_first_breaker`; breaker unit tests for epoch | `crates/rrouter-router/tests/routing.rs` + `src/breaker.rs` | in-stream failure counts once; stale success leaves `Open` |
+| F5 pre-auth body/permit exhaustion | **open** | `auth_is_checked_before_the_body_is_read`, `a_slow_body_cannot_hold_a_permit`, `default_concurrency_is_finite` | `crates/rrouter-gateway/tests/proxy.rs`, `tests/config_file.rs` | unauthenticated request closes before upstream contact; trickling body hits the read deadline; default `max_concurrency` non-zero (today `0` at `config.rs:1507`) |
+| F6 no idle/first-byte timeout | **landed** (timeouts) / **open** (budget clamp) | `a_stall_before_headers_trips_the_first_byte_timeout`, `a_stalled_stream_trips_the_idle_timeout_and_records_a_failure`, `a_stall_before_headers_is_answered_within_the_first_byte_timeout`, `a_stalled_stream...`; to write: `a_runaway_attempt_is_clamped_to_the_remaining_budget` | `tests/dispatch_faults.rs`, `tests/chaos.rs`, `crates/rrouter-router/` | terminal error at timeout + ε; total time ≤ budget + backoff |
+| F7 thinking signature dropped | **landed** (translate) / **open** (proxy reassemble) | `anthropic_thinking_signature_survives_the_round_trip`, `anthropic_server_tool_blocks_pass_through`, `anthropic_only_blocks_are_dropped_for_other_dialects` | `tests/hardening.rs`; proxy `reassemble` is round 1b (#36/#39) | signature reaches the client encoder; non-streaming reassembly keeps it |
+| F8 disconnect leaves no usage row | **open** | `a_client_abort_records_a_499_usage_row`, `a_disconnected_stream_keeps_its_estimated_tokens` | `crates/rrouter-gateway/tests/proxy.rs` | row exists after abort in both modes; status 499; estimated tokens > 0 |
+| F9 unbounded reads / malformed 200 | **landed** | `an_oversized_success_body_fails_without_buffering_it_all`, `an_html_page_on_a_stream_fails_over`, `an_html_page_on_a_json_request_is_a_retryable_upstream_failure`, `a_tool_call_without_arguments_reassembles_to_empty_input`, `a_json_body_on_a_stream_request_is_an_error`, `an_oversized_error_body_is_truncated` | `tests/dispatch_faults.rs`, `tests/chaos.rs` | 200 with HTML fails over; oversized body rejected without buffering; `input: {}` survives |
+| F10 SQLite on workers | **landed** | `a_locked_connection_does_not_park_every_worker`, `full_queue_rejects_then_backpressures_without_losing_accepted_rows`, `cache_hits_land_off_the_read_path_and_survive_drain` | `crates/rrouter-store/src/writer.rs` tests | runtime keeps ticking while the connection is held; nothing accepted is lost |
+| F11 shutdown loses rows / reload mismatch | **open** | `sigterm_keeps_the_rows_of_aborted_streams`, `a_reload_moves_the_retry_budget_with_the_timeout` | `crates/rrouter-gateway/tests/reload.rs`, `proxy.rs` | after restart every in-flight request has a row; dispatcher budget equals post-reload timeout |
+| F12 indexless parallel calls collapse | **landed** | `openai_parallel_calls_without_index_stay_separate`, `openai_calls_sharing_an_index_but_not_an_id_stay_separate`, `openai_indexless_continuation_with_repeated_id_stays_on_one_call` | `tests/hardening.rs` | two calls stay separate; a repeated id continues one |
+| F13 unbounded/quadratic SSE frame | **open** | to write: `a_frame_past_the_cap_is_an_error`, `a_split_frame_decodes_once` + criterion | `crates/rrouter-core/src/sse.rs` (no `MAX_FRAME_BYTES`), `crates/rrouter-translate/benches/` | `push` errors past the cap; decode chunk-invariant; ≤ 2.2× time for 2× bytes. The gateway huge-frame pin passes only via `peek_first_frame`'s 256 KiB limit |
+| F14 retry replay and `Retry-After` | **open** (trio ignored) | `retry_after_seconds_reaches_the_client`, `retry_after_http_date_reaches_the_client_as_seconds`, `retry_after_beyond_a_day_is_capped` are written and `#[ignore]`d; to write: `an_attempt_after_the_first_byte_is_not_retried` | `tests/chaos.rs`, `crates/rrouter-router/` | `Retry-After` reaches the client; one send per candidate after the first byte |
+| F15 redactor O(n²) carry | **open** | criterion bench only | `crates/rrouter-translate/benches/` | time per delta linear within 2.2× |
+
+F15 is low severity and has no user-visible assertion; it is closed by the bench, not a
+new integration test.
+
+Landed/open is read from the tree. The audit's own F-list is stale in seven places
+(`ARCHITECTURE.md` §2 and #47 reached the same conclusion); quote this table, not the
+audit, for current state.
+
+---
+
+## 5. Dialect-pair scenario suite (end to end)
+
+Inbound dialects are taken from `crates/rrouter-core/src/dialect.rs:5-11`
+(`OpenAiChat`, `OpenAiResponses`, `AnthropicMessages`, `OpenAiEmbeddings`,
+`GoogleCodeAssist`, `QoderAgent`); the translate entry points are
+`parse_request`/`parse_response` (`crates/rrouter-translate/src/lib.rs:25,66`) and
+`StreamDecoder`/`StreamEncoder`.
+
+Text-only matrix, every cell run in both `stream:true` and `stream:false`:
+
+| Client → \ Upstream → | OpenAI Chat | OpenAI Responses | Anthropic | CCA | Qoder |
+| --- | --- | --- | --- | --- | --- |
+| OpenAI Chat | ✓ | ✓ | ✓ | ✓ | ✓ |
+| OpenAI Responses | ✓ | ✓ | ✓ | n/a | n/a |
+| Anthropic | ✓ | ✓ | ✓ | ✓ | ✓ |
+
+Embeddings has one pair (OpenAI Chat ↔ `OpenAiEmbeddings`) and is asserted separately.
+`n/a` cells are dialects that cannot express the shape; a 400 with a named reason is the
+correct answer and is asserted too.
+
+Each cell asserts the same contract:
+
+1. **Shape** — response parses with the client dialect's own parser; status and
+   content-type match the dialect (SSE for streams).
+2. **Text** — the reply text equals the mock's text exactly, with no wrapper leakage.
+3. **Usage** — prompt/completion tokens from the mock are preserved; a usage row exists
+   with the mapped model, provider and a non-zero cost.
+4. **Tools** — a two-call parallel tool turn keeps ids, names and arguments separate, and
+   the follow-up request round-trips the `tool_result`/`tool_use` shape.
+5. **Thinking** — Anthropic upstream: a `thinking` block with `signature` survives the
+   stream (this is F7's end-to-end proof; unit tests alone do not prove the encoder path).
+6. **Terminal** — the stream ends with the dialect's own terminal frame, and a truncated
+   upstream never produces a clean stop (F1).
+7. **Failure mapping** — an upstream 429/5xx becomes the client dialect's error shape with
+   the provider message, not a 200.
+8. **No leakage** — the upstream base URL, account id and `x-api-key` never appear in the
+   client response or the response headers.
+
+Implementation: a new `scripts/dialect_matrix.py` next to `e2e_smoke.py`, same shape
+(stdlib HTTP mock + real release binary + temp data dir), driven by a table of
+`(client_path, upstream_path, stream, scenario)`. It must not re-implement the mock: the
+Rust chaos harness is the source of truth for in-process faults, the Python mock only for
+the wire-level matrix. This script is unowned in the current roster and needs a home in
+`scripts/` (§9).
+
+---
+
+## 6. Benchmarks
+
+### 6.1 Method
+
+- **What is measured**: added latency, not absolute latency. Every run does the same
+  request set twice — direct to the mock, then through the gateway — and reports
+  `gateway − direct` per percentile. Absolute numbers are recorded for context only.
+- **Environment**: one named Linux runner (vCPU count, kernel, governor documented in the
+  results table), release build (`cargo build --release --locked`), loopback mock with
+  zero artificial delay, `TCP_NODELAY`, warm page cache, 5,000 warm-up requests discarded.
+- **Sampling**: ≥ 30,000 requests for p99 (300+ samples per percentile), 5 repetitions;
+  report the median run and the spread. A > 10% run-to-run drift invalidates the run.
+- **Closed vs open loop**: throughput is measured closed-loop at fixed concurrency;
+  latency-under-load is measured open-loop at a fixed arrival rate (so retries and
+  back-pressure are visible). Both are reported; a target is only met when both pass.
+- **Accounting on**: usage writes, budget hold and API-key verification enabled, because
+  those are on the request path today (`crates/rrouter-gateway/src/proxy.rs` request
+  path; `Store::verify_api_key`).
+- **What is excluded and why**: TLS termination to the client (benchmarks are plaintext;
+  TLS cost is a constant per request and would mask the delta), real providers, and the
+  dashboard.
+
+### 6.2 Targets
+
+These are release-gating targets. They are `unmeasured` today; the first run recorded in
+§6.5 either meets them or produces a documented, dated revision of this table — not a
+silent miss.
+
+| Metric | Definition | Target | Mode |
+| --- | --- | --- | --- |
+| Added latency, non-stream | p50 / p99 of (gateway − direct) for a 512 B request and 2 KiB JSON reply | p50 ≤ 2 ms, p99 ≤ 10 ms | c=32, 30k reqs |
+| Added TTFB, stream | p50 / p99 of (gateway first byte − direct first byte), mock sends headers + first frame immediately | p50 ≤ 2 ms, p99 ≤ 12 ms | c=32, 10k streams |
+| Throughput, non-stream | completed requests/s, zero errors | ≥ 3,000 req/s at p99 ≤ 25 ms | c=64, 8 vCPU |
+| Throughput, stream | completed streams/s, 5 frames per stream | ≥ 1,000 streams/s, zero errors | c=64, 8 vCPU |
+| Concurrency scaling | p99 at c=256 vs c=32 | ratio ≤ 4×, no errors; 503 only above `max_concurrency` | c=32/256 |
+| Memory, idle | RSS after start, no traffic | ≤ 120 MiB | — |
+| Memory per active stream | (RSS at 1,000 concurrent streams − idle RSS) / 1,000 | ≤ 96 KiB | 1,000 streams, 60 s |
+| Memory stability | RSS growth between minute 5 and minute 60 | ≤ 5% | 1 h soak |
+| Startup | exec → first 200 on `/health` (`/health` at `crates/rrouter-gateway/src/lib.rs:356`) | p95 ≤ 300 ms warm, ≤ 700 ms cold | 20 runs |
+| Shutdown | SIGTERM → exit with every in-flight row written | ≤ `shutdown_grace_secs` + 2 s | 20 runs |
+| SQLite write throughput | usage rows/s through the batched writer | ≥ 10,000 rows/s sustained, request-path enqueue p99 ≤ 1 ms | 1M rows |
+| DB-free route under maintenance | `/health` p99 while `VACUUM INTO` + a 1M-row chunked prune run | ≤ 10 ms | 30 s window |
+| Codec | `SseCodec` decode throughput at 1 B and 8 KiB chunks | ≥ 50 MB/s, 2× bytes ≤ 2.2× time | criterion |
+
+The 96 KiB per-stream bound assumes one permit, one `UsageRecord`, the codec buffer and
+the redactor carry; it is a **budget to verify**, not a measured fact. If the first run
+exceeds it, the cause is a buffer that must be found before the target is relaxed.
+
+### 6.3 Harness
+
+Two harnesses, split by what each can measure:
+
+1. **`crates/rrouter-gateway/src/bin/bench.rs`** — a Rust load generator plus its own
+   mock upstream in one process:
+   - `bench mock --port 20129 [--latency-ms N] [--chunks N]`
+   - `bench run --url … --profile chat|stream --concurrency N --requests N --json`
+   - `bench soak --minutes N --stream-ratio 0.6 --fault-mix …`
+   It reports p50/p90/p99/p99.9, error classes, RSS samples, and a JSON document the
+   nightly job keeps as an artifact.
+   *Why not `load_test.py`*: at 3,000 req/s a thread-per-request Python client is the
+   bottleneck (GIL plus `urllib` overhead), so it cannot measure the gateway's ceiling.
+   `load_test.py` stays as the live-provider probe and gains only `--json` and a p99 line.
+2. **`crates/rrouter-translate/benches/codec.rs`** (criterion) — `SseCodec` and each
+   decoder at 1-byte and 8 KiB chunking; guards F13/F15 regressions at PR time when run
+   manually and nightly when scheduled.
+
+`bench.rs` needs a `[[bin]]` entry in `crates/rrouter-gateway/Cargo.toml`, which no impl
+slice owns (§9).
+
+### 6.4 Baseline procedure
+
+```sh
+cargo build --release --locked
+cargo run --release --bin bench -- mock --port 20129 &
+./target/release/bench run --url http://127.0.0.1:20129 --profile chat \
+    --concurrency 32 --requests 30000 --json > direct-chat.json
+RROUTER_DATA_DIR=$(mktemp -d) ./target/release/rrouter &
+./target/release/bench run --url http://127.0.0.1:20128 --profile chat \
+    --concurrency 32 --requests 30000 --json > gateway-chat.json
+./target/release/bench compare direct-chat.json gateway-chat.json
+```
+
+1. Same binary, same profile, direct first (the mock never changes between runs).
+2. Seed one key, one provider, one model before the run; assert `/health` is 200.
+3. Run stream and non-stream profiles, then the c=256 scaling profile.
+4. Repeat 5× and keep the median p99 run; attach the JSON files to the release.
+5. Run the 1 h soak with the fault mix from `PLAN.md` R1.chaos; assert §7.2 invariants.
+
+### 6.5 Results
+
+| Date | Runner | Profile | p50 | p99 | Notes |
+| --- | --- | --- | --- | --- | --- |
+| — | — | — | unmeasured | unmeasured | no harness exists yet; first run fills this table |
+
+---
+
+## 7. Acceptance criteria
+
+### 7.1 Per slice
+
+| Slice | Done when (all must hold) | Proof |
+| --- | --- | --- |
+| R1.translate | **Landed (#40/#41):** F1, F2, F7, F12 fixed; 35 hardening tests, 9 properties, 6 fuzz targets, ADR 0080. **Still open:** the F13 codec cap (`SseCodec` has no `MAX_FRAME_BYTES`), proptest for `SseCodec`/redactor/request parsers, the decode→encode round trip, and the proxy `reassemble` signature (round 1b, #36/#39) | `cargo test -p rrouter-translate`; `cargo check --manifest-path fuzz/Cargo.toml --bins` |
+| R1.dispatch | **Landed (#57/#59):** F3, F4, F6, F9 + the stream-JSON residual; pre-first-byte failover, breaker epoch, first-byte/idle timeouts, 256 KiB first-frame peek, bounded reads; 11 fault tests, ADR 0081. **Still open:** F14 replay/`Retry-After` (round 1b, #63) | `cargo test -p rrouter-router`; `cargo test -p rrouter-gateway`; `cargo clippy --workspace --all-targets -- -D warnings` |
+| R1.edge | F5, F8, F11 **not yet landed** (no slice in round 1 owns `proxy.rs`/`main.rs` for these): auth before body/permit, finite default `max_concurrency` (`config.rs` default is still `0` = unlimited), 499 usage row on abort, SIGTERM drain. F9's headers are present in `config.rs` but the round-1 gate does not prove them | `cargo test -p rrouter-gateway` (incl. `reload.rs`); `scripts/verify.sh` steps 7+9 |
+| R1.store | **Landed (#56/#58):** F10 — `spawn_blocking` for every statement, bounded 4096-slot writer with 256-op transactions, non-blocking hot-path queue, cache hits off the read path, chunked prune, own-connection `VACUUM INTO`; ADR 0082. **Still open:** a reader pool and a writer-rejection metric (#47 residual); shutdown `drain()` is the barrier but nothing asserts it under SIGTERM | `cargo test -p rrouter-store`; `scripts/soak.sh` |
+| R1.chaos | **Landed (#54/#55, #63/#64):** `tests/support/chaos.rs` fault catalogue + `tests/chaos.rs` 23 asserting / 3 ignored (`Retry-After` trio, round 1b) + `scripts/soak.sh` (RSS ≤ warm-up + 192 MiB, fd +32, thread +16, usage rows ≥ finished+aborted). **Still open:** the variant-to-test coverage check proposed in §7.1's original draft does not exist, and `soak.sh` is not in any gate lane | `cargo test -p rrouter-gateway --test chaos`; `SOAK_MINUTES=1 SOAK_CONCURRENCY=6 bash scripts/soak.sh` |
+| p-quality (this doc) | §2 inventory matches `cargo test --list` counts within 5% (1,538 verified by grep on 2026-12-11); every F1–F15 has a row in §4; §6.5 populated after the first bench run | `test -s design/production/VERIFICATION.md` |
+
+### 7.2 Round-1 release gate
+
+1. `./scripts/verify.sh` green on a clean checkout (10/10).
+2. Nightly fuzz clean for 7 consecutive days, 10 min/target.
+3. 1 h soak with the fault mix: RSS growth ≤ 5% after warm-up, open FDs flat, tokio task
+   count back to baseline (+2 tolerance; needs a gauge in `metrics.rs`, which does not
+   exist yet, so today the proxy is RSS + fd + thread deltas from `scripts/soak.sh`), `usage rows == requests sent` exactly,
+   `sum(budget spend) == sum(tokens × price)` within one token, zero panics, `/health`
+   p99 ≤ 10 ms during maintenance.
+4. 24 h soak before a release with the same invariants plus SIGHUP every 30 s and one
+   `kill -9` mid-run (WAL recovery, no lost rows for completed requests).
+5. §6.2 targets met, or the table revised with a dated reason and a follow-up.
+6. `scripts/dialect_matrix.py` green for every cell in §5.
+
+### 7.3 What this does not verify
+
+- Real provider behaviour and API drift (a mock cannot notice a provider change). That is
+  a maintenance concern outside this document.
+- Billing correctness against a provider invoice; only internal arithmetic is asserted.
+- Dashboard visual quality beyond the Playwright flows and the surface map.
+- Multi-node behaviour: round 1 is single-node (see `PLAN.md`, Deferred).
+- Security beyond the tested boundaries: auth-before-body, key redaction, refused binds,
+  SSRF policy for `base_url_override`. Penetration-level testing is out of scope.
+
+---
+
+## 8. CI wiring
+
+| Lane | Command | Budget | Blocking |
+| --- | --- | --- | --- |
+| PR | `./scripts/verify.sh` | ≤ 35 min | yes |
+| PR (fast) | `./scripts/verify.sh --quick` | ≤ 12 min | developer loop |
+| Nightly | `cargo fuzz run <target> -- -max_total_time=600` for each target | 10 min/target | yes, 7-day clean record |
+| Nightly | `scripts/soak.sh --minutes 60` + bench table | ≤ 90 min | tripwire, reports to the board |
+| Pre-release | soak 24 h + `bench` full table | 1 day | yes |
+
+`verify.sh` gains exactly two steps when the slices land: the chaos assertion suite is
+already inside `cargo test`, and a slow lane (`--soak`) keeps the 1 h run out of the PR
+gate.
+
+---
+
+## 9. Dependencies on other owners
+
+| Need | Owner |
+| --- | --- |
+| A home for `scripts/dialect_matrix.py` (no roster owner) | coordinator |
+| `[[bin]] bench` in `crates/rrouter-gateway/Cargo.toml` (no roster owner) | coordinator |
+| **F5/F8/F11 have no round-1 slice** that owns `proxy.rs`/`main.rs`: auth-before-body, finite default `max_concurrency`, the 499 abort row and the SIGTERM drain are all still open and unassigned | coordinator |
+| `Retry-After` on passthrough 429/503 (the ignored trio in `tests/chaos.rs`) | round 1b |
+| `SseCodec` `MAX_FRAME_BYTES` + a criterion bench (F13/F15) | round 1b (rrouter-core is unowned in round 1) |
+| An in-flight gauge and a TTFB histogram if soak should read `/metrics` instead of sampling RSS (none exist in `metrics.rs`; `soak.sh` uses RSS/fd/thread deltas instead) | coordinator → an impl slice |
+| A scheduled fuzz lane: `fuzz/` has 6 targets and no CI job, corpus or regression file | coordinator |
+
+Resolved since the draft: stream timeouts are wired
+(`crates/rrouter-gateway/src/proxy.rs:2825-2826`), the store writer is bounded
+(4096 slots, 256 ops per transaction, `crates/rrouter-store/src/writer.rs`), and
+`tests/chaos.rs` now asserts 23 faults with driveable config
+(`run_tuned` + the `impatient` helper).
