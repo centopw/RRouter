@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.41.1 — 2026-12-11
+
+### Bug Fixes
+
+- fix(deps): bump serde_json to 1.0.157 for RUSTSEC-2026-0659 and two related advisories ([`0fae616`](https://github.com/centopw/RRouter/commit/0fae6167158de3332ea617ad0915654ee6a3c9e1))
+
 ## 0.41.0 — 2026-12-10
 
 ### Features
