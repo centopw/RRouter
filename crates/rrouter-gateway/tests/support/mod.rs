@@ -1,5 +1,8 @@
 #![allow(dead_code)]
 
+pub mod chaos;
+pub mod gateway;
+
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
