@@ -16,10 +16,8 @@ import type { DraftEntry, DraftGroup } from "../../lib/layout-draft";
 import { PROVIDER_PILL } from "./rows";
 import { groupDisplayName } from "./unified-rows";
 
-/** Cap initial DOM rows in the group candidate checklist so 1,000+ models open instantly. */
 const INITIAL_CANDIDATE_CAP = 100;
 
-/** A section title above one group's table; the controls live in the group manager. */
 export function GroupHeading({
   group,
   count,
@@ -29,7 +27,6 @@ export function GroupHeading({
   group: DraftGroup & { implicit?: boolean };
   count: number;
   action?: ReactNode;
-  /** The provider's ref shorthand, shown for provider buckets beside the display name. */
   providerCode?: string;
 }) {
   const title = groupDisplayName(group);
@@ -68,7 +65,6 @@ export function GroupHeading({
   );
 }
 
-/** One group row in the manager; local text state keeps every keystroke cheap. */
 export function GroupNameField({ name, onCommit }: { name: string; onCommit: (name: string) => void }) {
   const [value, setValue] = useState(name);
   useEffect(() => setValue(name), [name]);
@@ -99,7 +95,6 @@ export type GroupCandidate = {
   kind: "model" | "alias" | "combo";
 };
 
-/** Create, rename, reorder and remove the groups of the active preset. */
 export function GroupManager({
   open,
   groups,
@@ -142,7 +137,6 @@ export function GroupManager({
     }
   }, [open]);
 
-  // Index once so rendering large candidate lists stays O(N) instead of O(N²).
   const entryByRef = useMemo(
     () => new Map(entries.map((entry) => [entry.ref, entry] as const)),
     [entries],
@@ -348,11 +342,8 @@ export function GroupManager({
   );
 }
 
-/** Team/key/user grants for one group. `Everyone` clears the access object. */
 export function GroupAccessDialog({ group, onClose }: { group: DraftGroup; onClose: () => void }) {
   const client = useQueryClient();
-  // Team, key and user lists are only needed once this dialog opens; keeping the reads
-  // here means the board does not fetch them on load.
   const admin = useIsAdmin();
   const teams = useTeams();
   const keys = useKeys(admin);

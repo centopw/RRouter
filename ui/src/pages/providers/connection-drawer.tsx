@@ -32,6 +32,7 @@ import {
   baseUrlProblem,
   codeProblemFor,
   connectionLabel,
+  currencyProblem,
   credentialShapeOf,
   derivedIdentifiers,
   freeRpmProblem,
@@ -39,18 +40,11 @@ import {
   isCustomConnection,
   needsBaseUrlOverride,
   proxyProblem,
+  unitsPerUsd,
   useInvalidateProviders,
   type ConnectionTestResult,
 } from "./types";
 
-/**
- * One-level inspection and configuration drawer for a connection: standing status,
- * shared limit bars (operator caps + plan windows), live test/toggle/remove, identity,
- * routing, a key replacement for keyed accounts, and folded egress/free-mode settings.
- *
- * It is the Configure surface for *existing* accounts of any kind — built-in, custom
- * endpoint or signed-in — so nothing on the page needs a delete-and-re-add to change.
- */
 export function ConnectionDrawer({
   connection,
   spec,
@@ -72,7 +66,6 @@ export function ConnectionDrawer({
 }: {
   connection: Connection;
   spec?: ModelProvider;
-  /** Every provider, for the code-uniqueness check. */
   providers: ModelProvider[];
   display: string;
   quota?: AccountQuotaRow;
@@ -82,7 +75,6 @@ export function ConnectionDrawer({
   isAdmin: boolean;
   testing: boolean;
   toggling: boolean;
-  /** The enable/disable request failed; the page banner sits behind this dialog's scrim. */
   toggleError?: unknown;
   lastTest: ConnectionTestResult | null;
   onTest: () => void;
@@ -93,18 +85,16 @@ export function ConnectionDrawer({
   const { invalidate } = useInvalidateProviders();
 
   const [name, setName] = useState(connection.name ?? "");
-  /** The provider's shorthand, shown on this card; edits apply to every account. */
   const [code, setCode] = useState(spec?.code ?? "");
-  /** A code this drawer just saved, kept until the provider list catches up. */
   const savedCode = useRef<string | null>(null);
+  const [currency, setCurrency] = useState(spec?.currency ?? "USD");
+  const [usdRate, setUsdRate] = useState(String(spec?.usd_rate ?? 1));
   const [team, setTeam] = useState(connection.team_id ?? "");
   const [priority, setPriority] = useState(String(connection.priority));
   const [weight, setWeight] = useState(String(connection.weight));
   const [baseUrl, setBaseUrl] = useState(connection.base_url_override ?? "");
-  /** Empty by design: the server only ever returns the masked proxy, never the URL. */
   const [proxy, setProxy] = useState("");
   const [clearProxy, setClearProxy] = useState(false);
-  /** Replacement API key; empty keeps the stored one (the server merges by presence). */
   const [apiKey, setApiKey] = useState("");
   const [freeRpm, setFreeRpm] = useState(
     connection.free_rpm === null || connection.free_rpm === undefined
@@ -121,8 +111,6 @@ export function ConnectionDrawer({
     setName(connection.name ?? "");
     const storedCode = spec?.code ?? "";
     if (savedCode.current !== null) {
-      // Keep the just-saved value until the refreshed provider list confirms it, so the
-      // field never flickers back to the old code after a successful save.
       if (storedCode === savedCode.current) {
         savedCode.current = null;
         setCode(storedCode);
@@ -130,6 +118,8 @@ export function ConnectionDrawer({
     } else {
       setCode(storedCode);
     }
+    setCurrency(spec?.currency ?? "USD");
+    setUsdRate(String(spec?.usd_rate ?? 1));
     setTeam(connection.team_id ?? "");
     setPriority(String(connection.priority));
     setWeight(String(connection.weight));
@@ -172,12 +162,16 @@ export function ConnectionDrawer({
   const freeRpmProblemText = freeRpmProblem(freeRpm);
   const freeRpmDirty = freeRpmNext !== (connection.free_rpm ?? null);
 
-  // The code belongs to the provider row shared by every account of this card. A legacy
-  // custom-URL account only borrows a protocol id, so renaming that protocol from here
-  // would edit an unrelated provider: leave it to the global Provider codes editor.
   const codeEditable = spec !== undefined && !isCustomConnection(connection);
   const codeProblemText = codeEditable ? codeProblemFor(code, providers, spec.id) : null;
   const codeDirty = codeEditable && code.trim() !== spec.code;
+
+  const currencyEditable = spec !== undefined;
+  const currencyProblemText = currencyEditable ? currencyProblem(currency, usdRate) : null;
+  const currencyDirty =
+    currencyEditable &&
+    (currency.trim().toUpperCase() !== (spec.currency ?? "USD") ||
+      Number(usdRate.trim()) !== (spec.usd_rate ?? 1));
 
   const connectionDirty =
     nextName !== connection.name ||
@@ -189,7 +183,7 @@ export function ConnectionDrawer({
     apiKey.trim() !== "" ||
     freeRpmDirty;
 
-  const dirty = connectionDirty || codeDirty;
+  const dirty = connectionDirty || codeDirty || currencyDirty;
 
   const invalid =
     nameProblem !== null ||
@@ -198,7 +192,8 @@ export function ConnectionDrawer({
     baseProblem !== null ||
     proxyProblemText !== null ||
     freeRpmProblemText !== null ||
-    codeProblemText !== null;
+    codeProblemText !== null ||
+    currencyProblemText !== null;
 
   const currentTest = lastTest && lastTest.id === connection.id ? lastTest : null;
   const status = accountStatus(connection, quota, subscription, spec ? [spec] : undefined);
@@ -206,8 +201,6 @@ export function ConnectionDrawer({
 
   const now = Date.now();
   const risk = subscription ? accountRisk(subscription, now) : null;
-  // Exclude already-exhausted windows: the 100% red bar above already states it, so repeating
-  // "5 hour: Limit reached" right underneath is duplicate noise.
   const paceWarnings =
     risk?.windows.filter((entry) => entry.pace.state === "on_pace_to_hit") ?? [];
   const egressOpenByDefault = Boolean(
@@ -234,12 +227,17 @@ export function ConnectionDrawer({
     if (proxyEdit) credentials.proxy = proxyNext;
     if (freeRpmDirty) credentials.free_rpm = freeRpmNext;
     try {
-      if (codeDirty && spec) {
+      if ((codeDirty || currencyDirty) && spec) {
         await api.patch<ModelProvider>(
           `/api/models/providers/${encodeURIComponent(spec.id)}`,
-          { code: code.trim() },
+          {
+            ...(codeDirty ? { code: code.trim() } : {}),
+            ...(currencyDirty
+              ? { currency: currency.trim().toUpperCase(), usd_rate: Number(usdRate.trim()) }
+              : {}),
+          },
         );
-        savedCode.current = code.trim();
+        if (codeDirty) savedCode.current = code.trim();
       }
       if (connectionDirty) {
         const keyReplacement = apiKeyReplacement(apiKey);
@@ -260,15 +258,13 @@ export function ConnectionDrawer({
       setClearProxy(false);
       invalidate();
       setSavedNotice(
-        connectionDirty && codeDirty
-          ? "Connection and provider code updated"
-          : codeDirty
-            ? "Provider code updated"
+        connectionDirty && (codeDirty || currencyDirty)
+          ? "Connection and provider settings updated"
+          : codeDirty || currencyDirty
+            ? "Provider settings updated"
             : "Connection updated",
       );
     } catch (error) {
-      // The code save may have landed before the connection save failed; refresh the
-      // provider list so the field and the card agree with the stored shorthand.
       if (savedCode.current !== null) invalidate();
       setFailure(error);
     } finally {
@@ -430,7 +426,6 @@ export function ConnectionDrawer({
           </section>
         ) : null}
 
-        {/* Shared limits section from /usage: operator caps, plan windows, and pace warnings. */}
         <section className="flex flex-col gap-2.5 border-t border-line pt-4">
           <div className="flex items-baseline justify-between gap-3">
             <h3 className="text-small font-semibold text-fg">Limits</h3>
@@ -506,6 +501,37 @@ export function ConnectionDrawer({
                     mono
                     disabled={busy}
                   />
+                </Field>
+              ) : null}
+
+              {currencyEditable ? (
+                <Field
+                  label="Pricing currency"
+                  hint={
+                    unitsPerUsd(usdRate)
+                      ? `Prices this provider publishes are in ${currency.trim().toUpperCase() || "?"}; 1 USD = ${unitsPerUsd(usdRate)} ${currency.trim().toUpperCase() || "units"}. Applied when models are next synced; costs stay in USD.`
+                      : "Prices this provider publishes are converted to USD at import."
+                  }
+                  error={currencyProblemText ?? undefined}
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      value={currency}
+                      onChange={(value) => patchField(() => setCurrency(value))}
+                      placeholder="USD"
+                      ariaLabel="pricing currency"
+                      mono
+                      disabled={busy}
+                    />
+                    <Input
+                      value={usdRate}
+                      onChange={(value) => patchField(() => setUsdRate(value))}
+                      placeholder="USD per 1 unit"
+                      ariaLabel="USD per 1 unit of the currency"
+                      mono
+                      disabled={busy}
+                    />
+                  </div>
                 </Field>
               ) : null}
 

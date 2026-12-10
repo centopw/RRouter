@@ -16,6 +16,8 @@ import {
   buildProviderGroups,
   buildTrafficByConnection,
   codeProblemFor,
+  currencyProblem,
+  unitsPerUsd,
   filterProviderGroups,
   providerLabel,
   providerOptions,
@@ -26,6 +28,7 @@ import {
 import {
   customProviderBody,
   customProviderConnectionBody,
+  probeTargetsFor,
 } from "./add-provider-flow.tsx";
 
 function makeConnection(overrides: Partial<Connection> = {}): Connection {
@@ -274,8 +277,6 @@ test("stale last_error with backoff 0 maps to warn Last error status and agrees 
   assert.equal(summary.attention, 1);
   assert.equal(summary.disabled, 1);
 
-  // This account's stale error keeps it routable, so its provider still reads healthy and
-  // the "Need attention" card filter does not claim it; the account-level count does.
   assert.deepEqual(
     groups.map((group) => group.state),
     ["healthy", "healthy", "disabled"],
@@ -342,7 +343,6 @@ test("summary filters pick whole provider cards by state, never a subset of acco
     makeConnection({ id: "c-parked", provider: "gemini", name: "parked", is_active: false }),
   ]);
   assert.equal(filterProviderGroups(groups, "connected").length, 3);
-  // A healthy group keeps its disabled account: the card's counts stay honest.
   const healthy = filterProviderGroups(groups, "healthy");
   assert.deepEqual(healthy.map((group) => group.key), ["openai"]);
   assert.equal(healthy[0]?.connections.length, 2);
@@ -386,9 +386,7 @@ test("providerSentence answers the card in words, with the pressing fact last", 
   assert.ok(near);
   const sentence = providerSentence(near, true);
   assert.equal(sentence.tone, "info");
-  // Under 90 % is worth saying but not alarming.
   assert.match(sentence.text, /^Ready · 1 account · 84% of quota used, resets in 22d/);
-  // A reader sees no quota figure, so the same card stays plain.
   assert.deepEqual(providerSentence(near, false), { text: "Ready · 1 account", tone: "pos" });
 });
 
@@ -421,7 +419,6 @@ test("a first-class custom provider groups as itself with its own name, code and
   assert.equal(group.custom, true);
   assert.equal(group.legacyCustom, false);
 
-  // Two custom providers on the same host stay two groups: identity is the provider id.
   const codelySpec: ModelProvider = {
     ...freellmSpec,
     id: "codely",
@@ -460,7 +457,6 @@ test("a legacy custom-URL account keeps its own group without borrowing the prot
   assert.equal(group.custom, false);
   assert.equal(group.legacyCustom, true);
 
-  // Without an operator name the header still names the protocol provider.
   const [unnamed] = buildProviderGroups(
     [makeConnection({ id: "c-leg-2", provider: "openai", name: null, base_url_override: "https://api.acme.dev/v1" })],
     [openaiSpec],
@@ -477,7 +473,6 @@ test("provider codes reject syntax, reserved words and another provider's code",
   assert.match(codeProblemFor(".acme", providers, "openai") ?? "", /cannot start/);
   assert.equal(codeProblemFor("rrouter", providers, "openai"), "“rrouter” is reserved");
   assert.equal(codeProblemFor("fl", providers, "openai"), "already the code of Freellm");
-  // A provider may keep its own code; only another provider's is a clash.
   assert.equal(codeProblemFor("fl", providers, "freellm"), null);
   assert.equal(codeProblemFor("oai2", providers, "openai"), null);
 });
@@ -511,8 +506,6 @@ test("a card offers only the add flows this build supports, and key replacement 
 });
 
 test("a custom endpoint saves its own provider first, then an account that names it", () => {
-  // The two payloads are what the add flow sends: the provider owns the endpoint, and the
-  // account attaches to the created id.
   assert.deepEqual(
     customProviderBody({
       name: " Acme Gateway ",
@@ -534,7 +527,6 @@ test("a custom endpoint saves its own provider first, then an account that names
     apiKey: "sk-acme",
     teamId: "",
   });
-  // Naming a protocol here is the reported bug: the endpoint used to land on OpenAI.
   assert.deepEqual(account, {
     provider: "acme-gateway",
     auth_type: "api_key",
@@ -542,7 +534,6 @@ test("a custom endpoint saves its own provider first, then an account that names
     team_id: null,
     credentials: { api_key: "sk-acme" },
   });
-  // The endpoint lives on the provider row, so an account override would pin a stale URL.
   assert.equal("base_url_override" in account.credentials, false);
   assert.equal(
     customProviderConnectionBody({
@@ -553,4 +544,29 @@ test("a custom endpoint saves its own provider first, then an account that names
     }).team_id,
     "team-1",
   );
+});
+
+test("probeTargetsFor keeps only that provider's models and labels them by display name", () => {
+  const models = [
+    { ref: "openai/gpt-5", provider: "openai", id: "gpt-5", display: "GPT-5" },
+    { ref: "openai/o4", provider: "openai", id: "o4", display: null },
+    { ref: "azure/gpt-5", provider: "azure", id: "gpt-5", display: "Azure GPT-5" },
+  ] as unknown as Array<Parameters<typeof probeTargetsFor>[0] extends Array<infer T> | undefined ? T : never>;
+
+  assert.deepEqual(probeTargetsFor(models, "openai"), [
+    { id: "openai/gpt-5", label: "GPT-5" },
+    { id: "openai/o4", label: "o4" },
+  ]);
+  assert.deepEqual(probeTargetsFor(undefined, "openai"), []);
+});
+
+test("currencyProblem and unitsPerUsd: a rate above zero, USD pinned to 1, the inverse shown", () => {
+  assert.equal(currencyProblem("VND", String(1 / 26000)), null);
+  assert.equal(currencyProblem("USD", "1"), null);
+  assert.match(currencyProblem("USD", "0.5") ?? "", /USD always/);
+  assert.match(currencyProblem("V", "1") ?? "", /currency/);
+  assert.match(currencyProblem("VND", "0") ?? "", /rate/);
+  assert.match(currencyProblem("VND", "") ?? "", /rate/);
+  assert.equal(unitsPerUsd(String(1 / 26000)), "26000");
+  assert.equal(unitsPerUsd("x"), null);
 });

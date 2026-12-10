@@ -54,10 +54,6 @@ import {
   type ProvidersSummary,
 } from "./types";
 
-/**
- * Kept exported for backwards compatibility with any caller importing `AccountCell`.
- * Renders the primary label of one account without repeating the provider name on custom rows.
- */
 export function AccountCell({
   connection,
   display,
@@ -91,11 +87,6 @@ export function AccountCell({
   );
 }
 
-/**
- * The top strip answers "are my providers OK?" in four counts: connected (every provider),
- * healthy (every account ready), need attention (an account needs an operator) and
- * disabled (every account switched off). Each tile doubles as the filter for the cards.
- */
 export function ProvidersKpiRow({
   summary,
   healthyProviders,
@@ -115,9 +106,7 @@ export function ProvidersKpiRow({
   disabledProviders: number;
   filter: ProviderFilter;
   onFilter: (next: ProviderFilter) => void;
-  /** False while the 24h usage summary has not answered yet. */
   trafficLoaded: boolean;
-  /** True when that request failed: its empty map is not "no traffic". */
   trafficFailed: boolean;
   onRetryTraffic: () => void;
 }) {
@@ -239,7 +228,6 @@ const VERDICT_TEXT: Record<"pos" | "warn" | "neg" | "muted", string> = {
   muted: "text-muted",
 };
 
-/** One sentence a non-expert can act on, built from the same counts as the tiles. */
 function providerVerdict(summary: ProvidersSummary): {
   sentence: string;
   tone: "pos" | "warn" | "neg" | "muted";
@@ -276,10 +264,6 @@ function providerVerdict(summary: ProvidersSummary): {
   };
 }
 
-/**
- * Every per-account action behind one trigger: configuration, test, enable/disable and
- * remove. The trigger is labelled with the account name for screen readers.
- */
 function ConnectionMenu({
   connection,
   display,
@@ -393,10 +377,6 @@ function ConnectionMenu({
   );
 }
 
-/**
- * Every limit bar for an account, labelled in words. Shares `quotaBars` with Usage so the
- * two surfaces can never disagree about which window is tightest.
- */
 function LimitBars({
   quota,
   subscription,
@@ -409,7 +389,6 @@ function LimitBars({
   quota?: AccountQuotaRow;
   subscription?: AccountSubscription;
   quotaLoaded: boolean;
-  /** The limit requests failed — distinct from a role that may not read them. */
   quotaFailed: boolean;
   quotaError?: unknown;
   isAdmin: boolean;
@@ -463,10 +442,6 @@ function LimitBars({
   return <span className="text-caption text-faint">No limit set — this account is uncapped.</span>;
 }
 
-/**
- * "How soon does it run out?" for a subscription account, from the same pace model Usage
- * uses. Only the windows projected to hit their limit are named.
- */
 function PaceNote({ subscription }: { subscription?: AccountSubscription }) {
   if (!subscription || subscription.windows.length === 0) return null;
   const risk = accountRisk(subscription, Date.now());
@@ -485,7 +460,6 @@ function PaceNote({ subscription }: { subscription?: AccountSubscription }) {
   );
 }
 
-/** Status pill, or the live test result from this session when the operator just tested. */
 function StatusCell({
   connection,
   status,
@@ -540,10 +514,6 @@ function StatusCell({
   );
 }
 
-/**
- * One account inside an expanded provider card. No cryptic columns: the name, one plain
- * sentence ("Ready · 920 requests in 24h"), barred limits in words, and the actions menu.
- */
 function AccountRow({
   connection,
   providers,
@@ -737,11 +707,6 @@ function AccountRow({
   );
 }
 
-/**
- * One provider, one card: logo, name, a plain-language sentence, and the two actions a
- * reader needs (Configure, Usage). Accounts live inside, collapsed behind a labelled
- * disclosure that says how many are there, and never a subset of what the header counted.
- */
 function ProviderCard({
   group,
   expanded,
@@ -812,7 +777,6 @@ function ProviderCard({
   const legacyCustom = group.legacyCustom;
   const sentence = providerSentence(group, isAdmin);
   const accounts = group.connections.length;
-  /** Configure edits the first account when there is only one; otherwise the reader picks. */
   const primary = group.connections.find((account) => account.is_active) ?? group.connections[0];
   const addable = providerOptions(
     providers?.find((row) => row.id === providerId),
@@ -985,9 +949,6 @@ const SENTENCE_TEXT: Record<"pos" | "info" | "warn" | "neg" | "muted", string> =
   muted: "text-faint",
 };
 
-/**
- * Loading state on the card shape so cards do not jump when accounts land.
- */
 function InventorySkeleton() {
   return (
     <div aria-busy="true" className="flex flex-col gap-2">
@@ -1014,11 +975,6 @@ function InventorySkeleton() {
 const PAGE_SIZES = [10, 25, 50, 100];
 const DEFAULT_PAGE_SIZE = 10;
 
-/**
- * The inventory: one card per provider, its accounts collapsed underneath. The card's
- * sentence and counts always describe every account — the filter picks whole cards, and
- * expanding shows the accounts themselves.
- */
 export function ProviderInventory({
   groups,
   filter,
@@ -1096,7 +1052,6 @@ export function ProviderInventory({
     setPage(1);
   }, [size, filter]);
 
-  // An inspected account's card opens so the deep link lands on a visible row.
   useEffect(() => {
     if (!selectedId) return;
     const group = groups.find((row) => row.connections.some((c) => c.id === selectedId));

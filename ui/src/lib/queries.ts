@@ -42,6 +42,9 @@ import {
   type EvalRunDetail,
   type EvalSuite,
   type EvalSuiteDetail,
+  type ProbeField,
+  type ProbeKind,
+  type ProbeRun,
   type Team,
   type TeamMember,
   type Template,
@@ -79,10 +82,8 @@ import {
   teardownFreeMode,
 } from "./free-mode";
 
-/** Query keys live here so invalidation after a mutation is always exact. */
 export const qk = {
   health: ["health"] as const,
-  /** `GET /ready`: the process *and* a read of its store, unlike `/health`. */
   ready: ["ready"] as const,
   system: ["system"] as const,
   connections: ["connections"] as const,
@@ -95,23 +96,24 @@ export const qk = {
   users: ["users"] as const,
   invites: ["users", "invites"] as const,
   keys: ["keys"] as const,
-  /** The dashboard's own playground key; `POST`-ensured, so never stale by policy. */
   playgroundKey: ["playground", "key"] as const,
   teams: ["teams"] as const,
   evals: ["evals"] as const,
-  /** Index and every layout document share this prefix so one invalidation covers both. */
   modelPresets: ["model-presets"] as const,
   modelPreset: (id: string) => ["model-presets", id] as const,
   webhooks: ["webhooks"] as const,
   webhookStatus: ["webhooks", "status"] as const,
   evalSuite: (id: string) => ["evals", "suite", id] as const,
   evalRun: (id: string) => ["evals", "run", id] as const,
+  probes: ["probes"] as const,
+  probeRun: (id: string) => ["probes", "run", id] as const,
+  probesLatest: (models: string[]) =>
+    ["probes", "latest", [...models].sort().join(",")] as const,
   teamMembers: (id: string) => ["teams", id, "members"] as const,
   teamKeys: (id: string) => ["teams", id, "keys"] as const,
   keyModels: (id: string) => ["key-models", id] as const,
   models: ["models"] as const,
   modelProviders: ["model-providers"] as const,
-  /** One read of the capability defaults + serving providers, shared by three pages. */
   capabilities: ["capabilities"] as const,
   aliases: ["aliases"] as const,
   combos: ["combos"] as const,
@@ -139,14 +141,8 @@ export function useHealth() {
   });
 }
 
-/** `GET /ready` — 200 when the process and its store both answer, 503 when the store does not. */
 export type Ready = { ready: boolean; version: string; error?: string };
 
-/**
- * Readiness, for pages that must not call a gateway with an unreachable store "healthy".
- * `/health` only proves the process is up; `/ready` reads the store. A 503 is the answer,
- * not a transient failure, so retries are off.
- */
 export function useReady(enabled = true) {
   return useQuery({
     queryKey: qk.ready,
@@ -157,7 +153,6 @@ export function useReady(enabled = true) {
   });
 }
 
-/** A query a page polls on its own cadence; `refetchInterval: false` opts out. */
 export type PollOptions = { refetchInterval?: number | false };
 
 export function useSystem(enabled = true, options?: PollOptions) {
@@ -169,7 +164,6 @@ export function useSystem(enabled = true, options?: PollOptions) {
   });
 }
 
-/** Accounts the caller may see, optionally narrowed to one team (`?team_id=`). */
 export function useConnections(enabled = true, teamId?: string, options?: PollOptions) {
   return useQuery({
     queryKey: [...qk.connections, teamId ?? ""] as const,
@@ -184,21 +178,12 @@ export function useAccountSubscriptions(enabled = true) {
   return useQuery({
     queryKey: qk.accountSubscriptions,
     queryFn: getAccountSubscriptions,
-    // Provider usage endpoints are shared with the vendor's own client. Five minutes
-    // matches the server's 300s cache, so a value can be up to ~10 minutes old: the
-    // page shows each subscription's `fetched_at` instead of implying it is live.
     refetchInterval: 300_000,
     staleTime: 270_000,
     enabled,
   });
 }
 
-/**
- * Daily usage of one account's plan window (`window` is `SubscriptionWindow.id`), for
- * the limit chart. Samples land about every five minutes and are bucketed by day, so
- * it polls on the subscriptions' cadence. Idle until both ids are known; admin only,
- * like the route.
- */
 export function useAccountUsageHistory(
   connectionId: string | null | undefined,
   window: string | null | undefined,
@@ -212,11 +197,6 @@ export function useAccountUsageHistory(
   });
 }
 
-/**
- * Operator quotas and the spend of their current window. Polled so a bar does not
- * freeze at mount while the totals beside it refresh; the query is a covering-index
- * read, so 30s is cheap.
- */
 export function useAccountQuotas(enabled = true) {
   return useQuery({
     queryKey: qk.accountQuotas,
@@ -243,16 +223,13 @@ export function useClearAccountQuota() {
   });
 }
 
-/** Auto-ping schedules for Claude/Codex connections; absent on older builds. */
 export function useQuotaPings(enabled = true) {
   return useQuery({
     queryKey: qk.quotaPings,
     queryFn: getQuotaPings,
     enabled,
-    // Next ping moves with provider resets; a minute keeps the badge honest.
     refetchInterval: 60_000,
     staleTime: 30_000,
-    // A 404/405 is a build without the feature, not a transient failure worth retrying.
     retry: (count, error) => !isEndpointMissing(error) && count < 1,
   });
 }
@@ -274,11 +251,6 @@ export function useKeys(enabled = true) {
   });
 }
 
-/**
- * The playground key. A `POST` on purpose: the first call mints the row, so the key list
- * and the system counts are invalidated whenever one was actually created. The plaintext
- * never enters a persisted store, only this tab's query cache.
- */
 export function usePlaygroundKey(enabled = true) {
   const client = useQueryClient();
   return useQuery({
@@ -292,17 +264,12 @@ export function usePlaygroundKey(enabled = true) {
       return result;
     },
     enabled,
-    // The key is stable for its whole life; a refetch can only repeat the same answer.
     staleTime: Infinity,
     retry: 1,
     refetchOnWindowFocus: false,
   });
 }
 
-/**
- * Routing knobs live on the connection row, and `PATCH` returns the updated row. The
- * active strategy is env-only, so nothing here can widen or narrow its effect.
- */
 export function useUpdateConnection() {
   const client = useQueryClient();
   return useMutation({
@@ -315,10 +282,6 @@ export function useUpdateConnection() {
   });
 }
 
-/**
- * Limits live on the key row itself (`spent_tokens` is computed per request), so a
- * successful PATCH only needs the key list and the system counts refreshed.
- */
 export function useUpdateKey() {
   const client = useQueryClient();
   return useMutation({
@@ -331,10 +294,6 @@ export function useUpdateKey() {
   });
 }
 
-/**
- * The key's `from → to` rewrite map. It lives beside the key row rather than on it so a
- * failed read can be retried in place, without hiding the limits the modal already edits.
- */
 export function useKeyModels(id: string) {
   return useQuery({
     queryKey: qk.keyModels(id),
@@ -342,10 +301,6 @@ export function useKeyModels(id: string) {
   });
 }
 
-/**
- * Replace the whole map (`[]` clears it). `GET /api/keys` carries a copy for the table,
- * so both the list and this key's map are refreshed.
- */
 export function useUpdateKeyModels(id: string) {
   const client = useQueryClient();
   return useMutation({
@@ -358,12 +313,6 @@ export function useUpdateKeyModels(id: string) {
   });
 }
 
-
-// --------------------------------------------------------------- model presets
-//
-// The library is global; which preset an account is looking at is a session preference, so
-// activation is its own call and the list's `active_id` is already per-caller.
-
 export function usePresetIndex(enabled = true) {
   return useQuery({
     queryKey: qk.modelPresets,
@@ -373,7 +322,6 @@ export function usePresetIndex(enabled = true) {
   });
 }
 
-/** One preset including its layout and the revision its next save must carry. */
 export function usePresetLayout(id: string | null, enabled = true) {
   return useQuery({
     queryKey: qk.modelPreset(id ?? "none"),
@@ -384,7 +332,6 @@ export function usePresetLayout(id: string | null, enabled = true) {
   });
 }
 
-/** This account's choice. A caller with no session gets the default back, unpersisted. */
 export function useActivatePreset() {
   const client = useQueryClient();
   return useMutation({
@@ -414,7 +361,6 @@ export function useDuplicatePreset() {
   });
 }
 
-/** Name and description only: neither touches the layout or its revision. */
 export function usePatchPreset() {
   const client = useQueryClient();
   return useMutation({
@@ -429,7 +375,6 @@ export function usePatchPreset() {
   });
 }
 
-/** Pending endpoint: the bar disables the control once this answers 404/405. */
 export function useMakeDefaultPreset() {
   const client = useQueryClient();
   return useMutation({
@@ -468,7 +413,6 @@ export function useModelProviders() {
   });
 }
 
-/** Aliases and combos are admin reads: the Models page only asks once a view needs them. */
 export function useAliases(enabled = true) {
   return useQuery({
     queryKey: qk.aliases,
@@ -485,15 +429,10 @@ export function useCombos(enabled = true) {
   });
 }
 
-/**
- * The imported free-mode document, its routing knobs, the accounts it created and what
- * discovery classified. One read: the page never derives a number the gateway did not send.
- */
 export function useFreeMode(enabled = true) {
   return useQuery({ queryKey: qk.freeMode, queryFn: getFreeMode, enabled });
 }
 
-/** An import can create connections and switch accounts off, so those reads follow it. */
 function invalidateFreeMode(client: ReturnType<typeof useQueryClient>) {
   void client.invalidateQueries({ queryKey: qk.freeMode });
   void client.invalidateQueries({ queryKey: qk.connections });
@@ -537,7 +476,6 @@ export function useCreateTemplate() {
   });
 }
 
-/** A changed body appends a revision, so the history joins the list invalidation. */
 export function useUpdateTemplate() {
   const client = useQueryClient();
   return useMutation({
@@ -558,7 +496,6 @@ export function useDeleteTemplate() {
   });
 }
 
-/** Newest first, straight from the server; loaded only while a history panel is open. */
 export function useTemplateVersions(id: string | null) {
   return useQuery({
     queryKey: qk.templateVersions(id ?? ""),
@@ -579,7 +516,6 @@ export function useUsage(limit = 1000, hours?: number, teamId?: string, enabled 
   });
 }
 
-/** Newest N rows, polled fast for live routing. Kept separate from the history query. */
 export function useLiveUsage(limit = 200, teamId?: string) {
   const query = new URLSearchParams({ limit: String(limit) });
   if (teamId) query.set("team_id", teamId);
@@ -590,16 +526,10 @@ export function useLiveUsage(limit = 200, teamId?: string) {
   });
 }
 
-/** Rows per `/api/usage` page; the cursor walks back from the last row of each page. */
 export const USAGE_PAGE_SIZE = 100;
 
-/** The pair cursor: both halves go back together so rows sharing a `ts` are not skipped. */
 export type UsageCursor = { before: number; before_id: number };
 
-/**
- * Filters the Logs page controls. All of them reach the server, so they compose with the
- * window and the cursor. They are part of the query key: any change restarts from page one.
- */
 export type UsageFilters = {
   hours: number | null;
   provider?: string;
@@ -609,10 +539,6 @@ export type UsageFilters = {
   status?: "2xx" | "error";
 };
 
-/**
- * The filter half of `/api/usage`'s query string. Shared by the log walk and the CSV export
- * so both select exactly the same rows; the cursor and limit stay with the walk.
- */
 export function usageFilterQuery(filters: UsageFilters): URLSearchParams {
   const query = new URLSearchParams();
   if (filters.hours !== null) query.set("hours", String(filters.hours));
@@ -624,7 +550,6 @@ export function usageFilterQuery(filters: UsageFilters): URLSearchParams {
   return query;
 }
 
-/** Keyset-paged request log, newest first. Load older until the server reports no cursor. */
 export function useUsagePage(filters: UsageFilters) {
   return useInfiniteQuery({
     queryKey: qk.usagePages(filters),
@@ -645,11 +570,6 @@ export function useUsagePage(filters: UsageFilters) {
   });
 }
 
-/**
- * One request plus every attempt it dispatched. Loads only while a row is
- * selected; the caller refetches when that row's status changes, so a fallback
- * that lands later appears without polling.
- */
 export function useUsageDetail(requestId: string | null) {
   return useQuery({
     queryKey: qk.usageDetail(requestId ?? ""),
@@ -663,7 +583,6 @@ export function useUsageDetail(requestId: string | null) {
   });
 }
 
-/** Buckets aggregated server-side, so the window is real regardless of volume. */
 export function useUsageSeries(hours: number, bucket?: string, teamId?: string) {
   const query = new URLSearchParams({ hours: String(hours) });
   if (bucket) query.set("bucket", bucket);
@@ -675,7 +594,6 @@ export function useUsageSeries(hours: number, bucket?: string, teamId?: string) 
   });
 }
 
-/** The same series split by model, for the stacked traffic chart. */
 export function useUsageByModel(hours: number, bucket?: string, teamId?: string) {
   const query = new URLSearchParams({ hours: String(hours), by: "model" });
   if (bucket) query.set("bucket", bucket);
@@ -687,7 +605,6 @@ export function useUsageByModel(hours: number, bucket?: string, teamId?: string)
   });
 }
 
-/** Per-model totals, scoped to the last `hours` when given (the Activity table). */
 export function useUsageSummary(hours: number | null = null, teamId?: string) {
   const query = new URLSearchParams();
   if (hours !== null) query.set("hours", String(hours));
@@ -698,15 +615,10 @@ export function useUsageSummary(hours: number | null = null, teamId?: string) {
     queryFn: () =>
       list<UsageSummaryRow>(`/api/usage/summary${suffix === "" ? "" : `?${suffix}`}`),
     refetchInterval: 15_000,
-    // A range switch changes the key; keep the old rows on screen until the new ones land.
     placeholderData: keepPreviousData,
   });
 }
 
-/**
- * What compression removed over `hours`. One query per window and team scope; the page
- * and the Activity summary line read the same endpoint, so their numbers cannot drift.
- */
 export function useCompressionStats(hours: number, teamId?: string) {
   const query = new URLSearchParams({ hours: String(hours) });
   if (teamId) query.set("team_id", teamId);
@@ -717,12 +629,6 @@ export function useCompressionStats(hours: number, teamId?: string) {
   });
 }
 
-/**
- * The same window split by (connection, provider, model). Every account row on
- * `/usage` comes from it, and folding it by (provider, model) gives exactly the
- * provider summary, so the page needs no second query. `enabled` lets callers keep it
- * idle when nothing is being attributed.
- */
 export function useUsageSummaryByConnection(
   hours: number | null,
   enabled = true,
@@ -749,7 +655,6 @@ export function useOAuthProviders(enabled = true) {
   });
 }
 
-/** Poll one in-flight sign-in; stops the moment the server stops reporting pending. */
 export function useOAuthStatus(provider: string | null, id: string | null, intervalMs: number) {
   return useQuery({
     queryKey: qk.oauthStatus(provider ?? "", id ?? ""),
@@ -761,10 +666,6 @@ export function useOAuthStatus(provider: string | null, id: string | null, inter
   });
 }
 
-
-// ------------------------------------------------------------------------ teams
-
-/** Teams visible to this caller: every team for an admin, their own for a reader. */
 export function useTeams() {
   return useQuery({ queryKey: qk.teams, queryFn: () => list<Team>("/api/teams") });
 }
@@ -793,7 +694,6 @@ export function useDeleteTeam() {
       api.del<{ deleted: boolean }>(`/api/teams/${encodeURIComponent(id)}`),
     onSuccess: () => {
       void client.invalidateQueries({ queryKey: qk.teams });
-      // Keys are released, not deleted: the list's team badges changed.
       void client.invalidateQueries({ queryKey: qk.keys });
     },
   });
@@ -807,10 +707,6 @@ export function useTeamMembers(id: string | null) {
   });
 }
 
-/**
- * One team's key rows. Only an admin or that team's `team_admin` may ask; the server
- * refuses everyone else, so the caller gates on the role it already knows.
- */
 export function useTeamKeys(id: string | null, enabled = true) {
   return useQuery({
     queryKey: qk.teamKeys(id ?? ""),
@@ -826,7 +722,6 @@ export function useAddTeamMember() {
       api.post<TeamMember>(`/api/teams/${encodeURIComponent(id)}/members`, { email, role }),
     onSuccess: (_member, { id }) => {
       void client.invalidateQueries({ queryKey: qk.teams });
-      // The roster is its own query: a refreshed member count without the list is a lie.
       void client.invalidateQueries({ queryKey: qk.teamMembers(id) });
     },
   });
@@ -846,16 +741,10 @@ export function useRemoveTeamMember() {
   });
 }
 
-
-
-// ------------------------------------------------------------------------ evals
-
-/** Every suite with its case count. */
 export function useEvalSuites() {
   return useQuery({ queryKey: qk.evals, queryFn: () => list<EvalSuite>("/api/evals/suites") });
 }
 
-/** One suite with its cases and recent runs. */
 export function useEvalSuite(id: string | null) {
   return useQuery({
     queryKey: qk.evalSuite(id ?? ""),
@@ -864,10 +753,6 @@ export function useEvalSuite(id: string | null) {
   });
 }
 
-/**
- * One run. The runner is asynchronous, so a pending or running run is polled once a
- * second; a finished one stops polling on its own.
- */
 export function useEvalRun(id: string | null) {
   return useQuery({
     queryKey: qk.evalRun(id ?? ""),
@@ -941,7 +826,6 @@ export function useDeleteEvalCase() {
   });
 }
 
-/** Start a run. Returns the pending run; poll `useEvalRun` for its progress. */
 export function useStartEvalRun() {
   const client = useQueryClient();
   return useMutation({
@@ -966,10 +850,49 @@ export function useStartEvalRun() {
   });
 }
 
+export function useStartProbes() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: (input: { models: string[]; kinds: ProbeKind[]; ceiling?: number }) =>
+      api.post<{ runs: ProbeRun[] }>("/api/probes", input),
+    onSuccess: () => void client.invalidateQueries({ queryKey: qk.probes }),
+  });
+}
 
-// --------------------------------------------------------------------- webhooks
+export function useProbeRun(id: string | null) {
+  return useQuery({
+    queryKey: qk.probeRun(id ?? ""),
+    queryFn: () => api.get<ProbeRun>(`/api/probes/runs/${encodeURIComponent(id ?? "")}`),
+    enabled: id !== null,
+    refetchInterval: (query) => {
+      const status = query.state.data?.status;
+      return status === "running" ? 1_500 : false;
+    },
+  });
+}
 
-/** Every delivery endpoint, plus the event vocabulary the server accepts. */
+export function useLatestProbes(models: string[]) {
+  const key = [...models].sort().join(",");
+  return useQuery({
+    queryKey: qk.probesLatest(models),
+    queryFn: () =>
+      api.get<{ runs: ProbeRun[] }>(`/api/probes/latest?models=${encodeURIComponent(key)}`),
+    enabled: models.length > 0,
+  });
+}
+
+export function useApplyProbe() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ id, fields }: { id: string; fields: ProbeField[] }) =>
+      api.post<Model>(`/api/probes/runs/${encodeURIComponent(id)}/apply`, { fields }),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: qk.models });
+      void client.invalidateQueries({ queryKey: qk.probes });
+    },
+  });
+}
+
 export function useWebhooks(enabled = true) {
   return useQuery({
     queryKey: qk.webhooks,
@@ -978,7 +901,6 @@ export function useWebhooks(enabled = true) {
   });
 }
 
-/** Outbox depth and recent attempts. Manual refresh; nothing here polls by itself. */
 export function useWebhookStatus(enabled = true) {
   return useQuery({
     queryKey: qk.webhookStatus,
@@ -996,7 +918,6 @@ export function useCreateWebhook() {
   });
 }
 
-/** Present fields are applied; `secret_env` cannot be cleared, only replaced. */
 export function useUpdateWebhook() {
   const client = useQueryClient();
   return useMutation({
@@ -1020,9 +941,7 @@ export function useDeleteWebhook() {
   });
 }
 
-// ---------------------------------------------------------------- dashboard identity
 
-/** Update metadata for the sidebar marker; admin-only because the route is. */
 export function useUpdateStatus(enabled = true) {
   return useQuery({
     queryKey: ["update"] as const,
@@ -1043,13 +962,6 @@ export function useAuthState() {
   });
 }
 
-/**
- * May this tab use the admin surface? A break-glass admin token counts: the API accepts
- * it exactly when the shell is allowed to render without a user session.
- *
- * The server is the authority — this only decides what to paint, so a bug here shows a
- * page that then refuses, never a privilege.
- */
 export function useIsAdmin(): boolean {
   const state = useAuthState();
   return state.data?.user?.role === "admin" || adminToken() !== null;
@@ -1115,7 +1027,6 @@ export function useRevokeInvite() {
   });
 }
 
-// ---------------------------------------------------------------- audit and account
 
 export function useMe() {
   return useQuery({ queryKey: qk.me, queryFn: getMe });
@@ -1148,12 +1059,9 @@ export function useRevokeOtherSessions() {
   });
 }
 
-// ---------------------------------------------------------------- capability defaults
 
-/** The three `/v1` capabilities that can carry a stored default. */
 export type CapabilityName = "search" | "rerank" | "embeddings";
 
-/** One compiled provider that serves a capability, as `/api/capabilities` reports it. */
 export type CapabilityProvider = {
   provider: string;
   display: string;
@@ -1162,13 +1070,11 @@ export type CapabilityProvider = {
   accounts: number;
 };
 
-/** Stored defaults plus the providers that can serve each capability. */
 export type Capabilities = {
   defaults: Partial<Record<CapabilityName, string | null>>;
   providers: Partial<Record<CapabilityName, CapabilityProvider[]>>;
 };
 
-/** One cached read shared by the Search, Rerank and Embeddings pages. */
 export function useCapabilities() {
   return useQuery({
     queryKey: qk.capabilities,

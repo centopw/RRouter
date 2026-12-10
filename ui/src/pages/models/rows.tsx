@@ -16,16 +16,16 @@ import { Heading } from "../../components/atoms";
 import { HealthBadge, type HealthStatus } from "../../components/molecules/HealthBadge";
 import { CAPABILITY_KEYS, CAPABILITY_LABELS, CapabilityChips } from "../../components/capability-chips";
 import { compact, ms } from "../../lib/format";
+import { ProbeSummary } from "../../components/model-probe";
 import { canonicalRef } from "../../lib/model-ref";
-import type { Model } from "../../lib/api";
+import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
-import { cacheText, isFree, priceText } from "./price";
+import { cacheText, isFree, priceText, tierText } from "./price";
 import { useProviderLabels } from "./provider-context";
 import { providerCodeOf, providerDisplayOf, refWithCode, spellingsWithCode } from "./provider-labels";
 import { groupDisplayName, type RowStatus, type RowStatusMeta } from "./unified-rows";
 
-/** Shared styling for a provider ownership badge (plain mono pill, no tracked-caps). */
 export const PROVIDER_PILL =
   "inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2 px-2 py-px font-mono text-caption text-muted";
 
@@ -34,10 +34,6 @@ export const PROVIDER_LINK = cx(
   "transition-colors hover:border-line-strong hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text",
 );
 
-/**
- * Ambient board section context so rows inside a provider section omit the repeated
- * provider chip, while flat views and custom groups keep ownership visible.
- */
 export type BoardSectionContextValue = {
   inBoardSection: boolean;
   inProviderSection: boolean;
@@ -64,10 +60,6 @@ const HEALTH_STATUS_FOR_ROW: Record<
   disabled: { status: "disabled" },
 };
 
-/**
- * Shared HealthBadge status pill for Models rows: Routed / Available (pos),
- * Unavailable / Hidden (warn), Not in preset (info), and Disabled (neutral hollow dot).
- */
 export function RowStatusPill({
   meta,
   href,
@@ -99,11 +91,6 @@ export function RowStatusPill({
   );
 }
 
-/**
- * Non-modal, non-focus-stealing task-scoped preview. Opens after ~350 ms mouse hover or
- * keyboard focus on its trigger, never contains interactive controls, and closes on blur,
- * pointer leave, or Escape.
- */
 export function RowPreview({
   trigger,
   content,
@@ -179,7 +166,6 @@ export function RowPreview({
   );
 }
 
-/** Control-free preview body for one registry model. */
 export function ModelPreviewBody({
   model,
   reference,
@@ -220,7 +206,7 @@ export function ModelPreviewBody({
         <span>Context {compact(model.context)}</span>
         <span>Max output {compact(model.max_output)}</span>
       </div>
-      <div className="text-caption text-fg tnum">
+      <div className="text-caption text-fg tnum" title={tierText(model.cost) ?? undefined}>
         {isFree(model.cost) ? "Free · $0.00 /1M" : priceText(model.cost)}
         {cache ? <span className="block text-faint">{cache}</span> : null}
       </div>
@@ -265,7 +251,6 @@ export function ModelPreviewBody({
 const ACTION_ICON_CLASS =
   "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text disabled:opacity-70";
 
-/** A test is one icon: a word per row made the name repeat and the column jump. */
 export function TestButton({
   model,
   pending,
@@ -296,7 +281,6 @@ export function TestButton({
   );
 }
 
-/** Matching one-icon test link for alias and combo rows so every row shares one action style. */
 export function PlayLinkButton({
   to,
   label,
@@ -313,7 +297,6 @@ export function PlayLinkButton({
   );
 }
 
-/** Inline test outcome displayed directly on the row so the operator never hunts a toast. */
 export function TestOutcomeInline({ outcome }: { outcome?: ModelTestOutcome }) {
   if (!outcome) return null;
   if (outcome.ok) {
@@ -358,10 +341,6 @@ export type PhoneMoveControls = {
 const MENU_ITEM =
   "flex h-8 w-full items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
 
-/**
- * Shared overflow menu shell (one tab stop, arrows/Home/End inside). Radix Popover owns
- * focus restore and Escape.
- */
 function ActionMenuShell({
   subject,
   children,
@@ -560,11 +539,6 @@ function MenuReorderItems({
   );
 }
 
-/**
- * Overflow menu for a live registry model row. Owns preset visibility (`/v1`), global
- * enable/disable, group assignment, reordering, edit, and custom-model delete so the row
- * itself stays uncluttered.
- */
 export function RowMenu({
   model,
   pendingDelete,
@@ -572,6 +546,7 @@ export function RowMenu({
   rowStatus,
   onEdit,
   onDelete,
+  onProbe,
   onToggle,
   onHide,
   onShow,
@@ -591,10 +566,9 @@ export function RowMenu({
   rowStatus?: RowStatus;
   onEdit: () => void;
   onDelete: () => void;
+  onProbe?: () => void;
   onToggle?: () => void;
-  /** Hide the row from `/v1/models` in this preset. */
   onHide?: () => void;
-  /** Restore a hidden row or add a not-in-preset row to `/v1/models`. */
   onShow?: () => void;
   move?: PhoneMoveControls;
   onMoveTop?: () => void;
@@ -629,6 +603,19 @@ export function RowMenu({
           Edit limits and price
         </button>
       </Popover.Close>
+      {onProbe ? (
+        <Popover.Close asChild>
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            onClick={onProbe}
+            className={MENU_ITEM}
+          >
+            Probe capacity &amp; capabilities
+          </button>
+        </Popover.Close>
+      ) : null}
       {hasStateSection ? (
         <div className="mt-1 border-t border-line pt-1">
           {showHideAction ? (
@@ -707,10 +694,6 @@ export function RowMenu({
   );
 }
 
-/**
- * Matching overflow menu for alias, combo, and stale preset rows so every row kind on the
- * Models table uses one consistent `▷` + `⋯` action cell.
- */
 export function NameRowMenu({
   subject,
   provider,
@@ -823,7 +806,6 @@ export function NameRowMenu({
   );
 }
 
-/** One model as a compact phone card. Shared by the board and every filtered row set. */
 export function ModelCardBody({
   model: m,
   isAdmin,
@@ -835,6 +817,8 @@ export function ModelCardBody({
   onToggle,
   onEdit,
   onDelete,
+  onProbe,
+  probe,
   onHide,
   onShow,
   rowStatus,
@@ -860,6 +844,8 @@ export function ModelCardBody({
   onToggle: (model: Model) => void;
   onEdit: (model: Model) => void;
   onDelete: (model: Model) => void;
+  onProbe?: (model: Model) => void;
+  probe?: ProbeRun | null;
   onHide?: (ref: string) => void;
   onShow?: (ref: string) => void;
   rowStatus?: RowStatus;
@@ -937,6 +923,7 @@ export function ModelCardBody({
               rowStatus={rowStatus}
               onEdit={() => onEdit(m)}
               onDelete={() => onDelete(m)}
+              onProbe={onProbe ? () => onProbe(m) : undefined}
               onToggle={() => onToggle(m)}
               onHide={onHide ? () => onHide(m.ref) : undefined}
               onShow={onShow ? () => onShow(m.ref) : undefined}
@@ -976,6 +963,7 @@ export function ModelCardBody({
           {customGroupLabel ? <Badge tone="neutral">{customGroupLabel}</Badge> : null}
           <CapabilityChips capabilities={m.capabilities} max={2} subject={m.ref} />
           <TestOutcomeInline outcome={testOutcome} />
+          {probe ? <ProbeSummary run={probe} /> : null}
         </div>
         {statusMeta ? (
           <RowStatusPill
@@ -993,11 +981,6 @@ export function ModelCardBody({
   );
 }
 
-/**
- * The canonical routable ref for a row; delegates to `canonicalRef` in `lib/model-ref`
- * so ungrouped rows always yield `provider/id` and grouped rows yield the one
- * group-qualified form.
- */
 export function groupProviderRef(
   model: Model,
   groupId: string | undefined,
@@ -1006,7 +989,6 @@ export function groupProviderRef(
   return canonicalRef(model, groups, groupId);
 }
 
-/** Nothing here means nothing is connected: models come from providers or Free mode. */
 export function EmptyRegistry({
   onSync,
   syncing,
@@ -1016,7 +998,6 @@ export function EmptyRegistry({
   onSync: () => void;
   syncing: boolean;
   canAdmin: boolean;
-  /** The second way out of an empty registry: a row no provider lists. */
   onAddCustom?: () => void;
 }) {
   return (
@@ -1065,10 +1046,6 @@ export function EmptyRegistry({
   );
 }
 
-/**
- * Visible availability warning when a model is enabled globally but its provider currently
- * has no healthy connection. Links to Providers so the operator can fix the cause in one click.
- */
 export function AvailabilityBadge({ linked }: { linked: boolean }) {
   const badge = (
     <Badge tone="warn" title="No healthy connection for this provider right now">
@@ -1087,11 +1064,6 @@ export function AvailabilityBadge({ linked }: { linked: boolean }) {
   );
 }
 
-/**
- * The free marker. Free is a price state (every published dimension is zero), so it sits
- * with the other badges and its filter is the toolbar's `Free` chip. For an admin it links
- * to Free mode, where free models are found and fallback to them is set up.
- */
 export function FreeBadge({ linked }: { linked: boolean }) {
   if (!linked) {
     return (
@@ -1111,11 +1083,6 @@ export function FreeBadge({ linked }: { linked: boolean }) {
   );
 }
 
-/**
- * Context, max output and price, in one line, for the table and the phone card alike.
- * The unit is printed, not hidden in a tooltip; a free model's price is its badge, so the
- * line omits it rather than repeating `Free`.
- */
 export function ModelMetaLine({
   model,
   children,
@@ -1137,7 +1104,9 @@ export function ModelMetaLine({
         ctx {compact(model.context)} · max {compact(model.max_output)}
       </span>
       {isFree(model.cost) ? null : (
-        <span className="whitespace-nowrap tnum">{priceText(model.cost)}</span>
+        <span className="whitespace-nowrap tnum" title={tierText(model.cost) ?? undefined}>
+          {priceText(model.cost)}
+        </span>
       )}
       {cache ? <span className="whitespace-nowrap tnum">{cache}</span> : null}
       {children}
@@ -1145,7 +1114,6 @@ export function ModelMetaLine({
   );
 }
 
-/** "" and non-positive input mean "unknown", never zero. */
 export function numeric(value: string): number | null {
   const trimmed = value.trim();
   if (!trimmed) return null;

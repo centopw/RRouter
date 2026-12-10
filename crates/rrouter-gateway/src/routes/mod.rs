@@ -1,5 +1,3 @@
-//! Admin + public JSON API. Nothing here touches the `/v1` hot path.
-
 pub mod audit;
 pub mod auth;
 pub mod batches;
@@ -18,6 +16,7 @@ pub mod model_presets;
 pub mod models;
 pub(crate) mod native;
 pub mod oauth;
+pub mod probes;
 pub mod providers;
 pub mod quota_pings;
 pub mod quotas;
@@ -38,8 +37,6 @@ use axum::response::{IntoResponse, Response};
 use rrouter_core::Error;
 use serde_json::{json, Value};
 
-/// Admin errors are always plain `{"error":{...}}`; an admin client is not a model
-/// client, so it never gets a dialect envelope.
 pub fn admin_error(err: &Error) -> Response {
     let status = StatusCode::from_u16(err.status()).unwrap_or(StatusCode::BAD_GATEWAY);
     (
@@ -55,8 +52,6 @@ pub fn ok_json<T: serde::Serialize>(value: T) -> Response {
     (StatusCode::OK, axum::Json(value)).into_response()
 }
 
-/// Decode a request body once; admin bodies are small. Errors are boxed because a
-/// `Response` is large and this is not a hot path.
 pub async fn body_json(body: axum::body::Body) -> Result<Value, Box<Response>> {
     let bytes = axum::body::to_bytes(body, 1024 * 1024)
         .await

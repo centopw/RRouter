@@ -1,35 +1,37 @@
-//! Schema migrations, guarded by `PRAGMA user_version` so opening an existing DB is a no-op.
-//!
-//! Every migration runs inside one transaction together with its `user_version` bump, so a
-//! crash mid-migration leaves the database at the previous version.
-
 use std::collections::BTreeMap;
 
 use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-/// Schema version this build expects. Bump when appending to [`MIGRATIONS`].
-///
-/// Public because an upgrade is a deployment-visible fact: the gateway reports it, and
-/// the migration tests assert against it so a schema bump cannot leave a stale number in
-/// the suite.
-pub const SCHEMA_VERSION: i64 = 50;
+pub const SCHEMA_VERSION: i64 = 52;
 
-/// Ordered migrations; index 0 takes the DB from version 0 to version 1.
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52,
 ];
 
-/// V50: the ledger of one-time *data* migrations.
-///
-/// Some upgrades move rows rather than add columns, and their work is decided at runtime
-/// (a legacy account's encrypted `base_url_override` is not readable from SQL). Each such
-/// migration records its name here after a clean pass, so a restart never re-reads the
-/// table and a later connection that *looks* legacy is left alone. The row is additive:
-/// a build that predates the table simply has no marker and reports "not applied".
+const V52: &str = r#"
+ALTER TABLE provider_profiles ADD COLUMN currency TEXT NOT NULL DEFAULT 'USD';
+ALTER TABLE provider_profiles ADD COLUMN usd_rate REAL NOT NULL DEFAULT 1.0;
+"#;
+
+const V51: &str = r#"
+CREATE TABLE IF NOT EXISTS probe_runs (
+  id          TEXT PRIMARY KEY,
+  model       TEXT NOT NULL,
+  kinds       TEXT NOT NULL,
+  status      TEXT NOT NULL,
+  results     TEXT NOT NULL DEFAULT '[]',
+  detected    TEXT,
+  error       TEXT,
+  created_at  INTEGER NOT NULL,
+  finished_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_probe_runs_model ON probe_runs(model, created_at DESC);
+"#;
+
 const V50: &str = r#"
 CREATE TABLE IF NOT EXISTS data_migrations (
     name       TEXT PRIMARY KEY,
@@ -37,20 +39,6 @@ CREATE TABLE IF NOT EXISTS data_migrations (
 );
 "#;
 
-/// V49: rewrite the names operators typed into their canonical spelling.
-///
-/// Additive in mechanism (one shadow column, two aliases), a rename in effect: combo,
-/// alias and preset names, plus preset group names and the custom-model ids the catalog
-/// rows hold, move to [`crate::canonical_ref`] spelling so one name has one row. The
-/// old spelling stays reachable two ways, both read on every request:
-///
-/// - `<table>_legacy_names` holds what the row was called before, at *any* case close
-///   enough to the canonical name (the write paths' [`crate::same_ref`] tolerance).
-///   `Store::legacy_*` lookups check it, so a client compiling `My/Model` in another case
-///   still resolves to the row.
-/// - `usage.requested_model` and `usage.model` (which repeats whatever the client put in
-///   the body) are lower-cased and have their whitespace collapsed. Routing never
-///   matched those case-sensitively, so the case carries no routing meaning.
 const V49: &str = r#"
 ALTER TABLE combos ADD COLUMN legacy_names TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE model_aliases ADD COLUMN legacy_names TEXT NOT NULL DEFAULT '[]';
@@ -58,61 +46,23 @@ ALTER TABLE model_presets ADD COLUMN legacy_names TEXT NOT NULL DEFAULT '[]';
 ALTER TABLE usage ADD COLUMN legacy_names TEXT NOT NULL DEFAULT '[]';
 "#;
 
-/// V48: which combo/alias a request resolved through.
-///
-/// `usage.resolved_ref` is the ref routing actually dispatched on after alias and combo
-/// resolution (`main/deepseek-v4.1-flash-1017` for a combo named so), and `route_trail`
-/// the human steps that got there (`combo main (fallback): a, b` / `alias fast -> x`),
-/// newline-separated, as plain text so an inspector never has to join tables. Additive
-/// and nullable: served requests up to v47 read as `NULL`.
 const V48: &str = r#"
 ALTER TABLE usage ADD COLUMN resolved_ref TEXT;
 ALTER TABLE usage ADD COLUMN route_trail TEXT;
 "#;
 
-/// V47: pre-dispatch failure attribution.
-///
-/// `unrouted_reason` records a stable machine-readable reason on a usage row whose
-/// request failed before any provider was dispatched (`provider` stays empty). The code
-/// (`unknown_model`, `no_healthy_candidate`, `group_empty`, `auth`, `governance`, …) is
-/// what the dashboard buckets on; the human sentence is already in `error`. Additive and
-/// nullable: served requests and pre-v47 rows read as `None`.
 const V47: &str = r#"
 ALTER TABLE usage ADD COLUMN unrouted_reason TEXT;
 "#;
 
-/// V46: per-key `default_group` + stable routing `slug` backfill on preset groups.
-///
-/// `api_keys.default_group` stores a free-form group's stable slug (nullable; `NULL` keeps
-/// the pre-v46 behaviour). In the same transaction, [`migrate`] backfills `slug` on every
-/// existing free-form group inside `model_presets.layout_json` so renaming a group display
-/// name never alters existing clients' callable refs.
 const V46: &str = r#"
 ALTER TABLE api_keys ADD COLUMN default_group TEXT;
 "#;
 
-/// V45: free-mode fallback attribution.
-///
-/// `fallback_reason` records why a request that started on a paid route was served by the
-/// free pool instead (`quota`, `rate_limit`, `payment_required`), or `NULL` when no
-/// fallback to free mode occurred. Additive and nullable: pre-v45 rows keep reading as
-/// `None`.
 const V45: &str = r#"
 ALTER TABLE usage ADD COLUMN fallback_reason TEXT;
 "#;
 
-/// V44: free mode — the imported document plus the models discovery proved free.
-///
-/// `free_models` is a *discovery* cache, not configuration: one row per
-/// `(provider, model)` that a provider's own model list or price registry shows at zero
-/// cost. `price` is the published `input + output` USD per million when a registry knew
-/// one (`NULL` for a provider that does not publish prices, which is why `free` is stored
-/// rather than derived at read time). `source` says which signal proved it, so an operator
-/// can tell "the provider lists it as free" from "the price registry says zero".
-///
-/// `free_mode` is the single imported document, kept verbatim so a re-import is a diff of
-/// two documents rather than a guess, plus the routing knobs the planner reads. One row:
-/// free mode is instance-wide admin configuration, like combos.
 const V44: &str = r#"
 CREATE TABLE IF NOT EXISTS free_models (
   provider      TEXT NOT NULL,
@@ -133,29 +83,10 @@ CREATE TABLE IF NOT EXISTS free_mode (
 );
 "#;
 
-/// V43: why a provider retired an account.
-///
-/// `refusal` is the class token (`account_suspended` today) of an upstream refusal of the
-/// *account*, or NULL when the provider has not refused it. It exists because `is_active`
-/// alone cannot say why an account is out of rotation: an operator switching an account off
-/// and a provider terminating it look identical, and only one of them should be undone by
-/// flipping `is_active` back. A refusal is never overwritten by routing bookkeeping — only
-/// [`Store::terminate_connection`] sets it, and re-enabling the account clears it.
-///
-/// `is_active` keeps its existing meaning (the operator's switch) and is set to 0 together
-/// with `refusal` by that same write, which is what removes the account from every model's
-/// candidate list: routing already filters on `is_active`, so no planner change is needed.
 const V43: &str = r#"
 ALTER TABLE connections ADD COLUMN refusal TEXT;
 "#;
 
-/// V42: what one inbound request's compression removed.
-///
-/// One row per request whose body actually changed: `rtk_before`/`rtk_after` are the
-/// bytes the token saver saw and produced (both 0 when it did not run or changed
-/// nothing) and `caveman` says whether the style instruction was injected. `team_id`
-/// is resolved at insert time from the key, exactly like `usage`, so one team filter
-/// serves both readers. The row is a counter, never a payload.
 const V42: &str = r#"
 CREATE TABLE IF NOT EXISTS compression_events (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -170,15 +101,6 @@ CREATE TABLE IF NOT EXISTS compression_events (
 CREATE INDEX IF NOT EXISTS idx_compression_ts ON compression_events(ts);
 "#;
 
-/// V41: opt-in capture of request and response bodies.
-///
-/// Off by default and written only while the `capture_bodies` setting is on. One row per
-/// request id, keyed on the id the proxy already echoes, so the inspector joins it to the
-/// usage row and the attempt trail without a second lookup key. Bodies are stored as text
-/// up to the proxy's cap; `*_bytes` records the size actually observed and `*_truncated`
-/// says whether the stored text is a prefix. `ts` mirrors the usage row so one retention
-/// sweep can prune both, and `request_headers` holds the client headers with credentials
-/// redacted.
 const V41: &str = r#"
 CREATE TABLE IF NOT EXISTS request_captures (
   request_id         TEXT PRIMARY KEY,
@@ -196,28 +118,10 @@ CREATE TABLE IF NOT EXISTS request_captures (
 CREATE INDEX IF NOT EXISTS idx_captures_ts ON request_captures(ts);
 "#;
 
-/// V40: when a key was last presented successfully.
-///
-/// `0` means "never used" so the column is NOT NULL and a report never has to
-/// distinguish two kinds of absent. The value is written by the authentication path
-/// with a 60 s floor (`Store::touch_api_key_last_used`), which keeps a busy key from
-/// taking a write lock on every request.
 const V40: &str = r#"
 ALTER TABLE api_keys ADD COLUMN last_used_at INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// V39: provider shorthands and operator-defined providers.
-///
-/// Every provider gets a short `code` that model refs may use in place of its id
-/// (`main/ocg/deepseek-v4.1-flash`). The code stays editable and unique, which is what
-/// lets two custom endpoints coexist. Rows for the compiled providers are seeded by the
-/// binary at startup (`provider_catalog`), so the default table lives in one place and a
-/// newly compiled provider gets its code without a second migration.
-///
-/// A custom provider fills `display`, `dialect`, and `base_url`; built-in rows leave
-/// those NULL because the binary's transport table owns them. Custom ids are derived
-/// from the name and live in the same id namespace as built-ins: the routing tables,
-/// usage rows and model rows key on them exactly like a compiled provider.
 const V39: &str = r#"
 CREATE TABLE IF NOT EXISTS provider_profiles (
     provider TEXT PRIMARY KEY,
@@ -229,30 +133,10 @@ CREATE TABLE IF NOT EXISTS provider_profiles (
 );
 "#;
 
-/// V38: drop the per-model preferred provider. Choosing a provider is now explicit in the
-/// ref (`group/provider/model`); combining providers is a combo's job, so an invisible
-/// routing hint keyed by bare id has no surface left. Existing preferences are discarded.
 const V38: &str = r#"
 DROP TABLE IF EXISTS model_preferences;
 "#;
 
-/// V37: the per-request context the activity log needs to read like a request trace.
-///
-/// * `requested_model` is what the client asked for, before any key mapping, alias or
-///   combo resolution changed it into `model`. Nullable because old rows did not keep it
-///   and some writers (passthroughs) have no client model to record.
-/// * `finish_reason` is the provider's terminal reason (`stop`, `length`, `tool_calls`,
-///   `content_filter`), NULL for a failed request or one that never reached a terminal
-///   event. Exactly one of these is set for a completed request.
-/// * `reasoning_effort` is the effort the client requested (`minimal` … `high`), NULL
-///   when the request asked for none.
-/// * `reasoning_tokens` is the part of `output_tokens` the provider attributes to
-///   thinking; already inside output, so no cost or budget arithmetic changes.
-/// * `session_id` is the client's conversation id, only when the client actually sent
-///   one. Nested conversation grouping is not inferred.
-///
-/// All additive and nullable (except the token counter): a pre-v37 row keeps reading
-/// exactly as before, with the new fields absent.
 const V37: &str = r#"
 ALTER TABLE usage ADD COLUMN requested_model TEXT;
 ALTER TABLE usage ADD COLUMN finish_reason TEXT;
@@ -261,29 +145,16 @@ ALTER TABLE usage ADD COLUMN reasoning_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN session_id TEXT;
 "#;
 
-/// V36: system-managed keys. `kind` separates operator-created keys (`user`) from keys
-/// the gateway manages itself (`playground`); `sealed_secret` holds a system key's
-/// plaintext sealed with the master-key cipher (bound to the row id), so the same key
-/// survives a restart and can be shown again. User keys keep `sealed_secret` NULL: their
-/// plaintext is still shown once and only the hash is stored. The partial unique index
-/// is what makes "one key per system kind" a schema fact instead of a race.
 const V36: &str = r#"
 ALTER TABLE api_keys ADD COLUMN kind TEXT NOT NULL DEFAULT 'user';
 ALTER TABLE api_keys ADD COLUMN sealed_secret BLOB;
 CREATE UNIQUE INDEX IF NOT EXISTS idx_api_keys_system_kind ON api_keys(kind) WHERE kind <> 'user';
 "#;
 
-/// V35: API-key ownership. A key can belong to a user as well as a team; group access
-/// grants can target that user. Existing keys stay ownerless (instance-wide).
 const V35: &str = r#"
 ALTER TABLE api_keys ADD COLUMN owner_user_id TEXT;
 "#;
 
-/// V34: subscription quota auto-ping. `quota_pings` is one operator configuration per
-/// connection (absent means the API's off defaults); `quota_ping_samples` is the rolling
-/// usage history smart planning reads. Samples are pruned by age, not by count, because
-/// the scheduler only needs "recent traffic" and the history doubles as an audit of what
-/// the usage endpoint reported.
 const V34: &str = r#"
 CREATE TABLE IF NOT EXISTS quota_pings (
   connection_id       TEXT PRIMARY KEY,
@@ -311,11 +182,6 @@ CREATE INDEX IF NOT EXISTS idx_quota_ping_samples_connection
   ON quota_ping_samples(connection_id, sampled_at);
 "#;
 
-/// V33: per-model preferred provider. A bare model id can be served by several
-/// providers; the operator picks one and routing places that provider's candidates
-/// first. The provider is stored as text and is deliberately not a foreign key: a
-/// preference survives its provider being disconnected, so reconnecting restores the
-/// choice instead of silently dropping it.
 const V33: &str = r#"
 CREATE TABLE IF NOT EXISTS model_preferences (
   model      TEXT PRIMARY KEY,
@@ -324,22 +190,11 @@ CREATE TABLE IF NOT EXISTS model_preferences (
 );
 "#;
 
-/// V32: eval context and optional judge. A suite can carry the system prompt every case
-/// is sent with — a support suite without policy context grades plausible answers as
-/// failures. A run can name a judge model that scores natural-language criteria; NULL
-/// keeps the pre-v32 literal containment check. Both columns are nullable and no existing
-/// row is rewritten.
 const V32: &str = r#"
 ALTER TABLE eval_suites ADD COLUMN system_prompt TEXT;
 ALTER TABLE eval_runs ADD COLUMN judge_model TEXT;
 "#;
 
-/// V31: combo strategies. `combos` gains the strategy that orders its model list at
-/// request time, the decision model a smart combo asks, and the durable round-robin
-/// cursor. Existing rows keep their models and name, read as `fallback` with cursor 0,
-/// so an upgrade cannot change what a combo does. `router_model` is NULL unless the
-/// strategy is `smart`; `fallback` and `round_robin` clear it rather than storing a
-/// value they ignore.
 const V31: &str = r#"
 CREATE TABLE IF NOT EXISTS combos (
   id         TEXT PRIMARY KEY,
@@ -352,24 +207,6 @@ ALTER TABLE combos ADD COLUMN router_model TEXT;
 ALTER TABLE combos ADD COLUMN cursor INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// V30: model presets. A preset is a named layout of the model catalog — one row holds
-/// the live document and its optimistic-concurrency `revision`; a version row holds each
-/// accepted layout, so an undo is an index hit instead of an event replay.
-///
-/// `scope`/`owner_user_id`/`team_id` reserve per-user and per-team sharing; this release
-/// writes `global` only, and the indexes are the lookups that filtering will use. They
-/// are plain nullable columns rather than CHECKs, following v26's choice: widening the
-/// vocabulary later is not a migration.
-///
-/// `user_model_preferences` is one row per user, not a session: a selection follows the
-/// account across devices. It has no foreign key (same reason V15 gives), so
-/// [`Store::delete_model_preset`] removes the rows that pointed at a deleted preset in
-/// the same transaction and the read side still falls back to the default if one dangles.
-///
-/// The seed is the compatibility promise: `Default` has an empty item list and
-/// `auto_include_new`, which the client merges against the live catalog, so every model a
-/// database had before v30 is active immediately after the upgrade. Its revision-1
-/// snapshot is inserted too, so history starts from the same document the live row holds.
 const V30: &str = r#"
 CREATE TABLE IF NOT EXISTS model_presets (
   id            TEXT PRIMARY KEY,
@@ -417,20 +254,6 @@ WHERE id = '00000000-0000-0000-0000-000000000001'
 ON CONFLICT(preset_id, revision) DO NOTHING;
 "#;
 
-/// V29: semantic response cache. One row is one stored response plus the prompt
-/// embedding that justified it; a lookup scans the rows of one `(embedding_model,
-/// provider, model, team)` scope and compares vectors in the gateway, so the table needs
-/// no vector extension.
-///
-/// `prompt_hash` is the SHA-256 of the canonical prompt: two requests with the same text
-/// collide exactly there and are stored once. `embedding` is raw little-endian `f32`s,
-/// which is the wire format both sides use; it is opaque to SQLite and never transported
-/// as text. `team_id` is nullable and means the instance, exactly like
-/// `connections.team_id`; a team lookup never sees a shared row and vice versa.
-///
-/// `expires_at` bounds every row's lifetime and `id` orders eviction (oldest first) when
-/// the configured entry cap is exceeded. No prompt or response text is ever logged; the
-/// response itself is stored because that is the point of the cache.
 const V29: &str = r#"
 CREATE TABLE IF NOT EXISTS semantic_cache (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -451,34 +274,11 @@ CREATE INDEX IF NOT EXISTS idx_semantic_cache_scan
   ON semantic_cache(embedding_model, provider, model, expires_at);
 "#;
 
-/// V28: session device metadata. A session row can now say which address and
-/// browser signed in, so the account page can show "Chrome on macOS" next to a
-/// device instead of a bare timestamp. Both columns are nullable and no existing
-/// row is rewritten: legacy sessions (and API-created ones) simply have no
-/// metadata, which the projection renders as null, never as invented values.
-///
-/// `user_agent` is the raw header bounded to 512 characters by the writer; there
-/// is no parser here and no `device_label` column — the label is derived at read
-/// time from the raw string, so improving it never needs a migration. `ip` is
-/// the resolved client address (`X-Forwarded-For`'s first hop when present),
-/// bounded to 64 characters. Neither column stores a cookie, token or header
-/// dump.
 const V28: &str = r#"
 ALTER TABLE user_sessions ADD COLUMN ip TEXT;
 ALTER TABLE user_sessions ADD COLUMN user_agent TEXT;
 "#;
 
-/// V27: evaluation harness. A suite names a group of cases; a case is one input and the
-/// output it should produce; a run is one model answering a whole suite at one moment; a
-/// result is that model's answer to one case. `score`, `latency_ms` and `error` are per
-/// result because a run mixes successes and failures, and `summary` is the run-level
-/// aggregate the API decides (pass rate, mean score, cost) — it is not derived here.
-///
-/// `input`/`expected`/`output` are opaque text: prompt, JSON and plain text all fit, and
-/// the harness that produced them owns the format. No foreign keys, for the reason V15
-/// gives: a delete removes the dependent rows in one transaction and `ON DELETE CASCADE`
-/// would buy nothing over that. The indexes are the lookups every screen needs —
-/// a suite's cases, a suite's runs, a run's results, a case's results across runs.
 const V27: &str = r#"
 CREATE TABLE IF NOT EXISTS eval_suites (
   id          TEXT PRIMARY KEY,
@@ -520,53 +320,12 @@ CREATE INDEX IF NOT EXISTS idx_eval_results_run ON eval_results(run_id);
 CREATE INDEX IF NOT EXISTS idx_eval_results_case ON eval_results(case_id);
 "#;
 
-/// V26: tenant-scoped provider ownership. Both columns are nullable and no existing
-/// connection changes: a row written before this migration has `team_id IS NULL` and
-/// `owner_user_id IS NULL`, which means "shared, instance-wide", exactly its current
-/// meaning. Nothing is rewritten and the `connections` uniqueness does not change — there
-/// is still one row per connection id, and a connection is still identified by that id
-/// rather than by owner.
-///
-/// Routing eligibility is enforced by `rrouter-router`'s candidate planner, which filters a
-/// key's candidates by `connections.team_id = key.team_id`: a team-scoped key is routed only
-/// to that team's accounts, and the shared rows (`team_id IS NULL`) stay available **only**
-/// to global/admin credentials. The index above is the lookup that filter uses, so the
-/// migration and the planner are one decision recorded in two places.
-///
-/// `owner_user_id` is attribution for the dashboard only — an owner is not an access
-/// grant, so it carries no index of its own.
 const V26: &str = r#"
 ALTER TABLE connections ADD COLUMN team_id TEXT;
 ALTER TABLE connections ADD COLUMN owner_user_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_connections_team ON connections(team_id);
 "#;
 
-/// V25: telemetry and webhook state. Three pieces, all additive:
-///
-/// * `usage.trace_id` joins one request's log row to the trace it was sent under, so a
-///   debugging screen can group a request and its fallbacks without guessing from
-///   timestamps. Nullable: rows written before tracing existed, and requests that carried
-///   no trace, have no id, and nothing invents one after the fact. The index is the lookup
-///   that screen does (`WHERE trace_id = ?`); it is cheap because the column is mostly
-///   NULL and SQLite indexes only real values.
-/// * `events_outbox` is a delivery queue, not an audit trail: one row per event that must
-///   reach a receiver, keyed by the event id so an enqueue retry cannot duplicate a
-///   delivery. `payload` is the already-redacted body — no credentials or `Authorization`
-///   values belong in it — and it is stored **unsigned**: the signature is computed per
-///   delivery attempt (the timestamp is part of the header), so a row that waits or retries
-///   is signed when it is actually sent. `status` is the queue state (the API owns the
-///   vocabulary; `pending` is the only default), `attempts` counts delivery tries,
-///   `next_attempt_at` is when the dispatcher may try next and is what the `(status,
-///   next_attempt_at)` index scans, `created_at` drives the retention sweep, and
-///   `delivered_at`/`last_error` record the terminal outcome. Nothing retries forever: a
-///   terminal state is the dispatcher's decision, recorded here.
-/// * `webhook_endpoints` is the receiver registry. `event_types` is the subscription
-///   document the API parses (it is stored as text, not a child table, because it is
-///   read as a unit and never joined); `secret_env` names where the signing secret comes
-///   from, so the secret itself is never in the database; `enabled` is the operator's
-///   switch, defaulting to on so a row is live the moment it is created; `updated_at` is
-///   NULL until the first edit. Uniqueness and URL/format validation are the API's rules
-///   and deliberately not CHECKs here, so a validation change is not a migration.
 const V25: &str = r#"
 ALTER TABLE usage ADD COLUMN trace_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_usage_trace ON usage(trace_id);
@@ -594,32 +353,6 @@ CREATE TABLE IF NOT EXISTS webhook_endpoints (
 );
 "#;
 
-/// V24: retired compatibility migration. It created the prepaid-credit tables
-/// (`credit_accounts`, `credit_ledger`) and is kept only because a database created by an
-/// earlier build is already at `user_version` 24: removing the migration would leave those
-/// files with tables this build cannot explain, and rewriting it would make two schemas
-/// share one version. Nothing in the product reads or writes these tables any more — the
-/// credit feature was removed — and they MUST NOT be extended: no column, index, or table
-/// may be added here, and any new persistence goes in a fresh migration above v24.
-///
-/// Original shape, for the record: `credit_accounts` held one balance per subject (a
-/// gateway key or a team), and `credit_ledger` was the append-only history that explained
-/// it — every entry records the delta and the balance it produced, so a statement was a
-/// read and a reconciliation a sum.
-///
-/// `subject_kind` was deliberately *not* a SQL `CHECK`: 'key' and 'team' were the subjects
-/// that release validated at the API layer, and a CHECK would turn every future subject
-/// kind into a migration. `balance_micros` could go negative only up to `overdraft_micros`,
-/// a rule the (now removed) settlement path enforced when it debited.
-///
-/// `reserved_micros` was money already promised to in-flight requests: a reservation was
-/// taken when a request was admitted against credits and released when it settled, so the
-/// spendable amount was `balance_micros - reserved_micros`. It was a plain counter on the
-/// account — the ledger recorded only what actually moved.
-///
-/// `UNIQUE(kind, request_id)` was the idempotency key: one debit or refund per request, so
-/// a retried settlement could not double-charge. SQLite treats NULLs as distinct, so the
-/// many adjustments that no request caused (top-ups, manual credits) coexisted.
 const V24: &str = r#"
 CREATE TABLE IF NOT EXISTS credit_accounts (
   subject_kind        TEXT NOT NULL,
@@ -650,16 +383,6 @@ CREATE INDEX IF NOT EXISTS idx_credit_ledger_request
   ON credit_ledger(request_id);
 "#;
 
-/// V23: teams. Tenancy is additive and nullable: a key or a usage row without a team is
-/// exactly what it was before this migration, so nothing changes until an operator
-/// creates a team and assigns one. `team_members.role` mirrors the dashboard vocabulary
-/// (`owner`/`admin`/`member`/`viewer`) but is scoped to one team. Team budgets reuse the
-/// key budgets' shape — `0` means unlimited and `budget_window` uses [`BudgetWindow`]'s
-/// spellings — so one set of window arithmetic serves both.
-///
-/// The `usage` index is the one every team report needs: `(team_id, ts)` answers "this
-/// team's spend in a window" without scanning the request log, and it is the same shape
-/// as the v7 key index.
 const V23: &str = r#"
 CREATE TABLE IF NOT EXISTS teams (
   id            TEXT PRIMARY KEY,
@@ -682,30 +405,18 @@ ALTER TABLE usage ADD COLUMN team_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_usage_team_ts ON usage(team_id, ts);
 "#;
 
-/// V22: the index behind per-account quota reads. `exhausted_accounts` aggregates
-/// `usage` by `connection_id` on the request path; without this index that is a full
-/// table scan of the whole retention window. One index, no column or data change.
 const V22: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_usage_connection_ts ON usage(connection_id, ts);
 "#;
 
-/// V21: remember-me. A session created without the checkbox is deleted on the next
-/// process start, so a redeploy cannot keep a browser-session login alive.
 const V21: &str = r#"
 ALTER TABLE user_sessions ADD COLUMN remember INTEGER NOT NULL DEFAULT 1;
 "#;
 
-/// V20: request phase timing. Time to upstream response headers is transport information
-/// the gateway can measure but the model cannot report; storing it next to `ttft_ms`
-/// separates connect/queueing from model thinking and generation in the request drawer.
 const V20: &str = r#"
 ALTER TABLE usage ADD COLUMN upstream_ms INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// V19: security audit trail. One row per interesting identity/administration action —
-/// sign-in, failure, setup, invitation, role/disable change, password reset, session
-/// revoke. `detail` is free text written by the handler; no tokens, hashes or passwords
-/// are ever stored. Retention follows the usage sweep.
 const V19: &str = r#"
 CREATE TABLE IF NOT EXISTS audit_events (
   id     INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -718,12 +429,6 @@ CREATE TABLE IF NOT EXISTS audit_events (
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_events(ts DESC);
 "#;
 
-/// V18: dashboard users. Identity is a dashboard concept only — `/v1` clients still
-/// authenticate with gateway keys, and the admin token and admin keys remain the
-/// automation credential. `email` is stored lowercased so the unique index is the
-/// case-insensitive rule; sessions persist as SHA-256 hashes of the cookie token, so a
-/// database copy cannot be replayed as a live session. Recovery codes and invitation
-/// tokens are hashed the same way.
 const V18: &str = r#"
 CREATE TABLE IF NOT EXISTS users (
   id               TEXT PRIMARY KEY,
@@ -762,10 +467,6 @@ CREATE TABLE IF NOT EXISTS invites (
 );
 "#;
 
-/// V17: per-account quotas. Each upstream connection can carry one row of limits — requests,
-/// tokens, cost — measured over a `BudgetWindow` (`daily`/`weekly`/`monthly`, UTC calendar
-/// boundaries like the key budgets, or `total` for all time). `0` means unlimited; usage is
-/// aggregated from the `usage` table at read time, so there is nothing to reset or repair.
 const V17: &str = r#"
 CREATE TABLE IF NOT EXISTS account_quotas (
   connection_id TEXT PRIMARY KEY,
@@ -777,19 +478,10 @@ CREATE TABLE IF NOT EXISTS account_quotas (
 );
 "#;
 
-/// V16: key scope. `inference` (spend through `/v1/*`) or `admin` (administer the
-/// gateway). The default keeps every existing key exactly what it was: an inference
-/// key, which the admin gate refuses.
 const V16: &str = r#"
 ALTER TABLE api_keys ADD COLUMN scope TEXT NOT NULL DEFAULT 'inference';
 "#;
 
-/// V15: reusable prompt templates. `prompt_templates` holds the live name and latest
-/// body; `prompt_template_versions` is the append-only history, keyed by
-/// `(template_id, version)` so re-reading one revision is an index hit. The history has
-/// no foreign key: a delete removes both tables in one transaction (see
-/// [`Store::delete_template`]), and `ON DELETE CASCADE` would require a per-connection
-/// pragma this store already sets, for no gain over the explicit delete.
 const V15: &str = r#"
 CREATE TABLE IF NOT EXISTS prompt_templates (
   id TEXT PRIMARY KEY,
@@ -809,27 +501,14 @@ CREATE TABLE IF NOT EXISTS prompt_template_versions (
 );
 "#;
 
-/// V14: per-key guardrails. One JSON blob rather than a column per field: the policy is
-/// a small document an operator edits as a unit, and every field is optional, so NULL
-/// (no policy) and `{}` (also no policy) mean the same thing — the store normalises the
-/// empty document to NULL so there is only one spelling.
 const V14: &str = r#"
 ALTER TABLE api_keys ADD COLUMN guardrails TEXT;
 "#;
 
-/// V13: retention. The sweep deletes `attempts` by `ts`, which the v8 index
-/// (`request_id, attempt`) cannot serve, so without this every sweep scans the table.
-/// One index, no column or data change.
 const V13: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_attempts_ts ON attempts(ts);
 "#;
 
-/// V11: the opt-in exact-match response cache. `key` is the SHA-256 of the canonical
-/// request (see `Store::cache_key`), `body` is the client-facing JSON that was sent,
-/// and `expires_at` bounds how long a byte-identical request may reuse it. `hits` is
-/// bookkeeping only; eviction is by `created_at`, oldest first, when the table grows
-/// past `RROUTER_CACHE_MAX_ENTRIES`. Nothing here holds prompt text beyond the
-/// response the client already received.
 const V11: &str = r#"
 CREATE TABLE IF NOT EXISTS response_cache (
   key TEXT PRIMARY KEY, body TEXT NOT NULL, created_at INTEGER NOT NULL,
@@ -838,28 +517,15 @@ CREATE TABLE IF NOT EXISTS response_cache (
 CREATE INDEX IF NOT EXISTS idx_cache_expiry ON response_cache(expires_at);
 "#;
 
-/// V12: budget reset windows. `api_keys.budget_window` says which span of time the
-/// token and USD budgets are measured over: `total` (lifetime, the pre-v12 behaviour),
-/// `daily`, `weekly` or `monthly`. The default keeps every existing key lifetime-capped.
 const V12: &str = r#"
 ALTER TABLE api_keys ADD COLUMN budget_window TEXT NOT NULL DEFAULT 'total';
 "#;
 
-/// V10: money. `usage.cost_micros` is what one request cost in millionths of a USD,
-/// priced from the registry's per-million-token rates (0 = the price was unknown, never
-/// a guess); `api_keys.budget_micros` is a lifetime USD budget in the same unit
-/// (0 = unlimited), so an operator can budget in dollars next to tokens. Existing rows
-/// default to "unknown price" and "unlimited", which is exactly their pre-v10 behaviour.
 const V10: &str = r#"
 ALTER TABLE usage ADD COLUMN cost_micros INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE api_keys ADD COLUMN budget_micros INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// V9: routing inputs. `connections.weight` is the traffic share used by the weighted
-/// strategy (clamped to 1..=1000 on read); `connection_stats` keeps one EWMA latency per
-/// connection, which survives a restart and needs no in-process state; `key_models`
-/// pins a client model name to a provider ref for one virtual key, so a client keeps a
-/// stable name while the operator repoints it.
 const V9: &str = r#"
 ALTER TABLE connections ADD COLUMN weight INTEGER NOT NULL DEFAULT 100;
 CREATE TABLE IF NOT EXISTS connection_stats (
@@ -875,11 +541,6 @@ CREATE TABLE IF NOT EXISTS key_models (
 );
 "#;
 
-/// V8: per-attempt audit trail. A fallback is only operable if every candidate that
-/// was tried is visible, so attempts get their own table keyed by the request id the
-/// client saw in `x-request-id`; the usage row carries the same id. `status` is 0 when
-/// nobody answered (transport failure, breaker), and the empty string is the "unknown"
-/// request id for rows written before this migration.
 const V8: &str = r#"
 ALTER TABLE usage ADD COLUMN request_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS idx_usage_request ON usage(request_id);
@@ -899,10 +560,6 @@ CREATE TABLE IF NOT EXISTS attempts (
 CREATE INDEX IF NOT EXISTS idx_attempts_request ON attempts(request_id, attempt);
 "#;
 
-/// V7: virtual-key governance. A key carries the limits an operator sells — requests
-/// and tokens per minute, a lifetime token budget, a model allowlist, and an expiry —
-/// and every usage row is attributed to the key that spent it. Zero/NULL means
-/// "unlimited" throughout, so existing rows keep today's behaviour after the migration.
 const V7: &str = r#"
 ALTER TABLE api_keys ADD COLUMN rpm INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE api_keys ADD COLUMN tpm INTEGER NOT NULL DEFAULT 0;
@@ -913,15 +570,10 @@ ALTER TABLE usage ADD COLUMN key_id TEXT;
 CREATE INDEX IF NOT EXISTS idx_usage_key_ts ON usage(key_id, ts);
 "#;
 
-/// The client endpoint that produced a usage row (`/v1/messages`, …), so the log can
-/// answer "which protocol was this?" without inferring it from the model name.
 const V5: &str = r#"
 ALTER TABLE usage ADD COLUMN endpoint TEXT;
 "#;
 
-/// Time from request start to the first model output, so a slow request can be split
-/// into "upstream thought for 2 s" and "streamed for 500 ms". Zero means unmeasured
-/// (non-streaming requests and failures).
 const V6: &str = r#"
 ALTER TABLE usage ADD COLUMN ttft_ms INTEGER NOT NULL DEFAULT 0;
 "#;
@@ -985,8 +637,6 @@ CREATE TABLE IF NOT EXISTS usage (
 CREATE INDEX IF NOT EXISTS idx_usage_ts ON usage(ts DESC);
 "#;
 
-/// V2: the model registry. One row per `(provider, model)`; `source` says where it
-/// came from and therefore how much authority it carries (see `Store::upsert_model`).
 const V2: &str = r#"
 CREATE TABLE IF NOT EXISTS models (
   provider   TEXT NOT NULL,
@@ -1001,20 +651,15 @@ CREATE TABLE IF NOT EXISTS models (
 );
 "#;
 
-/// V3: pricing. models.dev publishes per-million-token cost, which is metadata about a
-/// model rather than a fact the provider lists, so it lives beside the caps blob.
 const V3: &str = r#"
 ALTER TABLE models ADD COLUMN cost TEXT;
 "#;
 
-/// V4: prompt-cache accounting. Cache reads and writes are priced differently from
-/// ordinary input, so they are stored separately to make a hit ratio measurable.
 const V4: &str = r#"
 ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
 "#;
 
-/// Bring `conn` up to [`SCHEMA_VERSION`]. Idempotent.
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -1038,7 +683,6 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
             49 => backfill_canonical_names(&tx)?,
             _ => {}
         }
-        // `PRAGMA user_version` does not accept a bound parameter.
         tx.execute_batch(&format!("PRAGMA user_version = {target}"))
             .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
@@ -1046,12 +690,6 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     Ok(())
 }
 
-/// V49 data backfill: move every stored name to its canonical spelling and keep the old
-/// spellings that could reach it in `legacy_names` (see [`V49`]).
-///
-/// Collisions are reported, never resolved by dropping a row: two names that collapse
-/// onto one are a configuration the operator must settle, so the error names both.
-/// Whether `table` exists in the database `tx` is working on.
 fn table_exists(tx: &rusqlite::Transaction<'_>, table: &str) -> Result<bool> {
     tx.query_row(
         "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
@@ -1062,9 +700,6 @@ fn table_exists(tx: &rusqlite::Transaction<'_>, table: &str) -> Result<bool> {
 }
 
 fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
-    /// A client spelling `old` still reaches the row now called `new` when the write
-    /// paths' rule holds ([`crate::same_ref`], which covers case) or when the two differ
-    /// only by case, which is what a route-ref lookup compares per segment.
     fn reaches(old: &str, new: &str) -> bool {
         crate::names::same_ref(old, new) || old.to_lowercase() == new.to_lowercase()
     }
@@ -1073,7 +708,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         serde_json::to_string(names).unwrap_or_else(|_| "[]".to_string())
     }
 
-    /// Collapse case and whitespace runs, the way a client's model name is compared.
     fn fold(raw: &str) -> String {
         raw.split_whitespace()
             .collect::<Vec<_>>()
@@ -1081,9 +715,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
             .to_lowercase()
     }
 
-    /// `(key, stored name)` pairs grouped by canonical name: one stored name per canonical
-    /// name is a rename, two are a collision whatever their keys (`combos.name` alone is
-    /// unique, `models` is keyed by `(provider, model)`).
     fn plan(what: &str, pairs: Vec<(String, String)>) -> Result<Vec<(String, String, String)>> {
         let mut grouped: BTreeMap<String, Vec<(String, String)>> = BTreeMap::new();
         for (key, stored) in pairs {
@@ -1112,7 +743,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         Ok(out)
     }
 
-    /// Park `(key, canonical name, legacy list)` in a temp table.
     fn stage_names(
         tx: &rusqlite::Transaction<'_>,
         table: &str,
@@ -1128,12 +758,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         Ok(())
     }
 
-    // ----- names ----------------------------------------------------------------
-    // Every target name is parked in a temp table first and the real columns are written
-    // once at the end: an in-place `a` -> `b` while another row still holds `b` would trip
-    // the unique index even though `plan` already accepted the pair as one row. A table a
-    // hand-built older database never got is skipped, so the upgrade reaches a version
-    // that has all of them.
     let mut combos = Vec::new();
     if table_exists(tx, "combos")? {
         let mut stmt = tx
@@ -1181,8 +805,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     stage_names(tx, "temp.alias_names", &aliases)?;
     stage_names(tx, "temp.preset_names", &presets)?;
 
-    // Preset group names first: the layout is a document, and the preset's own name is
-    // written with the other staged rows below.
     let layouts: Vec<(String, String)> = {
         let mut stmt = tx
             .prepare("SELECT id, layout_json FROM model_presets")
@@ -1195,8 +817,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         rows
     };
     for (id, old_layout) in layouts {
-        // A layout this build cannot read is left exactly as it is: rewriting a document
-        // it does not understand would be a guess, and reads accept either spelling.
         let Ok(mut layout) = serde_json::from_str::<crate::presets::LayoutDocument>(&old_layout)
         else {
             continue;
@@ -1241,10 +861,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     )
     .map_err(db_err)?;
 
-    // ----- custom model ids ------------------------------------------------------
-    // `models` keys on `(provider, model)`; only the operator-typed rows move, the
-    // catalog ids come from the provider already canonical. Two providers may hold one
-    // id, so rows are grouped by the pair, staged, then written across all rows at once.
     let mut custom: Vec<(String, String)> = Vec::new();
     let models_has_source = table_exists(tx, "models")?
         && tx
@@ -1302,10 +918,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     )
     .map_err(db_err)?;
 
-    // ----- usage rows -------------------------------------------------------------
-    // Served and requested columns repeat whatever the client typed; folding case and
-    // whitespace keeps them joinable with the names above. The old spelling is kept where
-    // it differs, so an inspector can still show exactly what was asked for.
     let rows: Vec<(i64, Option<String>, String)> = {
         let mut stmt = tx
             .prepare("SELECT id, requested_model, model FROM usage ORDER BY id ASC")
@@ -1338,8 +950,6 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// V46 data backfill: assign a stable `slug` to every free-form group in every stored
-/// preset layout that does not already have one. Provider buckets keep `slug: None`.
 fn backfill_preset_group_slugs(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     let rows: Vec<(String, String)> = {
         let mut stmt = tx
@@ -1375,8 +985,6 @@ fn backfill_preset_group_slugs(tx: &rusqlite::Transaction<'_>) -> Result<()> {
     Ok(())
 }
 
-/// Map a `rusqlite` failure onto the crate error. Unique/PK conflicts are client-visible
-/// `BadRequest`, everything else is a storage failure.
 pub(crate) fn db_err(e: rusqlite::Error) -> Error {
     match e {
         rusqlite::Error::SqliteFailure(err, _)
@@ -1400,7 +1008,6 @@ mod tests {
             .query_row("PRAGMA user_version", [], |r| r.get(0))
             .expect("version");
         assert_eq!(v, SCHEMA_VERSION);
-        // Second run must not fail or duplicate anything.
         migrate(&mut c).expect("second");
         let tables: i64 = c
             .query_row(
@@ -1425,8 +1032,6 @@ mod tests {
         assert!(migrate(&mut c).is_err());
     }
 
-    /// Apply exactly the first `version` migrations, so an upgrade can be tested from a
-    /// real older schema instead of only from a fresh install.
     fn at_version(c: &mut Connection, version: i64) {
         for (index, sql) in MIGRATIONS.iter().enumerate().take(version as usize) {
             c.execute_batch(sql).expect("apply migration");
@@ -1483,10 +1088,8 @@ mod tests {
         migrate(&mut c).expect("upgrade");
         assert_eq!(user_version(&c), SCHEMA_VERSION);
 
-        // v22: the per-account quota aggregate becomes an index scan.
         assert!(has_index(&c, "usage", "idx_usage_connection_ts"));
 
-        // v23: tenancy tables, nullable ownership columns, team budgets.
         let tables: i64 = c
             .query_row(
                 "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN \
@@ -1575,9 +1178,6 @@ mod tests {
         assert!(has_index(&c, "credit_ledger", "idx_credit_ledger_request"));
     }
 
-    /// A key that predates teams keeps `team_id = NULL` and still works; a credit account
-    /// can be opened for it because `subject_kind` is validated in the API layer, not by a
-    /// CHECK that would block a future subject.
     #[test]
     fn v24_accepts_a_legacy_key_as_a_credit_subject() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -1621,7 +1221,6 @@ mod tests {
             "a new account holds nothing, reserves nothing and has no overdraft"
         );
 
-        // One account per subject.
         assert!(c
             .execute(
                 "INSERT INTO credit_accounts (subject_kind, subject_id, updated_at) \
@@ -1630,7 +1229,6 @@ mod tests {
             )
             .is_err());
 
-        // Adjustments with no request are independent (NULL request_id is not a conflict)…
         let insert = "INSERT INTO credit_ledger \
              (id, ts, subject_kind, subject_id, kind, delta_micros, balance_after_micros, request_id) \
              VALUES (?1, 1, 'key', 'k', ?2, 1000, 1000, NULL)";
@@ -1639,7 +1237,6 @@ mod tests {
         c.execute(insert, rusqlite::params!["topup-2", "topup"])
             .expect("second top-up");
 
-        // …while a debit is idempotent per (kind, request_id).
         let debit = "INSERT INTO credit_ledger \
              (id, ts, subject_kind, subject_id, kind, delta_micros, balance_after_micros, request_id) \
              VALUES (?1, 1, 'key', 'k', 'debit', -10, 990, 'req-1')";
@@ -1651,8 +1248,6 @@ mod tests {
         );
     }
 
-    /// The additive promise: a key and a usage row written by a caller that knows nothing
-    /// about teams must still insert, and a team's budget must default to unlimited.
     #[test]
     fn team_columns_are_optional_and_budgets_default_to_unlimited() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -1697,7 +1292,6 @@ mod tests {
             .expect("role");
         assert_eq!(role, "member");
 
-        // One membership per (team, user).
         assert!(c
             .execute(
                 "INSERT INTO team_members (team_id, user_id, created_at) VALUES ('t', 'u', 2)",
@@ -1706,8 +1300,6 @@ mod tests {
             .is_err());
     }
 
-    /// v24 → v27 in one upgrade: every new table, column and index exists, and the retired
-    /// credit tables are left exactly where v24 put them.
     #[test]
     fn upgrades_from_v24_landing_v25_v26_v27() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -1720,7 +1312,6 @@ mod tests {
         migrate(&mut c).expect("upgrade");
         assert_eq!(user_version(&c), SCHEMA_VERSION);
 
-        // v25: trace join column, delivery queue, receiver registry.
         assert!(has_column(&c, "usage", "trace_id"));
         assert!(has_index(&c, "usage", "idx_usage_trace"));
         for column in [
@@ -1756,7 +1347,6 @@ mod tests {
             );
         }
 
-        // v26: tenant ownership on connections, nullable, indexed by team.
         for column in ["team_id", "owner_user_id"] {
             assert!(
                 has_column(&c, "connections", column),
@@ -1765,7 +1355,6 @@ mod tests {
         }
         assert!(has_index(&c, "connections", "idx_connections_team"));
 
-        // v27: the eval harness.
         for column in ["id", "name", "description", "created_at", "updated_at"] {
             assert!(
                 has_column(&c, "eval_suites", column),
@@ -1810,14 +1399,11 @@ mod tests {
             assert!(has_index(&c, table, index), "{table}.{index}");
         }
 
-        // v24 stays retired: present, and still not extended by this upgrade.
         for table in ["credit_accounts", "credit_ledger"] {
             assert!(has_table(&c, table), "{table} survives the upgrade");
         }
     }
 
-    /// v27 → v28: the two nullable device columns land and a session written by the
-    /// previous schema keeps reading as "no metadata" instead of an invented value.
     #[test]
     fn upgrades_from_v27_landing_v28_session_metadata() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -1849,9 +1435,6 @@ mod tests {
         assert_eq!((ip, user_agent), (None, None));
     }
 
-    /// The additive promise, on a file that already has rows: a v24 connection, key and
-    /// usage row survive, the v26 owner columns read as "shared", and every new table
-    /// accepts an insert with only its required columns.
     #[test]
     fn v24_rows_survive_and_new_tables_accept_defaults() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -1876,7 +1459,6 @@ mod tests {
 
         migrate(&mut c).expect("upgrade");
 
-        // Rows written before v25/v26 still load, with the new columns unset.
         let (team, owner): (Option<String>, Option<String>) = c
             .query_row(
                 "SELECT team_id, owner_user_id FROM connections WHERE id = 'c'",
@@ -1913,8 +1495,6 @@ mod tests {
             "v26 adds no second identity: a connection id is still unique"
         );
 
-        // v25: an outbox row starts pending, untried and undelivered; its id is the
-        // idempotency key.
         let insert_event =
             "INSERT INTO events_outbox (id, type, payload, created_at, next_attempt_at) \
              VALUES ('e', 'connection.degraded', '{}', 1, 1)";
@@ -1953,7 +1533,6 @@ mod tests {
             "no secret is stored, never edited"
         );
 
-        // v27: a suite/case/run/result chain, each with its nullable fields unset.
         c.execute(
             "INSERT INTO eval_suites (id, name, created_at, updated_at) VALUES ('s', 'smoke', 1, 1)",
             [],
@@ -2003,8 +1582,6 @@ mod tests {
         );
     }
 
-    /// v42 → v43: the refusal column lands NULL, so every existing account reads exactly as
-    /// before — routing as it did, with no provider verdict recorded against it.
     #[test]
     fn upgrades_from_v42_landing_v43_connection_refusal() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2032,8 +1609,6 @@ mod tests {
         );
     }
 
-    /// v35 → v36: existing keys read as `user` with no sealed secret, and only one key
-    /// per system kind can exist.
     #[test]
     fn upgrades_from_v35_landing_v36_key_kind() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2067,7 +1642,6 @@ mod tests {
         );
     }
 
-    /// v33 → v34: quota ping tables and the sample index land empty.
     #[test]
     fn upgrades_from_v33_landing_v34_quota_pings() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2100,7 +1674,6 @@ mod tests {
         assert_eq!(timezone, "UTC");
     }
 
-    /// v37 → v38: the preferred-provider table is gone, including any stored choice.
     #[test]
     fn upgrades_from_v37_dropping_model_preferences() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2118,8 +1691,6 @@ mod tests {
         assert!(!has_table(&c, "model_preferences"));
     }
 
-    /// v31 → v32: eval context and judge columns land nullable, leaving existing suites
-    /// and runs unchanged.
     #[test]
     fn upgrades_from_v31_landing_v32_eval_context_and_judge() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2163,8 +1734,6 @@ mod tests {
         assert_eq!(judge, None);
     }
 
-    /// v30 → v31: combo strategy columns land with fallback defaults and an existing
-    /// combo keeps its name, models and identity.
     #[test]
     fn upgrades_from_v30_landing_v31_combo_strategy() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2203,8 +1772,6 @@ mod tests {
         assert_eq!(created, 7, "identity and timestamp survive");
     }
 
-    /// v29 → v30: preset tables land, the default preset is seeded with the
-    /// all-models layout, and a hand insert picks up the column defaults.
     #[test]
     fn upgrades_from_v29_landing_v30_model_presets() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2271,8 +1838,6 @@ mod tests {
             );
         }
 
-        // The seed is the compatibility promise: one default, empty explicit items,
-        // auto-include on.
         let seed_layout = "{\"schema_version\":1,\"auto_include_new\":true,\"items\":[]}";
         let (name, scope, is_default, revision, layout, created_by): (
             String,
@@ -2312,7 +1877,6 @@ mod tests {
             .expect("one default");
         assert_eq!(defaults, 1);
 
-        // The seed's revision-1 snapshot starts history from the same document.
         let (snapshot_revision, snapshot_layout): (i64, String) = c
             .query_row(
                 "SELECT revision, layout_json FROM model_preset_versions \
@@ -2324,7 +1888,6 @@ mod tests {
         assert_eq!(snapshot_revision, 1);
         assert_eq!(snapshot_layout, seed_layout);
 
-        // Required columns are only id/name/layout/timestamps; the rest default.
         c.execute(
             "INSERT INTO model_presets (id, name, layout_json, created_at, updated_at) \
              VALUES ('p2', 'Writing', '{}', 1, 1)",
@@ -2340,7 +1903,6 @@ mod tests {
             .expect("defaults");
         assert_eq!((scope.as_str(), is_default, revision), ("global", 0, 1));
 
-        // One selection per user, and its preset id is required.
         c.execute(
             "INSERT INTO user_model_preferences (user_id, active_preset_id, updated_at) \
              VALUES ('u', 'p2', 1)",
@@ -2362,8 +1924,6 @@ mod tests {
             .is_err());
     }
 
-    /// v44 -> v45: `usage.fallback_reason` is added as a nullable TEXT column, existing
-    /// usage rows keep reading with NULL, and re-running `migrate` is a no-op.
     #[test]
     fn upgrades_from_v44_landing_v45_usage_fallback_reason() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2406,15 +1966,10 @@ mod tests {
             .expect("v45 row");
         assert_eq!(reason.as_deref(), Some("quota"));
 
-        // Re-running migrate on an already-upgraded DB must be idempotent.
         migrate(&mut c).expect("idempotent re-migrate");
         assert_eq!(user_version(&c), SCHEMA_VERSION);
     }
 
-    /// v45 -> v46: `api_keys.default_group` is added as a nullable TEXT column, existing
-    /// keys read NULL, existing free-form preset groups are backfilled with deterministic
-    /// unique slugs while provider buckets keep `slug: None`, and re-running `migrate` is
-    /// idempotent.
     #[test]
     fn upgrades_from_v45_landing_v46_default_group_and_group_slugs() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2477,8 +2032,6 @@ mod tests {
         assert_eq!(user_version(&c), SCHEMA_VERSION);
     }
 
-    /// v49 -> v50: the one-time data-migration ledger lands empty, a recorded marker
-    /// survives a re-run, and re-running `migrate` is a no-op.
     #[test]
     fn upgrades_from_v49_landing_v50_data_migrations() {
         let mut c = Connection::open_in_memory().expect("open");
@@ -2508,5 +2061,37 @@ mod tests {
             })
             .expect("marker survives");
         assert_eq!((name.as_str(), applied_at), ("legacy", 7));
+    }
+
+    #[test]
+    fn upgrades_from_v50_landing_v51_probe_runs() {
+        let mut c = Connection::open_in_memory().expect("open");
+        at_version(&mut c, 50);
+        assert_eq!(user_version(&c), 50);
+        assert!(!has_table(&c, "probe_runs"));
+
+        migrate(&mut c).expect("upgrade to v51");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+        assert!(has_table(&c, "probe_runs"));
+        assert!(has_index(&c, "probe_runs", "idx_probe_runs_model"));
+
+        c.execute(
+            "INSERT INTO probe_runs (id, model, kinds, status, created_at) \
+             VALUES ('r1', 'openai/gpt', '[\"context\"]', 'running', 5)",
+            [],
+        )
+        .expect("insert a run");
+        let results: String = c
+            .query_row("SELECT results FROM probe_runs WHERE id = 'r1'", [], |r| {
+                r.get(0)
+            })
+            .expect("default results");
+        assert_eq!(results, "[]");
+
+        migrate(&mut c).expect("idempotent re-migrate");
+        let count: i64 = c
+            .query_row("SELECT COUNT(*) FROM probe_runs", [], |r| r.get(0))
+            .expect("row survives");
+        assert_eq!(count, 1);
     }
 }
