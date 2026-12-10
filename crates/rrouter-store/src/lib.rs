@@ -9,6 +9,7 @@ mod store;
 mod teams;
 mod users;
 mod webhooks;
+mod writer;
 
 pub use audit::AuditEvent;
 pub use crypto::KEY_FILE_NAME;

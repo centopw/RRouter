@@ -159,64 +159,82 @@ impl Store {
         if self.team_by_name(&name).await?.is_some() {
             return Err(Error::BadRequest("that team name is already taken".into()));
         }
-        let team = Team {
-            id: Uuid::new_v4(),
-            name,
-            created_at: now(),
-            budget_tokens,
-            budget_micros,
-            budget_window,
-        };
-        self.conn()
-            .execute(
-                "INSERT INTO teams (id, name, created_at, budget_tokens, budget_micros, \
+        let name_owned = name.to_string();
+        crate::store::db(self, move |s| -> Result<Team> {
+            let name = name_owned.as_str();
+
+            let team = Team {
+                id: Uuid::new_v4(),
+                name: name.to_string(),
+                created_at: now(),
+                budget_tokens,
+                budget_micros,
+                budget_window,
+            };
+            s.conn()
+                .execute(
+                    "INSERT INTO teams (id, name, created_at, budget_tokens, budget_micros, \
                  budget_window) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    team.id.to_string(),
-                    team.name,
-                    team.created_at,
-                    sql_u64(team.budget_tokens),
-                    sql_u64(team.budget_micros),
-                    team.budget_window.as_str(),
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(team)
+                    params![
+                        team.id.to_string(),
+                        team.name,
+                        team.created_at,
+                        sql_u64(team.budget_tokens),
+                        sql_u64(team.budget_micros),
+                        team.budget_window.as_str(),
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(team)
+        })
+        .await
     }
 
     pub async fn teams(&self) -> Result<Vec<Team>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {TEAM_COLUMNS} FROM teams ORDER BY name ASC"
-            ))
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map([], row_to_team)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+        crate::store::db(self, move |s| -> Result<Vec<Team>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {TEAM_COLUMNS} FROM teams ORDER BY name ASC"
+                ))
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map([], row_to_team)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn team(&self, id: Uuid) -> Result<Option<Team>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE id = ?1"),
-                params![id.to_string()],
-                row_to_team,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<Option<Team>> {
+            s.conn()
+                .query_row(
+                    &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE id = ?1"),
+                    params![id.to_string()],
+                    row_to_team,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn team_by_name(&self, name: &str) -> Result<Option<Team>> {
-        self.conn()
-            .query_row(
-                &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE name = ?1"),
-                params![normalize_name(name)],
-                row_to_team,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        let name_owned = name.to_string();
+        crate::store::db(self, move |s| -> Result<Option<Team>> {
+            let name = name_owned.as_str();
+
+            s.conn()
+                .query_row(
+                    &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE name = ?1"),
+                    params![normalize_name(name)],
+                    row_to_team,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn update_team(&self, id: Uuid, patch: &TeamPatch) -> Result<Option<Team>> {
@@ -231,63 +249,75 @@ impl Store {
                 }
             }
         }
-        patch.apply(&mut team);
-        self.conn()
-            .execute(
-                "UPDATE teams SET name = ?2, budget_tokens = ?3, budget_micros = ?4, \
+        let patch_owned = patch.clone();
+        crate::store::db(self, move |s| -> Result<Option<Team>> {
+            let patch = &patch_owned;
+
+            patch.apply(&mut team);
+            s.conn()
+                .execute(
+                    "UPDATE teams SET name = ?2, budget_tokens = ?3, budget_micros = ?4, \
                  budget_window = ?5 WHERE id = ?1",
-                params![
-                    id.to_string(),
-                    team.name,
-                    sql_u64(team.budget_tokens),
-                    sql_u64(team.budget_micros),
-                    team.budget_window.as_str(),
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(Some(team))
+                    params![
+                        id.to_string(),
+                        team.name,
+                        sql_u64(team.budget_tokens),
+                        sql_u64(team.budget_micros),
+                        team.budget_window.as_str(),
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(Some(team))
+        })
+        .await
     }
 
     pub async fn delete_team(&self, id: Uuid) -> Result<bool> {
-        let mut conn = self.conn();
-        let tx = conn
-            .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        crate::store::db(self, move |s| -> Result<bool> {
+            let mut conn = s.conn();
+            let tx = conn
+                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+                .map_err(migrations::db_err)?;
+            let team = id.to_string();
+            let n = tx
+                .execute("DELETE FROM teams WHERE id = ?1", params![team])
+                .map_err(migrations::db_err)?;
+            if n == 0 {
+                return Ok(false);
+            }
+            tx.execute("DELETE FROM team_members WHERE team_id = ?1", params![team])
+                .map_err(migrations::db_err)?;
+            tx.execute(
+                "UPDATE api_keys SET team_id = NULL WHERE team_id = ?1",
+                params![team],
+            )
             .map_err(migrations::db_err)?;
-        let team = id.to_string();
-        let n = tx
-            .execute("DELETE FROM teams WHERE id = ?1", params![team])
+            tx.execute(
+                "UPDATE connections SET team_id = NULL WHERE team_id = ?1",
+                params![team],
+            )
             .map_err(migrations::db_err)?;
-        if n == 0 {
-            return Ok(false);
-        }
-        tx.execute("DELETE FROM team_members WHERE team_id = ?1", params![team])
-            .map_err(migrations::db_err)?;
-        tx.execute(
-            "UPDATE api_keys SET team_id = NULL WHERE team_id = ?1",
-            params![team],
-        )
-        .map_err(migrations::db_err)?;
-        tx.execute(
-            "UPDATE connections SET team_id = NULL WHERE team_id = ?1",
-            params![team],
-        )
-        .map_err(migrations::db_err)?;
-        tx.commit().map_err(migrations::db_err)?;
-        Ok(true)
+            tx.commit().map_err(migrations::db_err)?;
+            Ok(true)
+        })
+        .await
     }
 
     pub async fn team_members(&self, team_id: Uuid) -> Result<Vec<TeamMember>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(
-                "SELECT team_id, user_id, role, created_at FROM team_members \
+        crate::store::db(self, move |s| -> Result<Vec<TeamMember>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(
+                    "SELECT team_id, user_id, role, created_at FROM team_members \
                  WHERE team_id = ?1 ORDER BY created_at ASC, user_id ASC",
-            )
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map(params![team_id.to_string()], row_to_member)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+                )
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map(params![team_id.to_string()], row_to_member)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn add_team_member(
@@ -296,107 +326,128 @@ impl Store {
         user_id: Uuid,
         role: TeamRole,
     ) -> Result<TeamMember> {
-        if self.team(team_id).await?.is_none() {
-            return Err(Error::NotFound(format!("team {team_id}")));
-        }
-        if self.user(user_id).await?.is_none() {
-            return Err(Error::NotFound(format!("user {user_id}")));
-        }
-        self.conn()
-            .execute(
-                "INSERT INTO team_members (team_id, user_id, role, created_at) \
+        crate::store::db_async(self, move |s| async move {
+            if s.team(team_id).await?.is_none() {
+                return Err(Error::NotFound(format!("team {team_id}")));
+            }
+            if s.user(user_id).await?.is_none() {
+                return Err(Error::NotFound(format!("user {user_id}")));
+            }
+            s.conn()
+                .execute(
+                    "INSERT INTO team_members (team_id, user_id, role, created_at) \
                  VALUES (?1, ?2, ?3, ?4) \
                  ON CONFLICT(team_id, user_id) DO UPDATE SET role = excluded.role",
-                params![
-                    team_id.to_string(),
-                    user_id.to_string(),
-                    role.as_str(),
-                    now()
-                ],
-            )
-            .map_err(migrations::db_err)?;
-        self.team_member(team_id, user_id)
-            .await?
-            .ok_or_else(|| Error::Store("membership vanished after insert".into()))
+                    params![
+                        team_id.to_string(),
+                        user_id.to_string(),
+                        role.as_str(),
+                        now()
+                    ],
+                )
+                .map_err(migrations::db_err)?;
+            s.team_member(team_id, user_id)
+                .await?
+                .ok_or_else(|| Error::Store("membership vanished after insert".into()))
+        })
+        .await
     }
 
     pub async fn team_member(&self, team_id: Uuid, user_id: Uuid) -> Result<Option<TeamMember>> {
-        self.conn()
-            .query_row(
-                "SELECT team_id, user_id, role, created_at FROM team_members \
+        crate::store::db(self, move |s| -> Result<Option<TeamMember>> {
+            s.conn()
+                .query_row(
+                    "SELECT team_id, user_id, role, created_at FROM team_members \
                  WHERE team_id = ?1 AND user_id = ?2",
-                params![team_id.to_string(), user_id.to_string()],
-                row_to_member,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+                    params![team_id.to_string(), user_id.to_string()],
+                    row_to_member,
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn remove_team_member(&self, team_id: Uuid, user_id: Uuid) -> Result<bool> {
-        let n = self
-            .conn()
-            .execute(
-                "DELETE FROM team_members WHERE team_id = ?1 AND user_id = ?2",
-                params![team_id.to_string(), user_id.to_string()],
-            )
-            .map_err(migrations::db_err)?;
-        Ok(n > 0)
+        crate::store::db(self, move |s| -> Result<bool> {
+            let n = s
+                .conn()
+                .execute(
+                    "DELETE FROM team_members WHERE team_id = ?1 AND user_id = ?2",
+                    params![team_id.to_string(), user_id.to_string()],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(n > 0)
+        })
+        .await
     }
 
     pub async fn team_member_role(&self, team_id: Uuid, user_id: Uuid) -> Result<Option<TeamRole>> {
-        self.conn()
-            .query_row(
-                "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
-                params![team_id.to_string(), user_id.to_string()],
-                |r| Ok(TeamRole::from_stored(&r.get::<_, String>(0)?)),
-            )
-            .optional()
-            .map_err(migrations::db_err)
+        crate::store::db(self, move |s| -> Result<Option<TeamRole>> {
+            s.conn()
+                .query_row(
+                    "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
+                    params![team_id.to_string(), user_id.to_string()],
+                    |r| Ok(TeamRole::from_stored(&r.get::<_, String>(0)?)),
+                )
+                .optional()
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn teams_for_user(&self, user_id: Uuid) -> Result<Vec<Team>> {
-        let conn = self.conn();
-        let mut stmt = conn
-            .prepare(&format!(
-                "SELECT {TEAM_COLUMNS_T} FROM teams t JOIN team_members m ON m.team_id = t.id \
+        crate::store::db(self, move |s| -> Result<Vec<Team>> {
+            let conn = s.conn();
+            let mut stmt = conn
+                .prepare(&format!(
+                    "SELECT {TEAM_COLUMNS_T} FROM teams t JOIN team_members m ON m.team_id = t.id \
                  WHERE m.user_id = ?1 ORDER BY t.name ASC"
-            ))
-            .map_err(migrations::db_err)?;
-        let rows = stmt
-            .query_map(params![user_id.to_string()], row_to_team)
-            .map_err(migrations::db_err)?;
-        rows.map(|r| r.map_err(migrations::db_err)).collect()
+                ))
+                .map_err(migrations::db_err)?;
+            let rows = stmt
+                .query_map(params![user_id.to_string()], row_to_team)
+                .map_err(migrations::db_err)?;
+            rows.map(|r| r.map_err(migrations::db_err)).collect()
+        })
+        .await
     }
 
     pub async fn team_spend(&self, team_id: Uuid, since: Option<i64>) -> Result<TeamSpend> {
-        self.conn()
-            .query_row(
-                "SELECT count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
+        crate::store::db(self, move |s| -> Result<TeamSpend> {
+            s.conn()
+                .query_row(
+                    "SELECT count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
                         COALESCE(SUM(cost_micros), 0) \
                  FROM usage WHERE team_id = ?1 \
                  AND ts >= coalesce(?2, -9223372036854775808)",
-                params![team_id.to_string(), since],
-                |r| {
-                    Ok(TeamSpend {
-                        requests: r.get_u64(0)?,
-                        tokens: r.get_u64(1)?,
-                        cost_micros: r.get_u64(2)?,
-                    })
-                },
-            )
-            .map_err(migrations::db_err)
+                    params![team_id.to_string(), since],
+                    |r| {
+                        Ok(TeamSpend {
+                            requests: r.get_u64(0)?,
+                            tokens: r.get_u64(1)?,
+                            cost_micros: r.get_u64(2)?,
+                        })
+                    },
+                )
+                .map_err(migrations::db_err)
+        })
+        .await
     }
 
     pub async fn usage_team(&self, request_id: Uuid) -> Result<Option<Uuid>> {
-        let raw: Option<Option<String>> = self
-            .conn()
-            .query_row(
-                "SELECT team_id FROM usage WHERE request_id = ?1 LIMIT 1",
-                params![request_id.to_string()],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(migrations::db_err)?;
-        Ok(raw.flatten().and_then(|id| Uuid::parse_str(&id).ok()))
+        crate::store::db(self, move |s| -> Result<Option<Uuid>> {
+            let raw: Option<Option<String>> = s
+                .conn()
+                .query_row(
+                    "SELECT team_id FROM usage WHERE request_id = ?1 LIMIT 1",
+                    params![request_id.to_string()],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(migrations::db_err)?;
+            Ok(raw.flatten().and_then(|id| Uuid::parse_str(&id).ok()))
+        })
+        .await
     }
 }
