@@ -253,6 +253,7 @@ export type Team = {
   budget_tokens: number;
   budget_micros: number;
   budget_window: BudgetWindow;
+  allowed_models?: string[] | null;
   members: number;
   spend: TeamSpend;
   members_list?: TeamMember[];
@@ -263,6 +264,7 @@ export type UpdateTeam = Partial<{
   budget_tokens: number;
   budget_micros: number;
   budget_window: BudgetWindow;
+  allowed_models?: string[] | null;
 }>;
 
 
@@ -425,12 +427,14 @@ export type NewKey = { id: string; key: string };
 
 export type Alias = { alias: string; target: string };
 export type ComboStrategy = "fallback" | "round_robin" | "smart";
+export type ComboTier = "subscription" | "paid" | "free";
 
 export type Combo = {
   name: string;
   models: string[];
   strategy?: ComboStrategy;
   router_model?: string | null;
+  tier?: ComboTier | null;
 };
 
 export type Template = {
@@ -517,6 +521,30 @@ export type UsageDetail = {
   request: UsageEvent;
   attempts: RequestAttempt[];
 };
+
+export type ReplayResult = {
+  request_id: string | null;
+  replay_of: string;
+  model: string;
+  original_model: string | null;
+  status: number;
+  response: unknown;
+  original_response: unknown;
+};
+
+export function replayPath(requestId: string): string {
+  return `/api/usage/${encodeURIComponent(requestId)}/replay`;
+}
+
+export function replayRequest(requestId: string, model: string): Promise<ReplayResult> {
+  return api.post<ReplayResult>(replayPath(requestId), { model, stream: false });
+}
+
+export function replayBodyText(value: unknown): string {
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
+  return JSON.stringify(value, null, 2);
+}
 
 export type UsageBucket = {
   start: number;

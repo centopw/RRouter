@@ -9,6 +9,7 @@ pub mod egress_deploy;
 pub mod error;
 pub mod events;
 pub mod free_mode;
+pub mod guardrail;
 pub mod headers;
 pub mod logging;
 pub mod metrics;
@@ -259,6 +260,11 @@ pub fn app(state: Arc<AppState>) -> Router {
             axum::routing::delete(routes::usage::remove),
         )
         .route("/usage/{request_id}/capture", get(routes::usage::capture))
+        .route("/usage/{request_id}/replay", post(routes::replay::replay))
+        .route(
+            "/usage/requests/{request_id}/replay",
+            post(routes::replay::replay),
+        )
         .route(
             "/webhooks",
             get(routes::webhooks::list).post(routes::webhooks::create),
