@@ -2,6 +2,13 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.0 — 2026-12-11
+
+### Features
+
+- feat(ui): Bento Gateway dashboard ([`d9f3b94`](https://github.com/centopw/RRouter/commit/d9f3b941b1c6edc39b00fe30e1e0400732540cea))
+- feat(gateway): periodic model metadata sync and fetch from providers ([`b8839b4`](https://github.com/centopw/RRouter/commit/b8839b40d6b96ea3541fa783ab51c860b437c663))
+
 ## 0.43.0 — 2026-12-11
 
 ### Features
