@@ -35,6 +35,7 @@ struct Registry {
     cache_misses: u64,
     guardrail_input_blocks: u64,
     guardrail_output_blocks: u64,
+    external_guardrail: [[u64; 5]; 2],
     models: BTreeSet<String>,
     series_dropped: u64,
     pii: [u64; 12],
@@ -51,6 +52,52 @@ impl Stage {
         match self {
             Self::Input => "input",
             Self::Output => "output",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Input => 0,
+            Self::Output => 1,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExternalOutcome {
+    Allow,
+    Block,
+    Redact,
+    ErrorOpen,
+    ErrorClosed,
+}
+
+impl ExternalOutcome {
+    pub const ALL: [ExternalOutcome; 5] = [
+        ExternalOutcome::Allow,
+        ExternalOutcome::Block,
+        ExternalOutcome::Redact,
+        ExternalOutcome::ErrorOpen,
+        ExternalOutcome::ErrorClosed,
+    ];
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Allow => "allow",
+            Self::Block => "block",
+            Self::Redact => "redact",
+            Self::ErrorOpen => "error_open",
+            Self::ErrorClosed => "error_closed",
+        }
+    }
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Allow => 0,
+            Self::Block => 1,
+            Self::Redact => 2,
+            Self::ErrorOpen => 3,
+            Self::ErrorClosed => 4,
         }
     }
 }
@@ -156,6 +203,10 @@ pub fn guardrail_blocked(stage: Stage) {
         Stage::Input => reg.guardrail_input_blocks += 1,
         Stage::Output => reg.guardrail_output_blocks += 1,
     }
+}
+
+pub fn external_decision(stage: Stage, outcome: ExternalOutcome) {
+    lock().external_guardrail[stage.index()][outcome.index()] += 1;
 }
 
 pub fn pii_redacted(stage: RedactStage, report: &crate::redaction::RedactionReport) {
@@ -291,6 +342,21 @@ impl Registry {
             Stage::Output.as_str(),
             reg.guardrail_output_blocks
         ));
+
+        out.push_str(
+            "# HELP rrouter_guardrail_external_total External guardrail callout decisions, by stage and result. errors follow the fail-open setting.\n",
+        );
+        out.push_str("# TYPE rrouter_guardrail_external_total counter\n");
+        for stage in [Stage::Input, Stage::Output] {
+            for outcome in ExternalOutcome::ALL {
+                out.push_str(&format!(
+                    "rrouter_guardrail_external_total{{stage=\"{}\",result=\"{}\"}} {}\n",
+                    stage.as_str(),
+                    outcome.as_str(),
+                    reg.external_guardrail[stage.index()][outcome.index()]
+                ));
+            }
+        }
 
         out.push_str(
             "# HELP rrouter_trace_context_rejected_total Inbound W3C trace contexts rejected, by reason. The request is served with a fresh trace.\n",
