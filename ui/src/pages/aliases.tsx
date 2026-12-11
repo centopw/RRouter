@@ -12,8 +12,10 @@ import {
   Field,
   Input,
   Modal,
+  Meter,
   PageHeader,
 } from "../components/ui";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { IconButton } from "../components/atoms";
 import { DataTable, type Column } from "../components/table";
 import { ModelSelect } from "../components/model-select";
@@ -103,6 +105,14 @@ export default function Aliases() {
     editing || canonical === ""
       ? undefined
       : aliasList.find((item) => canonicalSlug(item.alias) === canonical);
+  const aliasStats = (() => {
+    const providers = new Set(aliasList.map((row) => row.target.split("/")[0] ?? row.target));
+    const targets = new Map<string, number>();
+    for (const row of aliasList) targets.set(row.target, (targets.get(row.target) ?? 0) + 1);
+    const shared = [...targets.values()].filter((count) => count > 1).length;
+    return { providers: providers.size, shared };
+  })();
+
   const nameError = clash
     ? `An alias named “${clash.alias}” already exists. Edit it to change its target.`
     : undefined;
@@ -160,6 +170,37 @@ export default function Aliases() {
           </Button>
         }
       />
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          label="Aliases"
+          value={aliasList.length}
+          suffix={aliasList.length === 1 ? "name" : "names"}
+          tone="info"
+          detail="Stable client-facing ids"
+        />
+        <KpiTile
+          label="Providers"
+          value={aliasStats.providers}
+          suffix={aliasStats.providers === 1 ? "upstream" : "upstreams"}
+          tone="accent"
+          detail="Reached through aliases"
+        />
+        <KpiTile
+          label="Shared targets"
+          value={aliasStats.shared}
+          tone={aliasStats.shared > 0 ? "warn" : "neutral"}
+          detail={aliasStats.shared > 0 ? "Several aliases point here" : "Every alias is distinct"}
+        />
+        <KpiTile
+          label="Coverage"
+          value={aliasList.length > 0 ? "100" : "0"}
+          suffix="%"
+          tone={aliasList.length > 0 ? "pos" : "neutral"}
+          meter={<Meter percent={aliasList.length > 0 ? 100 : 0} label="Alias table coverage" />}
+          detail="Names resolvable by clients"
+        />
+      </div>
 
       <Modal
         open={drawerOpen}

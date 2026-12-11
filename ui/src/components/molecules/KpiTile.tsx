@@ -18,7 +18,7 @@ export function KpiIcon({ tone = "info", children }: { tone?: KpiTone; children:
     <span
       aria-hidden
       className={cx(
-        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] sm:h-9 sm:w-9",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] sm:h-9 sm:w-9",
         ICON_TONES[tone],
       )}
     >
@@ -60,7 +60,7 @@ export function KpiTile({
       <div className="flex min-w-0 flex-1 flex-col gap-1">
         <span className="truncate text-caption font-medium text-muted">{label}</span>
         <div className="flex min-w-0 items-baseline gap-1 tnum">
-          <span className="truncate font-semibold text-fg text-kpi max-sm:text-[22px] max-sm:leading-tight">
+          <span className="truncate font-display font-bold text-fg text-kpi max-sm:text-[22px] max-sm:leading-tight">
             {value}
           </span>
           {suffix ? (
@@ -101,7 +101,7 @@ export function KpiTile({
           type="button"
           onClick={onClick}
           aria-pressed={active}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-[var(--radius-card)] p-3 text-left transition-colors hover:bg-[var(--color-row-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] sm:gap-3 sm:p-4"
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-[var(--radius-surface)] p-4 text-left transition-colors hover:bg-[var(--color-row-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] sm:gap-3 sm:p-5"
         >
           {inner}
         </button>
@@ -112,7 +112,7 @@ export function KpiTile({
   return (
     <Card
       as="article"
-      className={cx("flex min-w-0 items-start gap-2.5 p-3 sm:gap-3 sm:p-4", className)}
+      className={cx("flex min-w-0 items-start gap-2.5 p-4 sm:gap-3 sm:p-5", className)}
     >
       {inner}
     </Card>

@@ -195,7 +195,7 @@ export function Shell() {
 
   if (adminRequired) return <AdminGate onUnlock={() => setAdminRequired(false)} />;
   return (
-    <div className="fixed inset-0 flex flex-col overflow-hidden min-[820px]:flex-row">
+    <div className="fixed inset-0 flex flex-col overflow-hidden min-[1024px]:flex-row">
       <a href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-body focus:font-semibold focus:text-[var(--color-accent-ink)]">
         Skip to content
@@ -204,8 +204,8 @@ export function Shell() {
         status={status} groups={groups} collapsed={collapsed} onCollapse={toggleRail} onSearch={() => setPaletteOpen(true)} />
       <MobileNavigation name={name} logo={logo} page={page} status={status} groups={groups} onSearch={() => setPaletteOpen(true)} />
       <main ref={mainRef} id="main-content" tabIndex={-1}
-        className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-4 py-4 focus:outline-none min-[820px]:px-10 min-[820px]:pb-14 min-[820px]:pt-8">
-        <div className="mx-auto w-full max-w-[1160px]">
+        className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6 focus:outline-none min-[1024px]:px-6 min-[1024px]:pb-12 min-[1024px]:pt-8">
+        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-8">
           {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}
           <div key={pathname} className="page-enter">
             <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>

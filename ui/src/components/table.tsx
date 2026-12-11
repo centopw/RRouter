@@ -270,7 +270,7 @@ export function DataTable<T>({
                     scope="col"
                     style={column.width ? { width: column.width } : undefined}
                     className={cx(
-                      "border-b border-line bg-surface font-semibold text-ink-soft",
+                      "border-b border-line bg-surface font-semibold text-muted",
                       headerCellPad,
                       column.align === "right" && "text-right tnum",
                       stickyHeader && "sticky top-0 z-20",
@@ -443,7 +443,7 @@ export function DataTable<T>({
                     aria-sort={ariaSort}
                     style={column.width ? { width: column.width } : undefined}
                     className={cx(
-                      "border-b border-line bg-surface font-semibold text-ink-soft",
+                      "border-b border-line bg-surface font-semibold text-muted",
                       headerCellPad,
                       column.align === "right" && "text-right tnum",
                       stickyHeader && "sticky top-0 z-20",
@@ -459,7 +459,7 @@ export function DataTable<T>({
                         type="button"
                         onClick={() => toggleSort(column.key)}
                         className={cx(
-                          "inline-flex items-center gap-1 rounded-[var(--radius-input)] font-semibold text-ink-soft transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text",
+                          "inline-flex items-center gap-1 rounded-[var(--radius-control)] font-semibold text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text",
                           column.align === "right" && "ml-auto flex-row-reverse",
                         )}
                       >
@@ -644,7 +644,7 @@ export function PaginationBar({ pagination }: { pagination: Pagination }) {
             value={size}
             onChange={(event) => onSize(Number(event.target.value))}
             aria-label={`${noun} per page`}
-            className="h-7 rounded-[var(--radius-input)] border border-line bg-surface px-1.5 text-caption text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="h-7 rounded-[var(--radius-control)] border border-line bg-surface px-1.5 text-caption text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             {sizes.map((option) => (
               <option key={option} value={option}>
@@ -713,7 +713,7 @@ function PageButton({
       aria-label={label}
       aria-current={current ? "page" : undefined}
       className={cx(
-        "flex h-7 min-w-7 items-center justify-center rounded-[var(--radius-input)] px-1.5 text-caption tnum transition-colors",
+        "flex h-7 min-w-7 items-center justify-center rounded-[var(--radius-control)] px-1.5 text-caption tnum transition-colors",
         current
           ? "bg-accent font-semibold text-[var(--color-accent-ink)]"
           : "text-muted hover:bg-surface-3 hover:text-fg disabled:text-faint",

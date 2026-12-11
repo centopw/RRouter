@@ -22,10 +22,10 @@ export function DesktopSidebar({
   const { theme } = useAppearance();
   return (
     <aside className={cx(
-      "hidden shrink-0 flex-col border-r border-line bg-[var(--color-sidebar)] transition-[width] duration-200 min-[820px]:flex",
-      collapsed ? "w-[68px]" : "w-[236px]",
+      "hidden shrink-0 flex-col border-r border-line bg-[var(--color-sidebar)] transition-[width] duration-200 min-[1024px]:flex",
+      collapsed ? "w-[68px]" : "w-[240px]",
     )}>
-        <div className={cx("flex items-center gap-2 pt-3", collapsed ? "justify-center px-2" : "px-3")}>
+        <div className={cx("flex items-center gap-2 pt-4", collapsed ? "justify-center px-2" : "px-4")}>
           {collapsed ? (
             <button
               type="button"
@@ -86,11 +86,11 @@ export function DesktopSidebar({
           )}
         </div>
 
-        <div className={collapsed ? "px-2 pb-1 pt-3" : "px-3 pb-2 pt-2"}>
+        <div className={collapsed ? "px-2 pb-1 pt-3" : "px-4 pb-1 pt-3"}>
           <JumpButton onClick={onSearch} collapsed={collapsed} />
         </div>
 
-      <nav aria-label="Dashboard" className="nav-scroll mt-2 min-h-0 flex-1 overflow-auto px-2 pb-3">
+      <nav aria-label="Dashboard" className="nav-scroll mt-1 min-h-0 flex-1 overflow-auto px-3 pb-3">
         <NavLinks groups={groups} collapsed={collapsed} />
       </nav>
       <StarLink collapsed={collapsed} />

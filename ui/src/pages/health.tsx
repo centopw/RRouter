@@ -2,7 +2,8 @@ import { useState } from "react";
 import { QueryContent } from "../components/query-content";
 import { Link } from "react-router-dom";
 import { DataTable, type Column } from "../components/table";
-import { Badge, Button, Card, CardHeader, Dot, PageHeader } from "../components/ui";
+import { Badge, Button, Card, CardHeader, Dot, PageHeader, SectionLabel } from "../components/ui";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { ApiError, type Connection } from "../lib/api";
 import { useConnections, useReady, useSystem } from "../lib/queries";
 import { uptime } from "../lib/format";
@@ -224,35 +225,62 @@ export function Health() {
       </p>
 
       <QueryContent query={keepSnapshot(system)} label="gateway status">
-        <div className="grid gap-3 md:grid-cols-3">
-          <Card className="px-5 py-4">
-            <div className="text-small text-muted">Version</div>
-            <div className="mt-1 text-subtitle font-semibold tnum">v{system.data?.version ?? "—"}</div>
-            <div className="mt-2 text-caption text-faint tnum">
-              uptime {system.data ? uptime(system.data.uptime_secs) : "—"}
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+          <div className="grid grid-cols-2 gap-3 xl:col-span-7">
+            <KpiTile
+              label="Version"
+              value={`v${system.data?.version ?? "—"}`}
+              tone="info"
+              detail={`uptime ${system.data ? uptime(system.data.uptime_secs) : "—"}`}
+            />
+            <KpiTile
+              label="Connections"
+              value={counts?.active_connections ?? "—"}
+              suffix={`/ ${counts?.connections ?? 0} active`}
+              tone={degraded.length > 0 ? "warn" : "pos"}
+              detail={
+                connections.data ? `${degraded.length} in backoff` : "Backoff status unavailable"
+              }
+            />
+            <KpiTile
+              label="API keys"
+              value={counts?.api_keys ?? 0}
+              tone="accent"
+              detail={system.data?.require_api_key ? "enforced" : "not enforced"}
+            />
+            <KpiTile
+              label="Aliases / combos"
+              value={`${counts?.aliases ?? 0} / ${counts?.combos ?? 0}`}
+              tone="neutral"
+              detail={`${(counts?.disabled_models ?? 0).toLocaleString()} disabled models`}
+            />
+          </div>
+          <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
+            <div className="flex items-center justify-between gap-2">
+              <SectionLabel>Readiness</SectionLabel>
+              <span className="font-mono text-caption tabular-nums text-faint">every 5 s</span>
             </div>
-          </Card>
-          <Card className="px-5 py-4">
-            <div className="text-small text-muted">Connections</div>
-            <div className="mt-1 text-subtitle font-semibold tnum">
-              {counts?.active_connections ?? "—"}
-              <span className="text-body font-normal text-faint tnum"> / {counts?.connections ?? 0} active</span>
+            <div className="flex items-center gap-2">
+              <Dot tone={readiness.tone === "neutral" ? "muted" : readiness.tone} />
+              <span className="text-small font-medium text-fg">{readiness.label}</span>
             </div>
-            <div className="mt-2 text-caption text-faint tnum">
-              {connections.data ? `${degraded.length} in backoff` : "Backoff status unavailable"}
-            </div>
-          </Card>
-          <Card className="px-5 py-4">
-            <div className="text-small text-muted">API keys</div>
-            <div className="mt-1 text-subtitle font-semibold tnum">{counts?.api_keys ?? 0}</div>
-            <div className="mt-2 text-caption text-faint">
-              {system.data?.require_api_key ? "enforced" : "not enforced"}
-            </div>
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-3 text-caption">
+              <div>
+                <dt className="text-faint">source</dt>
+                <dd className="font-mono tabular-nums text-fg">{readiness.via}</dd>
+              </div>
+              <div>
+                <dt className="text-faint">updated</dt>
+                <dd className="font-mono tabular-nums text-fg">
+                  {answeredAt === 0 ? "—" : clock(answeredAt)}
+                </dd>
+              </div>
+            </dl>
           </Card>
         </div>
 
-        <div className="mt-3 grid gap-3 lg:grid-cols-2">
-          <Card>
+        <div className="mt-3 grid grid-cols-1 gap-3 xl:grid-cols-12">
+          <Card className="xl:col-span-7">
             <CardHeader title="Connected providers" />
             <div className="px-5 pb-4">
               {counts?.providers.length ? (
@@ -268,7 +296,7 @@ export function Health() {
               )}
             </div>
           </Card>
-          <Card>
+          <Card className="xl:col-span-5">
             <CardHeader title="Configuration" />
             <dl className="space-y-2 px-5 pb-4 text-body">
               {configuration.map(([term, value]) => (

@@ -3,9 +3,9 @@ import { cx } from "../../lib/cx";
 import { controlInvalid, controlSurface, type ControlSize } from "./Input";
 
 const TEXTAREA_SIZES: Record<ControlSize, string> = {
-  sm: "px-2 py-1.5 text-small",
-  md: "px-2.5 py-2 text-body",
-  lg: "px-3.5 py-2.5 text-body",
+  sm: "px-2 py-1.5 text-label-md",
+  md: "px-2.5 py-2 text-label-lg",
+  lg: "px-3.5 py-2.5 text-label-lg",
 };
 
 export function Textarea({

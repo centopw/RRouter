@@ -6,10 +6,12 @@ import {
   Button,
   Card,
   CopyButton,
+  Dot,
   Field,
   Input,
   ErrorNote,
   PageHeader,
+  SectionLabel,
   Segmented,
   Select,
 } from "../components/ui";
@@ -132,7 +134,8 @@ export default function QuickStart() {
   return (
     <>
       <PageHeader title="Quick start" subtitle="Connect your app to this gateway." />
-      <Card className="mb-4 grid gap-5 p-5 md:grid-cols-2">
+      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
+      <Card className="grid gap-5 p-5 md:grid-cols-2 xl:col-span-7">
         <Field label="Client" hint="The guide below updates when you choose a client.">
           <Select
             value={guide.id}
@@ -217,6 +220,49 @@ export default function QuickStart() {
           </Field>
         </div>
       </Card>
+
+      <Card className="flex flex-col justify-between gap-3 p-5 xl:col-span-5">
+        <div className="flex items-center justify-between gap-2">
+          <SectionLabel>Gateway</SectionLabel>
+          <Badge tone="pos">
+            <Dot tone="pos" />
+            online
+          </Badge>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2">
+            <span className="min-w-0 truncate font-mono text-small text-fg">{openai}</span>
+            <CopyButton value={openai} label="Copy" className="h-7 shrink-0 px-2 text-caption" />
+          </div>
+          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2">
+            <span className="min-w-0 truncate font-mono text-small text-fg">{origin}</span>
+            <CopyButton value={origin} label="Copy" className="h-7 shrink-0 px-2 text-caption" />
+          </div>
+        </div>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-3 text-caption">
+          <div>
+            <dt className="text-faint">wire format</dt>
+            <dd className="font-medium text-fg">{PROTOCOL_LABELS[protocol]}</dd>
+          </div>
+          <div>
+            <dt className="text-faint">models</dt>
+            <dd className="font-mono tabular-nums text-fg">
+              {availableModels.length.toLocaleString()} available
+            </dd>
+          </div>
+          <div>
+            <dt className="text-faint">api key</dt>
+            <dd className="text-fg">
+              {minted ? "minted just now" : apiKey.trim() ? "custom" : "not set"}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-faint">client</dt>
+            <dd className="truncate text-fg">{guide.name}</dd>
+          </div>
+        </dl>
+      </Card>
+      </div>
 
       {creatingKey ? (
         <CreateKeyModal

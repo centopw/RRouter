@@ -35,11 +35,11 @@ export function PageHeader({
   }, [title]);
 
   return (
-    <header ref={header} className="mb-5 sm:mb-6">
+    <header ref={header} className="mb-6">
       <div className="flex flex-wrap items-start justify-between gap-x-6 gap-y-3">
         <div className="min-w-0 flex-[1_1_18rem]">
-          <Heading level={1} tabIndex={-1} className="text-balance">{title}</Heading>
-          {subtitle ? <Text as="p" tone="muted" className="mt-1 max-w-[72ch] text-pretty">{subtitle}</Text> : null}
+          <Heading level={1} tabIndex={-1} className="text-balance font-display min-[1024px]:text-[34px] min-[1024px]:leading-[40px] min-[1024px]:tracking-[-0.5px]">{title}</Heading>
+          {subtitle ? <Text as="p" tone="muted" className="mt-1.5 max-w-[72ch] text-pretty text-body">{subtitle}</Text> : null}
         </div>
         {actions ? <Inline gap="sm" wrap>{actions}</Inline> : null}
       </div>

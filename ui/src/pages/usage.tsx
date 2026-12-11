@@ -359,7 +359,7 @@ export default function UsagePage() {
         />
       </QueryContent>
 
-      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_316px]">
+      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         <TrackedProvidersTable
           accounts={trackedAccounts}
           rangeLabel={range.id}
@@ -384,7 +384,7 @@ export default function UsagePage() {
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1fr)_316px]">
+      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
         {trendQuery.isError ? (
           <ErrorNote title="Could not load usage trend" error={trendQuery.error} onRetry={() => void trendQuery.refetch()} />
         ) : <UsageTrendCard

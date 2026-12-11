@@ -439,6 +439,8 @@ export default function Providers() {
               trafficLoaded={trafficLoaded}
               trafficFailed={trafficFailed}
               onRetryTraffic={() => void usage24h.refetch()}
+              onAddProvider={openAdd}
+              onOpenCodes={() => setCodesOpen(true)}
             />
           ) : null}
           <ProviderInventory
