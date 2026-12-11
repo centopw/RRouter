@@ -2,6 +2,38 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.42.0 — 2026-12-11
+
+### Features
+
+- feat(routing): Ollama native support, routing rules, sticky and load-aware strategies, budget diversion ([`1b16922`](https://github.com/centopw/RRouter/commit/1b16922e5ec7b350441210472030aa2496b417a2))
+- feat(gateway): wire retry policy, health, context fit, cache breakpoints, attribution and Retry-After ([`a0d052d`](https://github.com/centopw/RRouter/commit/a0d052df1dc2ba97de9484a84b52c8052a0339a5))
+- feat(ops): paid-path liveness probes, health and budget webhooks, usage attribution filters ([`982b7f3`](https://github.com/centopw/RRouter/commit/982b7f3515cca8bdf151107d7f02866805517bfe))
+- feat(translate): place Anthropic prompt-cache breakpoints automatically ([`93bc76c`](https://github.com/centopw/RRouter/commit/93bc76c61c727a422f22b8edbd22e7128575800e))
+- feat(store): attribute usage to end users and tags ([`ae02609`](https://github.com/centopw/RRouter/commit/ae026093da244ad20fdd5a0445b7c64d5becaaf2))
+- feat(router): error-class retry policy, rolling candidate health, provider sort and context fit ([`0779bfd`](https://github.com/centopw/RRouter/commit/0779bfdebb9c357de3c8b49da95029a4eff6a189))
+
+### Bug Fixes
+
+- fix(deploy): mount a writable /tmp under the read-only root filesystem ([`bdcb2a4`](https://github.com/centopw/RRouter/commit/bdcb2a47738f0c9e89cabf87d09ad7daacc882f3))
+- fix(ui): load the theme bootstrap from a file so the CSP allows it ([`8cf1a46`](https://github.com/centopw/RRouter/commit/8cf1a468f3aff37a003e8b5e6e5420f89363e208))
+- fix(gateway): let internal probe and eval calls through auth, cache admission lookups ([`83bc606`](https://github.com/centopw/RRouter/commit/83bc6065ecf94f9f9860bb5befbe72bd603927ca))
+- fix(store): keep SQLite temp data in memory and pool read-only connections ([`58f5711`](https://github.com/centopw/RRouter/commit/58f57117d9333c8c47e9fba8724cb2ca56bfe0ad))
+- fix(gateway): authenticate before admission, account for disconnects, drain usage on shutdown ([`d591bf4`](https://github.com/centopw/RRouter/commit/d591bf4d0bf2b4dd368ada596418c5de4bc80e61))
+- fix(router): commit streams at the first real frame, bound timeouts and reads, epoch-bound breaker success ([`6fb8913`](https://github.com/centopw/RRouter/commit/6fb8913b9ff081103b606c78272d842cfd77791b))
+- fix(translate): harden stream decoders against truncation, huge indices and lost signatures ([`f98f24c`](https://github.com/centopw/RRouter/commit/f98f24c3aecc179ad943b11a1e94cc55e7c9d359))
+- fix(store): run SQLite on the blocking pool with one bounded batched writer ([`28d839b`](https://github.com/centopw/RRouter/commit/28d839b086f82f5788dcd11a6d85c4403bf98ee5))
+
+### Documentation
+
+- docs(bench): record the post-pool benchmark run ([`aa7bfad`](https://github.com/centopw/RRouter/commit/aa7bfad508bd6058f9b16b674a5aac1c5921ff56))
+- docs: production plan, architecture, feature matrix, risk register, verification and maintenance ([`6f3f71f`](https://github.com/centopw/RRouter/commit/6f3f71f5e578234fdbe4771e07d4cfb4b494836c))
+
+### Other Changes
+
+- test(bench): add load generator, codec benches and the first baseline ([`0abed21`](https://github.com/centopw/RRouter/commit/0abed212ae7f17c4a82e60f0d481eed9ac23b658))
+- test(gateway): add a chaos fault-injection harness and soak script ([`703da96`](https://github.com/centopw/RRouter/commit/703da9646c89dc6545ba0e30a3b892684303f872))
+
 ## 0.41.1 — 2026-12-11
 
 ### Bug Fixes
