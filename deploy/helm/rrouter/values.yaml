@@ -39,6 +39,13 @@ ingress:
           pathType: Prefix
   tls: []
 
+# The container runs with a read-only root filesystem. /tmp is an emptyDir mounted
+# there so anything that needs scratch space (SQLite temp files, native libs) works;
+# TMPDIR and SQLITE_TMPDIR point at it.
+tmp:
+  # Upper bound for the /tmp emptyDir. The default medium is node disk, capped here.
+  sizeLimit: 256Mi
+
 resources:
   requests:
     cpu: 100m

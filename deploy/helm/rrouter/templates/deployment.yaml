@@ -47,6 +47,10 @@ spec:
               value: {{ .Values.requireApiKey | quote }}
             - name: RUST_LOG
               value: {{ .Values.rustLog | quote }}
+            - name: TMPDIR
+              value: /tmp
+            - name: SQLITE_TMPDIR
+              value: /tmp
             {{- if or .Values.admin.existingSecret .Values.admin.value }}
             - name: RROUTER_ADMIN_TOKEN
               valueFrom:
@@ -64,6 +68,8 @@ spec:
           volumeMounts:
             - name: data
               mountPath: /data
+            - name: tmp
+              mountPath: /tmp
           livenessProbe:
             exec:
               command: ["/usr/local/bin/rrouter", "--healthcheck"]
@@ -89,6 +95,9 @@ spec:
           {{- else }}
           emptyDir: {}
           {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: {{ .Values.tmp.sizeLimit }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
