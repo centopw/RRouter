@@ -32,15 +32,22 @@ import {
   baseUrlProblem,
   codeProblemFor,
   connectionLabel,
-  currencyProblem,
+  CURRENCY_PRESETS,
+  currencyCodeProblem,
+  currencyHint,
+  currencyPreset,
+  currencyRateFor,
+  currencySettingsDirty,
   credentialShapeOf,
   derivedIdentifiers,
   freeRpmProblem,
   intProblem,
   isCustomConnection,
   needsBaseUrlOverride,
+  OTHER_CURRENCY,
   proxyProblem,
-  unitsPerUsd,
+  unitsProblem,
+  usdRateToUnits,
   useInvalidateProviders,
   type ConnectionTestResult,
 } from "./types";
@@ -88,7 +95,10 @@ export function ConnectionDrawer({
   const [code, setCode] = useState(spec?.code ?? "");
   const savedCode = useRef<string | null>(null);
   const [currency, setCurrency] = useState(spec?.currency ?? "USD");
-  const [usdRate, setUsdRate] = useState(String(spec?.usd_rate ?? 1));
+  const [otherCurrency, setOtherCurrency] = useState(
+    !currencyPreset(spec?.currency ?? "USD"),
+  );
+  const [units, setUnits] = useState(usdRateToUnits(spec?.usd_rate ?? 1));
   const [team, setTeam] = useState(connection.team_id ?? "");
   const [priority, setPriority] = useState(String(connection.priority));
   const [weight, setWeight] = useState(String(connection.weight));
@@ -119,7 +129,8 @@ export function ConnectionDrawer({
       setCode(storedCode);
     }
     setCurrency(spec?.currency ?? "USD");
-    setUsdRate(String(spec?.usd_rate ?? 1));
+    setOtherCurrency(!currencyPreset(spec?.currency ?? "USD"));
+    setUnits(usdRateToUnits(spec?.usd_rate ?? 1));
     setTeam(connection.team_id ?? "");
     setPriority(String(connection.priority));
     setWeight(String(connection.weight));
@@ -167,11 +178,16 @@ export function ConnectionDrawer({
   const codeDirty = codeEditable && code.trim() !== spec.code;
 
   const currencyEditable = spec !== undefined;
-  const currencyProblemText = currencyEditable ? currencyProblem(currency, usdRate) : null;
+  const currencyCode = currency.trim().toUpperCase();
+  const preset = currencyPreset(currencyCode);
+  const currencyChoice = otherCurrency ? OTHER_CURRENCY : (preset?.code ?? OTHER_CURRENCY);
+  const currencyProblemText =
+    currencyEditable && otherCurrency ? currencyCodeProblem(currencyCode) : null;
+  const unitsProblemText =
+    !currencyEditable || currencyCode === "USD" ? null : unitsProblem(units);
   const currencyDirty =
     currencyEditable &&
-    (currency.trim().toUpperCase() !== (spec.currency ?? "USD") ||
-      Number(usdRate.trim()) !== (spec.usd_rate ?? 1));
+    currencySettingsDirty(currencyCode, units, spec.currency ?? "USD", spec.usd_rate ?? 1);
 
   const connectionDirty =
     nextName !== connection.name ||
@@ -193,7 +209,8 @@ export function ConnectionDrawer({
     proxyProblemText !== null ||
     freeRpmProblemText !== null ||
     codeProblemText !== null ||
-    currencyProblemText !== null;
+    currencyProblemText !== null ||
+    unitsProblemText !== null;
 
   const currentTest = lastTest && lastTest.id === connection.id ? lastTest : null;
   const status = accountStatus(connection, quota, subscription, spec ? [spec] : undefined);
@@ -233,7 +250,7 @@ export function ConnectionDrawer({
           {
             ...(codeDirty ? { code: code.trim() } : {}),
             ...(currencyDirty
-              ? { currency: currency.trim().toUpperCase(), usd_rate: Number(usdRate.trim()) }
+              ? { currency: currencyCode, usd_rate: currencyRateFor(currencyCode, units) }
               : {}),
           },
         );
@@ -507,30 +524,68 @@ export function ConnectionDrawer({
               {currencyEditable ? (
                 <Field
                   label="Pricing currency"
-                  hint={
-                    unitsPerUsd(usdRate)
-                      ? `Prices this provider publishes are in ${currency.trim().toUpperCase() || "?"}; 1 USD = ${unitsPerUsd(usdRate)} ${currency.trim().toUpperCase() || "units"}. Applied when models are next synced; costs stay in USD.`
-                      : "Prices this provider publishes are converted to USD at import."
-                  }
-                  error={currencyProblemText ?? undefined}
+                  hint={currencyHint(currencyCode, units)}
+                  error={currencyProblemText ?? unitsProblemText ?? undefined}
                 >
-                  <div className="flex gap-2">
-                    <Input
-                      value={currency}
-                      onChange={(value) => patchField(() => setCurrency(value))}
-                      placeholder="USD"
+                  <div className="flex flex-col gap-2">
+                    <Select
+                      value={currencyChoice}
+                      onChange={(next) =>
+                        patchField(() => {
+                          if (next === OTHER_CURRENCY) {
+                            if (!otherCurrency) {
+                              setOtherCurrency(true);
+                              if (preset) {
+                                setCurrency("");
+                                setUnits("");
+                              }
+                            }
+                            return;
+                          }
+                          setOtherCurrency(false);
+                          setCurrency(next);
+                          setUnits(String(currencyPreset(next)?.units ?? 1));
+                        })
+                      }
                       ariaLabel="pricing currency"
-                      mono
                       disabled={busy}
-                    />
-                    <Input
-                      value={usdRate}
-                      onChange={(value) => patchField(() => setUsdRate(value))}
-                      placeholder="USD per 1 unit"
-                      ariaLabel="USD per 1 unit of the currency"
-                      mono
-                      disabled={busy}
-                    />
+                      invalid={currencyProblemText !== null}
+                    >
+                      {CURRENCY_PRESETS.map((option) => (
+                        <option key={option.code} value={option.code}>
+                          {option.code}
+                        </option>
+                      ))}
+                      <option value={OTHER_CURRENCY}>Other…</option>
+                    </Select>
+                    {otherCurrency ? (
+                      <Input
+                        value={currency}
+                        onChange={(value) => patchField(() => setCurrency(value))}
+                        placeholder="AUD"
+                        ariaLabel="pricing currency code"
+                        mono
+                        disabled={busy}
+                        invalid={currencyProblemText !== null}
+                      />
+                    ) : null}
+                    {currencyCode === "USD" ? null : (
+                      <div className="flex items-center gap-2 text-small text-muted">
+                        <span className="whitespace-nowrap">1 USD =</span>
+                        <div className="w-36">
+                          <Input
+                            value={units}
+                            onChange={(value) => patchField(() => setUnits(value))}
+                            placeholder="26000"
+                            ariaLabel="units of the currency per 1 USD"
+                            mono
+                            disabled={busy}
+                            invalid={unitsProblemText !== null}
+                          />
+                        </div>
+                        <span className="truncate">{currencyCode || "units"}</span>
+                      </div>
+                    )}
                   </div>
                 </Field>
               ) : null}

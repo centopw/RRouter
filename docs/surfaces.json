@@ -3800,6 +3800,7 @@
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/onboarding.test.ts",
+        "ui/tests/provider-currency.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
     },
@@ -4573,6 +4574,7 @@
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts",
+        "ui/tests/provider-currency.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
     },
@@ -5392,7 +5394,8 @@
         "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
-        "ui/tests/http.test.ts"
+        "ui/tests/http.test.ts",
+        "ui/tests/provider-currency.test.ts"
       ]
     },
     "routing/topology": {
@@ -7754,6 +7757,7 @@
     "crates/rrouter-gateway/tests/combos.rs",
     "crates/rrouter-gateway/tests/compression.rs",
     "crates/rrouter-gateway/tests/config_file.rs",
+    "crates/rrouter-gateway/tests/config_snapshot.rs",
     "crates/rrouter-gateway/tests/config_wiring.rs",
     "crates/rrouter-gateway/tests/connection_scope.rs",
     "crates/rrouter-gateway/tests/dispatch_faults.rs",
@@ -7793,6 +7797,7 @@
     "crates/rrouter-router/tests/routing.rs",
     "crates/rrouter-router/tests/strategies.rs",
     "crates/rrouter-store/tests/attribution.rs",
+    "crates/rrouter-store/tests/contention.rs",
     "crates/rrouter-store/tests/evals.rs",
     "crates/rrouter-store/tests/free_mode.rs",
     "crates/rrouter-store/tests/presets.rs",
@@ -7830,6 +7835,7 @@
     "ui/tests/navigation.test.ts",
     "ui/tests/onboarding.test.ts",
     "ui/tests/pace.test.ts",
+    "ui/tests/provider-currency.test.ts",
     "ui/tests/refusal.test.ts",
     "ui/tests/request-inspector.test.ts",
     "ui/tests/usage-attribution.test.ts",

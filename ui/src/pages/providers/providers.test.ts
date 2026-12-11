@@ -16,8 +16,11 @@ import {
   buildProviderGroups,
   buildTrafficByConnection,
   codeProblemFor,
-  currencyProblem,
-  unitsPerUsd,
+  currencyCodeProblem,
+  currencyPreset,
+  unitsProblem,
+  unitsToUsdRate,
+  usdRateToUnits,
   filterProviderGroups,
   providerLabel,
   providerOptions,
@@ -560,13 +563,14 @@ test("probeTargetsFor keeps only that provider's models and labels them by displ
   assert.deepEqual(probeTargetsFor(undefined, "openai"), []);
 });
 
-test("currencyProblem and unitsPerUsd: a rate above zero, USD pinned to 1, the inverse shown", () => {
-  assert.equal(currencyProblem("VND", String(1 / 26000)), null);
-  assert.equal(currencyProblem("USD", "1"), null);
-  assert.match(currencyProblem("USD", "0.5") ?? "", /USD always/);
-  assert.match(currencyProblem("V", "1") ?? "", /currency/);
-  assert.match(currencyProblem("VND", "0") ?? "", /rate/);
-  assert.match(currencyProblem("VND", "") ?? "", /rate/);
-  assert.equal(unitsPerUsd(String(1 / 26000)), "26000");
-  assert.equal(unitsPerUsd("x"), null);
+test("currency helpers: units per USD, preset defaults, code and units validation", () => {
+  assert.equal(usdRateToUnits(String(1 / 26000)), "26000");
+  assert.equal(usdRateToUnits("0.0001"), "10000");
+  assert.equal(unitsToUsdRate("26000"), 1 / 26000);
+  assert.equal(currencyPreset("vnd")?.units, 26000);
+  assert.equal(currencyPreset("AUD"), null);
+  assert.equal(currencyCodeProblem("VND"), null);
+  assert.match(currencyCodeProblem("V") ?? "", /2–8/);
+  assert.match(unitsProblem("0") ?? "", /above 0/);
+  assert.equal(unitsProblem("26000"), null);
 });
