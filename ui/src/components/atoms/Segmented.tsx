@@ -38,7 +38,7 @@ export function Segmented<T extends string>({
       aria-describedby={ariaDescribedBy}
       aria-invalid={ariaInvalid || undefined}
       className={cx(
-        "inline-flex items-center gap-0.5 rounded-[var(--radius-control)] border border-line bg-surface-2 p-0.5",
+        "inline-flex max-w-full items-center gap-0.5 overflow-x-auto rounded-[var(--radius-control)] border border-line bg-surface-2 p-0.5",
         disabled && "cursor-not-allowed",
         className,
       )}
@@ -60,7 +60,7 @@ export function Segmented<T extends string>({
             onChange(option.id);
           }}
           className={cx(
-            "h-[26px] rounded-[var(--radius-xs)] px-2.5 text-label-md transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] max-[820px]:h-9",
+            "h-[26px] shrink-0 whitespace-nowrap rounded-[var(--radius-xs)] px-2.5 text-label-md transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] max-[820px]:h-9",
             "text-muted data-[state=off]:hover:bg-surface-container data-[state=off]:hover:text-fg",
             "data-[state=on]:bg-surface-lowest data-[state=on]:font-semibold data-[state=on]:text-fg",
             "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",

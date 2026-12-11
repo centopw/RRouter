@@ -47,7 +47,11 @@ function SectionTabs({
   onChange: (next: RuntimeTab) => void;
 }) {
   return (
-    <div role="tablist" aria-label="Runtime sections" className="flex flex-wrap gap-1 pb-px">
+    <div
+      role="tablist"
+      aria-label="Runtime sections"
+      className="flex min-w-0 max-w-full flex-wrap gap-1 overflow-x-auto pb-px"
+    >
       {TABS.map((item) => {
         const active = item.id === tab;
         const Icon = item.icon;
@@ -61,7 +65,7 @@ function SectionTabs({
             title={item.hint}
             onClick={() => onChange(item.id)}
             className={cx(
-              "inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
               active
                 ? "border-bgw-primary bg-bgw-primary-soft/60 text-bgw-primary"
                 : "border-transparent text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
@@ -386,9 +390,9 @@ export default function RuntimeSettings() {
       ) : null}
 
       {tab === "system" ? (
-        <div className="grid gap-4">
-          <section className="grid gap-4 lg:grid-cols-12">
-            <div className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
+        <div className="grid min-w-0 gap-4">
+          <section className="grid min-w-0 gap-4 lg:grid-cols-12">
+            <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-bold text-bgw-ink">Process facts</h2>
@@ -427,7 +431,7 @@ export default function RuntimeSettings() {
               </p>
             </div>
 
-            <div className="flex flex-col justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-5">
+            <div className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-5">
               <div className="flex items-start gap-2">
                 <Info size={16} weight="bold" className="mt-0.5 shrink-0 text-bgw-primary" />
                 <div>
@@ -466,9 +470,9 @@ export default function RuntimeSettings() {
             />
           ) : null}
 
-          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+          <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
                   <Eye size={14} weight="bold" className="text-bgw-primary" />
                   Request capture
@@ -487,7 +491,7 @@ export default function RuntimeSettings() {
               </span>
             </div>
 
-            <div className="mt-4 flex flex-col gap-4">
+            <div className="mt-4 flex min-w-0 flex-col gap-4">
               <AlertBanner tone="warn" title="This stores prompt and response content on this machine">
                 Turning capture on writes each request body and the response the client received —
                 including streamed SSE frames — into the gateway's local SQLite database. The values
@@ -519,7 +523,7 @@ export default function RuntimeSettings() {
 
               <div className="flex flex-wrap items-end gap-4 border-t border-bgw-border pt-4">
                 <Field
-                  className="w-[190px] shrink-0"
+                  className="w-[190px] max-w-full shrink-0"
                   label="Keep captured bodies (days)"
                   hint="Blank follows the usage window; 0 keeps bodies until deleted by hand."
                   error={captureDaysError}
@@ -598,9 +602,9 @@ export default function RuntimeSettings() {
             />
           ) : null}
 
-          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+          <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
+              <div className="min-w-0">
                 <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
                   <ClockCounterClockwise size={14} weight="bold" className="text-bgw-primary" />
                   Stored history
@@ -620,9 +624,9 @@ export default function RuntimeSettings() {
               rows being written without touching rows already stored.
             </p>
 
-            <div className="mt-4 flex flex-col gap-4">
+            <div className="mt-4 flex min-w-0 flex-col gap-4">
               {settingsState === "ready" && draft && dayErrors ? (
-                <div className="overflow-x-auto">
+                <div className="min-w-0 max-w-full overflow-x-auto">
                   <table className="w-full border-collapse text-body">
                     <thead>
                       <tr className="border-b border-bgw-border text-caption text-bgw-muted">
