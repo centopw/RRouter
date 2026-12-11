@@ -135,28 +135,26 @@ export function BrandMark({
           <stop offset="100%" stopColor="var(--comp-brand-r-bot)" />
         </linearGradient>
         <linearGradient id={id("rBevelGrad")} x1="184" y1="68" x2="352" y2="226" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#E5ECF8" />
-          <stop offset="100%" stopColor="#AFBFE1" />
+          <stop offset="0%" stopColor="var(--comp-brand-r-mid)" />
+          <stop offset="100%" stopColor="var(--comp-brand-r-bot)" />
         </linearGradient>
         <linearGradient id={id("rLegGrad")} x1="270" y1="175" x2="328" y2="226" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#8E9EC6" />
-          <stop offset="60%" stopColor="#E5ECF9" />
-          <stop offset="100%" stopColor="#FFFFFF" />
+          <stop offset="0%" stopColor="var(--comp-brand-r-bot)" />
+          <stop offset="60%" stopColor="var(--comp-brand-r-mid)" />
+          <stop offset="100%" stopColor="var(--comp-brand-r-top)" />
         </linearGradient>
         <linearGradient id={id("sTopGrad")} x1="90" y1="0" x2="272" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#040712" />
-          <stop offset="24%" stopColor="#006EE8" />
-          <stop offset="100%" stopColor="#00E1FF" />
+          <stop offset="0%" stopColor="#092355" />
+          <stop offset="100%" stopColor="#09c7f9" />
         </linearGradient>
         <linearGradient id={id("sMidGrad")} x1="80" y1="0" x2="316" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#040712" />
-          <stop offset="22%" stopColor="#0B47CC" />
-          <stop offset="100%" stopColor="#00C0FF" />
+          <stop offset="0%" stopColor="#0b2c95" />
+          <stop offset="88%" stopColor="#0094ff" />
+          <stop offset="100%" stopColor="#04beff" />
         </linearGradient>
         <linearGradient id={id("sBotGrad")} x1="70" y1="0" x2="208" y2="0" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stopColor="#060412" />
-          <stop offset="30%" stopColor="#4B1CC9" />
-          <stop offset="100%" stopColor="#8B3FF9" />
+          <stop offset="0%" stopColor="#310d93" />
+          <stop offset="100%" stopColor="#702ffd" />
         </linearGradient>
         <linearGradient id={id("wmGrad")} x1="404" y1="94" x2="880" y2="175" gradientUnits="userSpaceOnUse">
           <stop offset="0%" stopColor="var(--comp-brand-wm-top)" />
@@ -260,7 +258,7 @@ export function BrandMark({
         </g>
         <g className={cls("s-mid")}>
           <g className={cls("a-nudge")}>
-            <polygon className={cls("tip-glow")} points="277,109 316,128.5 277,148" fill="#00B8FF" filter={`url(#${id("bloom")})`} />
+            <polygon className={cls("tip-glow")} points="277,109 316,128.5 277,148" fill="#04beff" filter={`url(#${id("bloom")})`} />
             <path d="M86.5 122H284l-7-13.5 39 20-39 20 7-13.5H86.5a6.5 6.5 0 0 1 0-13Z" fill={`url(#${id("sMidGrad")})`} />
             <g clipPath={`url(#${id("cMid")})`}>
               <rect className={cls("pk-mid")} x="0" y="106" width="96" height="46" fill={`url(#${id("photonGrad")})`} />

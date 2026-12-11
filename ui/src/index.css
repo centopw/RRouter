@@ -316,9 +316,9 @@
   --comp-sidebar-active-bg: var(--sem-selected);
   --comp-sidebar-active-bar: var(--sem-nav-accent);
   --comp-toast-shadow: var(--shadow-popover);
-  --comp-brand-r-top: #f8fafc;
-  --comp-brand-r-mid: #cbd5e1;
-  --comp-brand-r-bot: #94a3b8;
+  --comp-brand-r-top: #1a1c20;
+  --comp-brand-r-mid: #23262c;
+  --comp-brand-r-bot: #343a43;
   --comp-brand-wm-top: #1c2b42;
   --comp-brand-wm-bot: #44546f;
   --comp-brand-tag-muted: #5a667c;
@@ -453,9 +453,9 @@
   --provider-together: #5ea4ff;
   --provider-cerebras: #fa8d64;
 
-  --comp-brand-r-top: #ffffff;
-  --comp-brand-r-mid: #e2e9f7;
-  --comp-brand-r-bot: #b2c1e2;
+  --comp-brand-r-top: #dfe8f8;
+  --comp-brand-r-mid: #d0dbf1;
+  --comp-brand-r-bot: #b8c7e5;
   --comp-brand-wm-top: #ffffff;
   --comp-brand-wm-bot: #e7ecf7;
   --comp-brand-tag-muted: #bcc8e0;
@@ -469,18 +469,18 @@
    regardless of the active theme. Declared once here; BrandMark references
    --comp-brand-* and never repeats these literals. */
 [data-brand-surface="light"] {
-  --comp-brand-r-top: #f8fafc;
-  --comp-brand-r-mid: #cbd5e1;
-  --comp-brand-r-bot: #94a3b8;
+  --comp-brand-r-top: #1a1c20;
+  --comp-brand-r-mid: #23262c;
+  --comp-brand-r-bot: #343a43;
   --comp-brand-wm-top: #1c2b42;
   --comp-brand-wm-bot: #44546f;
   --comp-brand-tag-muted: #5a667c;
 }
 
 [data-brand-surface="dark"] {
-  --comp-brand-r-top: #ffffff;
-  --comp-brand-r-mid: #e2e9f7;
-  --comp-brand-r-bot: #b2c1e2;
+  --comp-brand-r-top: #dfe8f8;
+  --comp-brand-r-mid: #d0dbf1;
+  --comp-brand-r-bot: #b8c7e5;
   --comp-brand-wm-top: #ffffff;
   --comp-brand-wm-bot: #e7ecf7;
   --comp-brand-tag-muted: #bcc8e0;
