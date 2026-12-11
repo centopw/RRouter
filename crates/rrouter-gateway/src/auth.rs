@@ -33,6 +33,7 @@ pub struct Auth {
     setup_code: Mutex<Option<String>>,
     retired: Mutex<bool>,
     attempts: Mutex<HashMap<String, Attempt>>,
+    pub cache: crate::auth_cache::AuthCache,
 }
 
 impl Auth {
@@ -43,6 +44,7 @@ impl Auth {
             setup_code: Mutex::new(read_code(&data_dir.join(SETUP_FILE))),
             retired: Mutex::new(false),
             attempts: Mutex::new(HashMap::new()),
+            cache: crate::auth_cache::AuthCache::default(),
         };
         if users_exist {
             auth.retire();

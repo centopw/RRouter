@@ -8,7 +8,7 @@ use axum::http::HeaderMap;
 use rrouter_auth::Credentials;
 use rrouter_core::{Dialect, Error, Result};
 use rrouter_router::{model_allowed, Catalog};
-use rrouter_store::{ApiKey, Guardrails, KeyKind, KeyScope, Store};
+use rrouter_store::{ApiKey, Guardrails, KeyKind, KeyScope, Store, Team};
 use uuid::Uuid;
 
 use crate::config::{
@@ -131,6 +131,9 @@ pub fn concurrency_for(max_concurrency: usize) -> Option<Arc<tokio::sync::Semaph
         ))
     })
 }
+
+#[derive(Debug, Clone, Copy)]
+pub struct InternalCall;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RetentionReport {
@@ -462,7 +465,7 @@ impl AppState {
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller> {
         let presented = crate::auth_header(headers);
         let key = match &presented {
-            Some(token) => self.store.verify_api_key(token).await?,
+            Some(token) => self.presented_key(token).await?,
             None => None,
         };
         let Some(key) = key else {
@@ -505,18 +508,57 @@ impl AppState {
                     .to_string(),
             });
         }
-        self.touch_key_last_used(key.id);
+        self.touch_key_last_used(&key);
         Ok(Caller::Key(key))
     }
 
-    fn touch_key_last_used(&self, id: Uuid) {
+    async fn presented_key(&self, presented: &str) -> Result<Option<ApiKey>> {
+        let hash = crate::auth_cache::api_key_hash(presented);
+        if let Some(cached) = self.auth.cache.get_key(&hash) {
+            return Ok(cached.as_deref().cloned());
+        }
+        let generation = self.auth.cache.generation();
+        let key = self.store.verify_api_key(presented).await?;
+        self.auth
+            .cache
+            .put_key(&hash, generation, key.clone().map(Arc::new));
+        Ok(key)
+    }
+
+    fn touch_key_last_used(&self, key: &ApiKey) {
+        if !self.auth.cache.note_last_used(&key.key_hash) {
+            return;
+        }
         let store = Arc::clone(&self.store);
         let now = crate::now_unix();
+        let id = key.id;
         tokio::spawn(async move {
             if let Err(e) = store.touch_api_key_last_used(id, now).await {
                 tracing::warn!(error = %e, "api key last-used stamp failed");
             }
         });
+    }
+
+    async fn key_team(&self, key: &ApiKey) -> Result<Option<Arc<Team>>> {
+        if key.team_id.is_none() {
+            return Ok(None);
+        }
+        if let Some(cached) = self.auth.cache.get_team(key.id) {
+            return Ok(cached);
+        }
+        let team = self.store.key_team_row(key.id).await?.map(Arc::new);
+        self.auth.cache.put_team(key.id, team.clone());
+        Ok(team)
+    }
+
+    async fn key_model_target(&self, key_id: Uuid, from: &str) -> Result<Option<String>> {
+        if let Some(models) = self.auth.cache.get_models(key_id) {
+            return Ok(models.iter().find(|m| m.from == from).map(|m| m.to.clone()));
+        }
+        let models = Arc::new(self.store.key_models(key_id).await?);
+        let target = models.iter().find(|m| m.from == from).map(|m| m.to.clone());
+        self.auth.cache.put_models(key_id, models);
+        Ok(target)
     }
 
     async fn is_playground_request(&self, headers: &HeaderMap) -> bool {
@@ -552,13 +594,34 @@ impl AppState {
     pub async fn mapped_model(&self, key: Option<Uuid>, model: &str) -> Result<String> {
         let mapped = match key {
             Some(id) => self
-                .store
                 .key_model_target(id, model)
                 .await?
                 .unwrap_or_else(|| model.to_string()),
             None => model.to_string(),
         };
         self.normalize_group_ref(&mapped).await
+    }
+
+    async fn aliases(&self) -> Result<Arc<Vec<rrouter_store::ModelAlias>>> {
+        if let Some(cached) = self.auth.cache.get_aliases() {
+            return Ok(cached);
+        }
+        let generation = self.auth.cache.generation();
+        let aliases = Arc::new(self.store.list_aliases().await?);
+        self.auth
+            .cache
+            .put_aliases(generation, Arc::clone(&aliases));
+        Ok(aliases)
+    }
+
+    pub async fn default_preset(&self) -> Result<Arc<Option<rrouter_store::ModelPreset>>> {
+        if let Some(cached) = self.auth.cache.get_preset() {
+            return Ok(cached);
+        }
+        let generation = self.auth.cache.generation();
+        let preset = Arc::new(self.store.default_model_preset().await?);
+        self.auth.cache.put_preset(generation, Arc::clone(&preset));
+        Ok(preset)
     }
 
     async fn normalize_group_ref(&self, model: &str) -> Result<String> {
@@ -584,7 +647,8 @@ impl AppState {
         let Some(provider) = self.provider_by_ref(segment) else {
             return Ok(model.to_string());
         };
-        let Some(preset) = self.store.default_model_preset().await? else {
+        let preset = self.default_preset().await?;
+        let Some(preset) = preset.as_ref() else {
             return Ok(model.to_string());
         };
         let Some((group, matched_by_name)) = preset.layout.resolve_group_prefix(head) else {
@@ -606,7 +670,7 @@ impl AppState {
         if key.budget_tokens > 0 || key.budget_micros > 0 {
             ids.push(key.id);
         }
-        if let Some(team) = self.store.key_team_row(key.id).await? {
+        if let Some(team) = self.key_team(key).await? {
             if team.budget_tokens > 0 || team.budget_micros > 0 {
                 ids.push(team.id);
             }
@@ -710,7 +774,7 @@ impl AppState {
             }
             budget_micros_remaining = Some(key.budget_micros - spent);
         }
-        if let Some(team) = self.store.key_team_row(key.id).await? {
+        if let Some(team) = self.key_team(key).await? {
             if team.budget_tokens > 0 || team.budget_micros > 0 {
                 let since = rrouter_store::window_start(team.budget_window, crate::now_unix());
                 let spend = self.store.team_spend(team.id, since).await?;
@@ -775,7 +839,8 @@ impl AppState {
         let mut explicit_group_checked = false;
         if let Some((head, rest)) = resolved.split_once('/') {
             if self.provider_by_ref(head).is_none() {
-                if let Some(preset) = self.store.default_model_preset().await? {
+                let preset = self.default_preset().await?;
+                if let Some(preset) = preset.as_ref() {
                     if let Some((group, matched_by_name)) = preset.layout.resolve_group_prefix(head)
                     {
                         explicit_group_checked = true;
@@ -816,7 +881,8 @@ impl AppState {
                 if !resolved.is_empty() && !is_free && !resolved.starts_with("combo:") {
                     let is_combo = self.store.get_combo(&resolved).await?.is_some();
                     if !is_combo {
-                        if let Some(preset) = self.store.default_model_preset().await? {
+                        let preset = self.default_preset().await?;
+                        if let Some(preset) = preset.as_ref() {
                             if let Some((group, matched_by_name)) =
                                 preset.layout.resolve_group_prefix(default_group_ref)
                             {
@@ -910,8 +976,8 @@ impl AppState {
         }
     }
 
-    pub(crate) async fn resolve_alias(&self, model: &str) -> Result<String> {
-        let aliases = self.store.list_aliases().await?;
+    pub async fn resolve_alias(&self, model: &str) -> Result<String> {
+        let aliases = self.aliases().await?;
         Ok(aliases
             .iter()
             .find(|a| a.alias == model)

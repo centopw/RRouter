@@ -581,9 +581,17 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, Some(&parts.headers));
     trace.attach(&state);
     let started = Instant::now();
-    let caller = match authenticate_headers(&state, &trace, &parts.headers).await {
-        Ok(caller) => caller,
-        Err(err) => return trace.fail(&state, started, inbound, &err),
+    let caller = if parts
+        .extensions
+        .get::<crate::state::InternalCall>()
+        .is_some()
+    {
+        trace.authenticate_internal()
+    } else {
+        match authenticate_headers(&state, &trace, &parts.headers).await {
+            Ok(caller) => caller,
+            Err(err) => return trace.fail(&state, started, inbound, &err),
+        }
     };
     let raw = match read_body(&state, body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
@@ -4637,6 +4645,12 @@ impl RequestTrace {
         self.set_key(caller.key_id());
         self.authenticated.store(true, Ordering::Relaxed);
         Ok(caller)
+    }
+
+    fn authenticate_internal(&self) -> Caller {
+        self.set_key(None);
+        self.authenticated.store(true, Ordering::Relaxed);
+        Caller::Anonymous
     }
 
     fn set_rate_limits(&self, limits: RateLimits) {

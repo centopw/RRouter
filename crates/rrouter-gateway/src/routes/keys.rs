@@ -184,6 +184,7 @@ pub async fn create(
         .await
     {
         Ok((plaintext, key)) => {
+            state.auth.cache.invalidate_admission();
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,
@@ -256,6 +257,7 @@ pub async fn update(
     }
     match state.store.update_api_key(uuid, &patch).await {
         Ok(Some(key)) => {
+            state.auth.cache.invalidate_key(uuid);
             if let Some(team) = team_change {
                 match state.store.set_api_key_team(uuid, team).await {
                     Ok(true) => {}
@@ -307,6 +309,7 @@ pub async fn remove(
         .and_then(|key| key.name);
     match state.store.delete_api_key(uuid).await {
         Ok(true) => {
+            state.auth.cache.invalidate_key(uuid);
             state.counters.forget(uuid);
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
@@ -338,6 +341,7 @@ pub async fn ensure_playground(
     {
         Ok((plaintext, key, created)) => {
             if created {
+                state.auth.cache.invalidate_admission();
                 let actor = super::auth::actor(&state, &headers).await;
                 super::auth::audit(
                     &state,
@@ -422,7 +426,10 @@ pub async fn put_models(
         Err(e) => return admin_error(&e),
     };
     match state.store.replace_key_models(uuid, &models).await {
-        Ok(true) => ok_json(json!({ "data": models_value(&models) })),
+        Ok(true) => {
+            state.auth.cache.invalidate_key(uuid);
+            ok_json(json!({ "data": models_value(&models) }))
+        }
         Ok(false) => admin_error(&Error::NotFound(format!("key {uuid}"))),
         Err(e) => admin_error(&e),
     }
