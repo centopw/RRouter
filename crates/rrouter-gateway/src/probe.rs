@@ -1463,13 +1463,19 @@ async fn emit_health_transitions(
     }
 }
 
+pub const LIVENESS_PAUSE_POLL: std::time::Duration = std::time::Duration::from_millis(250);
+
+static LIVENESS_WAKE: std::sync::LazyLock<tokio::sync::Notify> =
+    std::sync::LazyLock::new(tokio::sync::Notify::new);
+
+pub fn nudge_liveness_probe() {
+    LIVENESS_WAKE.notify_one();
+}
+
 pub fn spawn_liveness_probe(
     state: &std::sync::Arc<crate::state::AppState>,
     interval: impl Fn(&crate::state::AppState) -> std::time::Duration + Send + Sync + 'static,
 ) -> Option<tokio::task::JoinHandle<()>> {
-    if interval(state).is_zero() {
-        return None;
-    }
     if tokio::runtime::Handle::try_current().is_err() {
         return None;
     }
@@ -1479,8 +1485,11 @@ pub fn spawn_liveness_probe(
         loop {
             let period = interval(&state);
             if period.is_zero() {
-                tracing::info!("health probe interval is 0; the liveness probe stops");
-                return;
+                tokio::select! {
+                    _ = tokio::time::sleep(LIVENESS_PAUSE_POLL) => {}
+                    _ = LIVENESS_WAKE.notified() => {}
+                }
+                continue;
             }
             let started = Instant::now();
             let report = liveness_round(&state, &mut watch, Instant::now()).await;
@@ -1493,7 +1502,11 @@ pub fn spawn_liveness_probe(
                     "paid-path liveness probe"
                 );
             }
-            tokio::time::sleep(period.saturating_sub(started.elapsed())).await;
+            let wait = period.saturating_sub(started.elapsed());
+            tokio::select! {
+                _ = tokio::time::sleep(wait) => {}
+                _ = LIVENESS_WAKE.notified() => {}
+            }
         }
     }))
 }

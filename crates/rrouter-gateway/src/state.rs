@@ -406,6 +406,7 @@ impl AppState {
     ) -> ReloadOutcome {
         let outcome = self.config.apply_routing(candidate, routing);
         if outcome.applied {
+            crate::probe::nudge_liveness_probe();
             self.sync_subsystems(&outcome.config);
             tracing::info!(
                 changed = ?outcome.plan.changed_fields().collect::<Vec<_>>(),
@@ -917,6 +918,20 @@ impl AppState {
                     code: "model_not_allowed",
                     message: format!("api key {} is not allowed to use model {model}", key.id),
                 });
+            }
+        }
+        if let Some(team) = self.key_team(key).await? {
+            if let Some(allowed) = team.allowed_models.as_deref() {
+                let matched = model_allowed(allowed, &resolved)
+                    || explicit_group_provider_ref
+                        .as_deref()
+                        .is_some_and(|canonical| model_allowed(allowed, canonical));
+                if !matched {
+                    return Err(Error::Forbidden {
+                        code: "team_model_not_allowed",
+                        message: format!("team {} is not allowed to use model {model}", team.name),
+                    });
+                }
             }
         }
         Ok(())

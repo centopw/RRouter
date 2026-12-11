@@ -629,12 +629,12 @@ async fn serve(
 
     state.spawn_retention();
 
-    {
+    let liveness = {
         let probe_state = Arc::clone(&state);
         rrouter_gateway::probe::spawn_liveness_probe(&state, move |_config| {
             probe_state.health_probe_interval().unwrap_or_default()
-        });
-    }
+        })
+    };
 
     spawn_config_reload(Arc::clone(&state), log, writer);
 
@@ -707,6 +707,9 @@ async fn serve(
     .await;
     stop.notify_one();
     watchers.abort();
+    if let Some(liveness) = liveness {
+        liveness.abort();
+    }
     let drain_bound = Duration::from_secs(config.shutdown_grace_secs.clamp(1, 10));
     if !state.drain_usage(drain_bound).await {
         tracing::warn!(

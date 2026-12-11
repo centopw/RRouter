@@ -197,10 +197,21 @@ async fn provider_up_follows_healthy_samples() {
 }
 
 #[tokio::test]
-async fn the_liveness_job_is_off_when_the_interval_is_zero() {
+async fn the_liveness_job_idles_while_the_interval_is_zero() {
+    let chaos = Chaos::repeating(Fault::json(200, chat_ok())).await;
     let gateway = Gateway::new();
-    let handle = spawn_liveness_probe(&gateway.state, |_| Duration::ZERO);
-    assert!(handle.is_none(), "a zero interval skips the job entirely");
+    let connection = gateway.connect("openai", &chaos).await;
+    benched_past_cooldown(&gateway, connection).await;
+
+    let handle = spawn_liveness_probe(&gateway.state, |_| Duration::ZERO)
+        .expect("the job is scheduled even when the interval is zero");
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    assert!(
+        !handle.is_finished(),
+        "a zero interval pauses the job instead of stopping it"
+    );
+    handle.abort();
+    assert_eq!(chaos.hits(), 0, "a paused job probes nothing");
 }
 
 #[tokio::test]
