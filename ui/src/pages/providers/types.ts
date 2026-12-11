@@ -349,21 +349,83 @@ export function codeProblemFor(
   return taken ? `already the code of ${taken.display}` : null;
 }
 
-export function currencyProblem(currency: string, usdRate: string): string | null {
-  const code = currency.trim();
-  if (!/^[A-Za-z0-9]{2,8}$/.test(code)) return "currency: 2–8 letters or digits, e.g. VND";
-  const rate = Number(usdRate.trim());
-  if (usdRate.trim() === "" || !Number.isFinite(rate) || rate <= 0) {
-    return "rate: a number above 0";
-  }
-  if (code.toUpperCase() === "USD" && rate !== 1) return "USD always has rate 1";
-  return null;
+export const CURRENCY_PRESETS: ReadonlyArray<{ code: string; units: number }> = [
+  { code: "USD", units: 1 },
+  { code: "VND", units: 26000 },
+  { code: "EUR", units: 0.92 },
+  { code: "GBP", units: 0.79 },
+  { code: "CNY", units: 7.2 },
+  { code: "JPY", units: 150 },
+  { code: "KRW", units: 1400 },
+  { code: "INR", units: 84 },
+];
+
+export const OTHER_CURRENCY = "other";
+
+export function currencyPreset(code: string): { code: string; units: number } | null {
+  const text = code.trim().toUpperCase();
+  return CURRENCY_PRESETS.find((preset) => preset.code === text) ?? null;
 }
 
-export function unitsPerUsd(usdRate: string): string | null {
-  const rate = Number(usdRate.trim());
-  if (!Number.isFinite(rate) || rate <= 0) return null;
-  return String(Math.round((1 / rate) * 1e6) / 1e6);
+export function currencyCodeProblem(code: string): string | null {
+  return /^[A-Za-z0-9]{2,8}$/.test(code.trim()) ? null : "2–8 letters or digits, e.g. VND";
+}
+
+export function unitsProblem(units: string): string | null {
+  const text = units.trim();
+  const value = Number(text);
+  return text !== "" && Number.isFinite(value) && value > 0
+    ? null
+    : "a number above 0, e.g. 26000";
+}
+
+export function usdRateToUnits(usdRate: string | number): string {
+  const rate = Number(usdRate);
+  if (!Number.isFinite(rate) || rate <= 0) return "";
+  const units = 1 / rate;
+  if (Math.abs(units - Math.round(units)) <= Math.abs(units) * 1e-9) {
+    return String(Math.round(units));
+  }
+  return String(Number(units.toFixed(8)));
+}
+
+export function unitsToUsdRate(units: string): number | null {
+  const value = Number(units.trim());
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return 1 / value;
+}
+
+export function currencyRateFor(code: string, units: string): number {
+  return code.trim().toUpperCase() === "USD" ? 1 : (unitsToUsdRate(units) ?? 1);
+}
+
+export function currencySettingsDirty(
+  code: string,
+  units: string,
+  savedCode: string,
+  savedUsdRate: number,
+): boolean {
+  if (code.trim().toUpperCase() !== savedCode.trim().toUpperCase()) return true;
+  const savedUnits = Number(usdRateToUnits(savedUsdRate));
+  const nextUnits = Number(units.trim());
+  if (!Number.isFinite(nextUnits) || nextUnits <= 0) return true;
+  if (!Number.isFinite(savedUnits) || savedUnits <= 0) return true;
+  return Math.abs(nextUnits - savedUnits) > Math.max(savedUnits, nextUnits, 1) * 1e-6;
+}
+
+export function formatUnits(units: string): string {
+  const value = Number(units.trim());
+  if (!Number.isFinite(value)) return units.trim();
+  return value.toLocaleString("en-US", { maximumFractionDigits: 8 });
+}
+
+export function currencyHint(code: string, units: string): string {
+  const label = code.trim().toUpperCase();
+  if (label === "USD") {
+    return "Prices this provider publishes in USD are converted at 1:1; costs stay in USD.";
+  }
+  const unitLabel = label === "" ? "units" : label;
+  return `Model prices this provider publishes in ${unitLabel} are converted to USD at 1 USD = ${formatUnits(units)} ${unitLabel} when models are next synced; costs stay in USD.`;
 }
 
 export function intProblem(value: string, min: number, max: number): string | null {
