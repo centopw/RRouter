@@ -700,6 +700,7 @@ mod tests {
             models: models.iter().map(|model| model.to_string()).collect(),
             strategy: ComboStrategy::Fallback,
             router_model: None,
+            tier: None,
             cursor: 0,
             created_at: 0,
         }

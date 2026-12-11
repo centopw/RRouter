@@ -7,6 +7,9 @@ type ToolId =
   | "opencode"
   | "cursor"
   | "cline"
+  | "aider"
+  | "continue"
+  | "zed"
   | "openai-sdk"
   | "anthropic-sdk"
   | "generic";
@@ -27,6 +30,7 @@ export type Recipe = {
   name: string;
   summary: string;
   protocols: Protocol[];
+  tested: boolean;
   build: (ctx: Ctx) => RecipeContent;
 };
 
@@ -63,6 +67,21 @@ const OPENCODE_FILE: Record<OS, string> = {
   linux: "~/.config/opencode/opencode.json",
   windows: "%USERPROFILE%\\.config\\opencode\\opencode.json",
 };
+const AIDER_FILE: Record<OS, string> = {
+  macos: "~/.aider.conf.yml",
+  linux: "~/.aider.conf.yml",
+  windows: "%USERPROFILE%\\.aider.conf.yml",
+};
+const CONTINUE_FILE: Record<OS, string> = {
+  macos: "~/.continue/config.yaml",
+  linux: "~/.continue/config.yaml",
+  windows: "%USERPROFILE%\\.continue\\config.yaml",
+};
+const ZED_FILE: Record<OS, string> = {
+  macos: "~/.config/zed/settings.json",
+  linux: "~/.config/zed/settings.json",
+  windows: "%APPDATA%\\Zed\\settings.json",
+};
 
 function openCodeConfig(model: string, baseURL: string, npm: string): string {
   return JSON.stringify(
@@ -89,6 +108,7 @@ export const RECIPES: Recipe[] = [
     name: "OMP",
     summary: "Coding agent, provider file",
     protocols: ["openai", "anthropic"],
+    tested: true,
     build: ({ origin, openai, key, model }) => ({
       file: OMP_FILE,
       lang: "models.yml",
@@ -129,6 +149,7 @@ export const RECIPES: Recipe[] = [
     name: "Claude Code",
     summary: "Anthropic Messages CLI",
     protocols: ["anthropic"],
+    tested: true,
     build: ({ origin, key, model }) => ({
       file: CLAUDE_FILE,
       lang: "settings.json",
@@ -159,6 +180,7 @@ export const RECIPES: Recipe[] = [
     name: "Codex CLI",
     summary: "OpenAI Responses CLI",
     protocols: ["openai"],
+    tested: true,
     build: ({ openai, key, model }) => ({
       file: CODEX_FILE,
       lang: "config.toml",
@@ -193,6 +215,7 @@ export const RECIPES: Recipe[] = [
     name: "OpenCode",
     summary: "Editor agent, JSON config",
     protocols: ["openai", "anthropic"],
+    tested: true,
     build: ({ openai, key, model }) => ({
       file: OPENCODE_FILE,
       lang: "opencode.json",
@@ -217,6 +240,7 @@ export const RECIPES: Recipe[] = [
     name: "Cursor",
     summary: "OpenAI-compatible settings",
     protocols: ["openai"],
+    tested: false,
     build: ({ openai, key, model }) => ({
       lang: "values",
       code: {
@@ -235,6 +259,7 @@ export const RECIPES: Recipe[] = [
     name: "Cline",
     summary: "OpenAI-compatible settings",
     protocols: ["openai"],
+    tested: false,
     build: ({ openai, key, model }) => ({
       lang: "values",
       code: {
@@ -249,10 +274,106 @@ export const RECIPES: Recipe[] = [
     }),
   },
   {
+    id: "aider",
+    name: "Aider",
+    summary: "Terminal pair programmer",
+    protocols: ["openai"],
+    tested: false,
+    build: ({ openai, key, model }) => ({
+      file: AIDER_FILE,
+      lang: "aider.conf.yml",
+      code: {
+        openai: lines(
+          `openai-api-base: ${openai}`,
+          `openai-api-key: ${key}`,
+          `model: openai/${model}`,
+        ),
+      },
+      steps: [
+        "Open `~/.aider.conf.yml`; create it if it does not exist.",
+        "Merge the three keys with any existing settings.",
+        "Run `aider`, or pass the same values on the command line with `--openai-api-base`.",
+      ],
+      note: "Aider prefixes the model with `openai/` for the litellm client; the gateway still receives the full model ref.",
+    }),
+  },
+  {
+    id: "continue",
+    name: "Continue",
+    summary: "IDE assistant, YAML config",
+    protocols: ["openai"],
+    tested: false,
+    build: ({ openai, key, model }) => ({
+      file: CONTINUE_FILE,
+      lang: "config.yaml",
+      code: {
+        openai: lines(
+          "name: rrouter",
+          "version: 0.0.1",
+          "schema: v1",
+          "models:",
+          `  - name: ${model}`,
+          "    provider: openai",
+          `    model: ${model}`,
+          `    apiBase: ${openai}`,
+          `    apiKey: ${key}`,
+          "    roles:",
+          "      - chat",
+          "      - edit",
+        ),
+      },
+      steps: [
+        "Open the Continue config; the VS Code and JetBrains extensions share it.",
+        "Add the model entry under `models`; keep your other assistants.",
+        "Reload the Continue panel and select the model in the model picker.",
+      ],
+      note: "Continue appends `/chat/completions`; `apiBase` includes `/v1`.",
+    }),
+  },
+  {
+    id: "zed",
+    name: "Zed",
+    summary: "Editor AI, JSON settings",
+    protocols: ["openai"],
+    tested: false,
+    build: ({ openai, key, model }) => ({
+      file: ZED_FILE,
+      lang: "settings.json",
+      code: {
+        openai: JSON.stringify(
+          {
+            language_models: {
+              openai: {
+                api_url: openai,
+                available_models: [
+                  { name: model, display_name: model, max_tokens: 128000 },
+                ],
+              },
+            },
+          },
+          null,
+          2,
+        ),
+      },
+      env: {
+        macos: `export OPENAI_API_KEY=${key}`,
+        linux: `export OPENAI_API_KEY=${key}`,
+        windows: `$env:OPENAI_API_KEY = "${key}"`,
+      },
+      steps: [
+        "Open the Zed settings file; create it if it does not exist.",
+        "Merge the `language_models.openai` block with your existing settings.",
+        "Export `OPENAI_API_KEY` in the shell that launches Zed, then pick the model in the agent panel.",
+      ],
+      note: "Zed reads the key from the environment, not from settings.json.",
+    }),
+  },
+  {
     id: "openai-sdk",
     name: "OpenAI SDK",
     summary: "Python or Node script",
     protocols: ["openai"],
+    tested: true,
     build: ({ openai, key, model }) => ({
       file: { macos: "main.py", linux: "main.py", windows: "main.py" },
       lang: "python",
@@ -284,6 +405,7 @@ export const RECIPES: Recipe[] = [
     name: "Anthropic SDK",
     summary: "Python or Node script",
     protocols: ["anthropic"],
+    tested: true,
     build: ({ origin, key, model }) => ({
       file: { macos: "main.py", linux: "main.py", windows: "main.py" },
       lang: "python",
@@ -316,6 +438,7 @@ export const RECIPES: Recipe[] = [
     name: "Any other tool",
     summary: "Environment variables",
     protocols: ["openai", "anthropic"],
+    tested: false,
     build: ({ origin, openai, key, model }) => ({
       lang: "environment",
       code: {

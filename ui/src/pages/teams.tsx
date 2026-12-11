@@ -15,6 +15,7 @@ import {
   Modal,
   PageHeader,
   Select,
+  Textarea,
   cx,
 } from "../components/ui";
 import { DataTable, type Column } from "../components/table";
@@ -341,6 +342,7 @@ function TeamDetail({
   const [tokens, setTokens] = useState(team.budget_tokens > 0 ? String(team.budget_tokens) : "");
   const [budget, setBudget] = useState(usdInput(team.budget_micros));
   const [window, setWindow] = useState<BudgetWindow>(team.budget_window);
+  const [allowlist, setAllowlist] = useState((team.allowed_models ?? []).join("\n"));
   const [problem, setProblem] = useState<string | null>(null);
   const [failure, setFailure] = useState<unknown>(null);
   const [email, setEmail] = useState("");
@@ -351,7 +353,14 @@ function TeamDetail({
     setTokens(team.budget_tokens > 0 ? String(team.budget_tokens) : "");
     setBudget(usdInput(team.budget_micros));
     setWindow(team.budget_window);
-  }, [team.id, team.budget_tokens, team.budget_micros, team.budget_window]);
+    setAllowlist((team.allowed_models ?? []).join("\n"));
+  }, [
+    team.id,
+    team.budget_tokens,
+    team.budget_micros,
+    team.budget_window,
+    team.allowed_models,
+  ]);
 
   const save = () => {
     const parsed = parseUsd(budget);
@@ -370,6 +379,20 @@ function TeamDetail({
           budget_window: window,
         },
       },
+      { onError: (error) => setFailure(error) },
+    );
+  };
+
+  const saveAllowlist = () => {
+    const models = allowlist
+      .split(/[\n,]/)
+      .map((entry) => entry.trim())
+      .filter((entry) => entry !== "")
+      .filter((entry, index, all) => all.indexOf(entry) === index);
+    setProblem(null);
+    setFailure(null);
+    update.mutate(
+      { id: team.id, patch: { allowed_models: models.length > 0 ? models : null } },
       { onError: (error) => setFailure(error) },
     );
   };
@@ -559,6 +582,49 @@ function TeamDetail({
             {usd(team.spend.cost_micros)} this window
           </div>
         )}
+      </Card>
+
+      <Card>
+        <CardHeader
+          title="Model allowlist"
+          action={
+            <span className="text-caption text-faint">
+              {team.allowed_models && team.allowed_models.length > 0
+                ? `${team.allowed_models.length} ref${team.allowed_models.length === 1 ? "" : "s"} · every key in the team`
+                : "no team restriction"}
+            </span>
+          }
+        />
+        <div className="px-6 pb-5">
+          <Field
+            label="models"
+            hint="One ref per line: provider/model is exact, provider/* is a whole provider, a bare id matches that id on any provider. Empty means no team restriction."
+          >
+            <Textarea
+              value={allowlist}
+              onChange={setAllowlist}
+              ariaLabel="team model allowlist"
+              mono
+              rows={4}
+              disabled={!isAdmin}
+              placeholder={"openai/gpt-4.1\nclaude/*"}
+            />
+          </Field>
+          <p className="mt-2 text-caption leading-relaxed text-faint">
+            A key in this team can use only models both this list and the key&apos;s own
+            allowlist permit. Keys without their own list inherit this one.
+          </p>
+        </div>
+        {isAdmin ? (
+          <div className="flex items-center justify-between gap-3 border-t border-line px-6 py-3">
+            <span className="text-caption text-faint">
+              enforced for every request made with a key in this team
+            </span>
+            <Button variant="primary" onClick={saveAllowlist} disabled={update.isPending}>
+              {update.isPending ? "Saving…" : "Save allowlist"}
+            </Button>
+          </div>
+        ) : null}
       </Card>
 
       <Card>

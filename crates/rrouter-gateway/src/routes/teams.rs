@@ -21,6 +21,7 @@ fn team_json(team: &Team, members: usize, spend: rrouter_store::TeamSpend) -> Va
         "budget_tokens": team.budget_tokens,
         "budget_micros": team.budget_micros,
         "budget_window": team.budget_window.as_str(),
+        "allowed_models": team.allowed_models,
         "members": members,
         "spend": {
             "requests": spend.requests,
@@ -203,12 +204,27 @@ pub async fn create(
     if let Err(e) = merge_budget(&value, &mut budget_tokens, &mut budget_micros, &mut window) {
         return admin_error(&e);
     }
+    let allowlist = match parse_allowlist(&value) {
+        Ok(allowlist) => allowlist,
+        Err(e) => return admin_error(&e),
+    };
     match state
         .store
         .create_team(name, budget_tokens, budget_micros, window)
         .await
     {
-        Ok(team) => {
+        Ok(mut team) => {
+            if let Some(allowed) = allowlist {
+                let patch = TeamPatch {
+                    allowed_models: Some(allowed),
+                    ..TeamPatch::default()
+                };
+                match state.store.update_team(team.id, &patch).await {
+                    Ok(Some(updated)) => team = updated,
+                    Ok(None) => {}
+                    Err(e) => return admin_error(&e),
+                }
+            }
             state.auth.cache.invalidate_admission();
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
@@ -216,7 +232,12 @@ pub async fn create(
                 "team_created",
                 Some(&actor),
                 &crate::auth::client_ip(&headers, peer.0),
-                &format!("team {} · name {}", team.id, team.name),
+                &format!(
+                    "team {} · name {} · allowed_models {}",
+                    team.id,
+                    team.name,
+                    team.allowed_models.as_ref().map_or(0, Vec::len)
+                ),
             )
             .await;
             match view(&state, &team).await {
@@ -259,6 +280,38 @@ fn merge_budget(
         *window = parsed;
     }
     Ok(())
+}
+
+fn parse_allowlist(value: &Value) -> Result<Option<Option<Vec<String>>>, Error> {
+    Ok(match value.get("allowed_models") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::Array(items)) => {
+            let mut models = Vec::with_capacity(items.len());
+            for item in items {
+                let Some(model) = item.as_str() else {
+                    return Err(Error::BadRequest(
+                        "allowed_models must be an array of model refs".into(),
+                    ));
+                };
+                let model = model.trim();
+                if model.is_empty() {
+                    return Err(Error::BadRequest(
+                        "allowed_models entries must not be empty".into(),
+                    ));
+                }
+                if !models.iter().any(|seen: &String| seen == model) {
+                    models.push(model.to_string());
+                }
+            }
+            Some(Some(models))
+        }
+        Some(_) => {
+            return Err(Error::BadRequest(
+                "allowed_models must be an array of model refs or null".into(),
+            ))
+        }
+    })
 }
 
 pub async fn get(
@@ -321,6 +374,10 @@ pub async fn update(
     if let Err(e) = merge_budget(&value, &mut tokens, &mut micros, &mut window) {
         return admin_error(&e);
     }
+    let allowlist = match parse_allowlist(&value) {
+        Ok(allowlist) => allowlist,
+        Err(e) => return admin_error(&e),
+    };
     let patch = TeamPatch {
         name: value
             .get("name")
@@ -329,6 +386,7 @@ pub async fn update(
         budget_tokens: Some(tokens),
         budget_micros: Some(micros),
         budget_window: Some(window),
+        allowed_models: allowlist,
     };
     match state.store.update_team(id, &patch).await {
         Ok(Some(team)) => {

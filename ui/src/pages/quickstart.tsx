@@ -281,7 +281,19 @@ export default function QuickStart() {
         <div className="border-b border-line px-5 py-4">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <h2 className="text-lead font-semibold text-fg">{guide.name} configuration</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-lead font-semibold text-fg">{guide.name} configuration</h2>
+                <Badge
+                  tone={guide.tested ? "pos" : "neutral"}
+                  title={
+                    guide.tested
+                      ? "This configuration text is asserted by ui/tests/recipes.test.ts"
+                      : "Not covered by a test yet; check it against the tool's documentation"
+                  }
+                >
+                  {guide.tested ? "tested" : "untested"}
+                </Badge>
+              </div>
               <p id={wireHintId} className="mt-0.5 text-small text-muted">
                 {guide.summary}
               </p>

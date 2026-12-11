@@ -22,7 +22,7 @@ import { DataTable, type Column } from "../components/table";
 import { ModelChain } from "../components/model-select";
 import { IconButton } from "../components/atoms";
 import { qk, useCombos, useModels } from "../lib/queries";
-import { api, type Combo, type ComboStrategy } from "../lib/api";
+import { api, type Combo, type ComboStrategy, type ComboTier } from "../lib/api";
 import { canonicalSlug, normalisedPreview } from "../lib/model-name";
 
 const PAGE_SIZES = [10, 25, 50, 100];
@@ -56,6 +56,21 @@ const STRATEGIES: Array<{
     noun: "smart chain",
   },
 ];
+
+const TIERS: Array<{ id: ComboTier; label: string; tone: "neutral" | "accent" | "pos"; body: string }> = [
+  {
+    id: "subscription",
+    label: "subscription",
+    tone: "accent",
+    body: "Spends an OAuth subscription window before anything metered.",
+  },
+  { id: "paid", label: "paid", tone: "neutral", body: "Metered API spend." },
+  { id: "free", label: "free", tone: "pos", body: "Free-mode accounts; no metered spend." },
+];
+
+function tierOf(combo: Combo): ComboTier | null {
+  return combo.tier ?? null;
+}
 
 function strategyOf(combo: Combo): ComboStrategy {
   return combo.strategy ?? "fallback";
@@ -111,6 +126,7 @@ export default function Combos() {
   const [chain, setChain] = useState<string[]>([""]);
   const [strategy, setStrategy] = useState<ComboStrategy>("fallback");
   const [routerModel, setRouterModel] = useState("");
+  const [tier, setTier] = useState<ComboTier | "">("");
   const [pending, setPending] = useState<Combo | null>(null);
   const [editing, setEditing] = useState(false);
   const [page, setPage] = useState(1);
@@ -120,7 +136,8 @@ export default function Combos() {
     chain: string[];
     strategy: ComboStrategy;
     routerModel: string;
-  }>({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
+    tier: ComboTier | "";
+  }>({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: qk.combos });
@@ -133,8 +150,9 @@ export default function Combos() {
     setChain([""]);
     setStrategy("fallback");
     setRouterModel("");
+    setTier("");
     setEditing(false);
-    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
+    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
     setDrawerOpen(false);
   };
 
@@ -143,8 +161,9 @@ export default function Combos() {
     setChain([""]);
     setStrategy("fallback");
     setRouterModel("");
+    setTier("");
     setEditing(false);
-    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "" });
+    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
     save.reset();
     setDrawerOpen(true);
   };
@@ -153,16 +172,19 @@ export default function Combos() {
     const nextChain = combo.models.length > 0 ? combo.models : [""];
     const nextStrategy = strategyOf(combo);
     const nextRouterModel = combo.router_model ?? "";
+    const nextTier = tierOf(combo) ?? "";
     setName(combo.name);
     setChain(nextChain);
     setStrategy(nextStrategy);
     setRouterModel(nextRouterModel);
+    setTier(nextTier);
     setEditing(true);
     setOpened({
       name: combo.name,
       chain: nextChain,
       strategy: nextStrategy,
       routerModel: nextRouterModel,
+      tier: nextTier,
     });
     save.reset();
     setDrawerOpen(true);
@@ -185,6 +207,7 @@ export default function Combos() {
         name: editing ? opened.name : name.trim(),
         models: chain.filter(Boolean),
         strategy,
+        tier: tier === "" ? null : tier,
         ...(strategy === "smart" ? { router_model: routerModel } : {}),
       }),
     onSuccess: () => {
@@ -218,6 +241,7 @@ export default function Combos() {
     name !== opened.name ||
     strategy !== opened.strategy ||
     routerModel !== opened.routerModel ||
+    tier !== opened.tier ||
     !chainUnchanged;
   const canonical = canonicalSlug(name.trim());
   const clash =
@@ -283,6 +307,24 @@ export default function Combos() {
               </span>
             ) : null}
           </span>
+        );
+      },
+    },
+    {
+      key: "tier",
+      title: "Tier",
+      width: "8rem",
+      className: "hidden md:table-cell",
+      render: (r) => {
+        const tier = tierOf(r);
+        if (tier === null) {
+          return <span className="text-caption text-faint">unset</span>;
+        }
+        const entry = TIERS.find((candidate) => candidate.id === tier);
+        return (
+          <Badge tone={entry?.tone ?? "neutral"} title={entry?.body}>
+            {entry?.label ?? tier}
+          </Badge>
         );
       },
     },
@@ -463,6 +505,24 @@ export default function Combos() {
               })}
             </div>
           </fieldset>
+
+          <Field
+            label="Tier"
+            hint="A label for what the chain spends; it does not change routing"
+          >
+            <Select
+              ariaLabel="combo tier"
+              value={tier}
+              onChange={(next) => setTier(next as ComboTier | "")}
+            >
+              <option value="">unset</option>
+              {TIERS.map((entry) => (
+                <option key={entry.id} value={entry.id}>
+                  {entry.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
 
           {strategy === "smart" ? (
             <div className="flex min-w-0 flex-col gap-1.5">
