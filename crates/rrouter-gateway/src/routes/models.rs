@@ -9,6 +9,7 @@ use axum::response::Response;
 use rrouter_auth::ProviderSpec;
 use rrouter_core::{ChatRequest, ChatResponse, Dialect, Error, Message, Part, Role};
 use rrouter_store::{Connection, ModelRow};
+use serde::Serialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
@@ -910,37 +911,183 @@ pub async fn sync(State(state): State<Arc<AppState>>) -> Response {
     }
 }
 
-pub async fn fetch(State(state): State<Arc<AppState>>, body: Body) -> Response {
-    let value = match body_json(body).await {
-        Ok(v) => v,
-        Err(resp) => return *resp,
+pub async fn sync_status() -> Response {
+    let status = models_registry::last_sync();
+    ok_json(json!({
+        "ok": true,
+        "models": status.models,
+        "providers": status.providers,
+        "synced_at": status.synced_at,
+        "interval_secs": status.interval_secs,
+    }))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum FetchPlan {
+    All,
+    Connection(Uuid),
+    Provider(String),
+    Invalid(&'static str),
+}
+
+fn fetch_plan(value: &Value) -> FetchPlan {
+    if value.is_null() || value.as_object().is_some_and(Map::is_empty) {
+        return FetchPlan::All;
+    }
+    if value.get("all").and_then(Value::as_bool).unwrap_or(false) {
+        return FetchPlan::All;
+    }
+    if let Some(raw) = str_field(value, "connection_id") {
+        return Uuid::parse_str(&raw).map_or(
+            FetchPlan::Invalid("connection_id must be a uuid"),
+            FetchPlan::Connection,
+        );
+    }
+    match str_field(value, "provider").as_deref() {
+        Some("all") => FetchPlan::All,
+        Some(provider) => FetchPlan::Provider(provider.to_string()),
+        None => FetchPlan::Invalid("send all: true, a provider, or a connection_id"),
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchReport {
+    pub provider: String,
+    pub status: u16,
+    pub count: usize,
+    pub added: usize,
+    pub data: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchedProvider {
+    pub provider: String,
+    pub status: u16,
+    pub count: usize,
+    pub added: usize,
+}
+
+impl From<FetchReport> for FetchedProvider {
+    fn from(report: FetchReport) -> Self {
+        Self {
+            provider: report.provider,
+            status: report.status,
+            count: report.count,
+            added: report.added,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchFailure {
+    pub provider: String,
+    pub error: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct FetchAllReport {
+    pub fetched: Vec<FetchedProvider>,
+    pub total_models: usize,
+    pub providers_fetched: usize,
+    pub errors: Vec<FetchFailure>,
+}
+
+pub async fn refresh_upstream_all(state: &AppState) -> FetchAllReport {
+    let mut report = FetchAllReport::default();
+    let connections = match state.store.list_connections(None).await {
+        Ok(connections) => connections,
+        Err(error) => {
+            report.errors.push(FetchFailure {
+                provider: "all".to_string(),
+                error: error.to_string(),
+            });
+            return report;
+        }
     };
-    let Some(raw_id) = str_field(&value, "connection_id") else {
-        return admin_error(&Error::BadRequest("connection_id is required".into()));
-    };
-    let Ok(id) = Uuid::parse_str(&raw_id) else {
-        return admin_error(&Error::BadRequest("connection_id must be a uuid".into()));
-    };
-    let conn = match state.store.get_connection(id).await {
-        Ok(Some(conn)) => conn,
-        Ok(None) => return admin_error(&Error::NotFound(format!("connection {id}"))),
-        Err(e) => return admin_error(&e),
-    };
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for conn in connections
+        .iter()
+        .filter(|conn| conn.is_active && models_registry::can_list(&conn.provider))
+    {
+        if !seen.insert(conn.provider.clone()) {
+            continue;
+        }
+        match fetch_one(state, conn).await {
+            Ok(fetched) => {
+                report.total_models += fetched.count;
+                report.fetched.push(fetched.into());
+            }
+            Err(error) => report.errors.push(FetchFailure {
+                provider: conn.provider.clone(),
+                error: error.to_string(),
+            }),
+        }
+    }
+    report.providers_fetched = report.fetched.len();
+    if !report.fetched.is_empty() {
+        state.planner.invalidate_models();
+    }
+    report
+}
+
+async fn fetch_one(state: &AppState, conn: &Connection) -> rrouter_core::Result<FetchReport> {
     let Some(spec) = state.provider_spec(&conn.provider) else {
-        return admin_error(&Error::BadRequest(format!(
+        return Err(Error::BadRequest(format!(
             "unknown provider {}",
             conn.provider
         )));
     };
     if !models_registry::can_list(&conn.provider) {
-        return admin_error(&Error::BadRequest(format!(
+        return Err(Error::BadRequest(format!(
             "{} has no model list endpoint; add models with POST /api/models/custom",
             conn.provider
         )));
     }
-    match fetch_upstream(&state, spec, &conn).await {
-        Ok(payload) => ok_json(payload),
-        Err(e) => admin_error(&e),
+    fetch_upstream(state, spec, conn).await
+}
+
+async fn connection_for_provider(
+    state: &AppState,
+    provider: &str,
+) -> rrouter_core::Result<Connection> {
+    let connections = state.store.list_connections(Some(provider)).await?;
+    let conn = connections
+        .iter()
+        .find(|conn| conn.is_active)
+        .or_else(|| connections.first())
+        .cloned();
+    conn.ok_or_else(|| Error::NotFound(format!("connection for {provider}")))
+}
+
+pub async fn fetch(State(state): State<Arc<AppState>>, body: Body) -> Response {
+    let value = match body_json(body).await {
+        Ok(v) => v,
+        Err(resp) => return *resp,
+    };
+    match fetch_plan(&value) {
+        FetchPlan::All => ok_json(refresh_upstream_all(&state).await),
+        FetchPlan::Connection(id) => {
+            let conn = match state.store.get_connection(id).await {
+                Ok(Some(conn)) => conn,
+                Ok(None) => return admin_error(&Error::NotFound(format!("connection {id}"))),
+                Err(e) => return admin_error(&e),
+            };
+            match fetch_one(&state, &conn).await {
+                Ok(report) => ok_json(report),
+                Err(e) => admin_error(&e),
+            }
+        }
+        FetchPlan::Provider(provider) => {
+            let conn = match connection_for_provider(&state, &provider).await {
+                Ok(conn) => conn,
+                Err(e) => return admin_error(&e),
+            };
+            match fetch_one(&state, &conn).await {
+                Ok(report) => ok_json(report),
+                Err(e) => admin_error(&e),
+            }
+        }
+        FetchPlan::Invalid(message) => admin_error(&Error::BadRequest(message.into())),
     }
 }
 
@@ -948,7 +1095,7 @@ async fn fetch_upstream(
     state: &AppState,
     spec: &'static ProviderSpec,
     conn: &Connection,
-) -> rrouter_core::Result<Value> {
+) -> rrouter_core::Result<FetchReport> {
     let creds = state
         .refresher
         .fresh_via(state.store.as_ref(), spec, conn.id, |creds| {
@@ -1129,7 +1276,7 @@ async fn store_fetched(
     conn: &Connection,
     status: u16,
     mut items: Vec<models_registry::FetchedModel>,
-) -> rrouter_core::Result<Value> {
+) -> rrouter_core::Result<FetchReport> {
     items.truncate(models_registry::MAX_FETCHED_IDS);
 
     let known: BTreeSet<(String, String)> = state
@@ -1168,13 +1315,13 @@ async fn store_fetched(
             .await?;
     }
     let ids: Vec<String> = items.into_iter().map(|item| item.id).collect();
-    Ok(json!({
-        "provider": conn.provider,
-        "status": status,
-        "count": ids.len(),
-        "added": added,
-        "data": ids,
-    }))
+    Ok(FetchReport {
+        provider: conn.provider.clone(),
+        status,
+        count: ids.len(),
+        added,
+        data: ids,
+    })
 }
 
 pub async fn custom(State(state): State<Arc<AppState>>, body: Body) -> Response {
@@ -1593,5 +1740,84 @@ mod tests {
             Some(json!({"input": 2.0, "output": 8.0})),
             "unpriced upstream entry preserves existing synced price"
         );
+    }
+
+    #[test]
+    fn fetch_dispatch_reads_all_flag_provider_and_connection_id() {
+        assert_eq!(fetch_plan(&Value::Null), FetchPlan::All);
+        assert_eq!(fetch_plan(&json!({})), FetchPlan::All);
+        assert_eq!(fetch_plan(&json!({"all": true})), FetchPlan::All);
+        assert_eq!(fetch_plan(&json!({"provider": "all"})), FetchPlan::All);
+        assert_eq!(
+            fetch_plan(&json!({"provider": " claude "})),
+            FetchPlan::Provider("claude".to_string())
+        );
+        let id = Uuid::new_v4();
+        assert_eq!(
+            fetch_plan(&json!({"connection_id": id.to_string()})),
+            FetchPlan::Connection(id)
+        );
+        assert_eq!(
+            fetch_plan(&json!({"connection_id": "not-a-uuid"})),
+            FetchPlan::Invalid("connection_id must be a uuid")
+        );
+        assert!(matches!(
+            fetch_plan(&json!({"unrelated": 1})),
+            FetchPlan::Invalid(_)
+        ));
+        assert_eq!(
+            fetch_plan(&json!({"connection_id": id.to_string(), "all": false})),
+            FetchPlan::Connection(id),
+            "an explicit connection wins over the all flag being off"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_all_with_no_connections_reports_an_empty_clean_summary() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let summary = refresh_upstream_all(&state).await;
+        assert_eq!(summary.providers_fetched, 0);
+        assert_eq!(summary.total_models, 0);
+        assert!(summary.fetched.is_empty());
+        assert!(summary.errors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fetch_all_skips_paused_and_unlistable_connections() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "claude",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("connection");
+        store
+            .set_connection_active(conn.id, false)
+            .await
+            .expect("pause");
+        let summary = refresh_upstream_all(&state).await;
+        assert_eq!(summary.providers_fetched, 0);
+        assert!(summary.fetched.is_empty());
+        assert!(
+            summary.errors.is_empty(),
+            "paused connections are not errors"
+        );
+
+        let codex = store
+            .create_connection("codex", "oauth", rrouter_auth::Credentials::default(), None)
+            .await
+            .expect("codex connection");
+        assert!(codex.is_active);
+        let summary = refresh_upstream_all(&state).await;
+        assert!(
+            summary.fetched.is_empty(),
+            "codex exposes no plain model list"
+        );
+        assert!(summary.errors.is_empty());
     }
 }
