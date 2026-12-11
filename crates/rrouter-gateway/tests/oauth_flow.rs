@@ -161,7 +161,7 @@ fn harness() -> Harness {
                 .build()
                 .expect("client"),
         )),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(Dispatcher::new(Breaker::new())),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(30))

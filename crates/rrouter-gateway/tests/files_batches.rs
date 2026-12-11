@@ -220,7 +220,7 @@ fn harness(require_api_key: bool) -> H {
                 .build()
                 .expect("client"),
         )),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher,
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(5))

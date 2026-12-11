@@ -10,6 +10,7 @@ pub mod error;
 pub mod events;
 pub mod free_mode;
 pub mod headers;
+pub mod logging;
 pub mod metrics;
 pub mod model_shapes;
 pub mod models_registry;

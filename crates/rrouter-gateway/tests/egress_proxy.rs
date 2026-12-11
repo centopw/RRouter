@@ -291,7 +291,7 @@ fn harness() -> Harness {
         store: Arc::new(Store::open_in_memory().expect("store")),
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(
             Dispatcher::new(Breaker::new()).with_max_attempts(config.max_attempts),
         ),

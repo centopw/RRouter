@@ -88,7 +88,7 @@ pub struct AppState {
     pub store: Arc<Store>,
     pub catalog: Arc<Catalog>,
     pub refresher: Arc<rrouter_auth::Refresher>,
-    pub planner: rrouter_router::Planner,
+    pub planner: Arc<rrouter_router::Planner>,
     pub dispatcher: Arc<rrouter_router::Dispatcher>,
     pub http: reqwest::Client,
     pub proxy_clients: ProxyClients,
@@ -602,18 +602,6 @@ impl AppState {
         self.normalize_group_ref(&mapped).await
     }
 
-    async fn aliases(&self) -> Result<Arc<Vec<rrouter_store::ModelAlias>>> {
-        if let Some(cached) = self.auth.cache.get_aliases() {
-            return Ok(cached);
-        }
-        let generation = self.auth.cache.generation();
-        let aliases = Arc::new(self.store.list_aliases().await?);
-        self.auth
-            .cache
-            .put_aliases(generation, Arc::clone(&aliases));
-        Ok(aliases)
-    }
-
     pub async fn default_preset(&self) -> Result<Arc<Option<rrouter_store::ModelPreset>>> {
         if let Some(cached) = self.auth.cache.get_preset() {
             return Ok(cached);
@@ -879,7 +867,13 @@ impl AppState {
                     || resolved.starts_with("free:")
                     || resolved.starts_with("free/");
                 if !resolved.is_empty() && !is_free && !resolved.starts_with("combo:") {
-                    let is_combo = self.store.get_combo(&resolved).await?.is_some();
+                    let is_combo = self
+                        .planner
+                        .config(&self.store)
+                        .await?
+                        .combo(&self.store, &resolved)
+                        .await?
+                        .is_some();
                     if !is_combo {
                         let preset = self.default_preset().await?;
                         if let Some(preset) = preset.as_ref() {
@@ -977,11 +971,10 @@ impl AppState {
     }
 
     pub async fn resolve_alias(&self, model: &str) -> Result<String> {
-        let aliases = self.aliases().await?;
-        Ok(aliases
-            .iter()
-            .find(|a| a.alias == model)
-            .map(|a| a.target.clone())
+        let config = self.planner.config(&self.store).await?;
+        Ok(config
+            .alias_target(model)
+            .map(str::to_string)
             .unwrap_or_else(|| model.to_string()))
     }
 }

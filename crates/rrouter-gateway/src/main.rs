@@ -3,6 +3,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use rrouter_gateway::auth::Auth;
+use rrouter_gateway::logging::{self, NonBlockingWriter};
 use rrouter_gateway::{
     app,
     config::{Config, Loaded, LogFormat, RoutingSettings},
@@ -373,19 +374,21 @@ type LogReload = tracing_subscriber::reload::Handle<LogLayer, LogBase>;
 
 const CONFIG_POLL: Duration = Duration::from_secs(5);
 
-fn log_layer(filter: &str, format: LogFormat) -> LogLayer {
+fn log_layer(filter: &str, format: LogFormat, writer: &NonBlockingWriter) -> LogLayer {
     let env_filter = EnvFilter::try_new(filter).unwrap_or_else(|_| EnvFilter::new("rrouter=info"));
     match format {
         LogFormat::Text => Box::new(
             tracing_subscriber::fmt::layer()
                 .with_target(false)
                 .compact()
+                .with_writer(writer.clone())
                 .with_filter(env_filter),
         ),
         LogFormat::Json => Box::new(
             tracing_subscriber::fmt::layer()
                 .with_target(false)
                 .json()
+                .with_writer(writer.clone())
                 .with_filter(env_filter),
         ),
     }
@@ -394,9 +397,10 @@ fn log_layer(filter: &str, format: LogFormat) -> LogLayer {
 fn init_tracing(
     filter: &str,
     format: LogFormat,
+    writer: &NonBlockingWriter,
     #[cfg(feature = "otel")] otel: Option<&rrouter_gateway::telemetry::otel::Exporter>,
 ) -> LogReload {
-    let (layer, handle) = tracing_subscriber::reload::Layer::new(log_layer(filter, format));
+    let (layer, handle) = tracing_subscriber::reload::Layer::new(log_layer(filter, format, writer));
     #[cfg(feature = "otel")]
     {
         tracing_subscriber::registry()
@@ -415,7 +419,7 @@ fn init_tracing(
     handle
 }
 
-fn spawn_config_reload(state: Arc<AppState>, log: LogReload) {
+fn spawn_config_reload(state: Arc<AppState>, log: LogReload, writer: NonBlockingWriter) {
     let path = std::env::var("RROUTER_CONFIG")
         .ok()
         .map(|path| path.trim().to_string())
@@ -464,8 +468,11 @@ fn spawn_config_reload(state: Arc<AppState>, log: LogReload) {
                         .changed_fields()
                         .any(|field| field == "log_filter" || field == "log_format")
                     {
-                        let layer =
-                            log_layer(&outcome.config.log_filter, outcome.config.log_format);
+                        let layer = log_layer(
+                            &outcome.config.log_filter,
+                            outcome.config.log_format,
+                            &writer,
+                        );
                         if let Err(error) = log.reload(layer) {
                             tracing::warn!(
                                 error = %error,
@@ -504,8 +511,11 @@ fn run(config: Config, routing: RoutingSettings) -> Result<(), String> {
         .enable_all()
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
-    let log = init_tracing(&config.log_filter, config.log_format);
-    runtime.block_on(serve(config, routing, log))
+    let (writer, mut guard) = logging::writer(std::io::stdout(), logging::DEFAULT_QUEUE);
+    let log = init_tracing(&config.log_filter, config.log_format, &writer);
+    let result = runtime.block_on(serve(config, routing, log, writer));
+    guard.flush();
+    result
 }
 
 #[cfg(feature = "otel")]
@@ -525,9 +535,15 @@ fn run(
         )?),
         None => None,
     };
-    let log = init_tracing(&config.log_filter, config.log_format, exporter.as_ref());
-    runtime.block_on(async move {
-        let result = serve(config, routing, log).await;
+    let (writer, mut guard) = logging::writer(std::io::stdout(), logging::DEFAULT_QUEUE);
+    let log = init_tracing(
+        &config.log_filter,
+        config.log_format,
+        &writer,
+        exporter.as_ref(),
+    );
+    let result = runtime.block_on(async move {
+        let result = serve(config, routing, log, writer).await;
         if let Some(exporter) = exporter {
             let flushed = tokio::time::timeout(
                 Duration::from_secs(5),
@@ -546,10 +562,17 @@ fn run(
             }
         }
         result
-    })
+    });
+    guard.flush();
+    result
 }
 
-async fn serve(config: Config, routing: RoutingSettings, log: LogReload) -> Result<(), String> {
+async fn serve(
+    config: Config,
+    routing: RoutingSettings,
+    log: LogReload,
+    writer: NonBlockingWriter,
+) -> Result<(), String> {
     std::fs::create_dir_all(&config.data_dir)
         .map_err(|e| format!("create data dir {}: {e}", config.data_dir.display()))?;
     let store = Store::open(&config.db_path(), config.master_key.clone())
@@ -571,7 +594,9 @@ async fn serve(config: Config, routing: RoutingSettings, log: LogReload) -> Resu
         store,
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: rrouter_router::Planner::with_free_rotation(rrouter_router::FreeRotation::new()),
+        planner: Arc::new(rrouter_router::Planner::with_free_rotation(
+            rrouter_router::FreeRotation::new(),
+        )),
         dispatcher: Arc::new(dispatcher_with(&config, &routing)),
         http,
         proxy_clients: Default::default(),
@@ -611,7 +636,7 @@ async fn serve(config: Config, routing: RoutingSettings, log: LogReload) -> Resu
         });
     }
 
-    spawn_config_reload(Arc::clone(&state), log);
+    spawn_config_reload(Arc::clone(&state), log, writer);
 
     if !config.host.is_loopback() && !config.allow_remote_admin {
         return Err(format!(

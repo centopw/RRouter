@@ -527,31 +527,21 @@ impl Cost {
     }
 }
 
-pub async fn cost_micros(
-    store: &Store,
+fn bare_model<'a>(provider: &str, model: &'a str) -> &'a str {
+    model
+        .strip_prefix(provider)
+        .and_then(|rest| rest.strip_prefix('/'))
+        .unwrap_or(model)
+}
+
+pub fn cost_from_rows(
+    rows: &[rrouter_store::ModelCost],
     provider: &str,
-    model: &str,
     usage: rrouter_core::Usage,
     tier: Option<&str>,
 ) -> u64 {
-    let vendor = rrouter_router::catalog::models_dev_provider(provider);
-    let bare = model
-        .strip_prefix(provider)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .unwrap_or(model);
-    let rows = match store.model_costs(bare, &[provider, vendor]).await {
-        Ok(rows) if rows.is_empty() && bare != model => store
-            .model_costs(model, &[provider, vendor])
-            .await
-            .unwrap_or_default(),
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!(error = %e, provider, model, "price lookup failed; cost recorded as 0");
-            return 0;
-        }
-    };
     let mut best: Option<((u8, u8), Cost)> = None;
-    for row in &rows {
+    for row in rows {
         let Some(cost) = rates(&row.cost) else {
             continue;
         };
@@ -565,6 +555,65 @@ pub async fn cost_micros(
         }
     }
     best.map_or(0, |(_, cost)| cost.micros(usage, tier))
+}
+
+pub async fn cost_micros(
+    store: &Store,
+    provider: &str,
+    model: &str,
+    usage: rrouter_core::Usage,
+    tier: Option<&str>,
+) -> u64 {
+    let vendor = rrouter_router::catalog::models_dev_provider(provider);
+    let bare = bare_model(provider, model);
+    let rows = match store.model_costs(bare, &[provider, vendor]).await {
+        Ok(rows) if rows.is_empty() && bare != model => store
+            .model_costs(model, &[provider, vendor])
+            .await
+            .unwrap_or_default(),
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, provider, model, "price lookup failed; cost recorded as 0");
+            return 0;
+        }
+    };
+    cost_from_rows(&rows, provider, usage, tier)
+}
+
+pub async fn cost_micros_cached(
+    planner: &rrouter_router::Planner,
+    store: &Store,
+    provider: &str,
+    model: &str,
+    usage: rrouter_core::Usage,
+    tier: Option<&str>,
+) -> u64 {
+    let config = match planner.config(store).await {
+        Ok(config) => config,
+        Err(e) => {
+            tracing::warn!(error = %e, provider, model, "price snapshot failed; cost recorded as 0");
+            return 0;
+        }
+    };
+    let vendor = rrouter_router::catalog::models_dev_provider(provider);
+    let bare = bare_model(provider, model);
+    let rows = match config.costs(store, bare, &[provider, vendor]).await {
+        Ok(rows) if rows.is_empty() && bare != model => {
+            match config.costs(store, model, &[provider, vendor]).await {
+                Ok(rows) => rows,
+                Err(e) => {
+                    tracing::warn!(error = %e, provider, model, "price lookup failed; cost recorded as 0");
+                    return 0;
+                }
+            }
+        }
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, provider, model, "price lookup failed; cost recorded as 0");
+            return 0;
+        }
+    };
+    cost_from_rows(&rows, provider, usage, tier)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -600,11 +649,26 @@ pub async fn published_efforts_for(
     provider: &str,
     model: &str,
 ) -> Option<PublishedEfforts> {
-    let bare = model
-        .strip_prefix(provider)
-        .and_then(|rest| rest.strip_prefix('/'))
-        .unwrap_or(model);
-    let caps = store.model_caps(provider, bare).await.ok().flatten()?;
+    let caps = store
+        .model_caps(provider, bare_model(provider, model))
+        .await
+        .ok()
+        .flatten()?;
+    published_efforts(&caps)
+}
+
+pub async fn published_efforts_cached(
+    planner: &rrouter_router::Planner,
+    store: &Store,
+    provider: &str,
+    model: &str,
+) -> Option<PublishedEfforts> {
+    let config = planner.config(store).await.ok()?;
+    let caps = config
+        .caps(store, provider, bare_model(provider, model))
+        .await
+        .ok()
+        .flatten()?;
     published_efforts(&caps)
 }
 

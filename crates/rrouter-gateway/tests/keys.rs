@@ -78,7 +78,7 @@ fn harness(dir: &Path) -> H {
         store: Arc::new(Store::open(&dir.join("rrouter.db"), None).expect("store")),
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(client())),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
         http: client(),
         config: rrouter_gateway::config::ConfigSnapshot::from(config(dir)),
