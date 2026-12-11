@@ -7837,6 +7837,7 @@
     "ui/src/pages/free-mode/egress.test.ts",
     "ui/src/pages/models/models.test.ts",
     "ui/src/pages/providers/providers.test.ts",
+    "ui/tests/brand-mark.test.ts",
     "ui/tests/browser/dashboard.spec.ts",
     "ui/tests/browser/onboarding.spec.ts",
     "ui/tests/browser/operations.spec.ts",
