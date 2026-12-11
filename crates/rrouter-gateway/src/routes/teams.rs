@@ -209,6 +209,7 @@ pub async fn create(
         .await
     {
         Ok(team) => {
+            state.auth.cache.invalidate_admission();
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,
@@ -331,6 +332,7 @@ pub async fn update(
     };
     match state.store.update_team(id, &patch).await {
         Ok(Some(team)) => {
+            state.auth.cache.invalidate_admission();
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,
@@ -368,6 +370,7 @@ pub async fn remove(
     };
     match state.store.delete_team(id).await {
         Ok(true) => {
+            state.auth.cache.invalidate_admission();
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,

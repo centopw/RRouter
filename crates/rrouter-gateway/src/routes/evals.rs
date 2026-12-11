@@ -602,9 +602,12 @@ pub(crate) async fn gateway_chat(
     if let Some(key) = api_key {
         builder = builder.header("authorization", format!("Bearer {key}"));
     }
-    let request = builder
+    let mut request = builder
         .body(Body::from(body.to_string()))
         .map_err(|_| "could not build the request".to_string())?;
+    if api_key.is_none() {
+        request.extensions_mut().insert(crate::state::InternalCall);
+    }
     let response = tokio::time::timeout(
         timeout,
         crate::proxy::proxy(State(Arc::clone(state)), request),

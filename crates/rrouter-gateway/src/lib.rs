@@ -1,4 +1,5 @@
 pub mod auth;
+pub mod auth_cache;
 pub mod claude_code;
 pub mod combo_meta;
 pub mod config;

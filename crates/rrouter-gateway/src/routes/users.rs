@@ -82,6 +82,7 @@ pub async fn remove(
     };
     match state.store.delete_user(id).await {
         Ok(true) => {
+            state.auth.cache.invalidate_admission();
             super::auth::audit(
                 &state,
                 "user_removed",

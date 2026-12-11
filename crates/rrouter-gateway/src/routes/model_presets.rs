@@ -336,6 +336,7 @@ pub async fn create(
         .await
     {
         Ok(created) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_created",
@@ -387,6 +388,7 @@ pub async fn update(
         .await
     {
         Ok(Some(preset)) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_updated",
@@ -431,6 +433,7 @@ pub async fn remove(
     let actor = actor(&state, &headers).await;
     match state.store.delete_model_preset(id, &actor).await {
         Ok(true) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_deleted",
@@ -467,6 +470,7 @@ pub async fn duplicate(
     let actor = actor(&state, &headers).await;
     match state.store.duplicate_model_preset(id, &name, &actor).await {
         Ok(copy) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_created",
@@ -521,6 +525,7 @@ pub async fn activate(
     }
     match state.store.set_active_model_preset(user.id, id).await {
         Ok(()) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_activated",
@@ -567,6 +572,7 @@ pub async fn save_layout(
         .await
     {
         Ok(PresetUpdateOutcome::Updated(preset)) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_layout_saved",
@@ -616,6 +622,7 @@ pub async fn set_group_access(
         .await
     {
         Ok(PresetUpdateOutcome::Updated(updated)) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "group_access_saved",
@@ -692,6 +699,7 @@ pub async fn set_default(
     let actor = actor(&state, &headers).await;
     match state.store.set_default_model_preset(id, &actor).await {
         Ok(preset) => {
+            state.auth.cache.invalidate_config();
             audit(
                 &state,
                 "preset_default_set",
