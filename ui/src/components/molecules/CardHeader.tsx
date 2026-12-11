@@ -3,8 +3,8 @@ import { cx } from "../../lib/cx";
 import { Heading } from "../atoms/Heading";
 
 const PADDING = {
-  default: "px-5 py-3",
-  compact: "px-4 py-3",
+  default: "px-5 py-3.5",
+  compact: "px-4 py-2.5",
   none: "",
 } as const;
 
@@ -33,7 +33,7 @@ export function CardHeader({
             {icon}
           </span>
         ) : null}
-        <Heading level={2} variant="body" className="truncate">
+        <Heading level={2} variant="lead" className="truncate">
           {title}
         </Heading>
         {meta ? <span className="shrink-0 text-caption text-faint tnum">{meta}</span> : null}

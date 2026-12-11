@@ -17,14 +17,14 @@ export function MobileNavigation({ groups, name, logo, page, status, onSearch }:
   useEffect(() => setOpen(false), [pathname]);
   useEffect(() => {
     if (!open) return;
-    const desktop = window.matchMedia("(min-width: 820px)");
+    const desktop = window.matchMedia("(min-width: 1024px)");
     const closeOnDesktop = () => { if (desktop.matches) setOpen(false); };
     desktop.addEventListener("change", closeOnDesktop);
     return () => desktop.removeEventListener("change", closeOnDesktop);
   }, [open]);
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 min-[820px]:hidden">
+    <header className="flex h-14 shrink-0 items-center gap-2 border-b border-line bg-surface px-3 min-[1024px]:hidden">
       {logo ? <img src={logo} alt="" className="h-6 w-auto max-w-10 object-contain" />
         : <BrandMark decorative surface={theme} className="h-6 w-9 shrink-0" />}
       <span className="min-w-0 flex-1 truncate text-body" title={name}>

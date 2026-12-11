@@ -11,12 +11,12 @@ export type TextVariant =
   | "caption";
 
 export const TYPE: Record<TextVariant, string> = {
-  hero: "text-hero",
-  kpi: "text-kpi",
-  display: "text-display",
-  title: "text-title",
-  subtitle: "text-subtitle",
-  heading: "text-heading",
+  hero: "text-hero font-display",
+  kpi: "text-kpi font-display num",
+  display: "text-display font-display",
+  title: "text-title font-display",
+  subtitle: "text-subtitle font-display",
+  heading: "text-heading font-display",
   lead: "text-lead",
   body: "text-body",
   small: "text-small",

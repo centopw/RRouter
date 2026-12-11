@@ -18,7 +18,9 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorNote,
+  Meter,
   PageHeader,
+  SectionLabel,
 } from "../components/ui";
 import { PaginationBar } from "../components/table";
 import { useFeatureFlag } from "../lib/flags";
@@ -182,7 +184,8 @@ function ModelsKpiRow({
     const availTone: KpiTone =
       kpis.enabledTotal === 0 ? "neutral" : kpis.unavailable > 0 ? "warn" : "pos";
     return (
-      <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 sm:gap-3">
+      <div className="mb-5 grid grid-cols-1 gap-3 xl:grid-cols-12">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:col-span-7">
         <KpiTile
           icon={<CheckCircle size={18} weight="fill" />}
           tone={availTone}
@@ -214,6 +217,41 @@ function ModelsKpiRow({
           detail={attentionCount > 0 ? `${attentionCount.toLocaleString()} unavailable` : "All healthy"}
           className="col-span-2 sm:col-span-1"
         />
+        </div>
+        <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <SectionLabel>Catalog</SectionLabel>
+            <span className="font-mono text-caption tabular-nums text-faint">
+              {kpis.total.toLocaleString()} ids
+            </span>
+          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-3">
+              <span className="text-small text-muted">Enabled &amp; available</span>
+              <span className="font-mono text-small font-semibold tabular-nums text-fg">
+                {kpis.available.toLocaleString()} / {kpis.enabledTotal.toLocaleString()}
+              </span>
+            </div>
+            <Meter
+              percent={kpis.enabledTotal > 0 ? (kpis.available / kpis.enabledTotal) * 100 : 100}
+              label={`${kpis.available} of ${kpis.enabledTotal} enabled models available`}
+            />
+          </div>
+          <dl className="grid grid-cols-3 gap-2 border-t border-line pt-3 text-caption">
+            <div>
+              <dt className="text-faint">routed</dt>
+              <dd className="font-mono tabular-nums text-fg">{kpis.routed.toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt className="text-faint">free</dt>
+              <dd className="font-mono tabular-nums text-fg">{kpis.free.toLocaleString()}</dd>
+            </div>
+            <div>
+              <dt className="text-faint">unavailable</dt>
+              <dd className="font-mono tabular-nums text-fg">{kpis.unavailable.toLocaleString()}</dd>
+            </div>
+          </dl>
+        </Card>
       </div>
     );
   }
@@ -242,7 +280,8 @@ function ModelsKpiRow({
   const notRoutedActive = sameStatusSet(requestedStatus, notRoutedTargets);
 
   return (
-    <div className="mb-4 grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+    <div className="mb-5 grid grid-cols-1 gap-3 xl:grid-cols-12">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:col-span-7">
       <KpiTile
         icon={<CheckCircle size={18} weight="fill" />}
         tone={routedTone}
@@ -296,6 +335,45 @@ function ModelsKpiRow({
         onClick={() => onSelectStatuses(notRoutedActive ? ["routed"] : notRoutedTargets)}
         active={notRoutedActive}
       />
+      </div>
+      <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
+        <div className="flex items-center justify-between gap-2">
+          <SectionLabel>Preset coverage</SectionLabel>
+          <span className="font-mono text-caption tabular-nums text-faint">
+            {kpis.routed.toLocaleString()} / {kpis.total.toLocaleString()}
+          </span>
+        </div>
+        <div className="flex flex-col gap-2">
+          <div className="flex items-baseline justify-between gap-3">
+            <span className="text-small text-muted">Models routed in this preset</span>
+            <span className="font-mono text-small font-semibold tabular-nums text-fg">
+              {kpis.total > 0 ? Math.round((kpis.routed / kpis.total) * 100) : 0}%
+            </span>
+          </div>
+          <Meter
+            percent={kpis.total > 0 ? (kpis.routed / kpis.total) * 100 : 0}
+            label={`${kpis.routed} of ${kpis.total} models routed`}
+          />
+        </div>
+        <dl className="grid grid-cols-3 gap-2 border-t border-line pt-3 text-caption">
+          <div>
+            <dt className="text-faint">available</dt>
+            <dd className="font-mono tabular-nums text-[var(--color-pos-ink)]">
+              {kpis.routedAvailable.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-faint">unavailable</dt>
+            <dd className="font-mono tabular-nums text-[var(--color-warn-ink)]">
+              {kpis.routedUnavailable.toLocaleString()}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-faint">hidden</dt>
+            <dd className="font-mono tabular-nums text-fg">{kpis.hidden.toLocaleString()}</dd>
+          </div>
+        </dl>
+      </Card>
     </div>
   );
 }

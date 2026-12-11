@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Card, ErrorNote, PageHeader } from "../components/ui";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { useFreeMode } from "../lib/queries";
 import { AdvancedSection } from "./free-mode/advanced-section";
 import { EgressSection } from "./free-mode/egress-section";
@@ -76,6 +77,35 @@ export default function FreeMode() {
 
       {state ? (
         <>
+          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+            <KpiTile
+              label="Free models"
+              value={state.summary.total.toLocaleString()}
+              suffix={state.summary.total === 1 ? "model" : "models"}
+              tone="info"
+              detail={`${state.summary.enabled.toLocaleString()} enabled`}
+            />
+            <KpiTile
+              label="Usable"
+              value={state.summary.usable.toLocaleString()}
+              suffix="probed ok"
+              tone={state.summary.usable > 0 ? "pos" : "neutral"}
+              detail={`${state.summary.working.toLocaleString()} working now`}
+            />
+            <KpiTile
+              label="Unusable"
+              value={state.summary.unusable.toLocaleString()}
+              tone={state.summary.unusable > 0 ? "warn" : "neutral"}
+              detail="Missing key or probe failed"
+            />
+            <KpiTile
+              label="Pool"
+              value={state.enabled ? "On" : "Off"}
+              tone={state.enabled ? "pos" : "neutral"}
+              detail={`${state.catalogs.length} catalogs · ${state.ref}`}
+            />
+          </div>
+
           <StatusHero
             state={state}
             togglingPool={isTogglingPool}

@@ -23,8 +23,8 @@ export function IconButton({
       title={label}
       disabled={disabled}
       className={cx(
-        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-faint transition-colors",
-        "enabled:hover:bg-surface-3 enabled:hover:text-fg focus-visible:outline focus-visible:outline-2",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] text-faint transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)]",
+        "enabled:hover:bg-surface-container enabled:hover:text-fg focus-visible:outline focus-visible:outline-2",
         "focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}

@@ -1,1 +1,0 @@
-import{ft as e,s as t}from"./ui-DUACMr3o.js";var n=e();function r({query:e,label:r,children:i}){return e.status===`error`?(0,n.jsx)(t,{title:`Could not load ${r}`,error:e.error,onRetry:()=>void e.refetch()}):e.status===`pending`?(0,n.jsxs)(`p`,{role:`status`,className:`px-5 py-6 text-small text-muted`,children:[`Loading `,r,`…`]}):i}export{r as t};

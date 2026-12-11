@@ -17,6 +17,7 @@ import {
   Select,
   cx,
 } from "../components/ui";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { DataTable, type Column } from "../components/table";
 import { ModelChain } from "../components/model-select";
 import { IconButton } from "../components/atoms";
@@ -234,6 +235,15 @@ export default function Combos() {
   const lastPage = Math.max(1, Math.ceil(comboList.length / size));
   const currentPage = Math.min(page, lastPage);
   const pagedCombos = comboList.slice((currentPage - 1) * size, currentPage * size);
+  const comboStats = (() => {
+    const byStrategy = { fallback: 0, round_robin: 0, smart: 0 };
+    let candidates = 0;
+    for (const combo of comboList) {
+      byStrategy[strategyOf(combo)] += 1;
+      candidates += combo.models.length;
+    }
+    return { byStrategy, candidates };
+  })();
 
   const columns: Array<Column<Combo>> = [
     {
@@ -325,6 +335,34 @@ export default function Combos() {
           </Button>
         }
       />
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          label="Combos"
+          value={comboList.length}
+          suffix={comboList.length === 1 ? "chain" : "chains"}
+          tone="info"
+          detail={`${comboStats.candidates.toLocaleString()} candidate slots`}
+        />
+        <KpiTile
+          label="Fallback"
+          value={comboStats.byStrategy.fallback}
+          tone={comboStats.byStrategy.fallback > 0 ? "accent" : "neutral"}
+          detail="Try candidates in order"
+        />
+        <KpiTile
+          label="Round robin"
+          value={comboStats.byStrategy.round_robin}
+          tone={comboStats.byStrategy.round_robin > 0 ? "pos" : "neutral"}
+          detail="Rotate the starting model"
+        />
+        <KpiTile
+          label="Smart"
+          value={comboStats.byStrategy.smart}
+          tone={comboStats.byStrategy.smart > 0 ? "warn" : "neutral"}
+          detail="Router model picks first"
+        />
+      </div>
 
       <Modal
         open={drawerOpen}

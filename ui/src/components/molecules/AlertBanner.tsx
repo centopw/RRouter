@@ -64,7 +64,7 @@ export function AlertBanner({
     <div
       role={styles.role}
       className={cx(
-        "mb-5 rounded-[var(--radius-card)] border px-5 py-4",
+        "mb-6 rounded-[var(--radius-surface)] border px-5 py-4",
         styles.container,
         className,
       )}

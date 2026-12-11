@@ -6,6 +6,9 @@ import { clearChunkReload, watchForNewBuild } from "./app/build-updates";
 import { FatalBoundary, RouteLoading } from "./app/route-feedback";
 import { router } from "./app/routes";
 import { ToastProvider } from "./components/toast";
+import "@fontsource-variable/mulish";
+import "@fontsource-variable/instrument-sans";
+import "@fontsource-variable/spline-sans-mono";
 import "./index.css";
 
 const queryClient = new QueryClient({

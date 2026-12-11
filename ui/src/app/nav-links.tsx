@@ -9,8 +9,8 @@ export function NavLinks({ groups, collapsed = false, onNavigate }: {
 }) {
   const { pathname } = useLocation();
   return groups.map(({ label, leaves }, index) => (
-    <div key={label} className={index > 0 ? "mt-3 border-t border-line pt-3" : undefined}>
-      <div className={collapsed ? "sr-only" : "px-2.5 pb-1 text-caption font-semibold uppercase tracking-[0.08em] text-faint"}>
+    <div key={label} className={index > 0 ? "mt-4 border-t border-line pt-4" : undefined}>
+      <div className={collapsed ? "sr-only" : "px-3 pb-1.5 font-mono text-caption uppercase tracking-[0.08em] text-faint"}>
         {label}
       </div>
       <ul aria-label={label} className="space-y-0.5">
@@ -23,8 +23,8 @@ export function NavLinks({ groups, collapsed = false, onNavigate }: {
                 title={collapsed ? label : undefined}
                 aria-label={collapsed ? label : undefined}
                 className={cx(
-                  "relative flex min-h-11 items-center rounded-lg text-body transition-colors min-[820px]:min-h-8",
-                  collapsed ? "justify-center" : "gap-2.5 px-2.5",
+                  "relative flex min-h-11 items-center rounded-[var(--radius-control)] text-body transition-colors min-[1024px]:min-h-9",
+                  collapsed ? "justify-center" : "gap-2.5 px-3",
                   active
                     ? "bg-[var(--color-selected)] font-semibold text-accent-text"
                     : "text-ink-soft hover:bg-surface-3 hover:text-fg",

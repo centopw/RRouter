@@ -174,7 +174,7 @@ export function Select({
           }}
           className={cx(
             plain
-              ? "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-full border border-transparent bg-transparent px-2 text-left text-small text-ink-soft hover:bg-surface-3 focus-visible:border-[var(--color-focus-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/20"
+              ? "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-left text-label-md text-ink-soft transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] hover:bg-surface-container focus-visible:border-[var(--color-focus-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/20"
               : cx(control, "flex items-center justify-between gap-2 text-left"),
             !plain && open && "border-[var(--color-focus-ring)] ring-2 ring-[var(--color-focus-ring)]/25",
             !plain && invalid && controlInvalid,
@@ -201,7 +201,7 @@ export function Select({
           sideOffset={6}
           collisionPadding={12}
           sticky="always"
-          className="popover-panel z-[var(--z-popover-portal)] flex max-h-[var(--radix-popover-content-available-height)] max-w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-[var(--color-line-strong)] bg-surface shadow-[var(--shadow-popover)] focus:outline-none"
+          className="popover-panel z-[var(--z-popover-portal)] flex max-h-[var(--radix-popover-content-available-height)] max-w-[min(360px,calc(100vw-24px))] flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-[var(--comp-popover-border)] bg-[var(--comp-popover-bg)] shadow-[var(--shadow-popover)] focus:outline-none"
           style={{ width: "min(360px, max(220px, var(--radix-popover-trigger-width)))" }}
         >
           {options.length > 4 ? (
@@ -265,7 +265,7 @@ export function Select({
                         onMouseMove={() => !option.disabled && setCursor(option.value)}
                         onClick={() => choose(option)}
                         className={cx(
-                          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-small focus-visible:outline-none",
+                          "flex w-full items-center gap-2 px-3 py-1.5 text-left text-label-md focus-visible:outline-none",
                           option === active && "bg-[var(--color-selected)]",
                           option.value === value ? "font-medium text-fg" : "text-fg",
                           option.disabled && "cursor-not-allowed text-faint",

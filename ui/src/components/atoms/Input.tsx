@@ -4,15 +4,15 @@ import { cx } from "../../lib/cx";
 export type ControlSize = "sm" | "md" | "lg";
 
 export const controlSurface =
-  "w-full min-w-0 rounded-[var(--radius-input)] border border-[var(--color-line-strong)] bg-surface text-fg placeholder:text-faint hover:border-[var(--color-fg)]/40 focus:border-[var(--color-focus-ring)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25 disabled:bg-surface-3 disabled:text-muted";
+  "w-full min-w-0 rounded-[var(--comp-input-radius)] border border-[var(--comp-input-border)] bg-[var(--comp-input-bg)] text-fg placeholder:text-faint transition-[border-color,box-shadow] duration-[var(--duration-state)] ease-[var(--ease-state)] hover:border-[var(--comp-input-border-hover)] focus:border-[var(--comp-input-focus-border)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25 disabled:border-line disabled:bg-surface-2 disabled:text-muted";
 
 export const controlInvalid =
   "border-[var(--color-neg)] focus:border-[var(--color-neg)] focus-visible:ring-[var(--color-neg)]/25";
 
 export const INPUT_SIZES: Record<ControlSize, string> = {
-  sm: "h-7 px-2 text-small",
-  md: "h-8 px-2.5 text-body",
-  lg: "h-11 px-3.5 text-body",
+  sm: "h-7 px-2 text-label-md",
+  md: "h-8 px-2.5 text-label-lg",
+  lg: "h-11 px-3.5 text-label-lg",
 };
 
 export const control = cx(INPUT_SIZES.md, controlSurface);

@@ -14,7 +14,7 @@ export function SectionLayout({ surface }: { surface: Section }) {
               key={tab.to}
               to={tab.to}
               className={({ isActive }) => cx(
-                "-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-body min-[820px]:min-h-9",
+                "-mb-px inline-flex min-h-11 items-center border-b-2 px-3 text-body min-[1024px]:min-h-9",
                 isActive
                   ? "border-[var(--color-nav-accent)] font-semibold text-fg"
                   : "border-transparent text-muted hover:bg-surface-2 hover:text-fg",

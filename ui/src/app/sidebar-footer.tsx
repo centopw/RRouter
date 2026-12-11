@@ -32,7 +32,7 @@ export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
   return (
     <Link
       to="/settings/runtime"
-      className="mx-3 mb-2 block rounded-[8px] border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 px-2.5 py-2 hover:brightness-[1.02]"
+      className="mx-4 mb-2 block rounded-[var(--radius-control)] border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 px-2.5 py-2 hover:brightness-[1.02]"
     >
       <div className="flex items-center gap-2">
         <span className="text-caption font-semibold text-[var(--color-accent-text)]">{version} available</span>
@@ -67,7 +67,7 @@ export function StarLink({ collapsed }: { collapsed: boolean }) {
       href={REPO_URL}
       target="_blank"
       rel="noreferrer"
-      className="mx-3 mb-1 flex items-center gap-2 rounded-[8px] px-2.5 py-1.5 text-caption text-muted hover:bg-surface-3 hover:text-fg"
+      className="mx-4 mb-1 flex items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-caption text-muted hover:bg-surface-3 hover:text-fg"
     >
       <GithubLogo size={15} aria-hidden className="shrink-0" />
       <span className="min-w-0 flex-1 truncate">Star on GitHub</span>
@@ -111,7 +111,7 @@ export function SessionFooter({ collapsed }: { collapsed?: boolean }) {
     );
   }
   return (
-    <div className="flex items-center gap-2 border-t border-line px-3 py-2.5">
+    <div className="flex items-center gap-2 border-t border-line px-4 py-3">
       <Link
         to="/settings/profile"
         className="min-w-0 flex-1 rounded-md px-1 py-0.5 hover:bg-surface-3"
@@ -137,7 +137,7 @@ export function SidebarFooter({ note, version, status, collapsed }: {
   note?: string; version?: string; status: GatewayStatus; collapsed: boolean;
 }) {
   return (
-    <div className="border-t border-line px-3 py-3">
+    <div className="border-t border-line px-4 py-3">
       {!collapsed && note?.trim() && <p className="mb-2 truncate text-caption text-faint" title={note.trim()}>{note}</p>}
       <div className={"flex items-center gap-2 text-caption text-muted" + (collapsed ? " justify-center" : "")}>
         <GatewayIndicator status={status} />

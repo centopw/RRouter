@@ -239,7 +239,48 @@ function RequestInspectorBody({
           >
             {row.error ?? `upstream answered ${row.status} ${statusText(row.status)}`}
           </div>
-        ) : (
+        ) : null}
+
+        <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
+          <TelemetryTile
+            label="Total latency"
+            value={ms(row.latency_ms)}
+            detail={
+              failed
+                ? "failed before generation"
+                : measured
+                  ? `TTFT ${ms(row.ttft_ms)} · gen ${ms(generation)}`
+                  : "first-token timing not measured"
+            }
+          />
+          <TelemetryTile
+            label="Tokens (in → out)"
+            value={
+              failed
+                ? "—"
+                : `${row.input_tokens.toLocaleString()} → ${row.output_tokens.toLocaleString()}`
+            }
+            detail={
+              row.reasoning_tokens > 0 || row.reasoning_effort
+                ? `${row.reasoning_tokens.toLocaleString()} reasoning · ${row.reasoning_effort ?? "unknown effort"}`
+                : "no reasoning tokens"
+            }
+            tone="accent"
+          />
+          <TelemetryTile
+            label="Finish reason"
+            value={row.finish_reason ?? "—"}
+            detail={failed ? statusText(row.status) : row.streamed ? "streamed cleanly" : "buffered"}
+            tone={failed ? "neg" : "pos"}
+          />
+          <TelemetryTile
+            label="Billed cost"
+            value={usd(row.cost_micros, { dash: true })}
+            detail={`${providerName ?? row.provider} · key ${(row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—"}`}
+          />
+        </div>
+
+        {failed ? null : (
           <LatencyBreakdown
             latencyMs={row.latency_ms}
             ttftMs={row.ttft_ms}
@@ -253,63 +294,73 @@ function RequestInspectorBody({
           />
         )}
 
-        <dl className="divide-y divide-[var(--color-rule)] text-body">
-          <DetailRow k="When" v={when(row.ts)} />
-          <DetailRow
-            k="Model"
-            v={requestedRef}
-            note={sameAs ? `same as ${sameAs}` : undefined}
-            mono
-          />
-          <DetailRow
-            k="Routed to"
-            v={routedTo || "—"}
-            note={resolvedRef && resolvedRef !== routedTo ? `dispatched as ${resolvedRef}` : undefined}
-            mono
-          />
-          {route.length > 0 ? (
-            <div className="py-2">
-              <dt className="text-faint">Resolved through</dt>
-              <dd className="mt-1 space-y-1">
-                {route.map((step) => (
-                  <span
-                    key={step}
-                    className="block break-words rounded-[var(--radius-surface)] bg-surface-2 px-2 py-1 font-mono text-caption text-muted"
-                  >
-                    {step}
-                  </span>
-                ))}
-              </dd>
-            </div>
-          ) : null}
-          <DetailRow k="Provider" v={providerName ?? row.provider} />
-          <DetailRow k="API key" v={(row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—"} />
-          {row.endpoint ? <DetailRow k="Endpoint" v={`${row.method} ${row.endpoint}`} mono /> : null}
-          {row.protocol ? <DetailRow k="Protocol" v={row.protocol} mono /> : null}
-          <DetailRow
-            k="Tokens"
-            v={failed ? "—" : `${row.input_tokens} in · ${row.output_tokens} out`}
-            mono
-          />
-          {row.reasoning_tokens > 0 || row.reasoning_effort ? (
-            <DetailRow
-              k="Reasoning"
-              v={[row.reasoning_effort ?? "unknown effort", `${row.reasoning_tokens} tokens`].join(
-                " · ",
-              )}
+        <section
+          aria-label="Request context"
+          className="overflow-hidden rounded-[var(--radius-surface)] border border-line bg-surface"
+        >
+          <div className="border-b border-line px-3.5 py-2">
+            <h3 className="text-small font-semibold text-fg">Request context</h3>
+          </div>
+          <div className="grid grid-cols-1 gap-2 p-3 min-[420px]:grid-cols-2">
+            <ContextField label="When" value={when(row.ts)} />
+            <ContextField label="Provider" value={providerName ?? row.provider} />
+            <ContextField
+              label="API key"
+              value={(row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—"}
+            />
+            <ContextField
+              label="Model"
+              value={requestedRef}
+              note={sameAs ? `same as ${sameAs}` : undefined}
               mono
             />
-          ) : null}
-          <DetailRow k="Finish" v={row.finish_reason ?? "—"} mono />
-          <DetailRow k="Cost" v={usd(row.cost_micros, { dash: true })} mono />
-          <DetailRow
-            k="Cache"
-            v={failed ? "—" : `${row.cache_read_tokens} read · ${row.cache_write_tokens} write`}
-            mono
-          />
-          <DetailRow k="Connection" v={row.connection_id ?? "—"} mono />
-          {row.session_id ? <DetailRow k="Session" v={row.session_id} mono /> : null}
-        </dl>
+            <ContextField
+              label="Routed to"
+              value={routedTo || "—"}
+              note={
+                resolvedRef && resolvedRef !== routedTo ? `dispatched as ${resolvedRef}` : undefined
+              }
+              mono
+            />
+            {row.endpoint ? (
+              <ContextField
+                label="Endpoint"
+                value={`${row.method} ${row.endpoint}`}
+                mono
+                span
+              />
+            ) : null}
+            {row.protocol ? <ContextField label="Protocol" value={row.protocol} mono /> : null}
+            <ContextField
+              label="Cache"
+              value={
+                failed
+                  ? "—"
+                  : `${row.cache_read_tokens.toLocaleString()} read · ${row.cache_write_tokens.toLocaleString()} write`
+              }
+              mono
+            />
+            <ContextField label="Connection" value={row.connection_id ?? "—"} mono />
+            {row.session_id ? <ContextField label="Session" value={row.session_id} mono /> : null}
+            {route.length > 0 ? (
+              <div className="rounded-[var(--radius-control)] border border-line bg-surface-2 px-2.5 py-2 min-[420px]:col-span-2">
+                <span className="text-caption font-medium uppercase tracking-wider text-faint">
+                  Resolved through
+                </span>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {route.map((step) => (
+                    <span
+                      key={step}
+                      className="break-words rounded-[var(--radius-xs)] border border-line bg-surface px-1.5 py-0.5 font-mono text-caption text-muted"
+                    >
+                      {step}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </section>
 
         {showAttempts ? (
           <section aria-label="attempts" className="space-y-2">
@@ -509,26 +560,73 @@ function LatencyBreakdown({
   );
 }
 
-function DetailRow({
-  k,
-  v,
-  note,
-  mono,
+const TELEMETRY_TONE: Record<"default" | "accent" | "pos" | "neg", string> = {
+  default: "text-fg",
+  accent: "text-accent-text",
+  pos: "text-[var(--color-pos)]",
+  neg: "text-[var(--color-neg)]",
+};
+
+function TelemetryTile({
+  label,
+  value,
+  detail,
+  tone = "default",
 }: {
-  k: string;
-  v: string;
-  note?: string;
-  mono?: boolean;
+  label: string;
+  value: string;
+  detail: string;
+  tone?: keyof typeof TELEMETRY_TONE;
 }) {
   return (
-    <div className="flex items-start justify-between gap-3 py-2">
-      <dt className="shrink-0 text-faint">{k}</dt>
-      <dd className="min-w-0 text-right tnum">
-        <span className={cx("block truncate text-muted", mono && "font-mono text-small")}>{v}</span>
-        {note ? (
-          <span className="mt-0.5 block truncate font-mono text-caption text-faint">{note}</span>
-        ) : null}
-      </dd>
+    <div className="flex flex-col justify-between gap-1.5 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2.5">
+      <span className="text-caption font-medium uppercase tracking-wider text-faint">{label}</span>
+      <span
+        className={cx(
+          "truncate font-mono text-lead font-semibold tnum",
+          TELEMETRY_TONE[tone],
+        )}
+      >
+        {value}
+      </span>
+      <span className="truncate font-mono text-caption text-muted tnum" title={detail}>
+        {detail}
+      </span>
+    </div>
+  );
+}
+
+function ContextField({
+  label,
+  value,
+  note,
+  mono,
+  span,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  mono?: boolean;
+  span?: boolean;
+}) {
+  return (
+    <div
+      className={cx(
+        "min-w-0 rounded-[var(--radius-control)] border border-line bg-surface-2 px-2.5 py-2",
+        span && "min-[420px]:col-span-2",
+      )}
+    >
+      <div className="text-caption font-medium uppercase tracking-wider text-faint">{label}</div>
+      <div
+        className={cx(
+          "mt-0.5 truncate text-small text-fg",
+          mono ? "font-mono tnum" : "tnum",
+        )}
+        title={value}
+      >
+        {value}
+      </div>
+      {note ? <div className="mt-0.5 truncate font-mono text-caption text-faint">{note}</div> : null}
     </div>
   );
 }

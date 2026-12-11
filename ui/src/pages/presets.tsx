@@ -2,7 +2,8 @@ import { QueryContent } from "../components/query-content";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { Copy, PencilSimple, Plus, Star, Trash } from "@phosphor-icons/react";
-import { Badge, Button, EmptyState, ErrorNote, Modal, PageHeader } from "../components/ui";
+import { Badge, Button, EmptyState, ErrorNote, Modal, PageHeader, Meter } from "../components/ui";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { IconButton } from "../components/atoms";
 import { DataTable, type Column } from "../components/table";
 import { when } from "../lib/format";
@@ -76,6 +77,13 @@ export default function Presets() {
   const layout = usePresetLayout(selectedId);
 
   const rows = useMemo(() => sortPresets(presets.data?.data ?? []), [presets.data]);
+  const presetStats = useMemo(() => {
+    const entries = rows.reduce((sum, preset) => sum + preset.entry_count, 0);
+    const visible = rows.reduce((sum, preset) => sum + preset.visible_count, 0);
+    const defaultId = presets.data?.default_id ?? null;
+    const defaultName = rows.find((preset) => preset.id === defaultId)?.name ?? null;
+    return { entries, visible, defaultName, activeId: presets.data?.active_id ?? null };
+  }, [rows, presets.data]);
   const selected = rows.find((preset) => preset.id === selectedId) ?? null;
   const providerName = useMemo(
     () => new Map((providers.data ?? []).map((p: ModelProvider) => [p.id, p.display] as const)),
@@ -258,6 +266,41 @@ export default function Presets() {
           </Button>
         }
       />
+
+      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <KpiTile
+          label="Presets"
+          value={rows.length}
+          suffix={rows.length === 1 ? "plan" : "plans"}
+          tone="info"
+          detail={`${presetStats.entries.toLocaleString()} stored entries`}
+        />
+        <KpiTile
+          label="Default"
+          value={presetStats.defaultName ?? "None"}
+          tone={presetStats.defaultName ? "accent" : "neutral"}
+          detail="Applied to new requests"
+        />
+        <KpiTile
+          label="Visible"
+          value={presetStats.visible.toLocaleString()}
+          suffix={`of ${presetStats.entries.toLocaleString()}`}
+          tone="pos"
+          meter={
+            <Meter
+              percent={presetStats.entries > 0 ? (presetStats.visible / presetStats.entries) * 100 : 0}
+              label={`${presetStats.visible} of ${presetStats.entries} stored models visible`}
+            />
+          }
+          detail="Listed by /v1/models"
+        />
+        <KpiTile
+          label="Active"
+          value={presetStats.activeId ? (rows.find((preset) => preset.id === presetStats.activeId)?.name ?? "Custom") : "None"}
+          tone={presetStats.activeId ? "pos" : "neutral"}
+          detail="Serving this gateway"
+        />
+      </div>
 
       {crud.defaultError ? (
         <div className="mb-4">

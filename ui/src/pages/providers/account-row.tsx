@@ -21,6 +21,7 @@ import {
   Dot,
   ErrorNote,
   Meter,
+  SectionLabel,
   barText,
   cx,
 } from "../../components/ui";
@@ -98,6 +99,8 @@ export function ProvidersKpiRow({
   trafficLoaded,
   trafficFailed,
   onRetryTraffic,
+  onAddProvider,
+  onOpenCodes,
 }: {
   summary: ProvidersSummary;
   connectedProviders: number;
@@ -109,6 +112,8 @@ export function ProvidersKpiRow({
   trafficLoaded: boolean;
   trafficFailed: boolean;
   onRetryTraffic: () => void;
+  onAddProvider: () => void;
+  onOpenCodes: () => void;
 }) {
   const overall = providerVerdict(summary);
   const readyPercent =
@@ -125,10 +130,10 @@ export function ProvidersKpiRow({
   const toggle = (id: ProviderFilter) => onFilter(filter === id ? "connected" : id);
 
   return (
-    <div className="mb-4 flex flex-col gap-2.5">
+    <div className="mb-5 flex flex-col gap-3">
       <div
         className={cx(
-          "flex items-center gap-2 rounded-[var(--radius-surface)] border border-line bg-surface-2/60 px-3 py-2 text-small",
+          "flex items-center gap-2 rounded-[var(--radius-overlay)] border border-line bg-surface-2/60 px-3.5 py-2 text-small",
           VERDICT_TEXT[overall.tone],
         )}
       >
@@ -158,7 +163,8 @@ export function ProvidersKpiRow({
           )}
         </span>
       </div>
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:col-span-7">
         <KpiTile
           icon={<CheckCircle size={18} weight="fill" />}
           tone="info"
@@ -216,6 +222,42 @@ export function ProvidersKpiRow({
           onClick={() => toggle("disabled")}
           active={filter === "disabled"}
         />
+        </div>
+        <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <SectionLabel>Quick connect</SectionLabel>
+            <span className="font-mono text-caption tabular-nums text-faint">
+              {summary.expected} enabled
+            </span>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              onClick={onAddProvider}
+              className="rounded-[var(--radius-surface)] border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              <span className="block text-small font-semibold text-fg">OAuth account</span>
+              <span className="mt-0.5 block text-caption text-faint">Claude, Gemini, Codex</span>
+            </button>
+            <button
+              type="button"
+              onClick={onAddProvider}
+              className="rounded-[var(--radius-surface)] border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              <span className="block text-small font-semibold text-fg">API key endpoint</span>
+              <span className="mt-0.5 block text-caption text-faint">OpenAI / Anthropic compat</span>
+            </button>
+          </div>
+          <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
+            <span className="text-caption text-faint">
+              Route slugs and compatibility codes
+            </span>
+            <Button variant="quiet" size="sm" onClick={onOpenCodes}>
+              <SlidersHorizontal size={13} aria-hidden />
+              Provider codes
+            </Button>
+          </div>
+        </Card>
       </div>
     </div>
   );

@@ -337,7 +337,7 @@ export function PaletteResultItem({
       onMouseEnter={onHover}
       onClick={onSelect}
       className={cx(
-        "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-body transition-colors",
+        "flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-left text-body transition-colors",
         active ? "bg-[var(--color-selected)] font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
       )}
     >
