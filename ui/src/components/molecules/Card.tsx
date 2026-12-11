@@ -15,9 +15,9 @@ export function Card({
   return (
     <As
       className={cx(
-        "rounded-[var(--radius-surface)] border border-line bg-surface",
+        "rounded-[var(--radius-surface)] border border-bgw-border bg-bgw-surface",
         interactive &&
-          "transition-colors duration-100 ease-out hover:border-line-strong hover:bg-[var(--color-row-hover)]",
+          "transition-colors duration-100 ease-out hover:border-bgw-strong hover:bg-bgw-elevated",
         className,
       )}
     >

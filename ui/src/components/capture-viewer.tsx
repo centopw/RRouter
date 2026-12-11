@@ -1,56 +1,58 @@
-import { useQuery } from "@tanstack/react-query";
-import { api } from "../lib/api";
-import { CopyButton, Disclosure, ErrorNote, cx } from "./ui";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { CaretDown, CaretRight } from "@phosphor-icons/react";
+import { useRequestCapture, type RequestCapture } from "../lib/queries";
+import { ErrorNote, cx } from "./ui";
 
-export type CapturePayload = {
-  request_id: string;
-  captured: boolean;
-  enabled: boolean;
-  ts?: number;
-  request_headers?: Record<string, string> | null;
-  request_body?: string;
-  response_body?: string | null;
-  request_bytes?: number;
-  response_bytes?: number;
-  request_truncated?: boolean;
-  response_truncated?: boolean;
-};
+export type CapturePayload = RequestCapture;
+export type CapturePart = "request" | "response";
 
-const CAPTURE_KEY = ["request-capture"] as const;
+export function useCaptureText(requestId: string | null, part: CapturePart): string {
+  const query = useRequestCapture(requestId);
+  const payload = query.data;
+  if (!payload?.captured) return "";
+  const text = part === "request" ? payload.request_body : payload.response_body;
+  return text ?? "";
+}
 
 export function CaptureViewer({
   requestId,
   className,
+  part = "both",
 }: {
   requestId: string | null;
   className?: string;
+  part?: CapturePart | "both";
 }) {
-  const query = useQuery({
-    queryKey: [...CAPTURE_KEY, requestId ?? ""],
-    queryFn: () => api.get<CapturePayload>(`/api/usage/${encodeURIComponent(requestId ?? "")}/capture`),
-    enabled: Boolean(requestId),
-    staleTime: 30_000,
-  });
+  const query = useRequestCapture(requestId);
 
   if (!requestId) return null;
 
   if (query.isPending) {
     return (
-      <section aria-label="captured bodies" className={cx("space-y-2", className)}>
-        <div aria-hidden className="rounded-[var(--radius-surface)] border border-line px-3 py-2.5">
-          <div className="h-3 w-1/3 rounded bg-surface-2" />
-        </div>
-        <div aria-hidden className="rounded-[var(--radius-surface)] border border-line px-3 py-2.5">
-          <div className="h-3 w-2/3 rounded bg-surface-2" />
-        </div>
-      </section>
+      <div aria-label="captured bodies" className={cx("space-y-3", className)}>
+        <div
+          aria-hidden
+          className="h-20 animate-pulse rounded-xl border border-bgw-border bg-bgw-elevated"
+        />
+        {part === "both" ? (
+          <div
+            aria-hidden
+            className="h-20 animate-pulse rounded-xl border border-bgw-border bg-bgw-elevated"
+          />
+        ) : null}
+      </div>
     );
   }
 
   if (query.isError) {
     return (
       <div className={className}>
-        <ErrorNote error={query.error} title="Captured bodies" onRetry={() => void query.refetch()} />
+        <ErrorNote
+          error={query.error}
+          title="Captured bodies"
+          onRetry={() => void query.refetch()}
+        />
       </div>
     );
   }
@@ -62,64 +64,91 @@ export function CaptureViewer({
     return (
       <section
         aria-label="captured bodies"
-        className={cx("rounded-[var(--radius-surface)] border border-line px-4 py-3", className)}
+        className={cx(
+          "rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-4",
+          className,
+        )}
       >
-        <p className="text-small font-medium text-fg">No bodies were captured for this request</p>
-        <p className="mt-1 max-w-[62ch] text-small leading-relaxed text-muted">
+        <p className="text-sm font-semibold text-bgw-ink">No bodies were captured for this request</p>
+        <p className="mt-1 max-w-[62ch] text-xs leading-relaxed text-bgw-muted">
           {payload.enabled
             ? "Request capture was off when this request ran. It is on now, so requests made from now on are stored."
-            : "Request capture is off. Turn it on in Settings › Runtime to store request and response bodies."}
+            : "Request capture is off. Turn it on to store request and response bodies on this gateway."}
         </p>
+        <Link
+          to="/settings/runtime"
+          className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
+        >
+          <span>Open Settings › Runtime</span>
+          <CaretRight size={13} />
+        </Link>
       </section>
     );
   }
 
   const headers = Object.entries(payload.request_headers ?? {});
+
   return (
     <section aria-label="captured bodies" className={cx("space-y-3", className)}>
-      <div className="flex items-baseline justify-between gap-3">
-        <h3 className="text-small font-medium text-muted">Captured bodies</h3>
-        <span className="text-caption text-faint">stored on this gateway</span>
-      </div>
-      <BodyBlock
-        label="Request"
-        text={payload.request_body ?? ""}
-        bytes={payload.request_bytes}
-        truncated={payload.request_truncated}
-      />
-      {payload.response_body == null ? (
-        <div className="rounded-[var(--radius-surface)] border border-line px-4 py-3">
-          <p className="text-small font-medium text-fg">Response</p>
-          <p className="mt-1 text-small leading-relaxed text-muted">
-            No response body was recorded — the client disconnected before it finished, or the
-            request failed before a body was sent.
-          </p>
-        </div>
-      ) : (
+      {part !== "response" ? (
         <BodyBlock
-          label="Response"
-          text={payload.response_body}
-          bytes={payload.response_bytes}
-          truncated={payload.response_truncated}
+          label="Request"
+          text={payload.request_body ?? ""}
+          bytes={payload.request_bytes}
+          truncated={payload.request_truncated}
         />
-      )}
-      {headers.length > 0 ? (
-        <Disclosure title={`Request headers · ${headers.length}`}>
-          <dl className="grid gap-x-4 gap-y-1 text-caption min-[560px]:grid-cols-[minmax(0,14rem)_1fr]">
-            {headers.map(([name, value]) => (
-              <div key={name} className="contents">
-                <dt className="min-w-0 truncate font-mono text-faint" title={name}>
-                  {name}
-                </dt>
-                <dd className="min-w-0 truncate font-mono text-muted" title={value}>
-                  {value}
-                </dd>
-              </div>
-            ))}
-          </dl>
-        </Disclosure>
       ) : null}
+      {part !== "request" ? (
+        payload.response_body == null ? (
+          <div className="rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-3">
+            <p className="text-xs font-semibold text-bgw-ink">No response body was recorded</p>
+            <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+              The client disconnected before it finished, or the request failed before a body was
+              sent.
+            </p>
+          </div>
+        ) : (
+          <BodyBlock
+            label="Response"
+            text={payload.response_body}
+            bytes={payload.response_bytes}
+            truncated={payload.response_truncated}
+          />
+        )
+      ) : null}
+      {part !== "response" && headers.length > 0 ? <HeadersBlock headers={headers} /> : null}
     </section>
+  );
+}
+
+function HeadersBlock({ headers }: { headers: Array<[string, string]> }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="overflow-hidden rounded-xl border border-bgw-border bg-bgw-elevated">
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+      >
+        <span>Request headers · {headers.length}</span>
+        {open ? <CaretDown size={13} /> : <CaretRight size={13} />}
+      </button>
+      {open ? (
+        <dl className="grid gap-x-4 gap-y-1 border-t border-bgw-border px-3 py-2 font-mono text-[11px] sm:grid-cols-[minmax(0,14rem)_1fr]">
+          {headers.map(([name, value]) => (
+            <div key={name} className="contents">
+              <dt className="min-w-0 truncate text-bgw-muted" title={name}>
+                {name}
+              </dt>
+              <dd className="min-w-0 truncate text-bgw-ink" title={value}>
+                {value}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      ) : null}
+    </div>
   );
 }
 
@@ -137,21 +166,20 @@ function BodyBlock({
   const shown = prettyJson(text);
   const empty = text.length === 0;
   return (
-    <div className="overflow-hidden rounded-[var(--radius-surface)] border border-line">
-      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-rule bg-surface-2 px-3 py-2">
+    <div className="overflow-hidden rounded-xl border border-bgw-border bg-bgw-elevated">
+      <div className="flex min-w-0 items-center justify-between gap-3 border-b border-bgw-border px-3 py-2">
         <div className="flex min-w-0 items-baseline gap-2">
-          <span className="text-small font-medium text-fg">{label}</span>
-          <span className="text-caption text-faint tnum">
+          <span className="text-xs font-semibold text-bgw-ink">{label}</span>
+          <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
             {bytesLabel(bytes)}
             {truncated ? " · truncated" : ""}
           </span>
         </div>
-        {empty ? null : <CopyButton value={text} label="Copy" />}
       </div>
       {empty ? (
-        <p className="px-3 py-3 text-small text-faint">(empty body)</p>
+        <p className="px-3 py-3 text-xs text-bgw-muted">(empty body)</p>
       ) : (
-        <pre className="max-h-[24rem] overflow-auto whitespace-pre-wrap break-words px-3 py-3 font-mono text-caption leading-relaxed text-muted">
+        <pre className="max-h-[26rem] overflow-auto whitespace-pre-wrap break-words p-4 font-mono text-xs leading-relaxed text-bgw-ink">
           {shown}
         </pre>
       )}
@@ -159,18 +187,18 @@ function BodyBlock({
   );
 }
 
+function bytesLabel(bytes: number | undefined): string {
+  if (bytes === undefined) return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${bytes} B`;
+}
+
 function prettyJson(text: string): string {
-  const trimmed = text.trim();
-  if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) return text;
+  if (!text) return text;
   try {
-    return JSON.stringify(JSON.parse(trimmed), null, 2);
+    return JSON.stringify(JSON.parse(text), null, 2);
   } catch {
     return text;
   }
-}
-
-function bytesLabel(bytes: number | undefined): string {
-  const value = bytes ?? 0;
-  if (value < 1024) return `${value} B`;
-  return `${(value / 1024).toFixed(1)} KiB`;
 }

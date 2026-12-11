@@ -1,12 +1,11 @@
 import type { ReactNode } from "react";
 import { cx } from "../../lib/cx";
-import { Text } from "./Text";
 
 export function SectionLabel({
   children,
   className,
   id,
-  as = "h3",
+  as: Tag = "h3",
 }: {
   children: ReactNode;
   className?: string;
@@ -14,14 +13,14 @@ export function SectionLabel({
   as?: "h2" | "h3" | "h4" | "div";
 }) {
   return (
-    <Text
-      as={as}
+    <Tag
       id={id}
-      variant="caption"
-      tone="faint"
-      className={cx("font-semibold uppercase tracking-[0.08em]", className)}
+      className={cx(
+        "font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-bgw-muted",
+        className,
+      )}
     >
       {children}
-    </Text>
+    </Tag>
   );
 }

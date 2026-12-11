@@ -6,17 +6,17 @@ export type BadgeSize = "sm" | "md";
 export type BadgeShape = "chip" | "pill";
 
 const TONES: Record<BadgeTone, string> = {
-  neutral: "border-[var(--color-outline-variant)] bg-surface-2 text-muted",
-  pos: "border-[var(--color-pos-line)] bg-[var(--color-pos-tint)] text-[var(--color-pos-ink)]",
-  neg: "border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]",
-  warn: "border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] text-[var(--color-warn-ink)]",
-  info: "border-[var(--color-info-line)] bg-[var(--color-info-tint)] text-[var(--color-info)]",
-  accent: "border-[var(--color-info-line)] bg-[var(--color-info-tint)] text-[var(--color-accent-text)]",
+  neutral: "border-transparent bg-bgw-subtle text-bgw-muted",
+  pos: "border-transparent bg-bgw-sage-soft text-bgw-sage",
+  neg: "border-transparent bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]",
+  warn: "border-transparent bg-bgw-amber-soft text-bgw-amber",
+  info: "border-transparent bg-bgw-primary-soft text-bgw-primary",
+  accent: "border-transparent bg-bgw-primary-soft text-bgw-primary",
 };
 
 const SIZES: Record<BadgeSize, string> = {
-  sm: "px-2 py-0.5 text-label-sm",
-  md: "px-2.5 py-0.5 text-label-md",
+  sm: "px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-4",
+  md: "px-2 py-0.5 text-label-md",
 };
 
 const SHAPES: Record<BadgeShape, string> = {

@@ -230,7 +230,7 @@ export const STATUS_LABEL: Record<TurnStatus, string> = {
 };
 
 const KBD_CLASS =
-  "rounded border border-line bg-surface-2 px-1 py-0.5 font-sans text-caption text-muted";
+  "rounded border border-bgw-border bg-bgw-surface px-1 py-0.5 font-sans text-caption text-bgw-muted";
 
 export function TurnCard({ turn }: { turn: Turn }) {
   const [rawOpen, setRawOpen] = useState(false);
@@ -244,8 +244,8 @@ export function TurnCard({ turn }: { turn: Turn }) {
 
   if (turn.role === "user") {
     return (
-      <article className="ml-auto max-w-[85%] rounded-[14px] bg-surface-3 px-4 py-2.5">
-        <p className="whitespace-pre-wrap break-words text-body leading-relaxed text-fg">
+      <article className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm border border-bgw-border bg-bgw-subtle px-4 py-3">
+        <p className="whitespace-pre-wrap break-words text-body leading-relaxed text-bgw-ink">
           {turn.text}
         </p>
       </article>
@@ -258,12 +258,25 @@ export function TurnCard({ turn }: { turn: Turn }) {
   const maxAttemptLatency = attempts.reduce((max, attempt) => Math.max(max, attempt.latency_ms), 0);
   const effectiveStatus = turn.httpStatus ?? detail.data?.request?.status ?? null;
   const failedTurn = turn.status === "error" || (effectiveStatus !== null && effectiveStatus >= 400);
+  const stats = [
+    turn.latency !== null ? ms(turn.latency) : null,
+    turn.ttft !== null ? `${Math.round(turn.ttft)}ms TTFT` : null,
+    turn.promptTokens !== null || turn.completionTokens !== null
+      ? `${turn.promptTokens ?? "—"} in / ${turn.completionTokens ?? "—"} out`
+      : null,
+  ].filter((part): part is string => part !== null);
 
   return (
-    <article className={cx("flex flex-col gap-2", isStreaming && "transition-none")}>
+    <article
+      className={cx(
+        "flex max-w-full flex-col gap-3 rounded-2xl rounded-bl-sm border border-bgw-border bg-bgw-elevated p-4",
+        isStreaming && "transition-none",
+      )}
+    >
       <div className="flex flex-wrap items-center gap-2">
-        <span aria-hidden className="h-2 w-2 rounded-full bg-[var(--color-accent)]" />
-        <span className="font-mono text-caption text-muted">{turn.model ?? "assistant"}</span>
+        <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-bgw-ink">
+          {turn.model ?? "assistant"}
+        </span>
 
         {attempts.length > 0 ? (
           <button
@@ -299,14 +312,14 @@ export function TurnCard({ turn }: { turn: Turn }) {
           <span className="text-caption text-faint">stopped</span>
         ) : null}
 
-        {turn.latency !== null || turn.ttft !== null ? (
-          <span className="ml-auto font-mono text-caption text-faint tnum">
-            {turn.ttft !== null ? `first token ${ms(turn.ttft)}` : ""}
-            {turn.ttft !== null && turn.latency !== null ? " · " : ""}
-            {turn.latency !== null ? ms(turn.latency) : ""}
-            {turn.promptTokens !== null || turn.completionTokens !== null
-              ? ` · ${turn.promptTokens ?? "—"} in / ${turn.completionTokens ?? "—"} out`
-              : ""}
+        {stats.length > 0 ? (
+          <span
+            className={cx(
+              "ml-auto rounded px-2 py-0.5 font-mono text-[11px] tabular-nums",
+              failedTurn ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]" : "bg-bgw-sage-soft text-bgw-sage",
+            )}
+          >
+            {stats.join(" · ")}
           </span>
         ) : null}
       </div>
@@ -314,7 +327,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       {waterfallOpen && attempts.length > 0 ? (
         <ol
           aria-label="attempt waterfall"
-          className="divide-y divide-[var(--color-rule)] rounded-[var(--radius-surface)] border border-line bg-surface-2"
+          className="divide-y divide-bgw-border rounded-xl border border-bgw-border bg-bgw-surface"
         >
           {attempts.map((attempt, index) => {
             const attemptFailed =
@@ -329,8 +342,8 @@ export function TurnCard({ turn }: { turn: Turn }) {
               <li key={attempt.attempt} className="space-y-1 px-3 py-2 text-caption">
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono text-faint tnum">#{attempt.attempt}</span>
-                  <span className="min-w-0 flex-1 truncate font-mono text-fg">
-                    <span className="text-faint">{provider ?? attempt.provider}/</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-bgw-ink">
+                    <span className="text-bgw-muted">{provider ?? attempt.provider}/</span>
                     {id}
                   </span>
                   <Badge tone={attemptFailed ? "neg" : "pos"}>
@@ -362,13 +375,13 @@ export function TurnCard({ turn }: { turn: Turn }) {
       {turn.reasoning ? (
         <section
           aria-label="reasoning"
-          className="rounded-[var(--radius-surface)] border border-line bg-surface-2"
+          className="rounded-xl border border-bgw-border bg-bgw-surface"
         >
           <button
             type="button"
             onClick={() => setReasoningToggled(!reasoningOpen)}
             aria-expanded={reasoningOpen}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-caption font-medium text-muted hover:text-fg"
+            className="flex w-full items-center gap-2 px-3 py-2 text-left text-caption font-medium text-bgw-muted hover:text-bgw-ink"
           >
             {reasoningOpen ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}
             <span>Reasoning</span>
@@ -377,7 +390,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             </span>
           </button>
           {reasoningOpen ? (
-            <p className="border-t border-[var(--color-rule)] px-3 py-2.5 whitespace-pre-wrap break-words font-mono text-small leading-relaxed text-muted">
+            <p className="border-t border-bgw-border px-3 py-2.5 whitespace-pre-wrap break-words font-mono text-small leading-relaxed text-bgw-muted">
               {turn.reasoning}
               {streamingReasoning ? <StreamingCaret /> : null}
             </p>
@@ -393,11 +406,11 @@ export function TurnCard({ turn }: { turn: Turn }) {
             return (
               <div
                 key={call.id || `${call.name}-${index}`}
-                className="rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2"
+                className="rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <Wrench size={13} aria-hidden className="text-muted" />
-                  <span className="font-mono text-small font-medium text-fg">
+                  <span className="font-mono text-small font-medium text-bgw-ink">
                     {call.name || "tool_call"}
                   </span>
                   {call.id ? (
@@ -405,7 +418,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
                   ) : null}
                 </div>
                 {call.arguments ? (
-                  <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-muted">
+                  <pre className="mt-1.5 max-h-48 overflow-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-bgw-muted">
                     {formatToolArguments(call.arguments)}
                     {streamingThisCall ? <StreamingCaret /> : null}
                   </pre>
@@ -419,7 +432,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       <div
         aria-live={isStreaming ? "polite" : undefined}
         aria-busy={isStreaming ? true : undefined}
-        className={cx("text-lead leading-7 text-fg", isStreaming && "transition-none")}
+        className={cx("text-lead leading-7 text-bgw-ink", isStreaming && "transition-none")}
       >
         {turn.text ? (
           <p className="whitespace-pre-wrap break-words">
@@ -427,7 +440,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             {isStreaming ? <StreamingCaret /> : null}
           </p>
         ) : turn.status !== "error" && !turn.reasoning && turn.toolCalls.length === 0 ? (
-          <p className="text-body text-faint">
+          <p className="text-body text-bgw-muted">
             {isStreaming
               ? "Waiting for the first token…"
               : turn.status === "stopped"
@@ -461,7 +474,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       ) : null}
 
       {!isStreaming && rawOpen ? (
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-[var(--radius-surface)] border border-line bg-surface-2 p-3 font-mono text-caption leading-relaxed text-muted">
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-bgw-border bg-bgw-surface p-3 font-mono text-caption leading-relaxed text-bgw-muted">
           {turn.raw || "No frames were received."}
         </pre>
       ) : null}
@@ -502,10 +515,10 @@ export function EmptyPlayground({
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-6 pb-8 pt-6 text-center">
       <div>
-        <Heading level={2} className="text-title font-semibold tracking-[-0.02em] text-fg">
+        <Heading level={2} className="text-title font-semibold tracking-[-0.02em] text-bgw-ink">
           What do you want to test?
         </Heading>
-        <p className="mx-auto mt-2 max-w-[46ch] text-body leading-relaxed text-muted">
+        <p className="mx-auto mt-2 max-w-[46ch] text-body leading-relaxed text-bgw-muted">
           {model
             ? `Messages go to ${model} through the real gateway. Nothing is simulated.`
             : "Pick a model in Parameters, then send a message to see the real reply stream."}
@@ -517,13 +530,13 @@ export function EmptyPlayground({
             key={prompt}
             type="button"
             onClick={() => onPick(prompt)}
-            className="rounded-[10px] border border-line bg-surface px-3.5 py-2.5 text-left text-small leading-relaxed text-ink-soft transition-colors hover:border-[var(--color-line-strong)] hover:bg-surface-2"
+            className="rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-left text-small leading-relaxed text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-elevated"
           >
             {prompt}
           </button>
         ))}
       </div>
-      <p className="text-caption text-faint">
+      <p className="text-caption text-bgw-muted">
         <kbd className={KBD_CLASS}>⌘↵</kbd> send · <kbd className={KBD_CLASS}>Esc</kbd> stop a stream
       </p>
     </div>

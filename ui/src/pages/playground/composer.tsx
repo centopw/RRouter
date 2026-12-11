@@ -1,9 +1,9 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import * as Popover from "@radix-ui/react-popover";
 import {
-  ArrowUp,
   ClockCounterClockwise,
   MagicWand,
+  PaperPlaneRight,
   SlidersHorizontal,
   Square,
 } from "@phosphor-icons/react";
@@ -76,6 +76,9 @@ export function buildWireRequest({
   temperature,
   effort,
   authKey,
+  maxTokens,
+  topP,
+  stream,
 }: {
   dialect: Dialect;
   model: string;
@@ -85,6 +88,9 @@ export function buildWireRequest({
   temperature: number | undefined;
   effort: string;
   authKey: string;
+  maxTokens: number;
+  topP: number | undefined;
+  stream: boolean;
 }) {
   const history = turns
     .filter((turn) => turn.role === "user" || turn.status === "done")
@@ -92,8 +98,10 @@ export function buildWireRequest({
     .map((turn) => ({ role: turn.role, content: turn.text }));
   const messages = [...history, { role: "user" as const, content: text }];
 
-  const wire: Record<string, unknown> = { model, stream: true };
+  const wire: Record<string, unknown> = { model, stream };
   if (temperature !== undefined) wire.temperature = temperature;
+  if (topP !== undefined) wire.top_p = topP;
+  if (dialect === "chat") wire.max_tokens = maxTokens;
   if (effort !== "") {
     if (dialect === "chat") wire.reasoning_effort = effort;
     else if (effort === "none") wire.thinking = { type: "disabled" };
@@ -102,7 +110,7 @@ export function buildWireRequest({
   if (dialect === "chat") {
     wire.messages = systemText ? [{ role: "system", content: systemText }, ...messages] : messages;
   } else {
-    wire.max_tokens = MAX_OUTPUT_TOKENS;
+    wire.max_tokens = maxTokens;
     wire.messages = messages;
     if (systemText) wire.system = systemText;
   }
@@ -118,9 +126,6 @@ export function buildWireRequest({
   }
   return { wire, headers };
 }
-
-const INPUT_CLASS =
-  "h-8 w-full min-w-0 rounded-[var(--radius-input)] border border-[var(--color-line-strong)] bg-surface px-2.5 text-body text-fg placeholder:text-faint focus:border-[var(--color-focus-ring)] focus:outline-none";
 
 const KBD_CLASS =
   "rounded border border-line bg-surface-2 px-1 py-0.5 font-sans text-caption text-muted";
@@ -139,10 +144,7 @@ export type ComposerProps = {
   dialect: Dialect;
   onDialectChange: (value: Dialect) => void;
   temp: string;
-  onTempChange: (value: string) => void;
   temperatureMax: number;
-  temperatureSupported: boolean;
-  temperatureHint?: string;
   systemPrompt: string;
   onSystemPromptChange: (value: string) => void;
   activeTemplateId: string | null;
@@ -171,10 +173,7 @@ export function Composer({
   dialect,
   onDialectChange,
   temp,
-  onTempChange,
   temperatureMax,
-  temperatureSupported,
-  temperatureHint,
   systemPrompt,
   onSystemPromptChange,
   activeTemplateId,
@@ -308,8 +307,7 @@ export function Composer({
         </p>
       ) : null}
 
-      <div className="z-10 px-1 pb-1 pt-1">
-        <div className="rounded-[16px] border border-[var(--color-line-strong)] bg-surface focus-within:border-[var(--color-focus-ring)]">
+      <div className="flex flex-col gap-2.5 border-t border-bgw-border bg-bgw-elevated p-4">
           <textarea
             value={draft}
             onChange={(event) => {
@@ -323,35 +321,22 @@ export function Composer({
               model ? `Message ${modelLabel}…` : "Choose a model in Parameters to start…"
             }
             style={{ outline: "none" }}
-            className="block max-h-[220px] w-full resize-none rounded-t-[16px] bg-transparent px-4 pt-3.5 text-lead leading-relaxed text-fg placeholder:text-faint focus:outline-none focus-visible:outline-none"
+            className="block min-h-[84px] max-h-[45vh] w-full resize-y overflow-y-auto rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-body leading-relaxed text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none focus-visible:outline-none"
           />
-          <div className="flex flex-wrap items-center gap-2 px-3 pb-2.5 pt-1">
-            <div className="min-w-[160px] max-w-[240px] flex-1">
-              <ModelSelect
-                value={model}
-                onChange={onModelChange}
-                ariaLabel="model"
-                plain
-                footer={
-                  <EffortPicker
-                    levels={levels}
-                    value={effort}
-                    onChange={onEffortChange}
-                    mandatory={mandatory}
-                  />
-                }
-              />
-            </div>
-
+          <div className="flex flex-wrap items-center gap-2">
             <Popover.Root open={settingsOpen} onOpenChange={onSettingsOpenChange}>
               <Popover.Trigger asChild>
-                <Button size="sm" variant="quiet" ariaLabel="Parameters">
+                <button
+                  type="button"
+                  aria-label="System prompt and request parameters"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1 text-xs font-medium text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
+                >
                   <SlidersHorizontal size={13} aria-hidden />
-                  Parameters
+                  + System prompt
                   {hasCustomParams ? (
                     <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-text)]" />
                   ) : null}
-                </Button>
+                </button>
               </Popover.Trigger>
               <Popover.Portal>
                 <Popover.Content
@@ -369,7 +354,7 @@ export function Composer({
                       event.preventDefault();
                     }
                   }}
-                  className="popover-panel z-[var(--z-popover)] max-h-[min(76dvh,560px)] w-[min(500px,calc(100vw-24px))] overflow-y-auto rounded-[var(--radius-overlay)] border border-[var(--color-line-strong)] bg-surface p-4 shadow-[var(--shadow-popover)] focus:outline-none"
+                  className="popover-panel z-[var(--z-popover)] max-h-[min(76dvh,560px)] w-[min(500px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-bgw-border bg-bgw-surface p-4 shadow-[var(--shadow-popover)] focus:outline-none"
                 >
                   <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
                     <div>
@@ -384,43 +369,21 @@ export function Composer({
                   </div>
 
                   <div className="flex flex-col gap-4">
-                    <div className="flex flex-wrap items-end gap-3">
-                      <div className="min-w-[210px] flex-1">
-                        <Field label="Model" hint={modelHint}>
-                          <ModelSelect
-                            value={model}
-                            onChange={onModelChange}
-                            ariaLabel="model in parameters"
-                            footer={
-                              <EffortPicker
-                                levels={levels}
-                                value={effort}
-                                onChange={onEffortChange}
-                                mandatory={mandatory}
-                              />
-                            }
+                    <Field label="Model" hint={modelHint}>
+                      <ModelSelect
+                        value={model}
+                        onChange={onModelChange}
+                        ariaLabel="model in parameters"
+                        footer={
+                          <EffortPicker
+                            levels={levels}
+                            value={effort}
+                            onChange={onEffortChange}
+                            mandatory={mandatory}
                           />
-                        </Field>
-                      </div>
-                      <div className="w-[136px]">
-                        <Field label="Temperature" hint={temperatureHint}>
-                          <input
-                            type="number"
-                            min={0}
-                            max={temperatureMax}
-                            step={0.1}
-                            value={temp}
-                            aria-label="temperature"
-                            disabled={!temperatureSupported}
-                            onChange={(event) => onTempChange(event.target.value)}
-                            onBlur={() =>
-                              onTempChange(String(parseTemperature(temp, temperatureMax)))
-                            }
-                            className={`${INPUT_CLASS} tnum disabled:cursor-not-allowed disabled:opacity-50`}
-                          />
-                        </Field>
-                      </div>
-                    </div>
+                        }
+                      />
+                    </Field>
 
                     <Field label="Endpoint">
                       <div className="flex min-w-0 flex-col gap-1.5">
@@ -584,9 +547,10 @@ export function Composer({
                 onClick={onAbortStream}
                 aria-label="stop generating"
                 title="Stop"
-                className="flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-line-strong)] bg-surface text-fg hover:bg-surface-3"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3.5 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
               >
-                <Square size={13} weight="fill" aria-hidden />
+                <Square size={11} weight="fill" aria-hidden />
+                Stop
               </button>
             ) : (
               <button
@@ -595,13 +559,13 @@ export function Composer({
                 disabled={!canSend}
                 title={canSend ? "Send (⌘↵)" : (sendBlocker ?? undefined)}
                 aria-label="send message"
-                className="flex h-9 w-9 items-center justify-center rounded-full bg-accent text-[var(--color-accent-ink)] transition-colors hover:bg-fg disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
-                <ArrowUp size={16} weight="bold" aria-hidden />
+                <PaperPlaneRight size={14} weight="fill" aria-hidden />
+                Run prompt
               </button>
             )}
           </div>
-        </div>
       </div>
 
       {saveTemplateOpen ? (

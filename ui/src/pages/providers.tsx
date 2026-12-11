@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
+import { Plus, SlidersHorizontal } from "@phosphor-icons/react";
 import { OAuthDialog } from "../components/oauth-dialog";
 import {
   AlertBanner,
@@ -18,6 +19,7 @@ import {
   useConnections,
   useIsAdmin,
   useModelProviders,
+  useModels,
   useOAuthProviders,
   useTeams,
   useUsageSummaryByConnection,
@@ -34,6 +36,7 @@ import {
   buildProviderGroups,
   buildTrafficByConnection,
   filterProviderGroups,
+  providerOptions,
   summarizeProviders,
   useConnectionMutations,
   type ProviderFilter,
@@ -192,7 +195,17 @@ export default function Providers() {
     [inspectId, accounts],
   );
 
+  const models = useModels(inspected !== null);
   const reenablingView = reenabling ? refusalView(reenabling.refusal) : null;
+  const inspectGroup = useMemo(
+    () =>
+      inspected
+        ? (groups.find((group) => group.connections.some((row) => row.id === inspected.id)) ??
+          null)
+        : null,
+    [groups, inspected],
+  );
+  const inspectSpec = providers.data?.find((provider) => provider.id === inspected?.provider);
 
   useEffect(() => {
     if (!inspectId || !connections.isSuccess) return;
@@ -206,6 +219,13 @@ export default function Providers() {
   const openAdd = () => {
     setInitialCustomProtocol(null);
     setInitialProvider(null);
+    setAdding(true);
+    setNotice(null);
+  };
+
+  const openApiKeyEndpoint = () => {
+    setInitialProvider(null);
+    setInitialCustomProtocol("openai");
     setAdding(true);
     setNotice(null);
   };
@@ -307,9 +327,16 @@ export default function Providers() {
               </div>
             ) : null}
             {isAdmin ? (
-              <Button variant="primary" onClick={openAdd}>
-                Add provider
-              </Button>
+              <>
+                <Button variant="secondary" onClick={() => setCodesOpen(true)}>
+                  <SlidersHorizontal size={14} aria-hidden />
+                  Provider codes
+                </Button>
+                <Button variant="primary" onClick={openAdd}>
+                  <Plus size={14} aria-hidden />
+                  Add provider
+                </Button>
+              </>
             ) : null}
           </>
         }
@@ -440,7 +467,7 @@ export default function Providers() {
               trafficFailed={trafficFailed}
               onRetryTraffic={() => void usage24h.refetch()}
               onAddProvider={openAdd}
-              onOpenCodes={() => setCodesOpen(true)}
+              onQuickApiKey={openApiKeyEndpoint}
             />
           ) : null}
           <ProviderInventory
@@ -483,7 +510,6 @@ export default function Providers() {
               remove.reset();
               setRemoving(c);
             }}
-            onOpenCodes={() => setCodesOpen(true)}
           />
         </>
       )}
@@ -511,7 +537,7 @@ export default function Providers() {
         <ConnectionDrawer
           key={inspected.id}
           connection={inspected}
-          spec={providers.data?.find((p) => p.id === inspected.provider)}
+          spec={inspectSpec}
           providers={providers.data ?? []}
           display={displayOf(inspected.provider)}
           quota={quotaById.get(inspected.id)}
@@ -530,6 +556,29 @@ export default function Providers() {
             setRemoving(inspected);
           }}
           onClose={closeConfigure}
+          accounts={inspectGroup?.connections ?? [inspected]}
+          addable={providerOptions(
+            inspectSpec,
+            oauth.data?.find((row) => row.id === inspected.provider),
+          )}
+          models={models.data}
+          modelsLoaded={models.isSuccess}
+          probing={quotas.isFetching || subscriptions.isFetching}
+          onProbeQuota={() => {
+            void quotas.refetch();
+            void subscriptions.refetch();
+          }}
+          onAddAccount={(providerId) => {
+            const next = new URLSearchParams(params);
+            next.delete("inspect");
+            next.set("add", providerId);
+            setParams(next, { replace: false });
+          }}
+          onRemoveAccount={(account) => {
+            remove.reset();
+            setRemoving(account);
+          }}
+          onSelectAccount={openConfigure}
         />
       ) : null}
 

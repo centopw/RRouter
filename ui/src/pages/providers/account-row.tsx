@@ -3,28 +3,13 @@ import { Link } from "react-router-dom";
 import * as Popover from "@radix-ui/react-popover";
 import {
   CaretDown,
-  CheckCircle,
   DotsThree,
-  MinusCircle,
   Plus,
-  SlidersHorizontal,
-  WarningCircle,
 } from "@phosphor-icons/react";
 import { HealthBadge } from "../../components/molecules/HealthBadge";
-import { KpiTile, type KpiTone } from "../../components/molecules/KpiTile";
 import { ProviderIcon } from "../../components/provider-icon";
 import { PaginationBar } from "../../components/table";
-import {
-  Badge,
-  Button,
-  Card,
-  Dot,
-  ErrorNote,
-  Meter,
-  SectionLabel,
-  barText,
-  cx,
-} from "../../components/ui";
+import { Badge, Button, Dot, ErrorNote, Meter, barText, cx } from "../../components/ui";
 import {
   type AccountQuotaRow,
   type AccountSubscription,
@@ -35,7 +20,7 @@ import {
 import { compact, ms } from "../../lib/format";
 import { refusalView } from "../../lib/refusal";
 import { accountRisk } from "../usage/pace";
-import { quotaBars, resetsIn } from "../usage/quota";
+import { quotaBars, resetsIn, worstQuotaBar, type QuotaBar } from "../usage/quota";
 import { AccountNameLink } from "./account-preview";
 import {
   accountSentence,
@@ -100,7 +85,7 @@ export function ProvidersKpiRow({
   trafficFailed,
   onRetryTraffic,
   onAddProvider,
-  onOpenCodes,
+  onQuickApiKey,
 }: {
   summary: ProvidersSummary;
   connectedProviders: number;
@@ -113,197 +98,137 @@ export function ProvidersKpiRow({
   trafficFailed: boolean;
   onRetryTraffic: () => void;
   onAddProvider: () => void;
-  onOpenCodes: () => void;
+  onQuickApiKey: () => void;
 }) {
-  const overall = providerVerdict(summary);
-  const readyPercent =
-    summary.expected > 0 ? (summary.ready / summary.expected) * 100 : summary.disabled > 0 ? 0 : 100;
-  const readyTone: KpiTone =
-    summary.expected === 0
-      ? "neutral"
-      : summary.ready === 0
-        ? "neg"
-        : summary.ready < summary.expected
-          ? "warn"
-          : "pos";
-
   const toggle = (id: ProviderFilter) => onFilter(filter === id ? "connected" : id);
+  const stats: Array<{ id: ProviderFilter; label: string; value: number; detail: string }> = [
+    {
+      id: "connected",
+      label: "Connected",
+      value: connectedProviders,
+      detail:
+        summary.total === 0
+          ? "Nothing connected"
+          : `${summary.total} account${summary.total === 1 ? "" : "s"}`,
+    },
+    {
+      id: "healthy",
+      label: "Healthy",
+      value: healthyProviders,
+      detail:
+        summary.expected === 0
+          ? "No enabled accounts"
+          : summary.attention === 0
+            ? "All routing"
+            : `${summary.ready} of ${summary.expected} ready`,
+    },
+    {
+      id: "attention",
+      label: "Need attention",
+      value: attentionProviders,
+      detail:
+        summary.attention === 0
+          ? "Everything is routing"
+          : summary.severe > 0
+            ? `${summary.severe} failing · review`
+            : "Degraded · review",
+    },
+    {
+      id: "disabled",
+      label: "Off",
+      value: disabledProviders,
+      detail:
+        summary.disabled === 0
+          ? "None turned off"
+          : `${summary.disabled} account${summary.disabled === 1 ? "" : "s"} disabled`,
+    },
+  ];
 
   return (
-    <div className="mb-5 flex flex-col gap-3">
-      <div
-        className={cx(
-          "flex items-center gap-2 rounded-[var(--radius-overlay)] border border-line bg-surface-2/60 px-3.5 py-2 text-small",
-          VERDICT_TEXT[overall.tone],
-        )}
-      >
-        <Dot tone={overall.dot} />
-        <span className="min-w-0 flex-1">{overall.sentence}</span>
-        <span className="hidden shrink-0 items-center text-caption text-faint tnum sm:flex">
+    <div className="mb-5 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:col-span-7">
+        {stats.map((stat) => (
+          <button
+            key={stat.id}
+            type="button"
+            aria-pressed={filter === stat.id}
+            onClick={() => toggle(stat.id)}
+            className={cx(
+              "flex flex-col justify-between gap-2 rounded-2xl border bg-bgw-surface p-4 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+              filter === stat.id ? "border-bgw-primary" : "border-bgw-border hover:border-bgw-strong",
+            )}
+          >
+            <span className="text-xs text-bgw-muted">{stat.label}</span>
+            <span className="block">
+              <span
+                className={cx(
+                  "block text-2xl font-bold tabular-nums",
+                  stat.id === "healthy" ? "text-bgw-sage" : "text-bgw-ink",
+                )}
+              >
+                {stat.value}
+              </span>
+              <span
+                className={cx(
+                  "mt-0.5 block truncate text-[11px]",
+                  stat.id === "healthy" && summary.attention === 0 && summary.expected > 0
+                    ? "font-medium text-bgw-sage"
+                    : "text-bgw-muted",
+                )}
+                title={stat.detail}
+              >
+                {stat.detail}
+              </span>
+            </span>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-bgw-border bg-bgw-surface p-4 lg:col-span-5">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-xs font-bold uppercase tracking-wider text-bgw-muted">
+            Quick connect
+          </h2>
           {trafficFailed ? (
             <button
               type="button"
               onClick={onRetryTraffic}
-              className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1 text-caption text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+              className="text-[11px] text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-bgw-ink"
             >
               Usage unavailable — retry
             </button>
           ) : !trafficLoaded ? (
-            <span>Loading usage…</span>
-          ) : summary.traffic24h.requests > 0 ? (
-            <span>
-              {compact(summary.traffic24h.requests)} requests ·{" "}
-              {summary.traffic24h.errorRate > 0
-                ? `${summary.traffic24h.errorRate.toFixed(1)}% errors`
-                : "no errors"}{" "}
-              (24h)
+            <span className="text-[11px] text-bgw-muted">Loading usage…</span>
+          ) : summary.traffic24h.errors > 0 ? (
+            <span className="font-mono text-[11px] tabular-nums text-bgw-amber">
+              {compact(summary.traffic24h.errors)} errors (24h)
             </span>
           ) : (
-            <span>No traffic in 24h</span>
+            <span className="font-mono text-[11px] tabular-nums text-bgw-sage">
+              0 errors (24h)
+            </span>
           )}
-        </span>
-      </div>
-      <div className="grid grid-cols-1 gap-3 xl:grid-cols-12">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:col-span-7">
-        <KpiTile
-          icon={<CheckCircle size={18} weight="fill" />}
-          tone="info"
-          label="Connected"
-          value={connectedProviders}
-          suffix={connectedProviders === 1 ? "provider" : "providers"}
-          detail={
-            summary.total === 0
-              ? "Nothing connected"
-              : `${summary.total} account${summary.total === 1 ? "" : "s"}`
-          }
-          onClick={() => toggle("connected")}
-          active={filter === "connected"}
-        />
-        <KpiTile
-          icon={<CheckCircle size={18} weight="fill" />}
-          tone={readyTone}
-          label="Healthy"
-          value={healthyProviders}
-          suffix={healthyProviders === 1 ? "provider" : "providers"}
-          meter={<Meter percent={readyPercent} label={`${Math.round(readyPercent)}% of accounts ready`} />}
-          detail={
-            summary.expected === 0
-              ? "No enabled accounts"
-              : `${summary.ready} of ${summary.expected} account${summary.expected === 1 ? "" : "s"} ready`
-          }
-          onClick={() => toggle("healthy")}
-          active={filter === "healthy"}
-        />
-        <KpiTile
-          icon={<WarningCircle size={18} weight="fill" />}
-          tone={summary.attention === 0 ? "pos" : summary.severe > 0 ? "neg" : "warn"}
-          label="Need attention"
-          value={attentionProviders}
-          suffix={attentionProviders === 1 ? "provider" : "providers"}
-          detail={
-            summary.attention === 0
-              ? "Everything is routing"
-              : `${summary.attention} account${summary.attention === 1 ? "" : "s"} · ${summary.attentionDetail}`
-          }
-          onClick={() => toggle("attention")}
-          active={filter === "attention"}
-        />
-        <KpiTile
-          icon={<MinusCircle size={18} weight="fill" />}
-          tone="neutral"
-          label="Disabled"
-          value={disabledProviders}
-          suffix={disabledProviders === 1 ? "provider" : "providers"}
-          detail={
-            summary.disabled === 0
-              ? "None turned off"
-              : `${summary.disabled} account${summary.disabled === 1 ? "" : "s"} off`
-          }
-          onClick={() => toggle("disabled")}
-          active={filter === "disabled"}
-        />
         </div>
-        <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
-          <div className="flex items-center justify-between gap-2">
-            <SectionLabel>Quick connect</SectionLabel>
-            <span className="font-mono text-caption tabular-nums text-faint">
-              {summary.expected} enabled
-            </span>
-          </div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={onAddProvider}
-              className="rounded-[var(--radius-surface)] border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-            >
-              <span className="block text-small font-semibold text-fg">OAuth account</span>
-              <span className="mt-0.5 block text-caption text-faint">Claude, Gemini, Codex</span>
-            </button>
-            <button
-              type="button"
-              onClick={onAddProvider}
-              className="rounded-[var(--radius-surface)] border border-line bg-surface-2 p-3 text-left transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-            >
-              <span className="block text-small font-semibold text-fg">API key endpoint</span>
-              <span className="mt-0.5 block text-caption text-faint">OpenAI / Anthropic compat</span>
-            </button>
-          </div>
-          <div className="flex items-center justify-between gap-2 border-t border-line pt-3">
-            <span className="text-caption text-faint">
-              Route slugs and compatibility codes
-            </span>
-            <Button variant="quiet" size="sm" onClick={onOpenCodes}>
-              <SlidersHorizontal size={13} aria-hidden />
-              Provider codes
-            </Button>
-          </div>
-        </Card>
+        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={onAddProvider}
+            className="rounded-xl border border-bgw-border bg-bgw-elevated p-2.5 text-left transition-colors hover:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          >
+            <div className="text-xs font-bold text-bgw-ink">OAuth Account</div>
+            <div className="text-[11px] text-bgw-muted">Claude, Gemini, Codex</div>
+          </button>
+          <button
+            type="button"
+            onClick={onQuickApiKey}
+            className="rounded-xl border border-bgw-border bg-bgw-elevated p-2.5 text-left transition-colors hover:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          >
+            <div className="text-xs font-bold text-bgw-ink">API Key Endpoint</div>
+            <div className="text-[11px] text-bgw-muted">OpenAI / Anthropic compat</div>
+          </button>
+        </div>
       </div>
     </div>
   );
-}
-
-const VERDICT_TEXT: Record<"pos" | "warn" | "neg" | "muted", string> = {
-  pos: "text-fg",
-  warn: "text-[var(--color-warn-ink)]",
-  neg: "text-[var(--color-neg-ink)]",
-  muted: "text-muted",
-};
-
-function providerVerdict(summary: ProvidersSummary): {
-  sentence: string;
-  tone: "pos" | "warn" | "neg" | "muted";
-  dot: "pos" | "warn" | "neg" | "muted";
-} {
-  if (summary.total === 0) {
-    return { sentence: "No provider accounts yet.", tone: "muted", dot: "muted" };
-  }
-  if (summary.expected === 0) {
-    return {
-      sentence: `Every account is turned off (${summary.disabled}) — nothing can route.`,
-      tone: "muted",
-      dot: "muted",
-    };
-  }
-  if (summary.attention === 0) {
-    return {
-      sentence: "All providers are routing. Nothing needs your attention.",
-      tone: "pos",
-      dot: "pos",
-    };
-  }
-  if (summary.ready === 0) {
-    return {
-      sentence: `Nothing can route: all ${summary.expected} enabled accounts need attention.`,
-      tone: "neg",
-      dot: "neg",
-    };
-  }
-  return {
-    sentence: `${summary.attention} of ${summary.expected} enabled accounts need attention; the rest still route.`,
-    tone: summary.severe > 0 ? "neg" : "warn",
-    dot: summary.severe > 0 ? "neg" : "warn",
-  };
 }
 
 function ConnectionMenu({
@@ -824,7 +749,6 @@ function ProviderCard({
     providers?.find((row) => row.id === providerId),
     oauth?.find((row) => row.id === providerId),
   );
-  const mixedState = group.state !== "healthy" && group.state !== "disabled";
   const addLabel = addable[0]?.kind === "oauth" ? "Add account" : "Add API key";
   const addTitle =
     addable.length === 0
@@ -833,79 +757,177 @@ function ProviderCard({
         ? `Sign in to another ${addable[0]!.display} account.`
         : `Add another ${addable[0]!.display} API key.`;
   const iconBase = group.connections.find((c) => c.base_url_override)?.base_url_override;
+  const plan =
+    group.subscription !== null || group.connections.some((c) => subscriptionBy.has(c.id))
+      ? "SUBSCRIPTION"
+      : group.connections.some((c) => c.free_mode)
+        ? "FREE"
+        : "PER 1M";
+  const planClass =
+    plan === "SUBSCRIPTION"
+      ? "bg-bgw-primary-soft text-bgw-primary"
+      : plan === "FREE"
+        ? "bg-bgw-sage-soft text-bgw-sage"
+        : "bg-bgw-subtle text-bgw-ink";
+  const tightest = group.connections
+    .map((c) => worstQuotaBar(quotaBy.get(c.id), subscriptionBy.get(c.id)))
+    .filter((bar): bar is QuotaBar => bar !== null)
+    .reduce<QuotaBar | null>(
+      (worst, bar) => (worst === null || bar.percent > worst.percent ? bar : worst),
+      null,
+    );
+  const requests = group.connections.reduce(
+    (sum, c) => sum + (trafficById.get(c.id)?.requests ?? 0),
+    0,
+  );
+  const rate = providerRow?.usd_rate;
+  const rateText =
+    rate === undefined || rate === null
+      ? "Pass-through"
+      : rate === 0
+        ? "Free"
+        : `${providerRow?.currency ?? "USD"} ${rate}/1M`;
+  const resetText = tightest ? resetsIn(tightest.resets_at) : null;
 
   return (
-    <li
-      className={cx(
-        "rounded-[var(--radius-card)] border bg-surface transition-colors",
-        mixedState && group.state !== "disabled"
-          ? "border-[var(--color-line-strong)]"
-          : "border-line",
-      )}
-    >
-      <div className="flex flex-wrap items-start gap-x-3 gap-y-2 px-3 py-2.5 sm:px-4">
-        <span className="flex min-w-0 flex-1 items-start gap-3">
-          <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-surface-2">
-            <ProviderIcon
-              provider={group.provider ?? "custom"}
-              size={20}
-              custom={group.custom}
-              baseUrl={legacyCustom ? iconBase : undefined}
-            />
-          </span>
-          <span className="min-w-0 flex-1">
-            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-              <Link
-                to={`/models?provider=${encodeURIComponent(providerId)}`}
-                className="min-w-0 truncate font-medium text-fg underline-offset-2 hover:text-[var(--color-accent-text)] hover:underline focus-visible:text-[var(--color-accent-text)] focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-                title="Models this provider serves"
-              >
-                {group.label}
-              </Link>
-              {legacyCustom ? (
-                <Badge
-                  tone="neutral"
-                  title="An older account pointed at its own URL; convert it to a named provider."
+    <li className="flex flex-col rounded-2xl border border-bgw-border bg-bgw-surface transition-colors hover:border-bgw-strong">
+      <div className="flex flex-1 flex-col justify-between gap-3 p-5">
+        <div className="flex items-start justify-between gap-2">
+          <div className="flex min-w-0 items-start gap-2">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-bgw-elevated">
+              <ProviderIcon
+                provider={group.provider ?? "custom"}
+                size={20}
+                custom={group.custom}
+                baseUrl={legacyCustom ? iconBase : undefined}
+              />
+            </span>
+            <div className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <Link
+                  to={`/models?provider=${encodeURIComponent(providerId)}`}
+                  className="min-w-0 truncate text-sm font-bold text-bgw-ink underline-offset-2 hover:text-bgw-primary hover:underline focus-visible:text-bgw-primary focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                  title="Models this provider serves"
                 >
-                  custom endpoint
-                </Badge>
+                  {group.label}
+                </Link>
+                {group.code ? (
+                  <span
+                    className="shrink-0 rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    title="Shorthand used in model references"
+                  >
+                    {group.code}
+                  </span>
+                ) : null}
+                {legacyCustom ? (
+                  <Badge
+                    tone="neutral"
+                    title="An older account pointed at its own URL; convert it to a named provider."
+                  >
+                    custom endpoint
+                  </Badge>
+                ) : null}
+                {group.custom ? (
+                  <Badge tone="neutral" title="Operator-defined provider">
+                    custom
+                  </Badge>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                aria-expanded={expanded}
+                aria-controls={`accounts-${group.key}`}
+                onClick={onToggleExpanded}
+                title={expanded ? "Hide accounts" : "Show accounts"}
+                className={cx(
+                  "mt-0.5 flex min-w-0 items-center gap-1.5 text-left text-xs font-medium transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+                  SENTENCE_TEXT[sentence.tone],
+                )}
+              >
+                <Dot tone={STATE_DOT[group.state]} />
+                <span className="min-w-0 [overflow-wrap:anywhere]">{sentence.text}</span>
+                <CaretDown
+                  size={11}
+                  aria-hidden
+                  className={cx(
+                    "shrink-0 opacity-70 transition-transform",
+                    expanded && "rotate-180",
+                  )}
+                />
+              </button>
+              {group.custom && providerRow?.dialect ? (
+                <span className="mt-0.5 block text-[11px] text-bgw-muted">
+                  {protocolLabel(providerRow.dialect)}
+                </span>
               ) : null}
-              {group.custom ? (
-                <Badge tone="neutral" title="Operator-defined provider">
-                  custom
-                </Badge>
-              ) : null}
-              {group.code ? (
-                <Badge tone="neutral" title="Shorthand used in model references">
-                  {group.code}
-                </Badge>
-              ) : null}
-            </span>
-            {group.custom && providerRow?.dialect ? (
-              <span className="mt-0.5 block text-caption text-faint">
-                {protocolLabel(providerRow.dialect)}
-              </span>
-            ) : null}
-            <span
-              className={cx("mt-0.5 block text-small [overflow-wrap:anywhere]", SENTENCE_TEXT[sentence.tone])}
-            >
-              {sentence.text}
-            </span>
-          </span>
-        </span>
-
-        <span className="flex shrink-0 flex-wrap items-center gap-1.5">
-          {isAdmin && primary ? (
-            <Button variant="secondary" size="sm" onClick={() => onConfigure(primary)}>
-              Configure
-            </Button>
-          ) : null}
-          <Link
-            to={`/usage?provider=${encodeURIComponent(providerId)}`}
-            className="inline-flex h-7 items-center rounded-[var(--radius-input)] px-2 text-small text-accent-text underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            </div>
+          </div>
+          <span
+            className={cx(
+              "shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+              planClass,
+            )}
           >
-            Usage
-          </Link>
+            {plan}
+          </span>
+        </div>
+
+        <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+          {tightest ? (
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+                <span className="min-w-0 truncate text-bgw-muted">{tightest.label}</span>
+                <span className="shrink-0 font-semibold text-bgw-ink">
+                  {Math.round(tightest.percent)}% used
+                </span>
+              </div>
+              <Meter
+                percent={tightest.percent}
+                label={`${tightest.label}, ${Math.round(tightest.percent)}% used`}
+              />
+              {resetText ? (
+                <span className="text-[11px] text-bgw-muted">{resetText}</span>
+              ) : null}
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 gap-2 font-mono text-xs tabular-nums">
+              <div className="min-w-0">
+                <div className="text-[10px] uppercase text-bgw-muted">24h requests</div>
+                <div className="mt-0.5 truncate font-bold text-bgw-ink">
+                  {trafficLoaded ? compact(requests) : "—"}
+                </div>
+              </div>
+              {plan === "SUBSCRIPTION" ? (
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase text-bgw-muted">Accounts</div>
+                  <div className="mt-0.5 font-bold text-bgw-ink">{accounts}</div>
+                </div>
+              ) : (
+                <div className="min-w-0">
+                  <div className="text-[10px] uppercase text-bgw-muted">Rate</div>
+                  <div className="mt-0.5 truncate font-bold text-bgw-ink" title={rateText}>
+                    {rateText}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3 text-xs">
+          <span className="flex items-center gap-2">
+            {isAdmin && primary ? (
+              <Button variant="secondary" size="sm" onClick={() => onConfigure(primary)}>
+                Configure
+              </Button>
+            ) : null}
+            <Link
+              to={`/usage?provider=${encodeURIComponent(providerId)}`}
+              className="font-medium text-bgw-primary underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              Usage
+            </Link>
+          </span>
           {isAdmin ? (
             <Button
               variant="quiet"
@@ -920,34 +942,13 @@ function ProviderCard({
               </span>
             </Button>
           ) : null}
-        </span>
-      </div>
-
-      <div className="border-t border-rule px-3 sm:px-4">
-        <button
-          type="button"
-          aria-expanded={expanded}
-          aria-controls={`accounts-${group.key}`}
-          onClick={onToggleExpanded}
-          className="flex w-full items-center gap-2 rounded-[var(--radius-input)] py-1.5 text-left text-caption text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-        >
-          <CaretDown
-            size={12}
-            aria-hidden
-            className={cx("shrink-0 text-faint transition-transform", expanded && "rotate-180")}
-          />
-          <span className="tnum">
-            {accounts} account{accounts === 1 ? "" : "s"}
-          </span>
-          {group.disabled > 0 ? <span className="tnum">· {group.disabled} off</span> : null}
-          <span className="ml-auto text-faint">{expanded ? "Hide" : "Show"}</span>
-        </button>
+        </div>
       </div>
 
       {expanded ? (
         <ul
           id={`accounts-${group.key}`}
-          className="flex flex-col divide-y divide-rule border-t border-rule px-1.5 py-1.5"
+          className="flex flex-col divide-y divide-bgw-border border-t border-bgw-border px-1.5 py-1.5"
         >
           {group.connections.map((connection) => (
             <AccountRow
@@ -983,8 +984,15 @@ function ProviderCard({
   );
 }
 
+const STATE_DOT: Record<ProviderGroup["state"], "pos" | "warn" | "neg" | "muted"> = {
+  healthy: "pos",
+  degraded: "warn",
+  down: "neg",
+  disabled: "muted",
+};
+
 const SENTENCE_TEXT: Record<"pos" | "info" | "warn" | "neg" | "muted", string> = {
-  pos: "text-muted",
+  pos: "text-bgw-sage",
   info: "text-muted",
   warn: "text-[var(--color-warn-ink)]",
   neg: "text-[var(--color-neg-ink)]",
@@ -993,21 +1001,26 @@ const SENTENCE_TEXT: Record<"pos" | "info" | "warn" | "neg" | "muted", string> =
 
 function InventorySkeleton() {
   return (
-    <div aria-busy="true" className="flex flex-col gap-2">
+    <div
+      aria-busy="true"
+      className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+    >
       <span className="sr-only">Loading providers…</span>
       {Array.from({ length: 3 }, (_, index) => (
         <div
           key={index}
           aria-hidden="true"
-          className="rounded-[var(--radius-card)] border border-line bg-surface px-4 py-3"
+          className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5"
         >
-          <div className="flex items-center gap-3">
-            <span className="h-8 w-8 shrink-0 animate-pulse rounded-[10px] bg-surface-3" />
+          <div className="flex items-center gap-2">
+            <span className="h-8 w-8 shrink-0 animate-pulse rounded-lg bg-bgw-subtle" />
             <span className="flex min-w-0 flex-1 flex-col gap-1.5">
-              <span className="h-3 w-32 max-w-full animate-pulse rounded bg-surface-3" />
-              <span className="h-2.5 w-48 max-w-full animate-pulse rounded bg-surface-3" />
+              <span className="h-3 w-32 max-w-full animate-pulse rounded bg-bgw-subtle" />
+              <span className="h-2.5 w-48 max-w-full animate-pulse rounded bg-bgw-subtle" />
             </span>
           </div>
+          <span className="h-16 w-full animate-pulse rounded-xl bg-bgw-elevated" />
+          <span className="h-7 w-full animate-pulse rounded-lg bg-bgw-elevated" />
         </div>
       ))}
     </div>
@@ -1046,7 +1059,6 @@ export function ProviderInventory({
   onRemove,
   onRetryLimits,
   onRetryTraffic,
-  onOpenCodes,
 }: {
   groups: ProviderGroup[];
   filter: ProviderFilter;
@@ -1076,7 +1088,6 @@ export function ProviderInventory({
   onRemove: (connection: Connection) => void;
   onRetryLimits: () => void;
   onRetryTraffic: () => void;
-  onOpenCodes: () => void;
 }) {
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
@@ -1119,40 +1130,44 @@ export function ProviderInventory({
           : "No providers match.";
 
   return (
-    <div id="providers-connected" className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="text-small font-semibold text-fg">
+    <div id="providers-connected" className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-baseline justify-between gap-2">
+        <h2 className="text-sm font-semibold text-bgw-ink">
           Providers
           {!loading ? (
-            <span className="ml-2 font-normal text-faint tnum">
+            <span className="ml-2 font-mono text-[11px] font-normal text-bgw-muted tnum">
               {groups.length} shown
             </span>
           ) : null}
         </h2>
-        {isAdmin ? (
-          <Button variant="quiet" size="sm" onClick={onOpenCodes}>
-            <span className="flex items-center gap-1">
-              <SlidersHorizontal size={13} aria-hidden />
-              Provider codes
-            </span>
-          </Button>
+        {filter !== "connected" ? (
+          <button
+            type="button"
+            onClick={() => onFilterChange("connected")}
+            className="text-[11px] font-medium text-bgw-primary underline-offset-2 hover:underline"
+          >
+            Showing {filter} — clear filter
+          </button>
         ) : null}
       </div>
 
       {loading ? (
         <InventorySkeleton />
       ) : groups.length === 0 ? (
-        <Card className="flex flex-col items-center gap-2 px-4 py-10 text-center">
+        <div className="flex flex-col items-center gap-2 rounded-2xl border border-bgw-border bg-bgw-surface px-4 py-10 text-center">
           <p className="text-small text-muted">{emptyCopy}</p>
           {filter !== "connected" ? (
             <Button variant="quiet" size="sm" onClick={() => onFilterChange("connected")}>
               Show all providers
             </Button>
           ) : null}
-        </Card>
+        </div>
       ) : (
         <>
-          <ul className="flex flex-col gap-2" aria-label="Provider accounts">
+          <ul
+            className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3"
+            aria-label="Provider accounts"
+          >
             {visible.map((group) => (
               <ProviderCard
                 key={group.key}
@@ -1187,7 +1202,7 @@ export function ProviderInventory({
             ))}
           </ul>
           {groups.length > size ? (
-            <div className="rounded-[var(--radius-card)] border border-line bg-surface">
+            <div className="rounded-2xl border border-bgw-border bg-bgw-surface">
               <PaginationBar
                 pagination={{
                   page: current,

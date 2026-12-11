@@ -222,7 +222,7 @@ export function CreateKeyModal({
         {minted ? (
           <div
             role="status"
-            className="flex flex-col gap-2 rounded-[var(--radius-card)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-4 py-3 text-small text-[var(--color-warn-ink)]"
+            className="flex flex-col gap-2 rounded-xl border border-bgw-amber-soft bg-bgw-amber-soft px-4 py-3 text-small text-bgw-amber"
           >
             <span className="font-semibold">Key created, but limits failed to save</span>
             <span>
@@ -232,6 +232,7 @@ export function CreateKeyModal({
             <CopyChip value={minted.key} label="API key" className="w-full bg-surface" />
           </div>
         ) : null}
+        <div className="flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
         <Field label="Name" hint="How this key appears in logs and budgets">
           <Input
             value={name}
@@ -266,8 +267,9 @@ export function CreateKeyModal({
             ))}
           </Select>
         </Field>
+        </div>
         <SectionLabel>Limits (optional)</SectionLabel>
-        <div className="grid grid-cols-2 gap-3">
+        <div className="grid grid-cols-2 gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
           <div className="flex min-w-0 flex-col gap-1">
             <Field label="Requests / min" hint="Empty = unlimited">
               <Input
@@ -355,6 +357,7 @@ export function CreateKeyModal({
           </Select>
         </Field>
         <SectionLabel>Access</SectionLabel>
+        <div className="flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
         <ModelPicker selected={models} onChange={setModels} disabled={busy} />
 
         <div className="flex items-start gap-2 text-body text-fg">
@@ -374,6 +377,7 @@ export function CreateKeyModal({
               guardrails can be added after creation.
             </span>
           </span>
+        </div>
         </div>
       </div>
     </Modal>

@@ -1,7 +1,15 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import {
+  ArrowsClockwiseIcon,
+  ArrowSquareOutIcon,
+  PencilSimpleIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import {
   Button,
+  ConfirmDialog,
   CopyChip,
   ErrorNote,
   Field,
@@ -14,8 +22,9 @@ import {
 } from "../../components/ui";
 import { Checkbox, SectionLabel } from "../../components/atoms";
 import { ModelPicker } from "../../components/model-picker";
-import { compact, parseUsd, usd, usdInput } from "../../lib/format";
+import { compact, parseUsd, usd, usdInput, when } from "../../lib/format";
 import {
+  qk,
   useKeyModels,
   useModels,
   usePlaygroundKey,
@@ -25,14 +34,16 @@ import {
 } from "../../lib/queries";
 import {
   ApiError,
+  api,
   type BudgetWindow,
   type Guardrails,
   type KeyModelMap,
   type KeyResult,
   type KeyScope,
+  type NewKey,
   type UpdateKey,
 } from "../../lib/api";
-import { SpendProgressBar, WINDOW_NOW } from "./spend-cell";
+import { SpendProgressBar, WINDOW_NOW, createdDay, statusOf } from "./spend-cell";
 
 export const MAX_KEY_NAME = 100;
 export const MAX_BLOCKED_TERMS = 200;
@@ -135,7 +146,7 @@ export function InlineError({ error }: { error: unknown }) {
   return (
     <div
       role="alert"
-      className="rounded-[var(--radius-card)] border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-small"
+      className="rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-small"
     >
       <span className="break-words text-neg">{message}</span>
       {code ? <span className="ml-2 font-mono text-caption text-faint">{code}</span> : null}
@@ -163,6 +174,31 @@ function DateInput({
       onChange={(e) => onChange(e.target.value)}
       className={cx(control, "tnum")}
     />
+  );
+}
+
+function StatusBadge({ active, expired }: { active: boolean; expired: boolean }) {
+  if (active && !expired) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-[11px] text-bgw-sage">
+        <span className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
+        active
+      </span>
+    );
+  }
+  if (active && expired) {
+    return (
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-[11px] text-bgw-amber">
+        <span className="h-1.5 w-1.5 rounded-full bg-bgw-amber" />
+        expired
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-muted">
+      <span className="h-1.5 w-1.5 rounded-full bg-bgw-strong" />
+      disabled
+    </span>
   );
 }
 
@@ -200,6 +236,7 @@ export function PlaygroundKeyModal({ onClose }: { onClose: () => void }) {
 }
 
 export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: () => void }) {
+  const client = useQueryClient();
   const [formProblem, setFormProblem] = useState<string | null>(null);
   const [name, setName] = useState(row.name ?? "");
   const [active, setActive] = useState(row.is_active);
@@ -227,6 +264,13 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
   const [redact, setRedact] = useState(row.guardrails?.redact_pii ?? false);
   const [term, setTerm] = useState("");
   const [guardProblem, setGuardProblem] = useState<string | null>(null);
+  const [revoking, setRevoking] = useState(false);
+  const [rotating, setRotating] = useState(false);
+  const [rotateConfirm, setRotateConfirm] = useState(false);
+  const [rotated, setRotated] = useState<NewKey | null>(null);
+  const [rotateError, setRotateError] = useState<unknown>(null);
+
+  const limitsRef = useRef<HTMLElement>(null);
 
   const map = useKeyModels(row.id);
   const [pairs, setPairs] = useState<KeyModelMap[]>([]);
@@ -259,6 +303,14 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
 
   const patchKey = useUpdateKey();
   const putMap = useUpdateKeyModels(row.id);
+
+  const remove = useMutation({
+    mutationFn: (id: string) => api.del<{ deleted: boolean }>(`/api/keys/${id}`),
+    onSuccess: () => {
+      void client.invalidateQueries({ queryKey: qk.keys });
+      void client.invalidateQueries({ queryKey: qk.system });
+    },
+  });
 
   const isDirty = useMemo(() => {
     const initialMaxPrompt =
@@ -407,6 +459,66 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
     })();
   };
 
+  const toggleActive = () => {
+    const next = !active;
+    setFailure(null);
+    void (async () => {
+      try {
+        await patchKey.mutateAsync({ id: row.id, patch: { is_active: next } });
+        setActive(next);
+      } catch (error) {
+        setFailure(error);
+      }
+    })();
+  };
+
+  const rotate = () => {
+    setRotateError(null);
+    setRotating(true);
+    void (async () => {
+      let created: NewKey | null = null;
+      try {
+        created = await api.post<NewKey>("/api/keys", {
+          name: row.name,
+          team_id: row.team_id ?? null,
+        });
+        await api.patch<KeyResult>(`/api/keys/${created.id}`, {
+          is_active: true,
+          ...(row.kind === "playground" ? {} : { scope: row.scope }),
+          rpm: row.rpm,
+          tpm: row.tpm,
+          budget_tokens: row.budget_tokens,
+          budget_micros: row.budget_micros,
+          budget_window: row.budget_window,
+          allowed_models: row.allowed_models,
+          expires_at: row.expires_at,
+          guardrails: row.guardrails,
+        } satisfies UpdateKey);
+        const models = map.data ?? [];
+        if (models.length > 0) {
+          await api.put<{ data?: KeyModelMap[] }>(`/api/keys/${created.id}/models`, { models });
+        }
+        await api.patch<KeyResult>(`/api/keys/${row.id}`, { is_active: false });
+        setActive(false);
+        void client.invalidateQueries({ queryKey: qk.keys });
+        void client.invalidateQueries({ queryKey: qk.system });
+        void client.invalidateQueries({ queryKey: qk.keyModels(created.id) });
+        setRotated(created);
+        setRotateConfirm(false);
+      } catch (error) {
+        if (created !== null) {
+          await api.patch<KeyResult>(`/api/keys/${created.id}`, { is_active: false }).catch(
+            () => undefined,
+          );
+          void client.invalidateQueries({ queryKey: qk.keys });
+        }
+        setRotateError(error);
+      } finally {
+        setRotating(false);
+      }
+    })();
+  };
+
   const hasUsdBudget = row.budget_micros > 0;
   const hasTokenBudget = row.budget_tokens > 0;
   const usdShare = hasUsdBudget ? Math.min(100, (row.spent_micros / row.budget_micros) * 100) : 0;
@@ -417,159 +529,428 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
     (hasUsdBudget && row.spent_micros >= row.budget_micros) ||
     (hasTokenBudget && row.spent_tokens >= row.budget_tokens);
   const currentWindowLabel = WINDOW_NOW[row.budget_window] ?? "total";
+  const expired = row.expires_at !== null && row.expires_at <= Date.now() / 1000;
+  const teamLabel = row.team_id
+    ? (teams.data?.find((t) => t.id === row.team_id)?.name ?? row.team_id.slice(0, 8))
+    : "Shared";
+  const allowedLabel =
+    row.allowed_models === null || row.allowed_models.length === 0
+      ? "All models"
+      : `${row.allowed_models.length} ${row.allowed_models.length === 1 ? "model" : "models"}`;
+  const mappedCount = row.models?.length ?? 0;
+  const rateLabel =
+    row.rpm === 0 && row.tpm === 0
+      ? "Unlimited"
+      : `${row.rpm === 0 ? "∞" : compact(row.rpm)} RPM · ${row.tpm === 0 ? "∞" : compact(row.tpm)} TPM`;
 
   return (
-    <Modal
-      title="Key settings"
-      description={row.name ? `${row.name} · ${row.id}` : row.id}
-      variant="drawer"
-      width="lg"
-      open
-      dirty={isDirty}
-      onClose={onClose}
-      footer={({ requestClose, dirty }) => (
-        <>
-          {formProblem ? (
-            <span role="alert" className="w-full text-small text-neg">
-              {formProblem}
-            </span>
-          ) : null}
-          {!dirty ? (
-            <Link
-              to="/quickstart"
-              onClick={onClose}
-              className="mr-auto text-small font-medium text-muted hover:text-fg hover:underline"
-            >
-              Quick start with this key →
-            </Link>
-          ) : null}
-          <Button onClick={requestClose} disabled={busy}>
-            Cancel
-          </Button>
-          <Button
-            variant="primary"
-            disabled={nameInvalid}
-            loading={busy}
-            pendingLabel="Saving…"
-            onClick={submit}
-          >
-            Save changes
-          </Button>
-        </>
-      )}
-    >
-      <div className="flex flex-col gap-5">
-        <section className="flex min-w-0 flex-col gap-2">
-          <SectionLabel>This window&apos;s spend</SectionLabel>
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <div className="flex items-baseline gap-1.5 tnum">
-              <span
-                className={cx("text-lead font-semibold", currentReached ? "text-neg" : "text-fg")}
+    <>
+      <Modal
+        title={row.name ?? "Unnamed key"}
+        description={`Key settings · ${row.id}`}
+        variant="drawer"
+        width="lg"
+        open
+        dirty={isDirty}
+        onClose={onClose}
+        footer={({ requestClose, dirty }) => (
+          <>
+            {formProblem ? (
+              <span role="alert" className="w-full text-small text-neg">
+                {formProblem}
+              </span>
+            ) : null}
+            {!dirty ? (
+              <Link
+                to="/quickstart"
+                onClick={onClose}
+                className="mr-auto inline-flex items-center gap-1 text-small font-medium text-muted hover:text-fg hover:underline"
               >
-                {usd(row.spent_micros)}
-              </span>
-              <span className="text-small text-faint">
-                {hasUsdBudget ? `/ ${usd(row.budget_micros)} USD` : "USD spent"}
-              </span>
-            </div>
-            <div className="text-small text-muted tnum">
-              {hasTokenBudget
-                ? `${compact(row.spent_tokens)} / ${compact(row.budget_tokens)} tokens`
-                : `${compact(row.spent_tokens)} tokens`}
-            </div>
-          </div>
-          {hasUsdBudget || hasTokenBudget ? (
-            <>
-              <SpendProgressBar
-                share={
-                  hasUsdBudget && hasTokenBudget
-                    ? Math.max(usdShare, tokShare)
-                    : hasUsdBudget
-                      ? usdShare
-                      : tokShare
-                }
-                reached={currentReached}
-              />
-              <div className="flex items-center justify-between text-caption">
-                <span className="text-faint">Window: {currentWindowLabel}</span>
-                {currentReached ? <span className="text-neg">budget reached</span> : null}
-              </div>
-            </>
-          ) : (
-            <p className="text-caption text-faint">
-              No spend or token budget set ({currentWindowLabel}).
-            </p>
-          )}
-        </section>
-
-        <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-5">
-          <SectionLabel>Budgets</SectionLabel>
-          <div className="grid grid-cols-2 gap-3">
-            <div className="flex min-w-0 flex-col gap-1">
-              <Field label="Token budget" hint="Empty = unlimited">
-                <Input
-                  type="number"
-                  value={budget}
-                  onChange={(v) => {
-                    setBudget(v);
-                    setLimitsProblem((prev) => ({ ...prev, budget: intLimitProblem(v) }));
-                  }}
-                  placeholder="5000000"
-                  ariaLabel="token budget"
-                  invalid={limitsProblem.budget !== null}
-                  className="tnum"
-                  disabled={busy}
-                />
-              </Field>
-              {limitsProblem.budget ? (
-                <span role="alert" className="text-caption text-neg">
-                  {limitsProblem.budget}
-                </span>
-              ) : null}
-            </div>
-            <div className="flex min-w-0 flex-col gap-1">
-              <Field label="Budget (USD)" hint="Empty = unlimited">
-                <Input
-                  value={budgetUsd}
-                  onChange={(v) => {
-                    setBudgetUsd(v);
-                    setBudgetProblem(null);
-                  }}
-                  placeholder="1.00"
-                  ariaLabel="budget in USD"
-                  invalid={budgetProblem !== null}
-                  className="tnum"
-                  disabled={busy}
-                />
-              </Field>
-              {budgetProblem ? (
-                <span role="alert" className="text-caption text-neg">
-                  {budgetProblem}
-                </span>
-              ) : null}
-            </div>
-          </div>
-
-          <Field
-            label="Resets"
-            hint="Spend shown is for the current window; budgets are enforced against it"
-          >
-            <Select
-              value={resets}
-              onChange={(v) => setResets(v as BudgetWindow)}
-              ariaLabel="budget reset window"
-              disabled={busy}
+                Quick start with this key
+                <ArrowSquareOutIcon size={13} aria-hidden />
+              </Link>
+            ) : null}
+            <Button onClick={requestClose} disabled={busy}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={nameInvalid}
+              loading={busy}
+              pendingLabel="Saving…"
+              onClick={submit}
             >
-              <option value="total">Total (never)</option>
-              <option value="daily">Daily</option>
-              <option value="weekly">Weekly</option>
-              <option value="monthly">Monthly</option>
-            </Select>
-          </Field>
-        </section>
+              Save changes
+            </Button>
+          </>
+        )}
+      >
+        <div className="flex flex-col gap-4">
+          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="min-w-0 truncate text-lg font-bold text-bgw-ink">
+                    {row.name ?? "Unnamed key"}
+                  </h3>
+                  <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2 py-0.5 font-mono text-[11px] text-bgw-muted">
+                    {row.id.slice(0, 8)}••••••••
+                  </span>
+                  <StatusBadge active={active} expired={expired} />
+                </div>
+                <p className="mt-1 text-[11px] text-bgw-muted">
+                  {teamLabel} · {row.scope === "admin" ? "Admin" : "Inference"} · Created{" "}
+                  {createdDay(row.created_at)}
+                  {row.expires_at === null ? "" : ` · Expires ${when(row.expires_at)}`}
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  hidden={row.kind === "playground"}
+                  disabled={rotating || busy}
+                  onClick={() => {
+                    setRotateError(null);
+                    setRotateConfirm(true);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:opacity-60"
+                >
+                  <ArrowsClockwiseIcon size={14} aria-hidden />
+                  Rotate key
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    limitsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
+                  }
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+                >
+                  <PencilSimpleIcon size={14} aria-hidden />
+                  Edit limits
+                </button>
+              </div>
+            </div>
 
-        <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-5">
-          <SectionLabel>Identity &amp; access</SectionLabel>
+            <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <span className="text-[11px] text-bgw-muted">Spend this window</span>
+                <span
+                  className={cx(
+                    "font-mono text-lg font-bold tabular-nums",
+                    currentReached ? "text-neg" : "text-bgw-ink",
+                  )}
+                >
+                  {usd(row.spent_micros)}
+                </span>
+                <span className="text-[10px] font-mono text-bgw-muted">{currentWindowLabel}</span>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <span className="text-[11px] text-bgw-muted">Tokens</span>
+                <span className="font-mono text-lg font-bold tabular-nums text-bgw-ink">
+                  {compact(row.spent_tokens)}
+                </span>
+                <span className="text-[10px] font-mono text-bgw-muted">
+                  {hasTokenBudget ? `of ${compact(row.budget_tokens)}` : "no cap"}
+                </span>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <span className="text-[11px] text-bgw-muted">Last used</span>
+                <span className="font-mono text-sm font-bold tabular-nums text-bgw-ink">
+                  {row.last_used_at ? when(row.last_used_at) : "never"}
+                </span>
+                <span className="truncate text-[10px] font-mono text-bgw-muted">
+                  {mappedCount === 0 ? "no rewrites" : `${mappedCount} rewrites`}
+                </span>
+              </div>
+              <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <span className="text-[11px] text-bgw-muted">Budget used</span>
+                <span
+                  className={cx(
+                    "font-mono text-lg font-bold tabular-nums",
+                    currentReached ? "text-neg" : "text-bgw-sage",
+                  )}
+                >
+                  {hasUsdBudget
+                    ? `${Math.round(usdShare)}%`
+                    : hasTokenBudget
+                      ? `${Math.round(tokShare)}%`
+                      : "—"}
+                </span>
+                {hasUsdBudget || hasTokenBudget ? (
+                  <SpendProgressBar
+                    share={hasUsdBudget && hasTokenBudget ? Math.max(usdShare, tokShare) : hasUsdBudget ? usdShare : tokShare}
+                    reached={currentReached}
+                    near={!currentReached && Math.max(usdShare, tokShare) >= 90}
+                  />
+                ) : (
+                  <span className="text-[10px] font-mono text-bgw-muted">no cap</span>
+                )}
+              </div>
+            </div>
+          </section>
+
+          <section
+            ref={limitsRef}
+            className="scroll-mt-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5"
+          >
+            <div className="flex flex-wrap items-start justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-bgw-ink">Access &amp; Guardrails</h2>
+                <p className="mt-0.5 text-xs text-bgw-muted">
+                  Scope allowed models, spend caps and rate limits for this key.
+                </p>
+              </div>
+              <span className="text-[11px] text-bgw-muted">
+                {allowedLabel} · {teamLabel}
+              </span>
+            </div>
+
+            <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <div className="font-mono text-[10px] text-bgw-muted">ALLOWED MODELS</div>
+                <div className="mt-1 font-semibold text-bgw-ink">{allowedLabel}</div>
+                <div className="mt-0.5 text-[11px] text-bgw-muted">
+                  {mappedCount === 0 ? "No rewrites" : `${mappedCount} rewrite${mappedCount === 1 ? "" : "s"}`}
+                  {" · "}
+                  {teamLabel}
+                </div>
+              </div>
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <div className="font-mono text-[10px] text-bgw-muted">SPEND CAP</div>
+                <div className="mt-1 font-semibold text-bgw-ink">
+                  {hasUsdBudget ? `${usd(row.spent_micros)} of ${usd(row.budget_micros)}` : "No per-key limit"}
+                </div>
+                <div className="mt-0.5 text-[11px] text-bgw-muted">
+                  {hasUsdBudget ? `Resets ${currentWindowLabel}` : "Optional hard stop or alert"}
+                </div>
+              </div>
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                <div className="font-mono text-[10px] text-bgw-muted">RATE LIMIT</div>
+                <div className="mt-1 font-mono font-semibold tabular-nums text-bgw-ink">
+                  {rateLabel}
+                </div>
+                <div className="mt-0.5 text-[11px] text-bgw-muted">Gateway burst protection</div>
+              </div>
+            </div>
+
+            <div className="mt-4 flex flex-col gap-4 border-t border-bgw-border pt-4">
+              <div>
+                <SectionLabel>Budgets</SectionLabel>
+                <div className="mt-2 grid grid-cols-2 gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Field label="Token budget" hint="Empty = unlimited">
+                      <Input
+                        type="number"
+                        value={budget}
+                        onChange={(v) => {
+                          setBudget(v);
+                          setLimitsProblem((prev) => ({ ...prev, budget: intLimitProblem(v) }));
+                        }}
+                        placeholder="5000000"
+                        ariaLabel="token budget"
+                        invalid={limitsProblem.budget !== null}
+                        className="tnum"
+                        disabled={busy}
+                      />
+                    </Field>
+                    {limitsProblem.budget ? (
+                      <span role="alert" className="text-caption text-neg">
+                        {limitsProblem.budget}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Field label="Budget (USD)" hint="Empty = unlimited">
+                      <Input
+                        value={budgetUsd}
+                        onChange={(v) => {
+                          setBudgetUsd(v);
+                          setBudgetProblem(null);
+                        }}
+                        placeholder="1.00"
+                        ariaLabel="budget in USD"
+                        invalid={budgetProblem !== null}
+                        className="tnum"
+                        disabled={busy}
+                      />
+                    </Field>
+                    {budgetProblem ? (
+                      <span role="alert" className="text-caption text-neg">
+                        {budgetProblem}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="col-span-2">
+                    <Field
+                      label="Resets"
+                      hint="Spend shown is for the current window; budgets are enforced against it"
+                    >
+                      <Select
+                        value={resets}
+                        onChange={(v) => setResets(v as BudgetWindow)}
+                        ariaLabel="budget reset window"
+                        disabled={busy}
+                      >
+                        <option value="total">Total (never)</option>
+                        <option value="daily">Daily</option>
+                        <option value="weekly">Weekly</option>
+                        <option value="monthly">Monthly</option>
+                      </Select>
+                    </Field>
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <SectionLabel>Rate limits</SectionLabel>
+                <div className="mt-2 grid grid-cols-2 gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Field label="Requests/min" hint="Empty = unlimited">
+                      <Input
+                        type="number"
+                        value={rpm}
+                        onChange={(v) => {
+                          setRpm(v);
+                          setLimitsProblem((prev) => ({ ...prev, rpm: intLimitProblem(v) }));
+                        }}
+                        placeholder="60"
+                        ariaLabel="requests per minute"
+                        invalid={limitsProblem.rpm !== null}
+                        className="tnum"
+                        disabled={busy}
+                      />
+                    </Field>
+                    {limitsProblem.rpm ? (
+                      <span role="alert" className="text-caption text-neg">
+                        {limitsProblem.rpm}
+                      </span>
+                    ) : null}
+                  </div>
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Field label="Tokens/min" hint="Empty = unlimited">
+                      <Input
+                        type="number"
+                        value={tpm}
+                        onChange={(v) => {
+                          setTpm(v);
+                          setLimitsProblem((prev) => ({ ...prev, tpm: intLimitProblem(v) }));
+                        }}
+                        placeholder="90000"
+                        ariaLabel="tokens per minute"
+                        invalid={limitsProblem.tpm !== null}
+                        className="tnum"
+                        disabled={busy}
+                      />
+                    </Field>
+                    {limitsProblem.tpm ? (
+                      <span role="alert" className="text-caption text-neg">
+                        {limitsProblem.tpm}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <SectionLabel>Model access &amp; rewrites</SectionLabel>
+                <div className="mt-2 flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+                  <ModelPicker selected={allowed} onChange={setAllowed} disabled={busy} />
+
+                  <div className="flex min-w-0 flex-col gap-2">
+                    <div className="flex items-baseline justify-between gap-3">
+                      <span className="text-small font-semibold text-ink-soft">Model mapping</span>
+                      <span className="text-caption text-faint tnum">{summary}</span>
+                    </div>
+                    <span className="text-caption text-faint">
+                      Rewrite the model a client sends to a model this gateway serves.
+                    </span>
+
+                    {map.isError ? (
+                      <ErrorNote error={map.error} onRetry={() => void map.refetch()} />
+                    ) : null}
+
+                    {baseline === null ? (
+                      map.isError ? null : (
+                        <div className="text-small text-faint">loading mapping…</div>
+                      )
+                    ) : (
+                      <>
+                        {pairs.length === 0 ? (
+                          <div className="text-small text-faint">
+                            no rewrites — model names pass through unchanged
+                          </div>
+                        ) : null}
+
+                        {pairs.map((pair, index) => (
+                          <div
+                            key={index}
+                            className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
+                          >
+                            <input
+                              value={pair.from}
+                              disabled={busy}
+                              placeholder="default"
+                              aria-label={`mapping ${index + 1} from`}
+                              onChange={(e) => setPair(index, { from: e.target.value })}
+                              className={cx(control, "font-mono text-small")}
+                            />
+                            <input
+                              list={listId}
+                              value={pair.to}
+                              disabled={busy}
+                              placeholder="provider/model"
+                              aria-label={`mapping ${index + 1} to`}
+                              onChange={(e) => setPair(index, { to: e.target.value })}
+                              className={cx(control, "font-mono text-small")}
+                            />
+                            <button
+                              type="button"
+                              disabled={busy}
+                              aria-label={`remove mapping ${index + 1}`}
+                              onClick={() => setPairs(pairs.filter((_, i) => i !== index))}
+                              className="h-8 w-7 rounded-md text-muted hover:bg-[var(--color-neg-tint)] hover:text-neg"
+                            >
+                              ×
+                            </button>
+                          </div>
+                        ))}
+
+                        <datalist id={listId}>
+                          {targets.map((ref) => (
+                            <option key={ref} value={ref} />
+                          ))}
+                        </datalist>
+
+                        <div>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => setPairs([...pairs, { from: "", to: "" }])}
+                            className="text-small text-muted underline underline-offset-2 hover:text-fg"
+                          >
+                            Add mapping
+                          </button>
+                        </div>
+                      </>
+                    )}
+
+                    {problem ? (
+                      <span role="alert" className="text-small text-neg">
+                        {problem}
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <h2 className="text-sm font-bold text-bgw-ink">Identity &amp; access</h2>
+            <p className="mt-0.5 text-xs text-bgw-muted">
+              How this key is named, scoped and assigned to a team.
+            </p>
+            <div className="mt-3 flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
               <div className="flex min-w-0 flex-col gap-1">
                 <Field label="Name" hint="How this key appears in logs and budgets">
                   <Input
@@ -611,8 +992,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 <span className="text-small font-semibold text-ink-soft">Scope</span>
                 {row.kind === "playground" ? (
                   <span className="text-small text-muted">
-                    Inference, fixed — the playground key is accepted on /v1 only from the playground,
-                    and cannot administer the gateway.
+                    Inference, fixed — the playground key is accepted on /v1 only from the
+                    playground, and cannot administer the gateway.
                   </span>
                 ) : (
                   <>
@@ -625,8 +1006,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                       disabled={busy}
                     />
                     <span id={scopeHintId} className="text-caption text-faint">
-                      Admin keys manage the gateway and cannot spend tokens; inference keys call /v1 and
-                      obey limits and guardrails.
+                      Admin keys manage the gateway and cannot spend tokens; inference keys call /v1
+                      and obey limits and guardrails.
                     </span>
                   </>
                 )}
@@ -653,158 +1034,22 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   />
                 </Field>
               </div>
-            </section>
+            </div>
+          </section>
 
-            <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-4">
-              <SectionLabel>Rate limits</SectionLabel>
-              <div className="grid grid-cols-2 gap-3">
-                <div className="flex min-w-0 flex-col gap-1">
-                  <Field label="Requests/min" hint="Empty = unlimited">
-                    <Input
-                      type="number"
-                      value={rpm}
-                      onChange={(v) => {
-                        setRpm(v);
-                        setLimitsProblem((prev) => ({ ...prev, rpm: intLimitProblem(v) }));
-                      }}
-                      placeholder="60"
-                      ariaLabel="requests per minute"
-                      invalid={limitsProblem.rpm !== null}
-                      className="tnum"
-                      disabled={busy}
-                    />
-                  </Field>
-                  {limitsProblem.rpm ? (
-                    <span role="alert" className="text-caption text-neg">
-                      {limitsProblem.rpm}
-                    </span>
-                  ) : null}
-                </div>
-                <div className="flex min-w-0 flex-col gap-1">
-                  <Field label="Tokens/min" hint="Empty = unlimited">
-                    <Input
-                      type="number"
-                      value={tpm}
-                      onChange={(v) => {
-                        setTpm(v);
-                        setLimitsProblem((prev) => ({ ...prev, tpm: intLimitProblem(v) }));
-                      }}
-                      placeholder="90000"
-                      ariaLabel="tokens per minute"
-                      invalid={limitsProblem.tpm !== null}
-                      className="tnum"
-                      disabled={busy}
-                    />
-                  </Field>
-                  {limitsProblem.tpm ? (
-                    <span role="alert" className="text-caption text-neg">
-                      {limitsProblem.tpm}
-                    </span>
-                  ) : null}
-                </div>
+          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <div className="flex items-baseline justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-bgw-ink">Guardrails</h2>
+                <p className="mt-0.5 text-xs text-bgw-muted">
+                  Case-insensitive substring match, no regex. A hit refuses the request.
+                </p>
               </div>
-            </section>
-
-            <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-5">
-              <SectionLabel>Model access &amp; rewrites</SectionLabel>
-              <ModelPicker selected={allowed} onChange={setAllowed} disabled={busy} />
-
-              <div className="flex min-w-0 flex-col gap-2">
-                <div className="flex items-baseline justify-between gap-3">
-                  <span className="text-small font-semibold text-ink-soft">Model mapping</span>
-                  <span className="text-caption text-faint tnum">{summary}</span>
-                </div>
-                <span className="text-caption text-faint">
-                  Rewrite the model a client sends to a model this gateway serves.
-                </span>
-
-                {map.isError ? (
-                  <ErrorNote error={map.error} onRetry={() => void map.refetch()} />
-                ) : null}
-
-                {baseline === null ? (
-                  map.isError ? null : <div className="text-small text-faint">loading mapping…</div>
-                ) : (
-                  <>
-                    {pairs.length === 0 ? (
-                      <div className="text-small text-faint">
-                        no rewrites — model names pass through unchanged
-                      </div>
-                    ) : null}
-
-                    {pairs.map((pair, index) => (
-                      <div
-                        key={index}
-                        className="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] items-center gap-2"
-                      >
-                        <input
-                          value={pair.from}
-                          disabled={busy}
-                          placeholder="default"
-                          aria-label={`mapping ${index + 1} from`}
-                          onChange={(e) => setPair(index, { from: e.target.value })}
-                          className={cx(control, "font-mono text-small")}
-                        />
-                        <input
-                          list={listId}
-                          value={pair.to}
-                          disabled={busy}
-                          placeholder="provider/model"
-                          aria-label={`mapping ${index + 1} to`}
-                          onChange={(e) => setPair(index, { to: e.target.value })}
-                          className={cx(control, "font-mono text-small")}
-                        />
-                        <button
-                          type="button"
-                          disabled={busy}
-                          aria-label={`remove mapping ${index + 1}`}
-                          onClick={() => setPairs(pairs.filter((_, i) => i !== index))}
-                          className="h-8 w-7 rounded-md text-muted hover:bg-[var(--color-neg-tint)] hover:text-neg"
-                        >
-                          ×
-                        </button>
-                      </div>
-                    ))}
-
-                    <datalist id={listId}>
-                      {targets.map((ref) => (
-                        <option key={ref} value={ref} />
-                      ))}
-                    </datalist>
-
-                    <div>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => setPairs([...pairs, { from: "", to: "" }])}
-                        className="text-small text-muted underline underline-offset-2 hover:text-fg"
-                      >
-                        Add mapping
-                      </button>
-                    </div>
-                  </>
-                )}
-
-                {problem ? (
-                  <span role="alert" className="text-small text-neg">
-                    {problem}
-                  </span>
-                ) : null}
-              </div>
-            </section>
-
-            <section className="flex min-w-0 flex-col gap-3 border-t border-line pt-4">
-              <div className="flex items-baseline justify-between gap-3">
-                <SectionLabel>Guardrails</SectionLabel>
-                <span className="text-caption text-faint tnum">
-                  {blocked.length}/{MAX_BLOCKED_TERMS} blocked
-                </span>
-              </div>
-              <span className="text-caption text-faint">
-                Case-insensitive substring match, no regex. A hit refuses the request; with
-                response scanning it refuses the reply too.
+              <span className="text-caption text-faint tnum">
+                {blocked.length}/{MAX_BLOCKED_TERMS}
               </span>
-
+            </div>
+            <div className="mt-3 flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
               <Field label="Max prompt characters" hint="Empty = unlimited; 0 refuses every prompt">
                 <Input
                   type="number"
@@ -842,23 +1087,19 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   />
                   <Button
                     type="submit"
-                    disabled={
-                      busy || term.trim() === "" || blocked.length >= MAX_BLOCKED_TERMS
-                    }
+                    disabled={busy || term.trim() === "" || blocked.length >= MAX_BLOCKED_TERMS}
                   >
                     Add
                   </Button>
                 </form>
                 {blocked.length === 0 ? (
-                  <div className="text-small text-faint">
-                    none — every prompt passes through
-                  </div>
+                  <div className="text-small text-faint">none — every prompt passes through</div>
                 ) : (
                   <div className="flex flex-wrap gap-1.5">
                     {blocked.map((phrase) => (
                       <span
                         key={phrase}
-                        className="inline-flex max-w-full items-center gap-1 rounded-md border border-line bg-surface-2 px-1.5 py-0.5 text-caption text-muted"
+                        className="inline-flex max-w-full items-center gap-1 rounded-md border border-bgw-border bg-bgw-surface px-1.5 py-0.5 text-caption text-muted"
                       >
                         <span className="break-all font-mono">{phrase}</span>
                         <button
@@ -887,8 +1128,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 <span>
                   Scan responses
                   <span className="mt-0.5 block text-caption text-faint">
-                    A matching response is refused before it reaches the client, and a stream is
-                    cut with an error instead of completing. Needs at least one blocked phrase.
+                    A matching response is refused before it reaches the client, and a stream is cut
+                    with an error instead of completing. Needs at least one blocked phrase.
                   </span>
                 </span>
               </div>
@@ -917,15 +1158,157 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   {guardProblem}
                 </span>
               ) : null}
-            </section>
+            </div>
+          </section>
 
-        <div className="flex items-center justify-between gap-3 border-t border-line pt-3 text-caption text-faint">
-          <span className="font-mono">{row.id}</span>
-          <span>0 or empty limits mean unlimited, except max prompt characters</span>
+          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <h2 className="text-sm font-bold text-bgw-ink">Key Lifecycle</h2>
+            <p className="mt-1 text-xs text-bgw-muted">
+              Disable temporarily to pause traffic, or revoke permanently to invalidate the SHA-256
+              hash.
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              <button
+                type="button"
+                disabled={patchKey.isPending || busy}
+                onClick={toggleActive}
+                className="w-full rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:opacity-60"
+              >
+                {patchKey.isPending ? "Working…" : active ? "Disable key" : "Enable key"}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setRevoking(true)}
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-neg-line)] bg-bgw-primary-soft px-3 py-2 text-xs font-semibold text-bgw-primary transition-colors hover:bg-bgw-primary hover:text-bgw-on-primary disabled:opacity-60"
+              >
+                <TrashIcon size={14} aria-hidden />
+                Revoke key permanently
+              </button>
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h2 className="text-sm font-bold text-bgw-ink">Recent activity</h2>
+                <p className="mt-0.5 text-xs text-bgw-muted">
+                  This gateway exposes spend counters per key, not per-key request rows.
+                </p>
+              </div>
+              <Link
+                to="/activity"
+                className="inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary hover:underline"
+              >
+                Activity
+                <ArrowSquareOutIcon size={12} aria-hidden />
+              </Link>
+            </div>
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+                <dt className="font-mono text-[10px] text-bgw-muted">TOKENS THIS WINDOW</dt>
+                <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
+                  {compact(row.spent_tokens)}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+                <dt className="font-mono text-[10px] text-bgw-muted">SPEND THIS WINDOW</dt>
+                <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
+                  {usd(row.spent_micros)}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+                <dt className="font-mono text-[10px] text-bgw-muted">LAST USED</dt>
+                <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
+                  {row.last_used_at ? when(row.last_used_at) : "never"}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+                <dt className="font-mono text-[10px] text-bgw-muted">STATUS</dt>
+                <dd className="mt-1 font-mono text-bgw-ink">{statusOf(row).label}</dd>
+              </div>
+            </dl>
+          </section>
+
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-bgw-border pt-3 text-caption text-faint">
+            <span className="break-all font-mono">{row.id}</span>
+            <span>0 or empty limits mean unlimited, except max prompt characters</span>
+          </div>
+
+          {failure ? <InlineError error={failure} /> : null}
         </div>
+      </Modal>
 
-        {failure ? <InlineError error={failure} /> : null}
-      </div>
-    </Modal>
+      <ConfirmDialog
+        open={revoking}
+        title="Revoke key"
+        message={
+          <>
+            Revoke <span className="font-mono">{row.name ?? row.id}</span> permanently? The key stops
+            authenticating immediately, and its id, spend and quota history are removed. This cannot
+            be undone.
+          </>
+        }
+        confirmLabel="Revoke key"
+        busy={remove.isPending}
+        error={remove.error}
+        onConfirm={() => {
+          remove.mutate(row.id, { onSuccess: onClose });
+        }}
+        onClose={() => {
+          if (!remove.isPending) {
+            remove.reset();
+            setRevoking(false);
+          }
+        }}
+      />
+
+      <ConfirmDialog
+        open={rotateConfirm}
+        title="Rotate key"
+        message={
+          <>
+            Rotate <span className="font-mono">{row.name ?? row.id}</span>? A replacement key with
+            the same scope, limits, models and guardrails is minted and shown once, and this key is
+            disabled. Its spend history stays on the old key.
+            {isDirty ? " Unsaved edits in this panel are not carried over." : ""}
+          </>
+        }
+        confirmLabel={rotating ? "Rotating…" : "Rotate key"}
+        busy={rotating}
+        error={rotateError}
+        onConfirm={rotate}
+        onClose={() => {
+          if (!rotating) {
+            setRotateError(null);
+            setRotateConfirm(false);
+          }
+        }}
+      />
+
+      {rotated ? (
+        <Modal
+          title="Key rotated"
+          variant="dialog"
+          width="sm"
+          open
+          onClose={onClose}
+          description="Copy the new secret now — it is stored hashed and will not be shown again. The previous key is disabled."
+          footer={
+            <Button variant="primary" onClick={onClose}>
+              Done
+            </Button>
+          }
+        >
+          <div className="flex flex-col gap-3">
+            <CopyChip value={rotated.key} label="new API key" className="w-full" />
+            <p className="text-small text-muted">
+              Swap it into your clients, then delete the disabled key from the API keys list when
+              you are done.
+            </p>
+          </div>
+        </Modal>
+      ) : null}
+    </>
   );
 }

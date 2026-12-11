@@ -1,20 +1,21 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import {
-  Badge,
-  Button,
-  CopyButton,
-  CopyChip,
-  Disclosure,
-  ErrorNote,
-  Modal,
-  StatusPill,
-  cx,
-  statusText,
-} from "./ui";
+  ArrowLeft,
+  ArrowRight,
+  ArrowsClockwise,
+  Broadcast,
+  CaretLeft,
+  CaretRight,
+  Check,
+  Copy,
+  Terminal,
+  Trash,
+} from "@phosphor-icons/react";
 import { useMutation } from "@tanstack/react-query";
-import { CaptureViewer } from "./capture-viewer";
+import { CaptureViewer, useCaptureText } from "./capture-viewer";
 import { ModelSelect } from "./model-select";
+import { ErrorNote, cx, statusText, useCopy } from "./ui";
 import { ms, splitRef, usd, when } from "../lib/format";
 import {
   canonicalEventRef,
@@ -36,6 +37,7 @@ export type RequestInspectorDrawerProps = {
   onPrev?: (() => void) | null;
   onNext?: (() => void) | null;
   positionLabel?: string;
+  onDelete?: (() => void) | null;
 };
 
 export function RequestInspectorDrawer({
@@ -48,6 +50,7 @@ export function RequestInspectorDrawer({
   onPrev,
   onNext,
   positionLabel,
+  onDelete,
 }: RequestInspectorDrawerProps) {
   const isOpen = (open ?? true) && row !== null;
   if (!isOpen || !row) return null;
@@ -62,9 +65,19 @@ export function RequestInspectorDrawer({
       onPrev={onPrev}
       onNext={onNext}
       positionLabel={positionLabel}
+      onDelete={onDelete}
     />
   );
 }
+
+type TraceTab = "request" | "response" | "metadata" | "replay";
+
+const TRACE_TABS: ReadonlyArray<{ id: TraceTab; label: string }> = [
+  { id: "request", label: "Request Payload" },
+  { id: "response", label: "Response Body" },
+  { id: "metadata", label: "Metadata & Summary" },
+  { id: "replay", label: "Replay Against Model" },
+];
 
 function RequestInspectorBody({
   row,
@@ -75,12 +88,15 @@ function RequestInspectorBody({
   onPrev,
   onNext,
   positionLabel,
+  onDelete,
 }: Omit<RequestInspectorDrawerProps, "open" | "row"> & { row: UsageEvent }) {
   const [opener] = useState<HTMLElement | null>(() =>
     typeof document !== "undefined" && document.activeElement instanceof HTMLElement
       ? document.activeElement
       : null,
   );
+  const [tab, setTab] = useState<TraceTab>("request");
+
   useEffect(
     () => () => {
       requestAnimationFrame(() => {
@@ -94,8 +110,12 @@ function RequestInspectorBody({
   );
 
   useEffect(() => {
-    if (!onPrev && !onNext) return;
     const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        onClose();
+        return;
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (
@@ -108,21 +128,17 @@ function RequestInspectorBody({
       ) {
         return;
       }
-      if (event.key === "ArrowDown" || event.key === "j") {
-        if (onNext) {
-          event.preventDefault();
-          onNext();
-        }
-      } else if (event.key === "ArrowUp" || event.key === "k") {
-        if (onPrev) {
-          event.preventDefault();
-          onPrev();
-        }
+      if (event.key === "ArrowLeft" && onPrev) {
+        event.preventDefault();
+        onPrev();
+      } else if (event.key === "ArrowRight" && onNext) {
+        event.preventDefault();
+        onNext();
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onPrev, onNext]);
+  }, [onClose, onPrev, onNext]);
 
   const failed = row.status >= 400 || row.error !== null;
   const endpoint = row.endpoint ?? "/v1/chat/completions";
@@ -142,14 +158,7 @@ function RequestInspectorBody({
   }, [row.request_id, row.status, refetch]);
 
   const attempts = detail.data?.attempts ?? [];
-  const failedAttempts = attempts.filter(
-    (a) => a.status === 0 || a.status >= 400 || a.error !== null,
-  );
-  const showAttempts =
-    row.request_id !== "" &&
-    (detail.isPending || detail.isError || attempts.length > 1 || failedAttempts.length > 0);
-  const maxAttemptLatency = attempts.reduce((max, a) => Math.max(max, a.latency_ms), 0);
-
+  const keyName = (row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—";
   const requestedRef = requestedRefOf(row);
   const routedTo = routedTargetOf(row, registry.data);
   const resolvedRef = row.resolved_ref?.trim() || "";
@@ -160,93 +169,175 @@ function RequestInspectorBody({
   const modelRef = canonicalEventRef(row, registry.data) || requestedRef;
   const inspectConnectionId =
     row.connection_id ?? attempts.find((attempt) => attempt.connection_id)?.connection_id ?? null;
-  const hasStepper = onPrev !== undefined || onNext !== undefined;
-  const titleText = requestedRef;
-  const descriptionText = row.request_id ? `request ${row.request_id.slice(0, 8)}` : "request";
+  const replayTo = modelRef ? `/playground/chat?model=${encodeURIComponent(modelRef)}` : null;
+  const capturePart = tab === "response" ? "response" : "request";
+  const captureText = useCaptureText(row.request_id || null, capturePart);
+
+  const summary = {
+    request_id: row.request_id || null,
+    ts: row.ts,
+    status: row.status,
+    streamed: row.streamed,
+    method: row.method,
+    endpoint,
+    protocol: row.protocol,
+    provider: providerName ?? row.provider,
+    requested_model: requestedRef,
+    routed_model: routedTo || null,
+    resolved_ref: resolvedRef || null,
+    connection_id: row.connection_id,
+    session_id: row.session_id,
+    latency_ms: row.latency_ms,
+    ttft_ms: row.ttft_ms,
+    upstream_ms: row.upstream_ms,
+    input_tokens: row.input_tokens,
+    output_tokens: row.output_tokens,
+    cache_read_tokens: row.cache_read_tokens,
+    cache_write_tokens: row.cache_write_tokens,
+    reasoning_tokens: row.reasoning_tokens,
+    reasoning_effort: row.reasoning_effort,
+    finish_reason: row.finish_reason,
+    cost_micros: row.cost_micros,
+    attempts: attempts.map((attempt) => ({
+      attempt: attempt.attempt,
+      provider: attempt.provider,
+      model: attempt.model,
+      status: attempt.status,
+      latency_ms: attempt.latency_ms,
+      error: attempt.error,
+    })),
+  };
+  const copyJson =
+    tab === "request" || tab === "response"
+      ? captureText
+      : JSON.stringify(summary, null, 2);
 
   return (
-    <Modal
-      open
-      variant="drawer"
-      modal={false}
-      width="md"
-      title={titleText}
-      description={descriptionText}
-      onClose={onClose}
-      footer={
-        <div className="flex w-full flex-wrap items-center gap-2">
-          {modelRef ? (
-            <Link
-              to={`/playground/chat?model=${encodeURIComponent(modelRef)}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-[var(--color-line-strong)] bg-surface px-3 text-body font-medium text-fg transition-colors hover:bg-surface-3"
-            >
-              Replay in Playground →
-            </Link>
-          ) : null}
-          {inspectConnectionId ? (
-            <Link
-              to={`/providers?inspect=${encodeURIComponent(inspectConnectionId)}`}
-              className="inline-flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-body text-muted transition-colors hover:border-[var(--color-line-strong)] hover:bg-surface-3 hover:text-fg"
-            >
-              Inspect provider →
-            </Link>
-          ) : null}
-          {row.request_id ? <CopyChip value={row.request_id} label="request ID" /> : null}
-          <CopyButton
-            value={curlFor(baseUrl, endpoint, modelRef || row.model)}
-            label="Copy as cURL"
-            className="ml-auto"
-          />
-        </div>
-      }
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Request ${row.request_id ? row.request_id.slice(0, 8) : requestedRef}`}
+      className="fixed inset-0 z-50 overflow-y-auto bg-bgw-bg"
     >
-      <div className="-mx-5 -mt-5 mb-4 flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-5 py-2.5 min-[560px]:-mx-6 min-[560px]:px-6">
-        <div className="flex min-w-0 items-center gap-2 tnum">
-          <StatusPill status={row.status} title={row.error ?? undefined} />
-          {row.streamed ? <Badge tone="neutral">streamed</Badge> : null}
-        </div>
-        {hasStepper ? (
-          <div className="flex shrink-0 items-center gap-1.5">
-            {positionLabel ? (
-              <span className="px-1 font-mono text-caption text-faint tnum">{positionLabel}</span>
-            ) : null}
-            <Button
-              size="sm"
-              variant="quiet"
-              onClick={() => onPrev?.()}
-              disabled={!onPrev}
-              ariaLabel="Previous request (ArrowUp or k)"
-              title="Previous request (k / ↑)"
+      <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-6 p-6 pb-16 lg:p-8">
+        <header className="flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={onClose}
+              className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-bgw-muted transition-colors hover:text-bgw-ink"
             >
-              ‹ Prev
-            </Button>
-            <Button
-              size="sm"
-              variant="quiet"
-              onClick={() => onNext?.()}
-              disabled={!onNext}
-              ariaLabel="Next request (ArrowDown or j)"
-              title="Next request (j / ↓)"
-            >
-              Next ›
-            </Button>
+              <ArrowLeft size={16} />
+              <span>Back to Usage &amp; Activity</span>
+            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {positionLabel ? (
+                <span className="font-mono text-xs tabular-nums text-bgw-muted">
+                  {positionLabel}
+                </span>
+              ) : null}
+              <div className="inline-flex items-center overflow-hidden rounded-lg border border-bgw-border bg-bgw-surface">
+                <button
+                  type="button"
+                  onClick={() => onPrev?.()}
+                  disabled={!onPrev}
+                  aria-label="Previous request"
+                  className="inline-flex items-center gap-1 border-r border-bgw-border px-2.5 py-1 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <CaretLeft size={13} />
+                  <span>Prev</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNext?.()}
+                  disabled={!onNext}
+                  aria-label="Next request"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <span>Next</span>
+                  <CaretRight size={13} />
+                </button>
+              </div>
+              {onDelete ? (
+                <button
+                  type="button"
+                  onClick={onDelete}
+                  aria-label="Delete request"
+                  title="Delete request"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-bgw-border bg-bgw-surface text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
+                >
+                  <Trash size={14} />
+                </button>
+              ) : null}
+            </div>
           </div>
-        ) : null}
-      </div>
 
-      <div className="space-y-4">
-        {failed ? (
-          <div
-            role="alert"
-            className="rounded-[var(--radius-surface)] border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-small text-[var(--color-neg-ink)]"
-          >
-            {row.error ?? `upstream answered ${row.status} ${statusText(row.status)}`}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+              <h1 className="min-w-0 break-all font-mono text-2xl font-bold tracking-tight text-bgw-ink">
+                {requestedRef || row.model}
+              </h1>
+              <span
+                className={cx(
+                  "shrink-0 rounded px-2 py-0.5 font-mono text-xs font-semibold",
+                  failed
+                    ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
+                    : "bg-bgw-sage-soft text-bgw-sage",
+                )}
+              >
+                {row.status === 0 ? "no response" : `${row.status} ${statusText(row.status)}`}
+              </span>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-xs text-bgw-ink">
+                <Broadcast size={12} />
+                <span>{row.streamed ? "streamed" : "buffered"}</span>
+              </span>
+              {row.protocol ? (
+                <span className="shrink-0 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-xs text-bgw-ink">
+                  {row.protocol}
+                </span>
+              ) : null}
+              <span className="font-mono text-xs tabular-nums text-bgw-muted">{when(row.ts)}</span>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {row.request_id ? (
+                <CopyAction
+                  value={row.request_id}
+                  title="Copy full request UUID"
+                  className="font-mono text-xs text-bgw-muted hover:text-bgw-ink"
+                >
+                  <span className="max-w-[10rem] truncate">{row.request_id.slice(0, 18)}</span>
+                  <Copy size={14} />
+                </CopyAction>
+              ) : null}
+              <CopyAction value={curlFor(baseUrl, endpoint, modelRef || row.model)} title="Copy as cURL">
+                <Terminal size={15} />
+                <span>Copy as cURL</span>
+              </CopyAction>
+              {replayTo ? (
+                <Link
+                  to={replayTo}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+                >
+                  <ArrowsClockwise size={15} />
+                  <span>Replay in Playground</span>
+                </Link>
+              ) : (
+                <span
+                  aria-disabled="true"
+                  className="inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg bg-bgw-subtle px-3.5 py-1.5 text-xs font-semibold text-bgw-muted"
+                >
+                  <ArrowsClockwise size={15} />
+                  <span>Replay in Playground</span>
+                </span>
+              )}
+            </div>
           </div>
-        ) : null}
+        </header>
 
-        <div className="grid grid-cols-2 gap-2.5 xl:grid-cols-4">
-          <TelemetryTile
-            label="Total latency"
+        <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+          <MetricCard
+            label="Total Latency"
             value={ms(row.latency_ms)}
             detail={
               failed
@@ -256,8 +347,8 @@ function RequestInspectorBody({
                   : "first-token timing not measured"
             }
           />
-          <TelemetryTile
-            label="Tokens (in → out)"
+          <MetricCard
+            label="Tokens (In → Out)"
             value={
               failed
                 ? "—"
@@ -270,204 +361,550 @@ function RequestInspectorBody({
             }
             tone="accent"
           />
-          <TelemetryTile
-            label="Finish reason"
+          <MetricCard
+            label="Finish Reason"
             value={row.finish_reason ?? "—"}
-            detail={failed ? statusText(row.status) : row.streamed ? "streamed cleanly" : "buffered"}
+            detail={
+              failed
+                ? `${row.status || "no response"} · ${statusText(row.status)}`
+                : row.streamed
+                  ? `Streamed cleanly · ${row.status} ${statusText(row.status)}`
+                  : `Buffered · ${row.status} ${statusText(row.status)}`
+            }
             tone={failed ? "neg" : "pos"}
           />
-          <TelemetryTile
-            label="Billed cost"
+          <MetricCard
+            label="Billed Cost"
             value={usd(row.cost_micros, { dash: true })}
-            detail={`${providerName ?? row.provider} · key ${(row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—"}`}
+            detail={`${providerName ?? row.provider} · key ${keyName}`}
           />
         </div>
 
-        {failed ? null : (
-          <LatencyBreakdown
-            latencyMs={row.latency_ms}
-            ttftMs={row.ttft_ms}
-            upstreamMs={row.upstream_ms}
-            streamed={row.streamed}
-            measured={measured}
-            phased={phased}
-            waitMs={waitMs}
-            generation={generation}
-            outputTokens={row.output_tokens}
-          />
-        )}
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+          <section aria-label="Latency breakdown" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h2 className="text-sm font-bold text-bgw-ink">Latency Breakdown</h2>
+                <p className="mt-0.5 font-mono text-xs tabular-nums text-bgw-muted">
+                  {failed
+                    ? "Request failed before a first token"
+                    : measured
+                      ? `First output ${ms(row.ttft_ms)} · generation ${ms(generation)}`
+                      : "First-token timing was not recorded"}
+                </p>
+              </div>
+              <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-bgw-ink">
+                {ms(row.latency_ms)} · {row.streamed ? "streamed" : "buffered"}
+              </span>
+            </div>
 
-        <section
-          aria-label="Request context"
-          className="overflow-hidden rounded-[var(--radius-surface)] border border-line bg-surface"
-        >
-          <div className="border-b border-line px-3.5 py-2">
-            <h3 className="text-small font-semibold text-fg">Request context</h3>
-          </div>
-          <div className="grid grid-cols-1 gap-2 p-3 min-[420px]:grid-cols-2">
-            <ContextField label="When" value={when(row.ts)} />
-            <ContextField label="Provider" value={providerName ?? row.provider} />
-            <ContextField
-              label="API key"
-              value={(row.key_id ? keyNames?.get(row.key_id) : undefined) ?? "—"}
+            <LatencyBreakdown
+              latencyMs={row.latency_ms}
+              ttftMs={row.ttft_ms}
+              upstreamMs={row.upstream_ms}
+              measured={measured}
+              phased={phased}
+              waitMs={waitMs}
+              generation={generation}
+              outputTokens={row.output_tokens}
             />
-            <ContextField
-              label="Model"
-              value={requestedRef}
-              note={sameAs ? `same as ${sameAs}` : undefined}
-              mono
-            />
-            <ContextField
-              label="Routed to"
-              value={routedTo || "—"}
-              note={
-                resolvedRef && resolvedRef !== routedTo ? `dispatched as ${resolvedRef}` : undefined
-              }
-              mono
-            />
-            {row.endpoint ? (
-              <ContextField
+          </section>
+
+          <section aria-label="Request context" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="text-sm font-bold text-bgw-ink">Request Context</h2>
+              {inspectConnectionId ? (
+                <Link
+                  to={`/providers?inspect=${encodeURIComponent(inspectConnectionId)}`}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
+                >
+                  <span>Inspect provider</span>
+                  <ArrowRight size={14} />
+                </Link>
+              ) : null}
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 text-xs">
+              <ContextCell label="Provider" value={providerName ?? row.provider} />
+              <ContextCell label="API key" value={keyName} mono />
+              <ContextCell
                 label="Endpoint"
-                value={`${row.method} ${row.endpoint}`}
+                value={`${row.method} ${endpoint}`}
                 mono
                 span
+                wrap
               />
-            ) : null}
-            {row.protocol ? <ContextField label="Protocol" value={row.protocol} mono /> : null}
-            <ContextField
-              label="Cache"
-              value={
-                failed
-                  ? "—"
-                  : `${row.cache_read_tokens.toLocaleString()} read · ${row.cache_write_tokens.toLocaleString()} write`
-              }
-              mono
-            />
-            <ContextField label="Connection" value={row.connection_id ?? "—"} mono />
-            {row.session_id ? <ContextField label="Session" value={row.session_id} mono /> : null}
-            {route.length > 0 ? (
-              <div className="rounded-[var(--radius-control)] border border-line bg-surface-2 px-2.5 py-2 min-[420px]:col-span-2">
-                <span className="text-caption font-medium uppercase tracking-wider text-faint">
-                  Resolved through
-                </span>
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {route.map((step) => (
-                    <span
-                      key={step}
-                      className="break-words rounded-[var(--radius-xs)] border border-line bg-surface px-1.5 py-0.5 font-mono text-caption text-muted"
-                    >
-                      {step}
-                    </span>
-                  ))}
+              <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
+                <div className="min-w-0">
+                  <div className="text-[11px] text-bgw-muted">Protocol</div>
+                  <div className="mt-0.5 break-all font-mono text-xs font-semibold text-bgw-ink">
+                    {row.protocol ?? "—"}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted">
+                    cache {row.cache_read_tokens.toLocaleString()} read
+                    {" · "}
+                    {row.cache_write_tokens.toLocaleString()} write
+                  </span>
+                  <span
+                    className="max-w-[9rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    title={row.connection_id ?? "no connection"}
+                  >
+                    conn {row.connection_id ?? "—"}
+                  </span>
+                  <span
+                    className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    title={row.request_id || "no request id"}
+                  >
+                    req {row.request_id ? row.request_id.slice(0, 8) : "—"}
+                  </span>
                 </div>
               </div>
-            ) : null}
+              {failed ? (
+                <div
+                  role="alert"
+                  className="col-span-2 break-words rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-xs leading-relaxed text-[var(--color-neg-ink)]"
+                >
+                  {row.error ?? `upstream answered ${row.status} ${statusText(row.status)}`}
+                </div>
+              ) : null}
+            </div>
+          </section>
+        </div>
+
+        <section aria-label="Routing and combo resolution" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-sm font-bold text-bgw-ink">Routing &amp; Combo Resolution</h2>
+              <span
+                className={cx(
+                  "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                  route.length > 0
+                    ? "bg-bgw-amber-soft text-bgw-amber"
+                    : "bg-bgw-subtle text-bgw-muted",
+                )}
+              >
+                {route.length > 0 ? `combo · ${route.length} hops` : "direct route"}
+              </span>
+            </div>
+            <span className="font-mono text-xs text-bgw-muted">
+              {row.method} {endpoint}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 text-xs lg:grid-cols-3">
+            <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+              <div className="font-mono text-[10px] text-bgw-muted">1. REQUESTED MODEL</div>
+              <div className="break-all font-mono font-semibold text-bgw-ink">
+                {requestedRef || row.model}
+              </div>
+              <div className="mt-0.5 break-all font-mono text-[11px] text-bgw-muted">
+                {sameAs ? `same as ${sameAs}` : `key ${keyName}`}
+              </div>
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+              <div className="font-mono text-[10px] text-bgw-muted">
+                {route.length > 0
+                  ? `2. RESOLVED THROUGH (${route.length} ${route.length === 1 ? "CANDIDATE" : "CANDIDATES"})`
+                  : "2. RESOLVED THROUGH"}
+              </div>
+              {route.length > 0 ? (
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto font-mono text-[11px]">
+                  {route.map((step, index) => {
+                    const selected = step === resolvedRef || step === routedTo;
+                    return (
+                      <div
+                        key={`${index}-${step}`}
+                        title={step}
+                        className={cx(
+                          "flex items-center justify-between gap-2 rounded border px-2 py-1",
+                          selected
+                            ? "border-bgw-sage/30 bg-bgw-sage-soft font-semibold text-bgw-sage"
+                            : "border-bgw-border bg-bgw-surface text-bgw-muted",
+                        )}
+                      >
+                        <span className="truncate">{step}</span>
+                        {selected ? <span className="shrink-0 text-[10px]">Selected</span> : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="break-all font-mono text-[11px] leading-relaxed text-bgw-muted">
+                  No combo candidates — the request was dispatched straight to its target.
+                </div>
+              )}
+            </div>
+
+            <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
+              <div className="font-mono text-[10px] text-bgw-muted">3. ROUTED &amp; DISPATCHED</div>
+              <div
+                className={cx(
+                  "break-all font-mono font-semibold",
+                  failed ? "text-[var(--color-neg-ink)]" : "text-bgw-sage",
+                )}
+              >
+                {routedTo || resolvedRef || row.model}
+              </div>
+              <div className="mt-0.5 break-all font-mono text-[11px] text-bgw-muted">
+                {resolvedRef && resolvedRef !== routedTo
+                  ? `dispatched as ${resolvedRef}`
+                  : `served by ${providerName ?? row.provider}`}
+              </div>
+              <div className="mt-0.5 truncate font-mono text-[11px] text-bgw-muted">
+                {row.connection_id ?? "no connection"}
+              </div>
+            </div>
           </div>
         </section>
 
-        {showAttempts ? (
-          <section aria-label="attempts" className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <h3 className="text-small font-medium text-muted">Attempts</h3>
-              {attempts.length > 1 ? (
-                <span className="text-caption text-faint tnum">
-                  {attempts.length} in dispatch order
-                </span>
-              ) : null}
+        <section className="overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-4 py-3 sm:px-5">
+            <div
+              role="tablist"
+              aria-label="Request trace"
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-xs font-medium"
+            >
+              {TRACE_TABS.map((entry) => (
+                <button
+                  key={entry.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === entry.id}
+                  onClick={() => setTab(entry.id)}
+                  className={cx(
+                    "rounded-lg px-3 py-1 transition-colors",
+                    tab === entry.id
+                      ? "bg-bgw-surface font-semibold text-bgw-ink shadow-sm"
+                      : "text-bgw-muted hover:text-bgw-ink",
+                  )}
+                >
+                  {entry.label}
+                </button>
+              ))}
             </div>
-            {detail.isError ? (
-              <ErrorNote error={detail.error} onRetry={() => void detail.refetch()} />
-            ) : detail.isPending ? (
-              <div aria-hidden className="rounded-[var(--radius-surface)] border border-line px-3 py-2.5">
-                <div className="h-3 w-2/3 rounded bg-surface-2" />
+            {tab !== "replay" ? (
+              <CopyAction
+                value={copyJson}
+                title="Copy JSON"
+                disabled={copyJson.length === 0}
+              >
+                <Copy size={14} />
+                <span>Copy JSON</span>
+              </CopyAction>
+            ) : null}
+          </div>
+
+          <div className="p-4 sm:p-5">
+            {tab === "request" ? (
+              row.request_id ? (
+                <CaptureViewer requestId={row.request_id} part="request" />
+              ) : (
+                <TraceCallout
+                  title="No captured request payload"
+                  body="This event has no request id, so its wire payload cannot be looked up."
+                />
+              )
+            ) : null}
+
+            {tab === "response" ? (
+              row.request_id ? (
+                <CaptureViewer requestId={row.request_id} part="response" />
+              ) : (
+                <TraceCallout
+                  title="No captured response body"
+                  body="This event has no request id, so its wire payload cannot be looked up."
+                />
+              )
+            ) : null}
+
+            {tab === "metadata" ? (
+              <div className="flex flex-col gap-4">
+                <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                  {[
+                    ["Request ID", row.request_id || "—"],
+                    ["Recorded", when(row.ts)],
+                    ["Status", row.status === 0 ? "no response" : `${row.status} ${statusText(row.status)}`],
+                    ["Protocol", row.protocol ?? "—"],
+                    ["Method", row.method],
+                    ["Endpoint", endpoint],
+                    ["Requested model", requestedRef || row.model],
+                    ["Routed model", routedTo || "—"],
+                    ["Resolved ref", resolvedRef || "—"],
+                    ["Provider", providerName ?? row.provider],
+                    ["API key", keyName],
+                    ["Connection", row.connection_id ?? "—"],
+                    ["Session", row.session_id ?? "—"],
+                    ["Cache", `${row.cache_read_tokens.toLocaleString()} read · ${row.cache_write_tokens.toLocaleString()} write`],
+                    ["Reasoning", row.reasoning_effort ?? (row.reasoning_tokens > 0 ? `${row.reasoning_tokens.toLocaleString()} tokens` : "—")],
+                    ["Latency", `${ms(row.latency_ms)} · TTFT ${ms(row.ttft_ms)} · upstream ${ms(row.upstream_ms)}`],
+                    ["Tokens", `${row.input_tokens.toLocaleString()} in → ${row.output_tokens.toLocaleString()} out`],
+                    ["Billed cost", usd(row.cost_micros, { dash: true })],
+                  ].map(([label, value]) => (
+                    <div
+                      key={label}
+                      className="flex min-w-0 flex-col gap-0.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2"
+                    >
+                      <dt className="text-[11px] text-bgw-muted">{label}</dt>
+                      <dd className="break-all font-mono text-xs font-semibold text-bgw-ink">
+                        {value}
+                      </dd>
+                    </div>
+                  ))}
+                </dl>
+                <AttemptsBlock
+                  requestId={row.request_id}
+                  attempts={attempts}
+                  isPending={detail.isPending}
+                  isError={detail.isError}
+                  error={detail.error}
+                  onRetry={() => void detail.refetch()}
+                />
               </div>
-            ) : (
-              <ol className="divide-y divide-[var(--color-rule)] rounded-[var(--radius-surface)] border border-line">
-                {attempts.map((attempt, index) => {
-                  const attemptFailed =
-                    attempt.status === 0 || attempt.status >= 400 || attempt.error !== null;
-                  const { provider, id } = splitRef(attempt.model);
-                  const served = !attemptFailed && index === attempts.length - 1;
-                  const nextAttempt = attempts[index + 1];
-                  const barPct =
-                    maxAttemptLatency > 0
-                      ? Math.max(4, Math.min(100, (attempt.latency_ms / maxAttemptLatency) * 100))
-                      : 0;
-                  return (
-                    <li key={attempt.attempt} className="space-y-1.5 px-3 py-2">
-                      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-small">
-                        <span className="font-mono text-faint tnum">#{attempt.attempt}</span>
-                        <span className="min-w-0 flex-1 truncate font-mono">
-                          <span className="text-faint">{provider ?? attempt.provider}/</span>
-                          {id}
-                        </span>
-                        <span aria-hidden className="text-faint">
-                          ·
-                        </span>
-                        <Badge
-                          tone={attemptFailed ? "neg" : "pos"}
-                          title={
-                            attempt.status === 0
-                              ? "no response: transport failure or open breaker"
-                              : statusText(attempt.status)
-                          }
-                        >
-                          <span className="font-mono tnum">{attempt.status || "err"}</span>
-                        </Badge>
-                        <span aria-hidden className="text-faint">
-                          ·
-                        </span>
-                        <span className="font-mono text-muted tnum">{ms(attempt.latency_ms)}</span>
-                        {served ? <span className="text-caption text-faint">served</span> : null}
-                      </div>
-                      {maxAttemptLatency > 0 ? (
-                        <div
-                          aria-hidden
-                          className="h-1 overflow-hidden rounded-full bg-[var(--color-rule)]"
-                        >
-                          <div
-                            className={cx(
-                              "h-full rounded-full",
-                              attemptFailed ? "bg-[var(--color-neg-fill)]" : "bg-[var(--color-pos-fill)]",
-                            )}
-                            style={{ width: `${barPct}%` }}
-                          />
-                        </div>
-                      ) : null}
-                      {attemptFailed && attempt.error ? (
-                        <p className="break-words text-small leading-[1.45] text-neg">
-                          {attempt.error}
-                        </p>
-                      ) : null}
-                      {attemptFailed && nextAttempt ? (
-                        <p className="text-caption text-faint">
-                          fell back to {attemptTargetName(nextAttempt)}
-                        </p>
-                      ) : null}
-                    </li>
-                  );
-                })}
-              </ol>
-            )}
-          </section>
-        ) : null}
+            ) : null}
 
-        {row.request_id ? (
-          <Disclosure key={row.request_id} title="Captured bodies · request + response">
-            <CaptureViewer requestId={row.request_id} />
-          </Disclosure>
-        ) : null}
+            {tab === "replay" ? (
+              row.request_id ? (
+                <ReplayPanel requestId={row.request_id} originalModel={requestedRef || row.model} />
+              ) : (
+                <TraceCallout
+                  title="Replay needs a recorded request"
+                  body="Replays resend a captured request; this event has no request id to replay."
+                />
+              )
+            ) : null}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+}
 
-        {row.request_id ? (
-          <Disclosure key={`replay-${row.request_id}`} title="Replay against…">
-            <ReplayPanel
-              requestId={row.request_id}
-              originalModel={requestedRef || row.model}
-            />
-          </Disclosure>
+function MetricCard({
+  label,
+  value,
+  detail,
+  tone = "default",
+}: {
+  label: string;
+  value: string;
+  detail: string;
+  tone?: "default" | "accent" | "pos" | "neg";
+}) {
+  return (
+    <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+      <span className="text-xs text-bgw-muted">{label}</span>
+      <span
+        className={cx(
+          "break-all font-mono text-lg font-bold tabular-nums sm:text-xl lg:text-2xl",
+          tone === "accent" && "text-bgw-primary",
+          tone === "pos" && "text-bgw-sage",
+          tone === "neg" && "text-[var(--color-neg-ink)]",
+          tone === "default" && "text-bgw-ink",
+        )}
+      >
+        {value}
+      </span>
+      <span className="break-words font-mono text-[11px] tabular-nums text-bgw-muted">
+        {detail}
+      </span>
+    </div>
+  );
+}
+
+function ContextCell({
+  label,
+  value,
+  note,
+  mono,
+  span,
+  wrap,
+}: {
+  label: string;
+  value: string;
+  note?: string;
+  mono?: boolean;
+  span?: boolean;
+  wrap?: boolean;
+}) {
+  return (
+    <div
+      className={cx(
+        "min-w-0 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5",
+        span && "col-span-2",
+      )}
+    >
+      <div className="text-[11px] text-bgw-muted">{label}</div>
+      <div
+        className={cx(
+          "mt-1 font-mono text-xs font-semibold text-bgw-ink",
+          mono && "tabular-nums",
+          wrap ? "break-all" : "truncate",
+        )}
+        title={value}
+      >
+        {value}
+      </div>
+      {note ? <div className="mt-0.5 truncate font-mono text-[11px] text-bgw-muted">{note}</div> : null}
+    </div>
+  );
+}
+
+function CopyAction({
+  value,
+  title,
+  children,
+  className,
+  disabled,
+}: {
+  value: string;
+  title: string;
+  children: ReactNode;
+  className?: string;
+  disabled?: boolean;
+}) {
+  const [copied, copy] = useCopy();
+  const done = copied === value && value.length > 0;
+  return (
+    <button
+      type="button"
+      title={title}
+      aria-label={title}
+      disabled={disabled}
+      onClick={() => copy(value)}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-50",
+        className,
+      )}
+    >
+      {done ? <Check size={14} weight="bold" /> : null}
+      {children}
+    </button>
+  );
+}
+
+function TraceCallout({ title, body }: { title: string; body: string }) {
+  return (
+    <div className="rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-4">
+      <p className="text-sm font-semibold text-bgw-ink">{title}</p>
+      <p className="mt-1 max-w-[62ch] text-xs leading-relaxed text-bgw-muted">{body}</p>
+    </div>
+  );
+}
+
+function AttemptsBlock({
+  requestId,
+  attempts,
+  isPending,
+  isError,
+  error,
+  onRetry,
+}: {
+  requestId: string;
+  attempts: RequestAttempt[];
+  isPending: boolean;
+  isError: boolean;
+  error: unknown;
+  onRetry: () => void;
+}) {
+  if (!requestId) return null;
+  const maxLatency = attempts.reduce((max, attempt) => Math.max(max, attempt.latency_ms), 0);
+  return (
+    <section aria-label="Attempts" className="flex flex-col gap-2">
+      <div className="flex items-baseline justify-between gap-2">
+        <h3 className="text-sm font-bold text-bgw-ink">Attempts</h3>
+        {attempts.length > 1 ? (
+          <span className="font-mono text-xs text-bgw-muted">
+            {attempts.length} in dispatch order
+          </span>
         ) : null}
       </div>
-    </Modal>
+      {isError ? (
+        <ErrorNote error={error} onRetry={onRetry} />
+      ) : isPending ? (
+        <div
+          aria-hidden
+          className="h-14 animate-pulse rounded-xl border border-bgw-border bg-bgw-elevated"
+        />
+      ) : attempts.length === 0 ? (
+        <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs text-bgw-muted">
+          No dispatch attempts were recorded for this request.
+        </p>
+      ) : (
+        <ol className="flex flex-col gap-2">
+          {attempts.map((attempt, index) => {
+            const attemptFailed =
+              attempt.status === 0 || attempt.status >= 400 || attempt.error !== null;
+            const { provider, id } = splitRef(attempt.model);
+            const served = !attemptFailed && index === attempts.length - 1;
+            const nextAttempt = attempts[index + 1];
+            const barPct =
+              maxLatency > 0
+                ? Math.max(4, Math.min(100, (attempt.latency_ms / maxLatency) * 100))
+                : 0;
+            return (
+              <li
+                key={attempt.attempt}
+                className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2"
+              >
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                  <span className="font-mono tabular-nums text-bgw-muted">#{attempt.attempt}</span>
+                  <span className="min-w-0 flex-1 truncate font-mono text-bgw-ink">
+                    <span className="text-bgw-muted">{provider ?? attempt.provider}/</span>
+                    {id}
+                  </span>
+                  <span
+                    className={cx(
+                      "rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums",
+                      attemptFailed
+                        ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
+                        : "bg-bgw-sage-soft text-bgw-sage",
+                    )}
+                    title={
+                      attempt.status === 0
+                        ? "no response: transport failure or open breaker"
+                        : statusText(attempt.status)
+                    }
+                  >
+                    {attempt.status || "err"}
+                  </span>
+                  <span className="font-mono tabular-nums text-bgw-muted">
+                    {ms(attempt.latency_ms)}
+                  </span>
+                  {served ? <span className="text-[11px] text-bgw-muted">served</span> : null}
+                </div>
+                {maxLatency > 0 ? (
+                  <div
+                    aria-hidden
+                    className="h-1 overflow-hidden rounded-full bg-bgw-subtle"
+                  >
+                    <div
+                      className={cx(
+                        "h-full rounded-full",
+                        attemptFailed ? "bg-[var(--color-neg-fill)]" : "bg-bgw-sage",
+                      )}
+                      style={{ width: `${barPct}%` }}
+                    />
+                  </div>
+                ) : null}
+                {attemptFailed && attempt.error ? (
+                  <p className="break-words text-xs leading-relaxed text-[var(--color-neg-ink)]">
+                    {attempt.error}
+                  </p>
+                ) : null}
+                {attemptFailed && nextAttempt ? (
+                  <p className="font-mono text-[11px] text-bgw-muted">
+                    fell back to {attemptTargetName(nextAttempt)}
+                  </p>
+                ) : null}
+              </li>
+            );
+          })}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -493,17 +930,15 @@ function ReplayPanel({
   });
   const result = replay.data;
   return (
-    <div className="space-y-3">
-      <p className="text-caption leading-relaxed text-faint">
+    <div className="flex flex-col gap-3">
+      <p className="max-w-[70ch] text-xs leading-relaxed text-bgw-muted">
         Sends the captured request again through this gateway against another model. The replay is
         recorded as its own request, tagged{" "}
-        <span className="font-mono">replay_of={requestId.slice(0, 8)}</span>.
+        <span className="font-mono text-bgw-ink">replay_of={requestId.slice(0, 8)}</span>.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <label className="block min-w-[12rem] flex-1">
-          <span className="mb-1 block text-caption font-medium uppercase tracking-wider text-faint">
-            Target model
-          </span>
+          <span className="mb-1 block text-[11px] text-bgw-muted">Target model</span>
           <ModelSelect
             value={model}
             onChange={setModel}
@@ -511,18 +946,17 @@ function ReplayPanel({
             allowEmpty="Pick a model to replay against"
           />
         </label>
-        <Button
-          size="sm"
-          variant="primary"
-          disabled={!model}
-          loading={replay.isPending}
-          pendingLabel="Replaying…"
+        <button
+          type="button"
+          disabled={!model || replay.isPending}
           onClick={() => {
             if (model) replay.mutate(model);
           }}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
-          Replay
-        </Button>
+          <ArrowsClockwise size={14} />
+          <span>{replay.isPending ? "Replaying…" : "Replay"}</span>
+        </button>
       </div>
       {replay.isError ? (
         <ErrorNote
@@ -532,10 +966,19 @@ function ReplayPanel({
         />
       ) : null}
       {result ? (
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2 text-caption text-faint">
-            <Badge tone={result.status >= 400 ? "neg" : "pos"}>{result.status}</Badge>
-            <span className="font-mono text-muted">{result.model}</span>
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-xs text-bgw-muted">
+            <span
+              className={cx(
+                "rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold",
+                result.status >= 400
+                  ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
+                  : "bg-bgw-sage-soft text-bgw-sage",
+              )}
+            >
+              {result.status}
+            </span>
+            <span className="font-mono text-bgw-ink">{result.model}</span>
             {result.original_model && result.original_model !== result.model ? (
               <span>
                 was <span className="font-mono">{result.original_model}</span>
@@ -543,26 +986,29 @@ function ReplayPanel({
             ) : null}
             {result.request_id ? (
               <>
-                <CopyChip value={result.request_id} label="new request ID" />
+                <span
+                  title={result.request_id}
+                  className="max-w-[14rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[11px]"
+                >
+                  new request {result.request_id.slice(0, 8)}
+                </span>
                 <Link
                   to="/activity"
                   title="Replays are newest first in the request log"
-                  className="inline-flex h-6 items-center rounded-full border border-line px-2 text-caption text-muted transition-colors hover:border-[var(--color-line-strong)] hover:text-fg"
+                  className="inline-flex items-center gap-1 rounded border border-bgw-border px-2 py-0.5 text-[11px] text-bgw-muted transition-colors hover:text-bgw-ink"
                 >
-                  Open in request log →
+                  <span>Open in request log</span>
+                  <ArrowRight size={12} />
                 </Link>
               </>
             ) : null}
           </div>
-          <div className="grid gap-2 min-[720px]:grid-cols-2">
+          <div className="grid gap-2 lg:grid-cols-2">
             <ReplayBody
               label={`Original · ${result.original_model ?? originalModel}`}
               text={replayBodyText(result.original_response)}
             />
-            <ReplayBody
-              label={`Replay · ${result.model}`}
-              text={replayBodyText(result.response)}
-            />
+            <ReplayBody label={`Replay · ${result.model}`} text={replayBodyText(result.response)} />
           </div>
         </div>
       ) : null}
@@ -572,17 +1018,16 @@ function ReplayPanel({
 
 function ReplayBody({ label, text }: { label: string; text: string }) {
   return (
-    <div className="min-w-0 overflow-hidden rounded-[var(--radius-surface)] border border-line">
-      <div className="flex items-center justify-between gap-2 border-b border-rule bg-surface-2 px-3 py-1.5">
-        <span className="min-w-0 truncate text-caption font-medium text-fg">{label}</span>
-        {text ? <CopyButton value={text} label="Copy" /> : null}
+    <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-bgw-border bg-bgw-elevated">
+      <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5">
+        <span className="min-w-0 truncate text-xs font-semibold text-bgw-ink">{label}</span>
       </div>
       {text ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-caption leading-relaxed text-muted">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-relaxed text-bgw-muted">
           {text}
         </pre>
       ) : (
-        <p className="px-3 py-2 text-small text-faint">(no body)</p>
+        <p className="px-3 py-2 text-xs text-bgw-muted">(no body)</p>
       )}
     </div>
   );
@@ -592,7 +1037,6 @@ function LatencyBreakdown({
   latencyMs,
   ttftMs,
   upstreamMs,
-  streamed,
   measured,
   phased,
   waitMs,
@@ -602,151 +1046,78 @@ function LatencyBreakdown({
   latencyMs: number;
   ttftMs: number;
   upstreamMs: number;
-  streamed: boolean;
   measured: boolean;
   phased: boolean;
   waitMs: number;
   generation: number;
   outputTokens: number;
 }): ReactNode {
-  const rate = streamed && phased ? tokensPerSecondLabel(outputTokens, generation) : null;
-  return (
-    <div className="space-y-2">
-      <div className="text-body text-muted">
-        Latency <span className="font-mono text-fg tnum">{ms(latencyMs)}</span>
-        {streamed ? <span className="text-faint"> · streamed</span> : null}
+  if (!measured || latencyMs <= 0) {
+    return (
+      <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated px-4 py-6 text-xs leading-relaxed text-bgw-muted">
+        This request has no usable first-token timing, so the connect, model and generation phases
+        cannot be separated. Failed and unrouted requests stop before generation begins.
       </div>
-      {measured ? (
-        phased ? (
-          <div>
-            <div className="text-small text-faint">
-              First output <span className="font-mono tnum">{ms(ttftMs)}</span> · generation{" "}
-              <span className="font-mono tnum">{ms(generation)}</span>
-              {rate ? <span className="font-mono tnum"> · {rate}</span> : null}
-            </div>
-            <div
-              aria-hidden
-              className="mt-2 flex h-2 overflow-hidden rounded-full bg-[var(--color-rule)]"
-              title="connect and headers, model wait, generation"
-            >
-              <span
-                className="bg-[var(--color-series-3)]"
-                style={{ width: `${(upstreamMs / latencyMs) * 100}%` }}
-              />
-              <span className="bg-accent" style={{ width: `${(waitMs / latencyMs) * 100}%` }} />
-              <span
-                className="bg-[var(--color-pos)]"
-                style={{ width: `${(generation / latencyMs) * 100}%` }}
-              />
-            </div>
-            <dl className="mt-2 grid grid-cols-[auto_1fr_auto] items-center gap-x-2 gap-y-1 text-caption">
-              {[
-                ["connect + headers", upstreamMs, "var(--color-series-3)"],
-                ["model → first token", waitMs, "var(--color-accent)"],
-                ["generation", generation, "var(--color-pos)"],
-              ].map(([label, value, color]) => (
-                <div key={String(label)} className="contents">
-                  <span
-                    aria-hidden
-                    className="h-2 w-2 rounded-full"
-                    style={{ backgroundColor: String(color) }}
-                  />
-                  <span className="text-muted">{label}</span>
-                  <span className="text-right font-mono text-fg tnum">{ms(Number(value))}</span>
-                </div>
-              ))}
-            </dl>
-          </div>
-        ) : (
-          <div>
-            <div className="text-small text-faint">
-              First output <span className="font-mono tnum">{ms(ttftMs)}</span> · generation{" "}
-              <span className="font-mono tnum">{ms(generation)}</span>
-            </div>
-            <div
-              className="mt-1.5 flex h-1.5 overflow-hidden rounded-full bg-[var(--color-rule)]"
-              title="time to first output vs generation"
-            >
-              <span
-                aria-hidden
-                className="bg-accent"
-                style={{ width: `${(ttftMs / latencyMs) * 100}%` }}
-              />
-            </div>
-          </div>
-        )
-      ) : null}
-    </div>
-  );
-}
+    );
+  }
 
-const TELEMETRY_TONE: Record<"default" | "accent" | "pos" | "neg", string> = {
-  default: "text-fg",
-  accent: "text-accent-text",
-  pos: "text-[var(--color-pos)]",
-  neg: "text-[var(--color-neg)]",
-};
+  const segments = phased
+    ? [
+        { label: "connect + headers", value: upstreamMs, color: "bg-bgw-primary" },
+        { label: "model → first token", value: waitMs, color: "bg-bgw-ink" },
+        { label: "generation", value: generation, color: "bg-bgw-sage" },
+      ]
+    : [
+        { label: "first output", value: ttftMs, color: "bg-bgw-primary" },
+        { label: "generation", value: generation, color: "bg-bgw-sage" },
+      ];
 
-function TelemetryTile({
-  label,
-  value,
-  detail,
-  tone = "default",
-}: {
-  label: string;
-  value: string;
-  detail: string;
-  tone?: keyof typeof TELEMETRY_TONE;
-}) {
   return (
-    <div className="flex flex-col justify-between gap-1.5 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2.5">
-      <span className="text-caption font-medium uppercase tracking-wider text-faint">{label}</span>
-      <span
-        className={cx(
-          "truncate font-mono text-lead font-semibold tnum",
-          TELEMETRY_TONE[tone],
-        )}
-      >
-        {value}
-      </span>
-      <span className="truncate font-mono text-caption text-muted tnum" title={detail}>
-        {detail}
-      </span>
-    </div>
-  );
-}
-
-function ContextField({
-  label,
-  value,
-  note,
-  mono,
-  span,
-}: {
-  label: string;
-  value: string;
-  note?: string;
-  mono?: boolean;
-  span?: boolean;
-}) {
-  return (
-    <div
-      className={cx(
-        "min-w-0 rounded-[var(--radius-control)] border border-line bg-surface-2 px-2.5 py-2",
-        span && "min-[420px]:col-span-2",
-      )}
-    >
-      <div className="text-caption font-medium uppercase tracking-wider text-faint">{label}</div>
-      <div
-        className={cx(
-          "mt-0.5 truncate text-small text-fg",
-          mono ? "font-mono tnum" : "tnum",
-        )}
-        title={value}
-      >
-        {value}
+    <div className="flex flex-col gap-3">
+      <div aria-hidden className="flex h-3 w-full gap-0.5 overflow-hidden rounded-full bg-bgw-subtle">
+        {segments.map((segment) => (
+          <div
+            key={segment.label}
+            className={cx("h-full", segment.color)}
+            style={{ width: `${Math.max(0, (segment.value / latencyMs) * 100)}%` }}
+            title={`${segment.label}: ${ms(segment.value)}`}
+          />
+        ))}
       </div>
-      {note ? <div className="mt-0.5 truncate font-mono text-caption text-faint">{note}</div> : null}
+
+      <div className="flex flex-col gap-2 text-xs">
+        {segments.map((segment) => {
+          const share = latencyMs > 0 ? (segment.value / latencyMs) * 100 : 0;
+          const segmentRate =
+            segment.label === "generation"
+              ? tokensPerSecondLabel(outputTokens, segment.value)
+              : null;
+          return (
+            <div
+              key={segment.label}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span aria-hidden className={cx("h-2.5 w-2.5 shrink-0 rounded-full", segment.color)} />
+                <span className="font-medium text-bgw-ink">{segment.label}</span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+                <span className="text-bgw-muted">
+                  {share.toFixed(1)}%{segmentRate ? ` · ${segmentRate}` : ""}
+                </span>
+                <span
+                  className={cx(
+                    "font-semibold",
+                    segment.label === "generation" ? "text-bgw-sage" : "text-bgw-ink",
+                  )}
+                >
+                  {ms(segment.value)}
+                </span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

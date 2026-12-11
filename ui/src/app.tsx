@@ -6,17 +6,21 @@ import {
   AdminRequiredNotice,
   isAdminRequiredState,
 } from "./app/admin-gate";
-import { DesktopSidebar } from "./app/desktop-sidebar";
+import { DesktopSidebar, type NavCounts } from "./app/desktop-sidebar";
 import { MobileNavigation } from "./app/mobile-navigation";
 import { isActivePath, navigationFor } from "./app/navigation";
 import { RouteLoading } from "./app/route-feedback";
+import { TopBar } from "./app/top-bar";
 import { CommandPalette } from "./components/command-palette";
 import { ADMIN_REQUIRED_EVENT, api } from "./lib/api";
-import { useHealth, useIsAdmin, useSystem } from "./lib/queries";
+import { useAppearance } from "./lib/appearance";
+import { useHealth, useIsAdmin, useModels, useSystem } from "./lib/queries";
 import { GATEWAY_SETTINGS_KEY, type Brand } from "./pages/settings/gateway-settings";
 
 const SIDEBAR_COLLAPSED = "rrouter:sidebar-collapsed";
 const SETUP_DISMISSED = "rrouter:setup-dismissed";
+const BRAND_ACCENT = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
+const DEFAULT_ACCENT = "#c2410c";
 
 function savedFlag(key: string) {
   try {
@@ -73,8 +77,10 @@ function findActiveSearchInput(root: HTMLElement | null): HTMLInputElement | nul
 
 export function Shell() {
   const isAdmin = useIsAdmin();
+  const { palette } = useAppearance();
   const health = useHealth();
   const system = useSystem(isAdmin);
+  const models = useModels(true);
   const settings = useQuery({
     queryKey: GATEWAY_SETTINGS_KEY,
     queryFn: () => api.get<Brand>("/api/settings"),
@@ -100,17 +106,28 @@ export function Shell() {
   const page = current?.tabs.find((tab) => isActivePath(pathname, tab.to))?.label ?? current?.label;
   const status = health.isError ? "Offline" : health.isSuccess ? "Online" : "Connecting";
   const notice = isAdminRequiredState(location.state) || bounced;
+  const counts = useMemo<NavCounts>(() => ({
+    models: models.data?.length,
+    apiKeys: system.data?.counts.api_keys,
+    up: system.data?.counts.active_connections,
+    total: system.data?.counts.connections,
+  }), [models.data, system.data]);
 
   useEffect(() => {
     document.title = page ? page + " · " + name : name;
   }, [name, page]);
 
   useEffect(() => {
-    if (!color || !/^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i.test(color)) return;
+    if (palette !== "alabaster") return;
+    if (!color || !BRAND_ACCENT.test(color) || color.toLowerCase() === DEFAULT_ACCENT) return;
     const style = document.documentElement.style;
-    style.setProperty("--color-accent", color);
-    return () => { style.removeProperty("--color-accent"); };
-  }, [color]);
+    style.setProperty("--sem-accent", color);
+    style.setProperty("--sem-accent-text", color);
+    return () => {
+      style.removeProperty("--sem-accent");
+      style.removeProperty("--sem-accent-text");
+    };
+  }, [color, palette]);
 
   useEffect(() => {
     const requireToken = () => setAdminRequired(true);
@@ -151,6 +168,12 @@ export function Shell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         if (!paletteOpen && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
         e.preventDefault();
+        const topbar = document.querySelector<HTMLInputElement>("input[data-topbar-search]");
+        if (topbar && topbar.getClientRects().length > 0) {
+          topbar.focus();
+          topbar.select();
+          return;
+        }
         setPaletteOpen((v) => !v);
         return;
       }
@@ -197,21 +220,24 @@ export function Shell() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden min-[1024px]:flex-row">
       <a href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-accent focus:px-4 focus:py-2 focus:text-body focus:font-semibold focus:text-[var(--color-accent-ink)]">
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-bgw-primary focus:px-4 focus:py-2 focus:text-body focus:font-semibold focus:text-bgw-on-primary">
         Skip to content
       </a>
       <DesktopSidebar name={name} logo={logo} note={brand?.footer_text} version={health.data?.version}
-        status={status} groups={groups} collapsed={collapsed} onCollapse={toggleRail} onSearch={() => setPaletteOpen(true)} />
-      <MobileNavigation name={name} logo={logo} page={page} status={status} groups={groups} onSearch={() => setPaletteOpen(true)} />
-      <main ref={mainRef} id="main-content" tabIndex={-1}
-        className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto px-6 py-6 focus:outline-none min-[1024px]:px-6 min-[1024px]:pb-12 min-[1024px]:pt-8">
-        <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-8">
-          {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}
-          <div key={pathname} className="page-enter">
-            <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
+        status={status} groups={groups} counts={counts} isAdmin={isAdmin} collapsed={collapsed} onCollapse={toggleRail} />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <MobileNavigation name={name} logo={logo} page={page} status={status} groups={groups} onSearch={() => setPaletteOpen(true)} />
+        <TopBar isAdmin={isAdmin} groups={groups} />
+        <main ref={mainRef} id="main-content" tabIndex={-1}
+          className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-6 focus:outline-none lg:p-8">
+          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6">
+            {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}
+            <div key={pathname} className="page-enter">
+              <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
+            </div>
           </div>
-        </div>
-      </main>
+        </main>
+      </div>
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} groups={groups} isAdmin={isAdmin} />
     </div>
   );

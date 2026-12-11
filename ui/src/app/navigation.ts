@@ -41,60 +41,62 @@ export function sectionHome(section: Section, isAdmin: boolean) {
 type NavLeaf = Destination & { icon: Icon; section?: Section };
 type NavGroup = { label: string; leaves: NavLeaf[] };
 
+export const WORKSPACE_GROUP = "Workspace";
+export const MORE_GROUP = "More";
+
 const GROUPS: NavGroup[] = [
   {
-    label: "Monitor",
+    label: WORKSPACE_GROUP,
     leaves: [
-      { to: "/quickstart", label: "Quick start", icon: RocketLaunch },
-      { to: "/activity", label: "Activity", icon: Pulse },
-      { to: "/usage", label: "Usage", icon: ChartLineUp },
-      { to: "/playground", label: "Playground", icon: ChatCircleText, section: "playground" },
+      { to: "/providers", label: "Providers", icon: Plugs },
+      { to: "/models", label: "Models", icon: SquaresFour },
+      { to: "/usage", label: "Usage & Activity", icon: ChartLineUp },
+      { to: "/access/keys", label: "API keys", icon: Key, adminOnly: true },
     ],
   },
   {
-    label: "Routing",
+    label: MORE_GROUP,
     leaves: [
-      { to: "/providers", label: "Providers", icon: Plugs },
+      { to: "/quickstart", label: "Quick start", icon: RocketLaunch },
+      { to: "/activity", label: "Activity", icon: Pulse },
+      { to: "/playground", label: "Playground", icon: ChatCircleText, section: "playground" },
       { to: "/free-mode", label: "Free mode", icon: Lightning, adminOnly: true },
-      { to: "/models", label: "Models", icon: SquaresFour },
-      { to: "/routing", label: "Presets, aliases & combos", icon: ArrowsSplit, section: "routing" },
+      { to: "/routing", label: "Presets & combos", icon: ArrowsSplit, section: "routing" },
       { to: "/compression", label: "Compression", icon: Funnel, adminOnly: true },
       { to: "/capability/search", label: "Search", icon: MagnifyingGlass, adminOnly: true },
       { to: "/capability/rerank", label: "Rerank", icon: SortAscending, adminOnly: true },
       { to: "/capability/embeddings", label: "Embeddings", icon: Cube, adminOnly: true },
-    ],
-  },
-  {
-    label: "Access",
-    leaves: [
-      { to: "/access/keys", label: "API keys", icon: Key, adminOnly: true },
       { to: "/access/teams", label: "Teams", icon: UsersThree },
       { to: "/access/users", label: "Users", icon: User, adminOnly: true },
       { to: "/access/audit", label: "Audit", icon: Scroll, adminOnly: true },
-    ],
-  },
-  {
-    label: "System",
-    leaves: [
       { to: "/system/health", label: "Health", icon: Heartbeat, adminOnly: true },
       { to: "/system/logs", label: "Logs", icon: ListBullets, adminOnly: true },
       { to: "/system/webhooks", label: "Webhooks", icon: WebhooksLogo, adminOnly: true },
+      { to: "/settings", label: "Settings", icon: GearSix, section: "settings" },
     ],
-  },
-  {
-    label: "You",
-    leaves: [{ to: "/settings", label: "Settings", icon: GearSix, section: "settings" }],
   },
 ];
 
-export function navigationFor(isAdmin: boolean) {
+export type NavigationLeaf = {
+  label: string;
+  icon: Icon;
+  to: string;
+  prefix: string;
+  tabs: Destination[];
+};
+
+export type NavigationGroup = { label: string; leaves: NavigationLeaf[] };
+
+export type Navigation = NavigationGroup[];
+
+export function navigationFor(isAdmin: boolean): Navigation {
   return GROUPS.map(({ label, leaves }) => ({
     label,
     leaves: leaves.filter((leaf) => isAdmin || !leaf.adminOnly).map((leaf) => {
       const tabs = leaf.section ? sectionTabs(leaf.section, isAdmin) : [];
       const home = tabs[0];
       return {
-        label: tabs.length === 1 && home ? home.label : leaf.label,
+        label: leaf.section && tabs.length === 1 && home ? home.label : leaf.label,
         icon: leaf.icon,
         to: home?.to ?? leaf.to,
         prefix: leaf.to,
@@ -103,8 +105,6 @@ export function navigationFor(isAdmin: boolean) {
     }),
   })).filter((group) => group.leaves.length > 0);
 }
-
-export type Navigation = ReturnType<typeof navigationFor>;
 
 export function isActivePath(pathname: string, prefix: string) {
   return pathname === prefix || pathname.startsWith(prefix + "/");

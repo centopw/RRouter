@@ -18,7 +18,7 @@ export function KpiIcon({ tone = "info", children }: { tone?: KpiTone; children:
     <span
       aria-hidden
       className={cx(
-        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-control)] sm:h-9 sm:w-9",
+        "inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-md)] sm:h-9 sm:w-9",
         ICON_TONES[tone],
       )}
     >
@@ -93,7 +93,7 @@ export function KpiTile({
         as="article"
         className={cx(
           "flex min-w-0 transition-colors",
-          active && "border-[var(--color-accent)] ring-1 ring-[var(--color-accent)]/25",
+          active && "border-bgw-primary ring-1 ring-bgw-primary/25",
           className,
         )}
       >
@@ -101,7 +101,7 @@ export function KpiTile({
           type="button"
           onClick={onClick}
           aria-pressed={active}
-          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-[var(--radius-surface)] p-4 text-left transition-colors hover:bg-[var(--color-row-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] sm:gap-3 sm:p-5"
+          className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-[var(--radius-surface)] p-4 text-left transition-colors hover:bg-bgw-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] sm:gap-3 sm:p-5"
         >
           {inner}
         </button>

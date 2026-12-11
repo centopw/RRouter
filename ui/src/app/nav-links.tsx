@@ -10,10 +10,10 @@ export function NavLinks({ groups, collapsed = false, onNavigate }: {
   const { pathname } = useLocation();
   return groups.map(({ label, leaves }, index) => (
     <div key={label} className={index > 0 ? "mt-4 border-t border-line pt-4" : undefined}>
-      <div className={collapsed ? "sr-only" : "px-3 pb-1.5 font-mono text-caption uppercase tracking-[0.08em] text-faint"}>
+      <div className={collapsed ? "sr-only" : "px-3 pb-1.5 font-mono text-[10px] uppercase tracking-wider text-muted"}>
         {label}
       </div>
-      <ul aria-label={label} className="space-y-0.5">
+      <ul aria-label={label} className="flex flex-col gap-0.5">
         {leaves.map(({ label, to, prefix, icon: Icon }) => {
           const active = isActivePath(pathname, prefix);
           return (
@@ -23,13 +23,12 @@ export function NavLinks({ groups, collapsed = false, onNavigate }: {
                 title={collapsed ? label : undefined}
                 aria-label={collapsed ? label : undefined}
                 className={cx(
-                  "relative flex min-h-11 items-center rounded-[var(--radius-control)] text-body transition-colors min-[1024px]:min-h-9",
+                  "flex min-h-11 items-center rounded-xl text-sm transition-colors min-[1024px]:min-h-9",
                   collapsed ? "justify-center" : "gap-2.5 px-3",
                   active
-                    ? "bg-[var(--color-selected)] font-semibold text-accent-text"
-                    : "text-ink-soft hover:bg-surface-3 hover:text-fg",
+                    ? "bg-[var(--color-selected)] font-semibold text-[var(--color-accent)]"
+                    : "text-muted hover:bg-surface-2 hover:text-fg",
                 )}>
-                {active && <span aria-hidden className="absolute inset-y-2 left-0 w-0.5 rounded-full bg-[var(--color-nav-accent)]" />}
                 <Icon size={17} weight={active ? "bold" : "regular"} aria-hidden />
                 {!collapsed && <span>{label}</span>}
               </Link>

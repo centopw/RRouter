@@ -1,9 +1,38 @@
-import { ArrowUpRight, GithubLogo, SignOut } from "@phosphor-icons/react";
+import { ArrowUpRightIcon, GithubLogoIcon, SignOutIcon } from "@phosphor-icons/react";
 import { Link, useNavigate } from "react-router-dom";
-import { Button } from "../components/ui";
 import { useAuthState, useIsAdmin, useSignOut, useUpdateStatus } from "../lib/queries";
 
 const REPO_URL = "https://github.com/centopw/RRouter";
+
+export function StarLink({ collapsed }: { collapsed: boolean }) {
+  if (collapsed) {
+    return (
+      <a
+        href={REPO_URL}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label="Star RRouter on GitHub"
+        title="Star RRouter on GitHub"
+        className="mx-auto mb-1 flex h-9 w-9 items-center justify-center rounded-xl text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+      >
+        <GithubLogoIcon size={17} aria-hidden />
+      </a>
+    );
+  }
+  return (
+    <a
+      href={REPO_URL}
+      target="_blank"
+      rel="noopener noreferrer"
+      aria-label="Star RRouter on GitHub"
+      className="mx-4 mb-2 flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-medium text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+    >
+      <GithubLogoIcon size={16} aria-hidden className="shrink-0" />
+      <span className="min-w-0 flex-1 truncate">Star on GitHub</span>
+      <ArrowUpRightIcon size={12} aria-hidden className="shrink-0 text-bgw-muted" />
+    </a>
+  );
+}
 
 export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
   const admin = useIsAdmin();
@@ -23,7 +52,7 @@ export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
         to="/settings/runtime"
         title={`${version} available${preview ? ` — ${preview}` : ""}`}
         aria-label={`${version} update available`}
-        className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-full bg-[var(--color-accent)] text-small font-semibold text-[var(--color-accent-ink)]"
+        className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-accent)] text-small font-semibold text-[var(--color-accent-ink)]"
       >
         ↑
       </Link>
@@ -32,7 +61,7 @@ export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
   return (
     <Link
       to="/settings/runtime"
-      className="mx-4 mb-2 block rounded-[var(--radius-control)] border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 px-2.5 py-2 hover:brightness-[1.02]"
+      className="mx-4 mb-2 block rounded-xl border border-[var(--color-accent)]/30 bg-[var(--color-accent)]/10 px-2.5 py-2 hover:brightness-[1.02]"
     >
       <div className="flex items-center gap-2">
         <span className="text-caption font-semibold text-[var(--color-accent-text)]">{version} available</span>
@@ -44,35 +73,6 @@ export function UpdateMarker({ collapsed }: { collapsed?: boolean }) {
         </p>
       ) : null}
     </Link>
-  );
-}
-
-export function StarLink({ collapsed }: { collapsed: boolean }) {
-  if (collapsed) {
-    return (
-      <a
-        href={REPO_URL}
-        target="_blank"
-        rel="noreferrer"
-        aria-label="Star RRouter on GitHub"
-        title="Star RRouter on GitHub"
-        className="mx-auto mb-1 flex h-8 w-8 items-center justify-center rounded-full text-faint hover:bg-surface-3 hover:text-fg"
-      >
-        <GithubLogo size={15} aria-hidden />
-      </a>
-    );
-  }
-  return (
-    <a
-      href={REPO_URL}
-      target="_blank"
-      rel="noreferrer"
-      className="mx-4 mb-1 flex items-center gap-2 rounded-[var(--radius-control)] px-2.5 py-1.5 text-caption text-muted hover:bg-surface-3 hover:text-fg"
-    >
-      <GithubLogo size={15} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate">Star on GitHub</span>
-      <ArrowUpRight size={12} aria-hidden className="shrink-0 text-faint" />
-    </a>
   );
 }
 
@@ -93,7 +93,7 @@ export function SessionFooter({ collapsed }: { collapsed?: boolean }) {
           to="/settings/profile"
           aria-label="My account"
           title={`${user.name} · ${user.email}`}
-          className="flex h-8 w-8 items-center justify-center rounded-full bg-surface-3 text-small font-semibold text-fg hover:bg-surface-2"
+          className="flex h-8 w-8 items-center justify-center rounded-lg bg-[var(--color-selected)] text-xs font-bold text-[var(--color-accent)] hover:opacity-80"
         >
           {user.name.slice(0, 1).toUpperCase()}
         </Link>
@@ -103,25 +103,32 @@ export function SessionFooter({ collapsed }: { collapsed?: boolean }) {
           disabled={signOut.isPending}
           aria-label="sign out"
           title="sign out"
-          className="flex h-8 w-8 items-center justify-center rounded-full text-faint hover:bg-surface-3 hover:text-fg"
+          className="flex h-8 w-8 items-center justify-center rounded-lg text-muted hover:bg-surface-2 hover:text-fg"
         >
-          <SignOut size={15} aria-hidden />
+          <SignOutIcon size={15} aria-hidden />
         </button>
       </div>
     );
   }
   return (
-    <div className="flex items-center gap-2 border-t border-line px-4 py-3">
-      <Link
-        to="/settings/profile"
-        className="min-w-0 flex-1 rounded-md px-1 py-0.5 hover:bg-surface-3"
-      >
-        <div className="truncate text-small font-medium text-fg">{user.name}</div>
-        <div className="truncate text-caption text-faint">{user.email}</div>
+    <div className="flex items-center justify-between gap-2.5 border-t border-line p-4">
+      <Link to="/settings/profile" className="flex min-w-0 items-center gap-2.5 rounded-lg hover:opacity-80">
+        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--color-selected)] text-xs font-bold text-[var(--color-accent)]">
+          {user.name.slice(0, 1).toUpperCase()}
+        </span>
+        <span className="min-w-0">
+          <span className="block truncate text-xs font-semibold text-fg">{user.name}</span>
+          <span className="block truncate text-[11px] text-muted">{user.email}</span>
+        </span>
       </Link>
-      <Button variant="quiet" disabled={signOut.isPending} onClick={signOutAndLeave}>
-        sign out
-      </Button>
+      <button
+        type="button"
+        onClick={signOutAndLeave}
+        disabled={signOut.isPending}
+        className="shrink-0 whitespace-nowrap rounded-lg border border-line bg-surface-2 px-2.5 py-1 text-[11px] font-medium text-muted transition-colors hover:bg-surface-3 hover:text-fg disabled:opacity-60"
+      >
+        Sign out
+      </button>
     </div>
   );
 }
@@ -131,18 +138,4 @@ export type GatewayStatus = "Online" | "Offline" | "Connecting";
 export function GatewayIndicator({ status }: { status: GatewayStatus }) {
   return <span role="img" aria-label={"Gateway " + status.toLowerCase()} title={"Gateway " + status.toLowerCase()}
     className={"inline-block size-2 shrink-0 rounded-full " + ({ Online: "bg-pos", Offline: "bg-neg", Connecting: "bg-faint" })[status]} />;
-}
-
-export function SidebarFooter({ note, version, status, collapsed }: {
-  note?: string; version?: string; status: GatewayStatus; collapsed: boolean;
-}) {
-  return (
-    <div className="border-t border-line px-4 py-3">
-      {!collapsed && note?.trim() && <p className="mb-2 truncate text-caption text-faint" title={note.trim()}>{note}</p>}
-      <div className={"flex items-center gap-2 text-caption text-muted" + (collapsed ? " justify-center" : "")}>
-        <GatewayIndicator status={status} />
-        {!collapsed && <><span>{status}</span>{version && <span className="ml-auto tnum">v{version}</span>}</>}
-      </div>
-    </div>
-  );
 }

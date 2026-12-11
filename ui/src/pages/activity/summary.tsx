@@ -17,7 +17,7 @@ export function ActivitySummary({ rows, range }: { rows?: UsageSummaryRow[]; ran
   }
 
   return (
-    <section aria-label={`Activity totals for ${range}`} aria-busy={!rows} className="grid grid-cols-2 gap-3 lg:grid-cols-4 lg:gap-4">
+    <section aria-label={`Activity totals for ${range}`} aria-busy={!rows} className="grid grid-cols-2 gap-4 lg:grid-cols-4">
       <KpiTile label="Requests" value={rows ? compact(requests) : "—"} detail={`Last ${range}`} icon={<ArrowsLeftRight />} />
       <KpiTile label="Failures" value={rows ? compact(failures) : "—"} tone={failures ? "neg" : "neutral"}
         detail={requests ? `${pct(100 * failures / requests)} of requests` : undefined} icon={<WarningCircle />} />

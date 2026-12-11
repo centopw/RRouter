@@ -22,7 +22,7 @@ export function TabStrip<T extends string>({
       <Tabs.List
         aria-label={ariaLabel}
         className={cx(
-          "inline-flex items-center gap-0.5 rounded-[var(--radius-control)] border border-line bg-surface-2 p-0.5",
+          "inline-flex items-center gap-0.5 rounded-[var(--radius-md)] border border-bgw-border bg-bgw-elevated p-1",
           className,
         )}
       >
@@ -31,9 +31,9 @@ export function TabStrip<T extends string>({
             key={option.id}
             value={option.id}
             className={cx(
-              "h-[26px] rounded-[var(--radius-xs)] px-2.5 text-label-md transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] max-[820px]:h-9",
-              "text-muted data-[state=inactive]:hover:bg-surface-container data-[state=inactive]:hover:text-fg",
-              "data-[state=active]:bg-surface-lowest data-[state=active]:font-semibold data-[state=active]:text-fg",
+              "h-[26px] rounded-[var(--radius-control)] px-2.5 text-label-md transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] max-[820px]:h-9",
+              "text-bgw-muted data-[state=inactive]:hover:bg-bgw-subtle data-[state=inactive]:hover:text-bgw-ink",
+              "data-[state=active]:bg-bgw-surface data-[state=active]:font-semibold data-[state=active]:text-bgw-ink",
               "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
             )}
           >

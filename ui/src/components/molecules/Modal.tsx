@@ -35,6 +35,7 @@ export function Modal({
   open,
   onClose,
   children,
+  subHeader,
   footer,
   width = "md",
   description,
@@ -48,6 +49,7 @@ export function Modal({
   open: boolean;
   onClose: () => void;
   children: ReactNode;
+  subHeader?: ReactNode;
   footer?: ReactNode | ((api: ModalFooterApi) => ReactNode);
   width?: ModalWidth;
   description?: string;
@@ -144,6 +146,9 @@ export function Modal({
                 </IconButton>
               </Dialog.Close>
             </header>
+            {subHeader ? (
+              <div className="shrink-0 border-b border-line bg-surface px-5 py-3.5 min-[560px]:px-6">{subHeader}</div>
+            ) : null}
             <div className="min-h-0 flex-1 overflow-auto px-5 py-5 min-[560px]:px-6">{children}</div>
             {footer ? (
               <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] min-[560px]:px-6">

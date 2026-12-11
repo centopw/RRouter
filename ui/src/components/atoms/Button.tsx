@@ -5,10 +5,10 @@ type ButtonVariant = "primary" | "secondary" | "ghost" | "danger" | "quiet";
 type ButtonSize = "sm" | "md" | "lg";
 
 const SECONDARY_STYLE =
-  "border border-[var(--comp-button-secondary-border)] bg-[var(--comp-button-secondary-bg)] text-fg not-aria-disabled:hover:bg-surface-container aria-disabled:border-line aria-disabled:bg-surface-2 aria-disabled:text-faint";
+  "border border-bgw-border bg-bgw-elevated text-fg not-aria-disabled:hover:bg-bgw-subtle aria-disabled:border-bgw-border aria-disabled:bg-bgw-elevated aria-disabled:text-faint";
 
 const GHOST_STYLE =
-  "border border-transparent bg-transparent text-fg not-aria-disabled:hover:bg-[var(--color-surface-container)] aria-disabled:bg-transparent aria-disabled:text-faint";
+  "border border-transparent bg-transparent text-fg not-aria-disabled:hover:bg-bgw-subtle aria-disabled:bg-transparent aria-disabled:text-faint";
 
 const STYLES: Record<ButtonVariant, string> = {
   primary:
@@ -16,9 +16,9 @@ const STYLES: Record<ButtonVariant, string> = {
   secondary: SECONDARY_STYLE,
   ghost: GHOST_STYLE,
   quiet:
-    "border border-line bg-surface-lowest text-muted not-aria-disabled:hover:border-[var(--color-outline)] not-aria-disabled:hover:bg-surface-container not-aria-disabled:hover:text-fg aria-disabled:border-line aria-disabled:bg-surface-2 aria-disabled:text-faint",
+    "border border-bgw-border bg-bgw-surface text-muted not-aria-disabled:hover:border-bgw-strong not-aria-disabled:hover:bg-bgw-elevated not-aria-disabled:hover:text-bgw-ink aria-disabled:border-bgw-border aria-disabled:bg-bgw-elevated aria-disabled:text-faint",
   danger:
-    "border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)] not-aria-disabled:hover:border-[var(--color-neg)] aria-disabled:border-line aria-disabled:bg-surface-2 aria-disabled:text-faint",
+    "border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)] not-aria-disabled:hover:border-[var(--color-neg)] aria-disabled:border-bgw-border aria-disabled:bg-bgw-elevated aria-disabled:text-faint",
 };
 
 const SIZES: Record<ButtonSize, string> = {

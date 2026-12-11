@@ -20,6 +20,15 @@ import {
   spellingsWithCode,
 } from "./provider-labels.ts";
 import {
+  cadenceLabel,
+  elapsedLabel,
+  fetchAllToast,
+  fetchOneToast,
+  listableProviders,
+  syncPill,
+  type FetchAllSummary,
+} from "./sync-state.ts";
+import {
   comboBlocked,
   comboCapabilitySplit,
   comboIsFree,
@@ -543,4 +552,94 @@ test("a token floor and tiers stay visible without changing plain prices", () =>
     "asap (default): $0.09 in · $0.30 out /1M\nflex: $0.05 in · $0.15 out /1M",
   );
   assert.equal(tierText({ input: 1, output: 2 }), null);
+});
+
+test("sync pill reads last sync age and cadence", () => {
+  const now = 1_800_000_000;
+  assert.equal(elapsedLabel(0), "just now");
+  assert.equal(elapsedLabel(30), "just now");
+  assert.equal(elapsedLabel(44), "just now");
+  assert.equal(elapsedLabel(59), "1m ago");
+  assert.equal(elapsedLabel(60), "1m ago");
+  assert.equal(elapsedLabel(4 * 60), "4m ago");
+  assert.equal(elapsedLabel(3 * 3600), "3h ago");
+  assert.equal(elapsedLabel(2 * 86_400 + 3600), "2d ago");
+  assert.equal(elapsedLabel(-10), "just now", "clock skew does not go negative");
+
+  assert.equal(cadenceLabel(21_600), "auto 6h");
+  assert.equal(cadenceLabel(3600), "auto 1h");
+  assert.equal(cadenceLabel(900), "auto 15m");
+  assert.equal(cadenceLabel(0), "auto off");
+
+  assert.equal(syncPill(undefined, now), null);
+  assert.equal(
+    syncPill({ ok: true, models: 10, providers: 2, synced_at: now - 240, interval_secs: 21_600 }, now),
+    "Synced 4m ago · auto 6h",
+  );
+  assert.equal(
+    syncPill({ ok: true, models: 0, providers: 0, synced_at: 0, interval_secs: 0 }, now),
+    "Never synced · auto off",
+  );
+});
+
+test("the fetch menu lists only connected, listable providers", () => {
+  const providers = [
+    makeProvider({ id: "openai", display: "OpenAI", code: "openai" }),
+    makeProvider({ id: "codex", display: "Codex", code: "codex", listed: false }),
+    makeProvider({ id: "claude", display: "Claude", code: "claude", has_connection: false }),
+    makeProvider({ id: "google-antigravity", display: "Google Antigravity", code: "antigravity" }),
+  ];
+  assert.deepEqual(listableProviders(providers), [
+    { id: "google-antigravity", display: "Google Antigravity" },
+    { id: "openai", display: "OpenAI" },
+  ]);
+});
+
+test("fetch feedback names the model count and any failed providers", () => {
+  const all: FetchAllSummary = {
+    fetched: [
+      { provider: "openai", status: 200, count: 42, added: 3 },
+      { provider: "claude", status: 200, count: 12, added: 0 },
+    ],
+    total_models: 54,
+    providers_fetched: 2,
+    errors: [],
+  };
+  assert.deepEqual(fetchAllToast(all), {
+    tone: "success",
+    title: "Fetched 54 models",
+    detail: "2 providers refreshed",
+  });
+
+  const partial: FetchAllSummary = {
+    ...all,
+    fetched: [{ provider: "openai", status: 200, count: 42, added: 3 }],
+    total_models: 42,
+    providers_fetched: 1,
+    errors: [{ provider: "claude", error: "401 revoked" }],
+  };
+  assert.deepEqual(fetchAllToast(partial), {
+    tone: "error",
+    title: "Fetched 42 models",
+    detail: "1 provider refreshed · 1 failed: claude",
+  });
+
+  assert.deepEqual(
+    fetchAllToast({
+      fetched: [],
+      total_models: 0,
+      providers_fetched: 0,
+      errors: [],
+    }),
+    {
+      tone: "error",
+      title: "No listable providers connected",
+      detail: "Connect a provider that exposes a model list, then fetch again.",
+    },
+  );
+
+  assert.deepEqual(
+    fetchOneToast({ provider: "openai", status: 200, count: 42, added: 1, data: ["gpt-5"] }),
+    { title: "1 new model from openai", detail: "42 listed upstream" },
+  );
 });

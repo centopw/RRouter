@@ -12,7 +12,7 @@ import {
 } from "react";
 import { Link } from "react-router-dom";
 import { Button, cx, useCopy } from "./ui";
-import { BrandMark } from "./brand-mark";
+import { BrandLogo } from "./brand-mark";
 import { saveBlob } from "../lib/http";
 import { passwordStrength, MIN_PASSWORD } from "../lib/auth";
 
@@ -21,8 +21,7 @@ export function AuthShell({ children, width = 440 }: { children: ReactNode; widt
     <div className="flex min-h-dvh flex-col bg-bg text-fg">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex min-h-16 max-w-[1120px] items-center gap-3 px-4 sm:px-8">
-          <BrandMark decorative className="h-7 w-11" />
-          <span className="text-lead font-semibold">RRouter</span>
+          <BrandLogo decorative className="h-7 w-auto shrink-0 text-fg" />
           <span className="ml-auto max-w-[55%] truncate font-mono text-small text-muted" title={window.location.host}>{window.location.host}</span>
         </div>
       </header>

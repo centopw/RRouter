@@ -125,3 +125,16 @@ test("a first-class custom provider gets the neutral endpoint glyph, not a borro
   );
   assert.ok(unknownHtml.includes(ENDPOINT_GLYPH_PATH));
 });
+
+test("Gemini CLI and Qwen Code render their official brand marks, not a generic tile", () => {
+  for (const provider of ["gemini-cli", "google-gemini", "qwen-code", "qwen"]) {
+    const html = renderToStaticMarkup(createElement(ProviderIcon, { provider }));
+    assert.match(html, /^<svg\b/, `expected an inline SVG for ${provider}`);
+    assert.ok(
+      html.includes(PROVIDER_BRANDS[provider]!.path!),
+      `expected the ${provider} brand path`,
+    );
+    assert.doesNotMatch(html, /google\.com\/s2\/favicons/);
+  }
+  assert.notEqual(PROVIDER_BRANDS["gemini-cli"]!.path, PROVIDER_BRANDS["qwen-code"]!.path);
+});

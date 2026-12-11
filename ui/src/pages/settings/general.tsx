@@ -1,21 +1,25 @@
 import { useEffect, useState } from "react";
 import { Link, useBlocker } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { Palette } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  ConfirmDialog,
-  ErrorNote,
-  Field,
-  Input,
-  PageHeader,
-} from "../../components/ui";
+import { cx } from "../../lib/cx";
+import { Badge, Button, ConfirmDialog, ErrorNote, Field, Input, PageHeader } from "../../components/ui";
+import { BrandMark } from "../../components/brand-mark";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
 
 const BRAND_KEYS = ["brand_name", "brand_color", "logo_url", "footer_text"] as const;
+
+const DEFAULT_ACCENT = "#c2410c";
+
+const ACCENT_PRESETS = [
+  { name: "Terracotta", hex: "#c2410c" },
+  { name: "Cobalt", hex: "#1d4ed8" },
+  { name: "Emerald", hex: "#15803d" },
+  { name: "Indigo", hex: "#4f46e5" },
+  { name: "Rose", hex: "#be123c" },
+  { name: "Amber", hex: "#b45309" },
+] as const;
 
 function brandPatch(draft: Brand): Brand {
   return Object.fromEntries(BRAND_KEYS.map((key) => [key, draft[key]]));
@@ -100,13 +104,22 @@ export default function GeneralSettings() {
   const color = draft.brand_color?.trim() ?? "";
   const colorOk = /^#[0-9a-f]{3,8}$/i.test(color);
   const parsedRgb = colorOk ? parseHexColor(color) : null;
-  const pickerHex = parsedRgb ? toHex6(parsedRgb) : "#1c2b42";
+  const pickerHex = parsedRgb ? toHex6(parsedRgb) : DEFAULT_ACCENT;
+  const accentKey = parsedRgb ? pickerHex : color.toLowerCase();
+  const accentCustomized = color !== "" && accentKey !== DEFAULT_ACCENT;
   const previewInk: Rgb = isDarkTheme ? [13, 16, 23] : [255, 255, 255];
   const previewInkHex = toHex6(previewInk);
   const contrastWhite = parsedRgb ? contrastRatio(parsedRgb, [255, 255, 255]) : null;
   const contrastInk = parsedRgb ? contrastRatio(parsedRgb, [13, 16, 23]) : null;
   const activeContrast = parsedRgb ? contrastRatio(parsedRgb, previewInk) : null;
   const lowContrast = activeContrast !== null && activeContrast < 4.5;
+
+  const previewName = draft.brand_name?.trim() || "RRouter";
+  const previewLogo = /^(https?:\/\/|data:image\/)/.test(draft.logo_url?.trim() ?? "")
+    ? draft.logo_url?.trim()
+    : undefined;
+  const previewFooter = draft.footer_text?.trim();
+  const monogram = previewName.slice(0, 1).toUpperCase();
 
   return (
     <>
@@ -116,7 +129,7 @@ export default function GeneralSettings() {
         actions={
           <Link
             to="/setup"
-            className="inline-flex h-8 items-center rounded-full border border-line bg-surface px-3 text-body text-fg transition-colors hover:border-line-strong hover:bg-surface-3"
+            className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 text-label-lg text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-elevated"
           >
             Run setup again
           </Link>
@@ -129,120 +142,233 @@ export default function GeneralSettings() {
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title="Branding"
-          action={<span className="text-caption text-faint">applies to the dashboard</span>}
-        />
-        <div className="grid max-w-[720px] gap-4 px-5 pb-5 md:grid-cols-2">
-          <Field label="Name" hint="Shown in the sidebar, the phone header and the tab title.">
-            <Input
-              value={draft.brand_name ?? ""}
-              onChange={set("brand_name")}
-              placeholder="RRouter"
-              ariaLabel="brand name"
-            />
-          </Field>
-
-          <Field label="Accent colour" hint="Any CSS hex colour; used for highlights and focus.">
-            <div className="flex items-center gap-2">
-              <input
-                type="color"
-                aria-label="accent colour picker"
-                value={pickerHex}
-                onChange={(e) => set("brand_color")(e.target.value)}
-                className="h-8 w-10 shrink-0 cursor-pointer rounded-[var(--radius-input)] border border-line bg-surface-2"
-              />
-              <Input
-                value={draft.brand_color ?? ""}
-                onChange={set("brand_color")}
-                placeholder="#1c2b42"
-                ariaLabel="accent colour hex"
-              />
-            </div>
-            {color !== "" && !parsedRgb ? (
-              <p role="alert" className="mt-1.5 text-caption text-neg">
-                Enter a valid CSS hex colour (e.g. #1c2b42).
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-7">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
+            <div>
+              <h2 className="text-sm font-bold text-bgw-ink">Branding</h2>
+              <p className="mt-0.5 text-xs text-bgw-muted">
+                Applies to the dashboard: sidebar, phone header and tab title.
               </p>
-            ) : null}
-            {parsedRgb && contrastWhite !== null && contrastInk !== null ? (
-              <div className="mt-2 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2 text-caption">
-                  <span
-                    className="inline-flex h-6 items-center rounded-full px-2.5 text-caption font-semibold"
-                    style={{
-                      backgroundColor: pickerHex,
-                      color: previewInkHex,
-                    }}
+            </div>
+            <Badge tone="neutral">applies to the dashboard</Badge>
+          </div>
+
+          <div className="grid gap-4 px-5 py-4 sm:grid-cols-2">
+            <Field label="Name" hint="Shown in the sidebar, the phone header and the tab title.">
+              <Input
+                value={draft.brand_name ?? ""}
+                onChange={set("brand_name")}
+                placeholder="RRouter"
+                ariaLabel="brand name"
+              />
+            </Field>
+
+            <Field label="Footer note" hint="Shown as one line at the bottom of the sidebar.">
+              <Input
+                value={draft.footer_text ?? ""}
+                onChange={set("footer_text")}
+                placeholder="Internal gateway"
+                ariaLabel="footer note"
+              />
+            </Field>
+
+            <Field label="Logo URL" hint="http(s) or data:image URL. Empty keeps the default mark.">
+              <Input
+                value={draft.logo_url ?? ""}
+                onChange={set("logo_url")}
+                placeholder="https://example.com/logo.svg"
+                ariaLabel="logo url"
+              />
+            </Field>
+
+            <Field
+              label="Accent colour"
+              hint="Any CSS hex colour; used for highlights and focus."
+            >
+              <div className="flex items-center gap-2">
+                <label
+                  title="Pick accent colour"
+                  className="relative h-8 w-10 shrink-0 cursor-pointer overflow-hidden rounded-[var(--comp-input-radius)] border border-bgw-border shadow-xs transition-shadow focus-within:ring-2 focus-within:ring-[var(--color-focus-ring)]/25"
+                  style={{ backgroundColor: pickerHex }}
+                >
+                  <input
+                    type="color"
+                    aria-label="accent colour picker"
+                    value={pickerHex}
+                    onChange={(e) => set("brand_color")(e.target.value)}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+                <Input
+                  value={draft.brand_color ?? ""}
+                  onChange={set("brand_color")}
+                  placeholder={DEFAULT_ACCENT}
+                  ariaLabel="accent colour hex"
+                  mono
+                />
+              </div>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {ACCENT_PRESETS.map((preset) => {
+                  const active = accentKey === preset.hex;
+                  return (
+                    <button
+                      key={preset.hex}
+                      type="button"
+                      title={preset.name}
+                      aria-label={`${preset.name} accent`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        if (!active) set("brand_color")(preset.hex);
+                      }}
+                      style={{ backgroundColor: preset.hex }}
+                      className={cx(
+                        "h-5 w-5 rounded-full border border-black/10 transition-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/40 focus-visible:ring-offset-2 focus-visible:ring-offset-bgw-surface",
+                        active
+                          ? "ring-2 ring-bgw-ink/60 ring-offset-1 ring-offset-bgw-surface"
+                          : "hover:ring-2 hover:ring-bgw-border hover:ring-offset-1 hover:ring-offset-bgw-surface",
+                      )}
+                    />
+                  );
+                })}
+                {accentCustomized ? (
+                  <Button
+                    size="sm"
+                    variant="quiet"
+                    className="ml-0.5 h-6 px-2 text-caption"
+                    onClick={() => set("brand_color")(DEFAULT_ACCENT)}
+                    title="Reset to the default accent"
                   >
-                    Preview
-                  </span>
-                  <span className="font-mono text-muted tnum">
-                    vs white: {contrastWhite.toFixed(2)}:1
-                  </span>
-                  <span className="text-faint">·</span>
-                  <span className="font-mono text-muted tnum">
-                    vs ink: {contrastInk.toFixed(2)}:1
-                  </span>
-                  <Badge tone={lowContrast ? "warn" : "pos"}>
-                    <span className="tnum">
-                      {lowContrast ? "Low contrast (< 4.5:1)" : "AA pass"}
-                    </span>
-                  </Badge>
-                </div>
-                {lowContrast && activeContrast !== null ? (
-                  <p
-                    role="status"
-                    className="text-caption text-[var(--color-warn-ink)] tnum"
-                  >
-                    WCAG AA warning: contrast is {activeContrast.toFixed(2)}:1 against{" "}
-                    {isDarkTheme ? "dark ink" : "white"} ({previewInkHex}) — aim for at least
-                    4.5:1 so primary buttons and badges stay legible.
-                  </p>
+                    Reset
+                  </Button>
                 ) : null}
               </div>
-            ) : null}
-          </Field>
-
-          <Field label="Logo URL" hint="http(s) or data:image URL. Empty keeps the default mark.">
-            <Input
-              value={draft.logo_url ?? ""}
-              onChange={set("logo_url")}
-              placeholder="https://example.com/logo.svg"
-              ariaLabel="logo url"
-            />
-          </Field>
-
-          <Field label="Footer note" hint="Shown as one line at the bottom of the sidebar.">
-            <Input
-              value={draft.footer_text ?? ""}
-              onChange={set("footer_text")}
-              placeholder="Internal gateway"
-              ariaLabel="footer note"
-            />
-          </Field>
-        </div>
-        {storedChanged ? (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line px-5 py-3">
-            <p role="status" className="text-caption leading-snug text-[var(--color-warn-ink)]">
-              Another admin changed the saved branding after this form loaded. Saving replaces
-              those four fields with what is shown here.
-            </p>
-            <Button size="sm" variant="quiet" onClick={() => setDirty(false)}>
-              reload saved values
-            </Button>
+              {color !== "" && !parsedRgb ? (
+                <p role="alert" className="mt-1.5 text-caption text-[var(--color-neg-ink)]">
+                  Enter a valid CSS hex colour (e.g. #c2410c).
+                </p>
+              ) : null}
+            </Field>
           </div>
-        ) : null}
-        <div className="flex flex-wrap items-center gap-3 border-t border-line px-5 py-3">
-          <Button variant="primary" onClick={() => void save()} disabled={saving || !dirty}>
-            {saving ? "Saving…" : "Save branding"}
-          </Button>
-          {dirty ? <span className="text-small text-faint">Unsaved changes</span> : null}
-          {error ? (
-            <ErrorNote error={error} title="Could not save branding" className="w-full" />
+
+          {storedChanged ? (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-bgw-border px-5 py-3">
+              <p role="status" className="text-caption leading-snug text-[var(--color-warn-ink)]">
+                Another admin changed the saved branding after this form loaded. Saving replaces
+                those four fields with what is shown here.
+              </p>
+              <Button size="sm" variant="quiet" onClick={() => setDirty(false)}>
+                reload saved values
+              </Button>
+            </div>
           ) : null}
-        </div>
-      </Card>
+
+          <div className="flex flex-wrap items-center gap-3 border-t border-bgw-border px-5 py-3">
+            <Button variant="primary" onClick={() => void save()} disabled={saving || !dirty}>
+              {saving ? "Saving…" : "Save branding"}
+            </Button>
+            {dirty ? <span className="text-small text-bgw-muted">Unsaved changes</span> : null}
+            {error ? (
+              <ErrorNote error={error} title="Could not save branding" className="w-full" />
+            ) : null}
+          </div>
+        </section>
+
+        <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-5">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <Palette size={14} weight="bold" className="text-bgw-primary" />
+                Brand preview
+              </h2>
+              <p className="mt-0.5 text-xs text-bgw-muted">Updates as you type.</p>
+            </div>
+            <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-[11px] font-medium text-bgw-sage">
+              live
+            </span>
+          </div>
+
+          <div className="mt-4 overflow-hidden rounded-xl border border-bgw-border bg-bgw-surface">
+            <div className="flex items-center gap-2.5 border-b border-bgw-border bg-bgw-elevated px-3 py-2.5">
+              {previewLogo ? (
+                <img
+                  src={previewLogo}
+                  alt=""
+                  className="h-5 max-w-[110px] object-contain"
+                />
+              ) : (
+                <BrandMark decorative className="h-5 w-5 text-bgw-ink" />
+              )}
+              <span className="min-w-0 truncate text-xs font-semibold text-bgw-ink">
+                {previewName}
+              </span>
+              <span className="ml-auto shrink-0 rounded bg-bgw-sage-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-sage">
+                v0.0.0
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5 px-3 py-3">
+              <div className="flex items-center gap-2 rounded-lg px-2 py-1.5 text-xs text-bgw-muted">
+                <span className="flex h-5 w-5 items-center justify-center rounded-md bg-bgw-subtle text-[10px] font-bold text-bgw-primary">
+                  {monogram}
+                </span>
+                <span className="truncate">Models</span>
+                <span className="ml-auto h-1.5 w-1.5 shrink-0 rounded-full bg-bgw-sage" />
+              </div>
+              <div
+                className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 text-xs font-semibold"
+                style={{ backgroundColor: pickerHex, color: previewInkHex }}
+              >
+                <span>Add provider</span>
+                <span className="font-mono text-[10px] opacity-80">⌘K</span>
+              </div>
+            </div>
+
+            <div className="border-t border-bgw-border px-3 py-2">
+              <p className="truncate text-[11px] text-bgw-muted">
+                {previewFooter || "No footer note"}
+              </p>
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap items-center gap-2 text-caption">
+            <span
+              className="inline-flex h-6 items-center rounded-full px-2.5 font-semibold"
+              style={{ backgroundColor: pickerHex, color: previewInkHex }}
+            >
+              Accent
+            </span>
+            {contrastWhite !== null && contrastInk !== null ? (
+              <>
+                <span className="font-mono text-bgw-muted tnum">
+                  vs white: {contrastWhite.toFixed(2)}:1
+                </span>
+                <span className="text-bgw-muted">·</span>
+                <span className="font-mono text-bgw-muted tnum">
+                  vs ink: {contrastInk.toFixed(2)}:1
+                </span>
+                <Badge tone={lowContrast ? "warn" : "pos"}>
+                  <span className="tnum">
+                    {lowContrast ? "Low contrast (< 4.5:1)" : "AA pass"}
+                  </span>
+                </Badge>
+              </>
+            ) : null}
+          </div>
+
+          {lowContrast && activeContrast !== null ? (
+            <p role="status" className="mt-2 text-caption text-[var(--color-warn-ink)] tnum">
+              WCAG AA warning: contrast is {activeContrast.toFixed(2)}:1 against{" "}
+              {isDarkTheme ? "dark ink" : "white"} ({previewInkHex}) — aim for at least 4.5:1 so
+              primary buttons and badges stay legible.
+            </p>
+          ) : null}
+
+          <p className="mt-3 border-t border-bgw-border pt-3 text-caption leading-snug text-bgw-muted">
+            Branding never changes routing, pricing or keys — it is cosmetic only.
+          </p>
+        </section>
+      </div>
 
       <ConfirmDialog
         open={blocker.state === "blocked"}
