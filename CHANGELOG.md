@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.1 — 2026-12-11
+
+### Bug Fixes
+
+- fix(ui): keep settings runtime inside a phone-width viewport ([`a0e4da9`](https://github.com/centopw/RRouter/commit/a0e4da96c269a4d9980905b1b4f05e9962d072e2))
+
 ## 0.44.0 — 2026-12-11
 
 ### Features
