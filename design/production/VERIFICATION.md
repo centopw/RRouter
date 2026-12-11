@@ -326,6 +326,13 @@ RROUTER_DATA_DIR=$(mktemp -d) ./target/release/rrouter &
 | 2026-12-11 | ″ | gateway stream, c=32, 10k | 45.3 ms (TTFB 45.0 ms) | 99.5 ms (TTFB 99.2 ms) | 650 streams/s; 0 errors |
 | 2026-12-11 | ″ | gateway chat, c=256, 30k | 324.5 ms | 545.6 ms | 768 req/s; scaling ratio 4.22× vs c=32 |
 | 2026-12-11 | ″ | codec, criterion | — | — | `sse_codec` 8 KiB chunks 3.08 µs for 2 KiB (≈0.66 GB/s) meets ≥ 50 MB/s; 1 B chunks 59.1 µs (≈35 MB/s) misses it |
+| 2026-12-11 | r4-hotpath, macOS arm64, 10 vCPU, release `scripts/bench.sh` (host load 8–32: peer agents) | direct chat, c=32, 30k | 0.19 ms | 0.81 ms | mock only; 146.0k req/s |
+| ″ | ″ | gateway chat, c=32, 30k, median of 5 | 6.7 ms | 33.4 ms | **+6.5 ms p50, +32.6 ms p99**; 3,616 req/s; 0 errors in 150,000; spread p50 6.4–7.9 ms, p99 15.8–82.4 ms |
+| ″ | ″ | direct stream, c=32, 10k | 0.21 ms (TTFB 0.18 ms) | 0.51 ms (TTFB 0.46 ms) | 136.8k streams/s |
+| ″ | ″ | gateway stream, c=32, 10k, median of 5 | 6.3 ms (TTFB 5.5 ms) | 32.2 ms (TTFB 31.9 ms) | **+5.4 ms p50 TTFB, +31.4 ms p99 TTFB**; 4,400 streams/s; 0 errors in 50,000; spread p50 4.7–8.8 ms |
+| ″ | ″ | gateway chat, c=256, 30k | 72.8 ms | 1124.2 ms | 2,053 req/s; scaling ratio 33.7× — taken at load 32, not usable as a scaling number (see verdict) |
+| ″ | ″ | gateway idle RSS | — | — | 31.0 MiB after start, no traffic |
+| ″ | ″ | gateway chat, c=8, 40k, CPU probe | 1.72 ms | 2.92 ms | 1.47 ms CPU per request, 4,520 req/s, `RUST_LOG=warn` |
 
 The first run is a baseline, not a pass: 635 req/s at c=32 is 4.7× short of the 3,000
 target, p99 is 13× over the 10 ms bound, and the c=256 scaling ratio (4.22×) is over its
@@ -342,6 +349,60 @@ caveat: peer agents were compiling on the same host, so absolute numbers deserve
 host rerun before the table is read as a release decision; the direct run stayed 60×
 faster than the gateway, so the delta itself is not a client bottleneck.
 
+**2026-12-11, after the baseline — the admission snapshot (ADR 0092).** The eight
+serialized store statements on a keyed request were cut to the spend reads plus the
+planner's: `verify_api_key`, both `key_team_row` reads, `key_model_target`,
+`list_aliases` and `default_model_preset` now come from a 5 s TTL snapshot with explicit
+invalidation on every key, team, alias and preset mutation, and `last_used_at` is written
+at most once per key per minute instead of once per request. Per-call costs and the full
+inventory are in the ADR; `state.authenticate` fell from 96.3 µs p50 (cache miss, one
+`verify_api_key`) to 15.3 µs p50 on a hit, measured by the `store_call_costs` probe in
+`crates/rrouter-gateway/tests/auth_cache.rs`. **The §6.5 table was re-run afterwards**,
+once ADR 0091's reader pool had landed and the tree stopped rebuilding; the rows and the
+per-target verdicts are in the block below. The two changes fix different halves of the
+same finding, and `planner::plan_with_capacity` is the largest block of per-request store
+work still on the path.
+
+**2026-12-11, joined tree — ADR 0091 read pool + ADR 0092 snapshot, measured.** The last
+paragraph's re-run, done on the tree with both changes in. Added latency and throughput at
+c=32 moved 3.9–8.3×:
+
+| Target (§6.2) | Target | Measured | Verdict |
+| --- | --- | --- | --- |
+| Added latency, non-stream p50 / p99 | ≤ 2 ms / ≤ 10 ms | 6.5 ms / 32.6 ms | **fails** — 3.2× and 3.3× over; was 45.8 / 125.4 ms |
+| Added TTFB, stream p50 / p99 | ≤ 2 ms / ≤ 12 ms | 5.4 ms / 31.4 ms | **fails** — 2.7× and 2.6× over; was 44.7 / 98.3 ms |
+| Throughput, non-stream | ≥ 3,000 req/s at p99 ≤ 25 ms, zero errors | 3,616 req/s at p99 33.4 ms, 0 errors | **partly met** — rate clears 3,000 at c=32, the p99 clause does not; target mode is c=64/8 vCPU, not measured there |
+| Throughput, stream | ≥ 1,000 streams/s, zero errors | 4,400 streams/s, 0 errors | **met** at c=32 (target mode is c=64) |
+| Concurrency scaling | p99 ratio ≤ 4× at c=256, no errors | 6.5× / 13.4× / 33.7× across three runs, 0 errors | **fails**, consistently, though the ratio itself is unmeasurable at host load 32 |
+| Memory, idle | ≤ 120 MiB | 31.0 MiB | **met** |
+| Memory per stream, stability, startup, shutdown, DB routes, codec | (see rows) | not measured by this run | unmeasured |
+
+Two facts decide where the remaining +6.5 ms comes from, and neither is the store:
+
+1. **The gateway is CPU-bound, not I/O-bound.** `ps -o time=` on the process gives
+   0.47 ms CPU per request at c=1 and 1.47 ms at c=8 (40,000-request runs); at c=8 the
+   box reaches 4.5–4.9k req/s and the process holds ≈6 of 10 cores. Since 32 concurrent
+   requests survive at 3.6k req/s, per-request wall time is `32 / 3616 ≈ 8.9 ms` — Little's
+   law, not queueing behind a lock. The removed store round trips therefore bought exactly
+   what the numbers show (45.8 → 6.5 ms p50), and the ceiling that remains is per-request
+   CPU. CPU per request **tripling** from c=1 to c=8 is the anomaly to chase: real work does
+   not grow 3×, so something on the path contends once requests overlap.
+2. **The c=256 rows are not a scaling measurement on this host.** Run-to-run drift at
+   c=32 was within 1.2× on p50 but 5.2× on p99 (15.8–82.4 ms), and host load hit 32.5
+   from peer agents mid-run; §6.1 invalidates a run with >10% drift, so the ratio is
+   reported as observed and the row marked unusable. Throughput was flat or down at c=256
+   in all three runs (2,053 / 3,034 / 3,582 at c=256 versus 3,616 / 3,859 / 3,477 at c=32),
+   which is the same CPU ceiling, not a new failure mode.
+
+Harness notes for the quiet Linux rerun: `scripts/bench.sh` builds its own binaries and
+runs at c=32/c=256 only, so the c=64/8 vCPU target modes still need a runner of that shape.
+`RROUTER_ACCESS_LOG=false` suppresses the access line but not the per-request
+`request:attempt` INFO span, which writes one line per request to `gateway.log` (230,008
+lines for 230,000 requests, 0 with `RUST_LOG=warn`); set `RUST_LOG=warn` for bench runs, it
+was worth +12% throughput (4,746 → 5,318 req/s at 8k requests) and does not change the
+CPU-per-request figure. Both bench JSON sets are under
+`$HC_SWARM_DIR/shots/bench-after5` (median of 5) and `bench-after3`.
+
 ---
 
 ## 7. Acceptance criteria
@@ -353,9 +414,9 @@ faster than the gateway, so the delta itself is not a client bottleneck.
 | R1.translate | **Landed (#40/#41):** F1, F2, F7, F12 fixed; 35 hardening tests, 9 properties, 6 fuzz targets, ADR 0080. **Still open:** the F13 codec cap (`SseCodec` has no `MAX_FRAME_BYTES`), proptest for `SseCodec`/redactor/request parsers, the decode→encode round trip, and the proxy `reassemble` signature (round 1b, #36/#39) | `cargo test -p rrouter-translate`; `cargo check --manifest-path fuzz/Cargo.toml --bins` |
 | R1.dispatch | **Landed (#57/#59):** F3, F4, F6, F9 + the stream-JSON residual; pre-first-byte failover, breaker epoch, first-byte/idle timeouts, 256 KiB first-frame peek, bounded reads; 11 fault tests, ADR 0081. **Still open:** F14 replay/`Retry-After` (round 1b, #63) | `cargo test -p rrouter-router`; `cargo test -p rrouter-gateway`; `cargo clippy --workspace --all-targets -- -D warnings` |
 | R1.edge | F5, F8, F11 **not yet landed** (no slice in round 1 owns `proxy.rs`/`main.rs` for these): auth before body/permit, finite default `max_concurrency` (`config.rs` default is still `0` = unlimited), 499 usage row on abort, SIGTERM drain. F9's headers are present in `config.rs` but the round-1 gate does not prove them | `cargo test -p rrouter-gateway` (incl. `reload.rs`); `scripts/verify.sh` steps 7+9 |
-| R1.store | **Landed (#56/#58):** F10 — `spawn_blocking` for every statement, bounded 4096-slot writer with 256-op transactions, non-blocking hot-path queue, cache hits off the read path, chunked prune, own-connection `VACUUM INTO`; ADR 0082. **Still open:** a reader pool and a writer-rejection metric (#47 residual); shutdown `drain()` is the barrier but nothing asserts it under SIGTERM | `cargo test -p rrouter-store`; `scripts/soak.sh` |
+| R1.store | **Landed (#56/#58, #214/#215):** F10 — `spawn_blocking` for every statement, bounded 4096-slot writer with 256-op transactions, non-blocking hot-path queue, cache hits off the read path, chunked prune, own-connection `VACUUM INTO`; ADR 0082. Reader pool and `temp_store=MEMORY` on writer and every reader landed in ADR 0091. **Still open:** a writer-rejection metric (#47 residual); shutdown `drain()` is the barrier but nothing asserts it under SIGTERM | `cargo test -p rrouter-store`; `scripts/soak.sh` |
 | R1.chaos | **Landed (#54/#55, #63/#64):** `tests/support/chaos.rs` fault catalogue + `tests/chaos.rs` 23 asserting / 3 ignored (`Retry-After` trio, round 1b) + `scripts/soak.sh` (RSS ≤ warm-up + 192 MiB, fd +32, thread +16, usage rows ≥ finished+aborted). **Still open:** the variant-to-test coverage check proposed in §7.1's original draft does not exist, and `soak.sh` is not in any gate lane | `cargo test -p rrouter-gateway --test chaos`; `SOAK_MINUTES=1 SOAK_CONCURRENCY=6 bash scripts/soak.sh` |
-| p-quality (this doc) | §2 inventory matches `cargo test --list` counts within 5% (1,538 verified by grep on 2026-12-11); every F1–F15 has a row in §4; §6.5 populated after the first bench run | `test -s design/production/VERIFICATION.md` |
+| p-quality (this doc) | §2 inventory matches `cargo test --list` counts within 5% (1,538 verified by grep on 2026-12-11); every F1–F15 has a row in §4; §6.5 populated with a baseline and a post-ADR-0091/0092 re-run, each target verdicted | `test -s design/production/VERIFICATION.md` |
 
 ### 7.2 Round-1 release gate
 
