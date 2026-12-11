@@ -41,6 +41,7 @@ The chart name plus release name produces `rrouter-rrouter` unless you override
 | `image.tag` | chart `appVersion` | Pin a release |
 | `persistence.size` | `1Gi` | PVC for SQLite/master key |
 | `persistence.existingClaim` | empty | Use an existing PVC |
+| `tmp.sizeLimit` | `256Mi` | Size cap for the `/tmp` emptyDir (node disk) |
 | `admin.value` / `admin.existingSecret` | empty | `RROUTER_ADMIN_TOKEN`; required when `allowRemoteAdmin` is true |
 | `masterKey.value` / `masterKey.existingSecret` | empty | Prefer a Secret in production |
 | `requireApiKey` | `true` | Require `sk-rr-…` on `/v1` |
@@ -92,3 +93,12 @@ helm uninstall rrouter -n rrouter
 
 Back up the PVC before upgrading. The PVC is not deleted by `helm uninstall`; remove it
 deliberately. See [Operations](../DEPLOY.md#4-backups).
+
+## Writable /tmp under a read-only root
+
+The container sets `readOnlyRootFilesystem: true`, so the image's own `/tmp` is not
+writable. The chart mounts an `emptyDir` at `/tmp` (bounded by `tmp.sizeLimit`, default
+`256Mi`, on node disk) and sets `TMPDIR=/tmp` and `SQLITE_TMPDIR=/tmp`, so any library
+that needs scratch space — SQLite sort/temp spills included — has somewhere to write.
+Without it, such writes fail with `disk I/O error`. Raise `tmp.sizeLimit` if a workload
+spills large sorts to disk; keep it capped so a runaway spill cannot fill the node.

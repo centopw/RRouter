@@ -2,7 +2,7 @@ apiVersion: v2
 name: rrouter
 description: Self-hosted AI gateway with a single Rust binary and SQLite storage.
 type: application
-version: 0.1.4
+version: 0.1.5
 appVersion: "0.41.1"
 home: https://github.com/centopw/RRouter
 sources:

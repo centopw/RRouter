@@ -45,11 +45,15 @@ spec:
             # Requires an admin token Secret: the gateway refuses the flag without one.
             - { name: RROUTER_ALLOW_REMOTE_ADMIN, value: "false" }
             - { name: RUST_LOG, value: "rrouter=info" }
+            # readOnlyRootFilesystem leaves no writable /tmp unless one is mounted.
+            - { name: TMPDIR, value: "/tmp" }
+            - { name: SQLITE_TMPDIR, value: "/tmp" }
             # Prefer a secret for the master key in real clusters:
             # - name: RROUTER_MASTER_KEY
             #   valueFrom: { secretKeyRef: { name: rrouter-master-key, key: key } }
           volumeMounts:
             - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
           livenessProbe:
             # Liveness is the process answering; restarting a healthy process because the
             # database is briefly locked would only lengthen the outage.
@@ -77,6 +81,9 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: rrouter-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 256Mi
 ---
 apiVersion: v1
 kind: Service
