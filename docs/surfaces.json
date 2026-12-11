@@ -929,7 +929,8 @@
       "pages": [
         "compression",
         "settings/general",
-        "settings/runtime"
+        "settings/runtime",
+        "settings/security"
       ],
       "verbs": [
         "GET",
@@ -1210,6 +1211,16 @@
         "GET"
       ]
     },
+    "/api/usage/*/replay": {
+      "handler": "crates/rrouter-gateway/src/routes/replay.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/replay.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "POST"
+      ]
+    },
     "/api/usage/export.csv": {
       "handler": "crates/rrouter-gateway/src/routes/usage.rs",
       "handlers": [
@@ -1218,6 +1229,16 @@
       "pages": [],
       "verbs": [
         "GET"
+      ]
+    },
+    "/api/usage/requests/*/replay": {
+      "handler": "crates/rrouter-gateway/src/routes/replay.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/replay.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "POST"
       ]
     },
     "/api/usage/series": {
@@ -1864,6 +1885,7 @@
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "scripts/model_presets_smoke.py",
@@ -2052,6 +2074,7 @@
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
         "scripts/e2e_smoke.py",
@@ -2242,6 +2265,7 @@
         "ui/src/components/brand-mark.tsx": 2,
         "ui/src/components/capture-viewer.tsx": 3,
         "ui/src/components/live-routing.tsx": 1,
+        "ui/src/components/model-select.tsx": 3,
         "ui/src/components/molecules/AlertBanner.tsx": 3,
         "ui/src/components/molecules/Card.tsx": 3,
         "ui/src/components/molecules/CardFooter.tsx": 3,
@@ -2279,6 +2303,7 @@
         "ui/src/pages/activity/request-log.tsx": 1,
         "ui/src/pages/activity/summary.tsx": 1,
         "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/price.ts": 4,
         "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/usage/quota.tsx": 2
@@ -2372,6 +2397,7 @@
         "ui/src/components/brand-mark.tsx",
         "ui/src/components/capture-viewer.tsx",
         "ui/src/components/live-routing.tsx",
+        "ui/src/components/model-select.tsx",
         "ui/src/components/molecules/AlertBanner.tsx",
         "ui/src/components/molecules/Card.tsx",
         "ui/src/components/molecules/CardFooter.tsx",
@@ -2409,6 +2435,7 @@
         "ui/src/pages/activity/request-log.tsx",
         "ui/src/pages/activity/summary.tsx",
         "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/price.ts",
         "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
         "ui/src/pages/usage/quota.tsx"
@@ -2425,6 +2452,7 @@
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "scripts/backup_restore_smoke.py",
@@ -3070,11 +3098,12 @@
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/compression.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/guardrail.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/replay.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
-        "ui/tests/browser/dashboard.spec.ts",
-        "ui/tests/navigation.test.ts"
+        "ui/tests/browser/dashboard.spec.ts"
       ]
     },
     "forgot": {
@@ -3792,6 +3821,7 @@
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/probes.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "scripts/antigravity_smoke.py",
@@ -4564,10 +4594,12 @@
         "crates/rrouter-gateway/tests/google_cca.rs",
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
+        "crates/rrouter-gateway/tests/oauth_breadth.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/oauth_providers.rs",
         "crates/rrouter-gateway/tests/ops_wiring.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
         "scripts/combo_smoke.py",
@@ -4745,12 +4777,14 @@
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/team_allowlist.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/http.test.ts",
-        "ui/tests/onboarding.test.ts"
+        "ui/tests/onboarding.test.ts",
+        "ui/tests/recipes.test.ts"
       ]
     },
     "register": {
@@ -5790,7 +5824,9 @@
         "crates/rrouter-gateway/tests/auth.rs",
         "crates/rrouter-gateway/tests/capture.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/guardrail.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/replay.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
@@ -6072,12 +6108,14 @@
         "crates/rrouter-gateway/tests/combos.rs",
         "crates/rrouter-gateway/tests/connection_scope.rs",
         "crates/rrouter-gateway/tests/egress_proxy.rs",
+        "crates/rrouter-gateway/tests/guardrail.rs",
         "crates/rrouter-gateway/tests/keys.rs",
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/qoder.rs",
+        "crates/rrouter-gateway/tests/replay.rs",
         "crates/rrouter-gateway/tests/teams.rs",
         "scripts/backup_restore_smoke.py",
         "scripts/e2e_smoke.py",
@@ -6141,10 +6179,16 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/models/provider-labels.ts": 4,
+        "ui/src/pages/settings/gateway-settings.ts": 1
       },
-      "docs": [],
-      "endpoints": [],
+      "docs": [
+        "docs/API.md",
+        "docs/COMPRESSION.md"
+      ],
+      "endpoints": [
+        "/api/settings"
+      ],
       "hooks": {
         "useUpdateMe": [
           "ui/src/pages/settings/security.tsx"
@@ -6205,9 +6249,18 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/models/provider-labels.ts",
+        "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/auth.rs",
+        "crates/rrouter-gateway/tests/capture.rs",
+        "crates/rrouter-gateway/tests/connection_scope.rs",
+        "crates/rrouter-gateway/tests/guardrail.rs",
+        "crates/rrouter-gateway/tests/proxy.rs",
+        "crates/rrouter-gateway/tests/replay.rs",
+        "crates/rrouter-gateway/tests/teams.rs",
+        "scripts/backup_restore_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/navigation.test.ts"
       ]
@@ -6537,6 +6590,7 @@
         "crates/rrouter-gateway/tests/egress_proxy.rs",
         "crates/rrouter-gateway/tests/model_presets.rs",
         "crates/rrouter-gateway/tests/models.rs",
+        "crates/rrouter-gateway/tests/oauth_breadth.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/oauth_providers.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -6742,6 +6796,7 @@
         "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
+        "docs/CONFIG.md",
         "docs/DEPLOY.md",
         "docs/EVENTS.md",
         "docs/PROVIDERS.md",
@@ -7624,6 +7679,7 @@
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/pace.test.ts",
+        "ui/tests/replay.test.ts",
         "ui/tests/usage-attribution.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
@@ -7761,6 +7817,7 @@
     }
   },
   "tests": [
+    "crates/rrouter-auth/tests/gemini_client.rs",
     "crates/rrouter-auth/tests/manifests.rs",
     "crates/rrouter-auth/tests/qoder_cosy.rs",
     "crates/rrouter-auth/tests/qoder_pat.rs",
@@ -7785,10 +7842,13 @@
     "crates/rrouter-gateway/tests/files_batches.rs",
     "crates/rrouter-gateway/tests/free_mode.rs",
     "crates/rrouter-gateway/tests/google_cca.rs",
+    "crates/rrouter-gateway/tests/guardrail.rs",
     "crates/rrouter-gateway/tests/keys.rs",
+    "crates/rrouter-gateway/tests/liveness_reload.rs",
     "crates/rrouter-gateway/tests/model_lists.rs",
     "crates/rrouter-gateway/tests/model_presets.rs",
     "crates/rrouter-gateway/tests/models.rs",
+    "crates/rrouter-gateway/tests/oauth_breadth.rs",
     "crates/rrouter-gateway/tests/oauth_flow.rs",
     "crates/rrouter-gateway/tests/oauth_providers.rs",
     "crates/rrouter-gateway/tests/ollama.rs",
@@ -7799,10 +7859,12 @@
     "crates/rrouter-gateway/tests/qoder.rs",
     "crates/rrouter-gateway/tests/quota_history.rs",
     "crates/rrouter-gateway/tests/reload.rs",
+    "crates/rrouter-gateway/tests/replay.rs",
     "crates/rrouter-gateway/tests/rerank.rs",
     "crates/rrouter-gateway/tests/routing_wiring.rs",
     "crates/rrouter-gateway/tests/rules.rs",
     "crates/rrouter-gateway/tests/search.rs",
+    "crates/rrouter-gateway/tests/team_allowlist.rs",
     "crates/rrouter-gateway/tests/teams.rs",
     "crates/rrouter-gateway/tests/updates.rs",
     "crates/rrouter-gateway/tests/webhooks.rs",
@@ -7853,7 +7915,9 @@
     "ui/tests/onboarding.test.ts",
     "ui/tests/pace.test.ts",
     "ui/tests/provider-currency.test.ts",
+    "ui/tests/recipes.test.ts",
     "ui/tests/refusal.test.ts",
+    "ui/tests/replay.test.ts",
     "ui/tests/request-inspector.test.ts",
     "ui/tests/usage-attribution.test.ts",
     "ui/tests/usage-board.test.ts"
@@ -7896,7 +7960,9 @@
     "/api/route/explain",
     "/api/ui/panels",
     "/api/update",
+    "/api/usage/*/replay",
     "/api/usage/export.csv",
+    "/api/usage/requests/*/replay",
     "/api/users",
     "/api/users/*",
     "/api/users/invites",
@@ -7910,7 +7976,6 @@
     "register reaches no /api hook (read fine, or the page is static)",
     "settings/appearance reaches no /api hook (read fine, or the page is static)",
     "settings/profile reaches no /api hook (read fine, or the page is static)",
-    "settings/security reaches no /api hook (read fine, or the page is static)",
     "settings/sessions reaches no /api hook (read fine, or the page is static)",
     "setup/admin reaches no /api hook (read fine, or the page is static)",
     "sign-in reaches no /api hook (read fine, or the page is static)",
