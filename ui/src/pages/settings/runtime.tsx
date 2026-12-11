@@ -390,7 +390,7 @@ export default function RuntimeSettings() {
       ) : null}
 
       {tab === "system" ? (
-        <div className="grid min-w-0 gap-4">
+        <div className="grid min-w-0 grid-cols-1 gap-4">
           <section className="grid min-w-0 gap-4 lg:grid-cols-12">
             <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
               <div className="flex flex-wrap items-start justify-between gap-2">
