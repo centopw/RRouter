@@ -5,6 +5,7 @@ mod migrations;
 mod names;
 mod presets;
 mod probes;
+mod read_pool;
 mod store;
 mod teams;
 mod users;

@@ -191,8 +191,7 @@ impl Store {
     }
 
     pub async fn teams(&self) -> Result<Vec<Team>> {
-        crate::store::db(self, move |s| -> Result<Vec<Team>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<Team>> {
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {TEAM_COLUMNS} FROM teams ORDER BY name ASC"
@@ -207,32 +206,30 @@ impl Store {
     }
 
     pub async fn team(&self, id: Uuid) -> Result<Option<Team>> {
-        crate::store::db(self, move |s| -> Result<Option<Team>> {
-            s.conn()
-                .query_row(
-                    &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE id = ?1"),
-                    params![id.to_string()],
-                    row_to_team,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<Team>> {
+            conn.query_row(
+                &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE id = ?1"),
+                params![id.to_string()],
+                row_to_team,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn team_by_name(&self, name: &str) -> Result<Option<Team>> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<Option<Team>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<Team>> {
             let name = name_owned.as_str();
 
-            s.conn()
-                .query_row(
-                    &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE name = ?1"),
-                    params![normalize_name(name)],
-                    row_to_team,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+            conn.query_row(
+                &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE name = ?1"),
+                params![normalize_name(name)],
+                row_to_team,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
@@ -383,22 +380,20 @@ impl Store {
     }
 
     pub async fn team_member_role(&self, team_id: Uuid, user_id: Uuid) -> Result<Option<TeamRole>> {
-        crate::store::db(self, move |s| -> Result<Option<TeamRole>> {
-            s.conn()
-                .query_row(
-                    "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
-                    params![team_id.to_string(), user_id.to_string()],
-                    |r| Ok(TeamRole::from_stored(&r.get::<_, String>(0)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<TeamRole>> {
+            conn.query_row(
+                "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
+                params![team_id.to_string(), user_id.to_string()],
+                |r| Ok(TeamRole::from_stored(&r.get::<_, String>(0)?)),
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn teams_for_user(&self, user_id: Uuid) -> Result<Vec<Team>> {
-        crate::store::db(self, move |s| -> Result<Vec<Team>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<Team>> {
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {TEAM_COLUMNS_T} FROM teams t JOIN team_members m ON m.team_id = t.id \
@@ -414,23 +409,22 @@ impl Store {
     }
 
     pub async fn team_spend(&self, team_id: Uuid, since: Option<i64>) -> Result<TeamSpend> {
-        crate::store::db(self, move |s| -> Result<TeamSpend> {
-            s.conn()
-                .query_row(
-                    "SELECT count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
-                        COALESCE(SUM(cost_micros), 0) \
+        crate::store::db_read(self, move |_s, conn| -> Result<TeamSpend> {
+            conn.query_row(
+                "SELECT count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
+                    COALESCE(SUM(cost_micros), 0) \
                  FROM usage WHERE team_id = ?1 \
                  AND ts >= coalesce(?2, -9223372036854775808)",
-                    params![team_id.to_string(), since],
-                    |r| {
-                        Ok(TeamSpend {
-                            requests: r.get_u64(0)?,
-                            tokens: r.get_u64(1)?,
-                            cost_micros: r.get_u64(2)?,
-                        })
-                    },
-                )
-                .map_err(migrations::db_err)
+                params![team_id.to_string(), since],
+                |r| {
+                    Ok(TeamSpend {
+                        requests: r.get_u64(0)?,
+                        tokens: r.get_u64(1)?,
+                        cost_micros: r.get_u64(2)?,
+                    })
+                },
+            )
+            .map_err(migrations::db_err)
         })
         .await
     }
@@ -439,10 +433,9 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
-        crate::store::db(
+        crate::store::db_read(
             self,
-            move |s| -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
-                let conn = s.conn();
+            move |_s, conn| -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
                 let mut stmt = conn
                     .prepare(
                         "SELECT team_id, count(*), COALESCE(SUM(input_tokens + output_tokens), 0), \
