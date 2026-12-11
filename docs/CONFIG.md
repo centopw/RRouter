@@ -252,6 +252,22 @@ traffic may leave through, so per-IP upstream quotas stack across deployments.
 `--print-config` never prints the value: it reports `admin_token: "set"` or `"unset"`
 and `master_key` as `"env"` or `"file"` (where the key material comes from).
 
+## OAuth sign-in clients
+
+OAuth providers do not take their client credentials from this file. Each flow reads them
+from the environment at sign-in, exchange and refresh:
+
+| Variable | Provider | When missing |
+|---|---|---|
+| `RROUTER_GEMINI_CLI_CLIENT_ID` / `RROUTER_GEMINI_CLI_CLIENT_SECRET` | `gemini-cli` | the provider stays listed, and starting sign-in (or refreshing an existing connection) fails with 400 `Gemini CLI sign-in needs RROUTER_GEMINI_CLI_CLIENT_ID and RROUTER_GEMINI_CLI_CLIENT_SECRET (the installed-app client from the Gemini CLI project)` |
+| `GOOGLE_ANTIGRAVITY_CLIENT_ID` / `GOOGLE_ANTIGRAVITY_CLIENT_SECRET` | `google-antigravity` | falls back to the built-in public desktop client; set both or neither |
+
+Both Gemini values come from the installed-app OAuth client of the Gemini CLI project in
+Google Cloud Console; the repo ships neither value. `RROUTER_OAUTH_CLIENT_ID_<PROVIDER>` /
+`RROUTER_OAUTH_CLIENT_SECRET_<PROVIDER>` (provider id upper-cased, `-` → `_`) override other
+providers whose client is compiled in. Values are read per request, never logged, and never
+returned to a client.
+
 ## Validation
 
 ```sh

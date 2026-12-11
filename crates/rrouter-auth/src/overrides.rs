@@ -68,6 +68,10 @@ pub fn oauth_client(
     default_id: &'static str,
     default_secret: Option<&'static str>,
 ) -> Result<(Cow<'static, str>, Option<Cow<'static, str>>)> {
+    if provider == crate::gemini::PROVIDER_ID {
+        let (id, secret) = crate::gemini::client()?;
+        return Ok((Cow::Owned(id), Some(Cow::Owned(secret))));
+    }
     if provider == crate::antigravity::PROVIDER_ID {
         match (
             client_env(provider, "CLIENT_ID"),

@@ -63,6 +63,7 @@ pub struct DeviceFlow {
     pub device_code_url: &'static str,
     pub token_url: &'static str,
     pub scope: &'static str,
+    pub pkce: bool,
 }
 
 impl LoginFlow {
@@ -212,6 +213,7 @@ pub const GITHUB_LOGIN: LoginFlow = LoginFlow::DeviceCode(DeviceFlow {
     device_code_url: "https://github.com/login/device/code",
     token_url: "https://github.com/login/oauth/access_token",
     scope: "read:user",
+    pkce: false,
 });
 
 pub const GOOGLE_ANTIGRAVITY_LOGIN: LoginFlow = LoginFlow::Pkce(PkceFlow {
@@ -345,6 +347,58 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         refresh: Some(GOOGLE_ANTIGRAVITY_REFRESH),
         login: Some(GOOGLE_ANTIGRAVITY_LOGIN),
         profile_url: Some(crate::antigravity::PROFILE_URL),
+        stream_only: false,
+    },
+    ProviderSpec {
+        id: crate::gemini::PROVIDER_ID,
+        display: "Gemini CLI (Google OAuth)",
+        kind: ProviderKind::OAuth,
+        base_url: crate::gemini::HOST,
+        base_url_requires_override: false,
+        responses_url: None,
+        models_url: None,
+        messages_url: None,
+        images_url: None,
+        audio_speech_url: None,
+        audio_transcriptions_url: None,
+        audio_voices_url: None,
+        default_dialect: Dialect::GoogleCodeAssist,
+        auth: AuthStyle::Bearer,
+        extra_headers: &[],
+        auth_header: "",
+        query: &[],
+        max_tokens_key: MaxTokensKey::MaxTokens,
+        passthrough_headers: &[],
+        default_max_tokens: None,
+        refresh: Some(crate::gemini::REFRESH),
+        login: Some(crate::gemini::LOGIN),
+        profile_url: Some(crate::gemini::PROFILE_URL),
+        stream_only: false,
+    },
+    ProviderSpec {
+        id: crate::qwen::PROVIDER_ID,
+        display: "Qwen Code (Qwen OAuth)",
+        kind: ProviderKind::OAuth,
+        base_url: crate::qwen::CHAT_URL,
+        base_url_requires_override: false,
+        responses_url: None,
+        models_url: None,
+        messages_url: None,
+        images_url: None,
+        audio_speech_url: None,
+        audio_transcriptions_url: None,
+        audio_voices_url: None,
+        default_dialect: Dialect::OpenAiChat,
+        auth: AuthStyle::Bearer,
+        extra_headers: &[],
+        auth_header: "",
+        query: &[],
+        max_tokens_key: MaxTokensKey::MaxTokens,
+        passthrough_headers: &[],
+        default_max_tokens: None,
+        refresh: Some(crate::qwen::REFRESH),
+        login: Some(crate::qwen::LOGIN),
+        profile_url: None,
         stream_only: false,
     },
     ProviderSpec {
@@ -1014,6 +1068,80 @@ mod tests {
             refresh.client_secret,
             Some(crate::antigravity::DEFAULT_CLIENT_SECRET)
         );
+        assert_eq!(refresh.body, RefreshBody::Form);
+    }
+
+    #[test]
+    fn gemini_cli_reuses_the_installed_app_pkce_flow() {
+        let spec = get("gemini-cli").expect("gemini-cli");
+        assert_eq!(spec.kind, ProviderKind::OAuth);
+        assert_eq!(spec.auth, AuthStyle::Bearer);
+        assert_eq!(spec.default_dialect, Dialect::GoogleCodeAssist);
+        assert_eq!(spec.base_url, "https://cloudcode-pa.googleapis.com");
+        assert_eq!(spec.profile_url, Some(crate::gemini::PROFILE_URL));
+
+        let LoginFlow::Pkce(login) = spec.login.expect("login") else {
+            panic!("gemini-cli signs in with PKCE");
+        };
+        assert_eq!(
+            login.authorize_url,
+            "https://accounts.google.com/o/oauth2/v2/auth"
+        );
+        assert_eq!(login.token_url, "https://oauth2.googleapis.com/token");
+        assert_eq!(login.client_id, crate::gemini::CLIENT_FROM_ENV);
+        assert_eq!(login.client_secret, None);
+        assert_eq!(login.redirect_host, "127.0.0.1");
+        assert_eq!(login.callback_path, "/oauth2callback");
+        assert_eq!(
+            login.fixed_port, None,
+            "the CLI binds any free loopback port"
+        );
+        assert_eq!(login.body, RefreshBody::Form);
+        assert!(login.send_state);
+        assert!(login.extra_params.contains(&("access_type", "offline")));
+        for scope in ["cloud-platform", "userinfo.email", "userinfo.profile"] {
+            assert!(
+                login.scope.contains(scope),
+                "missing scope {scope}: {}",
+                login.scope
+            );
+        }
+
+        let refresh = spec.refresh.expect("refresh");
+        assert_eq!(refresh.token_url, "https://oauth2.googleapis.com/token");
+        assert_eq!(refresh.client_id, crate::gemini::CLIENT_FROM_ENV);
+        assert_eq!(
+            refresh.client_secret, None,
+            "the installed-app secret comes from RROUTER_GEMINI_CLI_CLIENT_SECRET"
+        );
+        assert_eq!(refresh.body, RefreshBody::Form);
+    }
+
+    #[test]
+    fn qwen_code_signs_in_with_a_pkce_device_code() {
+        let spec = get("qwen-code").expect("qwen-code");
+        assert_eq!(spec.kind, ProviderKind::OAuth);
+        assert_eq!(spec.auth, AuthStyle::Bearer);
+        assert_eq!(spec.default_dialect, Dialect::OpenAiChat);
+        assert_eq!(spec.base_url, "https://portal.qwen.ai/v1/chat/completions");
+        assert_eq!(spec.profile_url, None);
+
+        let LoginFlow::DeviceCode(login) = spec.login.expect("login") else {
+            panic!("qwen-code signs in with a device code");
+        };
+        assert_eq!(login.client_id, crate::qwen::CLIENT_ID);
+        assert_eq!(
+            login.device_code_url,
+            "https://chat.qwen.ai/api/v1/oauth2/device/code"
+        );
+        assert_eq!(login.token_url, "https://chat.qwen.ai/api/v1/oauth2/token");
+        assert!(login.pkce, "Qwen binds the device code to a PKCE verifier");
+        assert_eq!(login.scope, "openid profile email model.completion");
+
+        let refresh = spec.refresh.expect("refresh");
+        assert_eq!(refresh.token_url, login.token_url);
+        assert_eq!(refresh.client_id, crate::qwen::CLIENT_ID);
+        assert_eq!(refresh.client_secret, None);
         assert_eq!(refresh.body, RefreshBody::Form);
     }
 

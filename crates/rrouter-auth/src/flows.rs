@@ -77,6 +77,7 @@ struct DeviceFlowState {
     flow: DeviceFlow,
     device_code: String,
     interval: Duration,
+    verifier: Option<String>,
 }
 
 #[derive(Clone, Default)]
@@ -231,10 +232,19 @@ impl OAuthFlows {
         spec: &'static ProviderSpec,
         d: DeviceFlow,
     ) -> Result<(String, Challenge)> {
+        let verifier = d.pkce.then(pkce::generate_verifier);
+        let mut form: Vec<(&str, String)> = vec![
+            ("client_id", d.client_id.to_string()),
+            ("scope", d.scope.to_string()),
+        ];
+        if let Some(verifier) = verifier.as_deref() {
+            form.push(("code_challenge", pkce::challenge_for(verifier)));
+            form.push(("code_challenge_method", "S256".to_string()));
+        }
         let resp = http
             .post(d.device_code_url)
             .header("accept", "application/json")
-            .form(&[("client_id", d.client_id), ("scope", d.scope)])
+            .form(&form)
             .send()
             .await
             .map_err(transport)?;
@@ -267,6 +277,7 @@ impl OAuthFlows {
                     flow: d,
                     device_code: grant.device_code,
                     interval,
+                    verifier,
                 }),
                 pkce: None,
                 exchange: None,
@@ -314,9 +325,14 @@ impl OAuthFlows {
                 return replay(&p.outcome);
             }
             (
-                p.device
-                    .as_ref()
-                    .map(|d| (d.flow, d.device_code.clone(), d.interval)),
+                p.device.as_ref().map(|d| {
+                    (
+                        d.flow,
+                        d.device_code.clone(),
+                        d.interval,
+                        d.verifier.clone(),
+                    )
+                }),
                 p.pkce.as_ref().is_some_and(|k| k.manual),
             )
         };
@@ -327,14 +343,22 @@ impl OAuthFlows {
             )));
         }
 
-        if let Some((flow, device_code, interval)) = device {
+        if let Some((flow, device_code, interval, verifier)) = device {
             let (provider, profile_url) = {
                 let map = self.lock();
                 let p = map.get(id).ok_or_else(|| Error::NotFound(id.to_string()))?;
                 (p.provider, p.profile_url)
             };
-            let outcome =
-                Self::poll_device(http, provider, flow, profile_url, &device_code, interval).await;
+            let outcome = Self::poll_device(
+                http,
+                provider,
+                flow,
+                profile_url,
+                &device_code,
+                interval,
+                verifier.as_deref(),
+            )
+            .await;
             if let Ok(done) = &outcome {
                 self.finish(id, Ok(done.clone()));
             } else if let Err(e) = &outcome {
@@ -592,6 +616,15 @@ impl OAuthFlows {
             attach_project(&mut credentials, project);
         }
 
+        if provider == crate::gemini::PROVIDER_ID {
+            let project = crate::gemini::discover_project(
+                http,
+                credentials.access_token.as_deref().unwrap_or_default(),
+            )
+            .await?;
+            attach_project(&mut credentials, project);
+        }
+
         Ok(SignedIn {
             provider: provider.to_string(),
             credentials,
@@ -648,6 +681,7 @@ impl OAuthFlows {
         profile_url: Option<&'static str>,
         device_code: &str,
         interval: Duration,
+        verifier: Option<&str>,
     ) -> Result<SignedIn> {
         let deadline = Instant::now() + PENDING_TTL;
         let mut wait = interval;
@@ -656,14 +690,21 @@ impl OAuthFlows {
                 return Err(Error::Timeout("device authorization expired".into()));
             }
             tokio::time::sleep(wait).await;
+            let mut form: Vec<(&str, String)> = vec![
+                ("client_id", d.client_id.to_string()),
+                ("device_code", device_code.to_string()),
+                (
+                    "grant_type",
+                    "urn:ietf:params:oauth:grant-type:device_code".to_string(),
+                ),
+            ];
+            if let Some(verifier) = verifier {
+                form.push(("code_verifier", verifier.to_string()));
+            }
             let resp = http
                 .post(d.token_url)
                 .header("accept", "application/json")
-                .form(&[
-                    ("client_id", d.client_id),
-                    ("device_code", device_code),
-                    ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
-                ])
+                .form(&form)
                 .timeout(POLL_TIMEOUT)
                 .send()
                 .await
@@ -691,18 +732,33 @@ impl OAuthFlows {
                     Some(label) => Some(label),
                     None => profile_label(http, provider, profile_url, &tokens.access_token).await,
                 };
+                let mut credentials = Credentials {
+                    access_token: Some(tokens.access_token),
+                    refresh_token: tokens.refresh_token,
+                    id_token: tokens.id_token,
+                    expires_at: tokens.expires_in.map(|s| now_unix() + i64::from(s)),
+                    account_label: account_label.clone(),
+                    ..Credentials::default()
+                };
+                if let Some(resource) = value
+                    .get(crate::qwen::RESOURCE_URL_KEY)
+                    .and_then(Value::as_str)
+                    .map(str::trim)
+                    .filter(|url| !url.is_empty())
+                {
+                    credentials.extra.insert(
+                        crate::qwen::RESOURCE_URL_KEY.to_string(),
+                        Value::String(resource.to_string()),
+                    );
+                }
                 return Ok(SignedIn {
                     provider: provider.to_string(),
-                    credentials: Credentials {
-                        access_token: Some(tokens.access_token),
-                        refresh_token: tokens.refresh_token,
-                        id_token: tokens.id_token,
-                        expires_at: tokens.expires_in.map(|s| now_unix() + i64::from(s)),
-                        account_label: account_label.clone(),
-                        ..Credentials::default()
-                    },
+                    credentials,
                     account_label,
                 });
+            }
+            if value.get("status").and_then(Value::as_str) == Some("pending") {
+                continue;
             }
             match value.get("error").and_then(Value::as_str) {
                 Some("authorization_pending") => {}
@@ -889,7 +945,7 @@ fn profile_value_label(provider: &str, value: &Value) -> Option<String> {
         } else {
             "login"
         }),
-        "google-antigravity" => value.get("email"),
+        "google-antigravity" | "gemini-cli" => value.get("email"),
         _ => None,
     };
     candidate
@@ -1104,6 +1160,7 @@ mod tests {
             device_code_url: Box::leak(format!("{base}/device").into_boxed_str()),
             token_url: Box::leak(format!("{base}/token").into_boxed_str()),
             scope: "read:user",
+            pkce: false,
         }));
 
         let (id, challenge) = flows.start(&http, leaked).await.unwrap();
@@ -1165,6 +1222,7 @@ mod tests {
                 device_code_url: Box::leak(format!("{base}/device").into_boxed_str()),
                 token_url: Box::leak(format!("{base}/token").into_boxed_str()),
                 scope: "read:user",
+                pkce: false,
             }),
             Some(profile_url),
         );
@@ -1197,6 +1255,7 @@ mod tests {
                 device_code_url: Box::leak(format!("{base}/device").into_boxed_str()),
                 token_url: Box::leak(format!("{base}/token").into_boxed_str()),
                 scope: "read:user",
+                pkce: false,
             }),
             Some(profile_url),
         );

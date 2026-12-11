@@ -181,7 +181,7 @@ asserts nothing about it).
 | ID | Capability | RRouter | OpenRouter | LiteLLM | Ollama | Zen | Portkey | Bifrost | Helicone | CF AI GW |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | MX-70 | OAuth subscription accounts (Claude Code, Codex, GitHub, Google Antigravity) | S — `registry.rs:247-350` (`ProviderKind::OAuth`) | M | P (mem) | — | M | M | M | M | M |
-| MX-71 | Subscription OAuth breadth (Gemini CLI, Grok, Kimi, Kiro, Cursor, Qwen) | P — 4 OAuth providers; `gemini` is API-key only (`registry.rs:507`) | M | P | — | M | M | M | M | M |
+| MX-71 | Subscription OAuth breadth (Gemini CLI, Grok, Kimi, Kiro, Cursor, Qwen) | S — 6 OAuth providers: Claude Code, Codex, GitHub, Google Antigravity, Gemini CLI (`gemini-cli`, Google installed-app PKCE + Code Assist project discovery) and Qwen Code (`qwen-code`, PKCE device code) — `registry.rs`, `gemini.rs`, `qwen.rs`; Grok/Kimi/Kiro/Cursor not supported: terms (`docs/decisions/0096-oauth-breadth.md`); `gemini` stays API-key only | M | P | — | M | M | M | M | M |
 | MX-72 | API-key provider breadth | S — 13 built-in + 4 community JSON (`providers/community/{azure,cohere,fireworks,jina}.json`) | S | S (100+) | — | P (curated) | S (40+) | S (23+) | P | S |
 | MX-73 | Custom/self-hosted endpoints and egress relay pool | S — custom profiles (`provider_catalog.rs`), `egress.rs:21-29` (Worker/Vercel/Netlify/Deno/VPS/Custom) | P | P | S (local) | P | P | P | M | P |
 

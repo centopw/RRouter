@@ -97,7 +97,7 @@ async fn providers_lists_only_registered_login_flows() {
         .to_bytes();
     let value: Value = serde_json::from_slice(&body).expect("json");
     let providers = value["data"].as_array().expect("provider list");
-    assert_eq!(providers.len(), 5);
+    assert_eq!(providers.len(), 7);
 
     let flow = |id: &str| {
         providers
@@ -111,6 +111,8 @@ async fn providers_lists_only_registered_login_flows() {
     assert_eq!(flow("codex"), "pkce");
     assert_eq!(flow("github"), "device_code");
     assert_eq!(flow("google-antigravity"), "pkce");
+    assert_eq!(flow("gemini-cli"), "pkce");
+    assert_eq!(flow("qwen-code"), "device_code");
     assert_eq!(flow("openrouter"), "pkce");
 
     let manual = |id: &str| {
@@ -124,8 +126,10 @@ async fn providers_lists_only_registered_login_flows() {
     assert!(manual("claude"), "manual uses the stable fallback port");
     assert!(manual("codex"));
     assert!(manual("google-antigravity"));
+    assert!(manual("gemini-cli"));
     assert!(manual("openrouter"));
     assert!(!manual("github"), "device flow has no redirect");
+    assert!(!manual("qwen-code"), "device flow has no redirect");
     assert!(!providers.iter().any(|provider| provider["id"] == "openai"));
 }
 

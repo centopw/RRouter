@@ -188,7 +188,7 @@ fn every_manifest_compiles_field_for_field() {
 
 #[test]
 fn the_core_table_is_unchanged_and_community_providers_are_added() {
-    assert_eq!(registry::PROVIDERS.len(), 18, "core provider count");
+    assert_eq!(registry::PROVIDERS.len(), 20, "core provider count");
     let community = registry::all().count() - registry::PROVIDERS.len();
     assert_eq!(
         community,

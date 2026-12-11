@@ -6,6 +6,10 @@ import { type OAuthProvider } from "../lib/api";
 import { callbackErrorText, callbackProblem, useOAuthFlow } from "../lib/oauth";
 
 const PROVIDER_NOTES: Record<string, string> = {
+  "gemini-cli":
+    "Sign in with the Google account that has Gemini Code Assist access. This gateway ships no built-in client: set RROUTER_GEMINI_CLI_CLIENT_ID and RROUTER_GEMINI_CLI_CLIENT_SECRET to the installed-app client from the Gemini CLI project. After approval the gateway discovers your Code Assist project and stores it on the connection. Tokens stay on the server.",
+  "qwen-code":
+    "Qwen Code signs in with a device code: approve the code shown here in your browser, then this dialog finishes on its own. The flow is the one QwenLM's open-source qwen-code CLI publishes (Apache-2.0), and the tokens stay on the server.",
   "google-antigravity":
     "Sign in with the Google account that has Antigravity access. The gateway discovers your Cloud Code Assist project after approval and stores it on the connection; there is no project id to type, and the tokens stay on the server.",
   antigravity:
@@ -13,6 +17,11 @@ const PROVIDER_NOTES: Record<string, string> = {
   openrouter:
     "Sign in to OpenRouter to create an API key tied to that account. The key is stored as an API-key connection, so you can also add one manually under API key.",
 };
+
+function plainErrorText(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  return message.replace(/^(bad request|unauthorized|not found): /i, "");
+}
 
 export function OAuthDialog({
   provider,
@@ -176,7 +185,12 @@ export function OAuthDialog({
               </p>
             ) : null}
 
-            {startError ? <ErrorNote error={startError} /> : null}
+            {startError ? (
+              <ErrorNote
+                error={new Error(plainErrorText(startError))}
+                title="Sign-in unavailable"
+              />
+            ) : null}
             {!paste && isCompleteError ? <ErrorNote error={completeError} /> : null}
 
             {manualRefused ? (
