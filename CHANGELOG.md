@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.2 — 2026-12-12
+
+### Bug Fixes
+
+- fix(ui): constrain Runtime settings to phone width ([`f41c632`](https://github.com/centopw/RRouter/commit/f41c6325ac50385f8ef02d0ed1be33c6576c5aaa))
+
 ## 0.44.1 — 2026-12-11
 
 ### Bug Fixes
