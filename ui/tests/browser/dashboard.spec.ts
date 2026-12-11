@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./gateway";
+import type { UpdateStatus } from "../../src/lib/api";
 
 const pages = [
   ["activity", "Activity"], ["quickstart", "Quick start"], ["usage", "Usage Overview"],
@@ -130,4 +131,39 @@ test("appearance preferences survive a page reload", async ({ operator }) => {
   await operator.reload();
   await expect(operator.locator("html")).toHaveAttribute("data-theme", "dark");
   await expect(operator.locator("html")).toHaveAttribute("data-density", "compact");
+});
+
+test("Runtime fits phone width after a long deployment command loads", async ({ operator }) => {
+  const command = "docker compose --project-name rrouter-production-gateway pull && docker compose --project-name rrouter-production-gateway up -d";
+  await operator.route("**/api/update", async (route) => {
+    const response = await route.fetch();
+    const status: UpdateStatus = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        deployment: {
+          kind: "docker",
+          label: "Docker",
+          automatic: false,
+          can_download: false,
+          detail: "Pull the new image and recreate the container on the host.",
+          command,
+        },
+        options: { ...status.options, auto_check: false },
+      },
+    });
+  });
+
+  await operator.setViewportSize({ width: 390, height: 844 });
+  await operator.goto("/app/settings/runtime");
+  await expect(operator.getByText(command, { exact: true })).toBeVisible();
+  const { mainScroll, mainWidth, documentScroll, viewportWidth } = await operator.locator("main").first().evaluate((main) => ({
+    mainScroll: main.scrollWidth,
+    mainWidth: main.clientWidth,
+    documentScroll: document.documentElement.scrollWidth,
+    viewportWidth: innerWidth,
+  }));
+  expect(mainScroll).toBeLessThanOrEqual(mainWidth + 1);
+  expect(documentScroll).toBeLessThanOrEqual(viewportWidth + 1);
 });
