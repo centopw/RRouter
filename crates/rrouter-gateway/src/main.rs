@@ -707,6 +707,7 @@ async fn serve(
     .await;
     stop.notify_one();
     watchers.abort();
+    rrouter_gateway::shutdown_model_sync();
     if let Some(liveness) = liveness {
         liveness.abort();
     }

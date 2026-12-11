@@ -172,7 +172,10 @@ pub fn app(state: Arc<AppState>) -> Router {
             "/model-presets/{id}/default",
             post(routes::model_presets::set_default),
         )
-        .route("/models/sync", post(routes::models::sync))
+        .route(
+            "/models/sync",
+            post(routes::models::sync).get(routes::models::sync_status),
+        )
         .route("/models/fetch", post(routes::models::fetch))
         .route("/models/providers", post(routes::providers::create))
         .route(
@@ -409,7 +412,19 @@ fn spawn_model_sync(state: &Arc<AppState>) {
     if tokio::runtime::Handle::try_current().is_err() {
         return;
     }
-    START.call_once(|| models_registry::spawn_daily_sync(Arc::clone(state)));
+    START.call_once(|| {
+        if let Some(handle) = models_registry::spawn_daily_sync(Arc::clone(state)) {
+            let _ = MODEL_SYNC.set(handle);
+        }
+    });
+}
+
+static MODEL_SYNC: std::sync::OnceLock<tokio::task::JoinHandle<()>> = std::sync::OnceLock::new();
+
+pub fn shutdown_model_sync() {
+    if let Some(handle) = MODEL_SYNC.get() {
+        handle.abort();
+    }
 }
 
 fn spawn_free_catalog_sync(state: &Arc<AppState>) {
