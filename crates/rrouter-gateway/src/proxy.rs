@@ -25,6 +25,7 @@ use uuid::Uuid;
 
 use crate::config::CacheMode;
 use crate::error::{error_frame, error_response, not_implemented};
+use crate::guardrail::Verdict;
 use crate::metrics::Stage;
 use crate::overloaded_response;
 use crate::state::{
@@ -48,9 +49,10 @@ const CACHE_HEADER: &str = "x-rrouter-cache";
 type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 
 const GOOGLE_ANTIGRAVITY: &str = "google-antigravity";
+const GEMINI_CLI: &str = "gemini-cli";
 
 fn is_google_cca(provider: &str) -> bool {
-    provider == GOOGLE_ANTIGRAVITY
+    provider == GOOGLE_ANTIGRAVITY || provider == GEMINI_CLI
 }
 
 const CLAUDE_SUBSCRIPTION: &str = "claude";
@@ -1876,6 +1878,36 @@ async fn handle(
     trace.set_requested_model(&canonical.model);
     trace.set_reasoning_effort(&body);
     check_prompt(&caller, &prompt_text(&canonical))?;
+    let external_guardrail = crate::settings::external_guardrail();
+    if let Some(cfg) = external_guardrail
+        .as_ref()
+        .filter(|cfg| cfg.mode.runs_pre())
+    {
+        let call = crate::guardrail::Call {
+            model: &model,
+            key_id: caller.key_id(),
+            team_id: caller.team_id(),
+            request_id: trace.request_id,
+        };
+        match crate::guardrail::pre(&state.http, cfg, call, &body).await {
+            Verdict::Allow => {}
+            Verdict::Redact { payload } => {
+                replace_messages(&mut body, payload);
+                canonical = rrouter_translate::parse_request(inbound, &body)?;
+                check_prompt(&caller, &prompt_text(&canonical))?;
+            }
+            Verdict::Block { reason } => {
+                return Ok(guardrail_blocked_response(inbound, &reason));
+            }
+            Verdict::Unavailable { detail } => {
+                return Ok(guardrail_unavailable_response(inbound, &detail));
+            }
+        }
+    }
+    let post_guard = external_guardrail
+        .as_ref()
+        .filter(|cfg| cfg.mode.runs_post())
+        .cloned();
     let redact_pii = caller.guardrails().is_some_and(|policy| policy.redact_pii);
     if redact_pii {
         let report = crate::redaction::redact_json_body(&mut body);
@@ -2196,6 +2228,28 @@ async fn handle(
                     tracing::debug!(stage = "output", %report, "pii redacted");
                 }
             }
+            if let Some(cfg) = post_guard.as_deref() {
+                let call = crate::guardrail::Call {
+                    model: &plan.model,
+                    key_id,
+                    team_id: caller.team_id(),
+                    request_id: trace.request_id,
+                };
+                if let Some(stop) =
+                    external_post_check(&state.http, cfg, &mut assembled, call).await
+                {
+                    record_once(
+                        state,
+                        Recorded {
+                            status: stop.status(),
+                            error: Some(stop.note()),
+                            ..recorded.clone()
+                        },
+                    );
+                    trace.mark_recorded();
+                    return Ok(stop.response(inbound));
+                }
+            }
             record_once(state, recorded);
             trace.mark_recorded();
             (
@@ -2203,12 +2257,13 @@ async fn handle(
                 rrouter_translate::build_response(inbound, &assembled)?,
             )
         } else {
-            let (candidate, mut resp) = match complete_traced(
+            let (candidate, mut resp, stop) = match complete_traced(
                 state,
                 inbound,
                 &body,
                 key_id,
                 caller.output_guardrails(),
+                post_guard.as_deref(),
                 Some(headers),
                 policy.as_ref(),
                 caller.allowed_models(),
@@ -2239,6 +2294,9 @@ async fn handle(
                     .await;
                 }
             };
+            if let Some(stop) = stop {
+                return Ok(stop.response(inbound));
+            }
             if redact_pii {
                 let report = crate::redaction::redact_chat_response(&mut resp);
                 if report.redacted {
@@ -2391,6 +2449,7 @@ pub async fn complete_for(
         key,
         None,
         None,
+        None,
         policy.as_ref(),
         None,
         team_id,
@@ -2399,7 +2458,7 @@ pub async fn complete_for(
         false,
     )
     .await
-    .map(|(_, resp)| resp)
+    .map(|(_, resp, _)| resp)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2409,6 +2468,7 @@ async fn complete_traced(
     body: &Value,
     key: Option<Uuid>,
     guardrails: Option<&Guardrails>,
+    post_guard: Option<&crate::guardrail::Config>,
     client: Option<&HeaderMap>,
     policy: Option<&ProviderPolicy>,
     allowed_models: Option<&[String]>,
@@ -2416,7 +2476,7 @@ async fn complete_traced(
     combo_start: Option<usize>,
     trace: &RequestTrace,
     redact_pii: bool,
-) -> Result<(Candidate, rrouter_core::ChatResponse)> {
+) -> Result<(Candidate, rrouter_core::ChatResponse, Option<PostStop>)> {
     trace.set_key(key);
     let started = Instant::now();
     let canonical = rrouter_translate::parse_request(inbound, body)?;
@@ -2496,7 +2556,7 @@ async fn complete_traced(
             .run(&plan, |c| attempt.send_once(c))
             .await?;
         let candidate = outcome.candidate.clone();
-        let resp = outcome.result?;
+        let mut resp = outcome.result?;
         let recorded = Recorded {
             candidate: &candidate,
             model: &plan.model,
@@ -2520,9 +2580,29 @@ async fn complete_traced(
         if let Some(policy) = guardrails {
             guard_output(state, policy, &response_text(&resp), &recorded)?;
         }
+        if let Some(cfg) = post_guard {
+            let call = crate::guardrail::Call {
+                model: &plan.model,
+                key_id: key,
+                team_id,
+                request_id: trace.request_id,
+            };
+            if let Some(stop) = external_post_check(&state.http, cfg, &mut resp, call).await {
+                record_once(
+                    state,
+                    Recorded {
+                        status: stop.status(),
+                        error: Some(stop.note()),
+                        ..recorded.clone()
+                    },
+                );
+                trace.mark_recorded();
+                return Ok((candidate, resp, Some(stop)));
+            }
+        }
         record_once(state, recorded);
         trace.mark_recorded();
-        return Ok((candidate, resp));
+        return Ok((candidate, resp, None));
     }
 
     let (candidate, mut bytes, verdict) = state
@@ -2533,7 +2613,7 @@ async fn complete_traced(
         upstream: attempt.route_dialect(&candidate),
         client_model: candidate.model.clone(),
     };
-    let assembled = reassemble(&open, &mut bytes, &verdict).await?;
+    let mut assembled = reassemble(&open, &mut bytes, &verdict).await?;
     let recorded = Recorded {
         candidate: &candidate,
         model: &plan.model,
@@ -2557,9 +2637,29 @@ async fn complete_traced(
     if let Some(policy) = guardrails {
         guard_output(state, policy, &response_text(&assembled), &recorded)?;
     }
+    if let Some(cfg) = post_guard {
+        let call = crate::guardrail::Call {
+            model: &plan.model,
+            key_id: key,
+            team_id,
+            request_id: trace.request_id,
+        };
+        if let Some(stop) = external_post_check(&state.http, cfg, &mut assembled, call).await {
+            record_once(
+                state,
+                Recorded {
+                    status: stop.status(),
+                    error: Some(stop.note()),
+                    ..recorded.clone()
+                },
+            );
+            trace.mark_recorded();
+            return Ok((candidate, assembled, Some(stop)));
+        }
+    }
     record_once(state, recorded);
     trace.mark_recorded();
-    Ok((candidate, assembled))
+    Ok((candidate, assembled, None))
 }
 
 fn carried_block(upstream: Dialect, item: &Value) -> Option<Value> {
@@ -5755,6 +5855,125 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
     };
     let service_tier = r.meta.service_tier;
     spawn_record(state, rec, r.budget_hold, service_tier);
+}
+
+#[derive(Debug, Clone)]
+enum PostStop {
+    Blocked(String),
+    Unavailable(String),
+}
+
+impl PostStop {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Blocked(_) => 400,
+            Self::Unavailable(_) => 503,
+        }
+    }
+
+    fn note(&self) -> &'static str {
+        match self {
+            Self::Blocked(_) => "guardrail blocked the completion",
+            Self::Unavailable(_) => "the external guardrail was unavailable",
+        }
+    }
+
+    fn response(&self, inbound: Dialect) -> Response {
+        match self {
+            Self::Blocked(reason) => guardrail_blocked_response(inbound, reason),
+            Self::Unavailable(detail) => guardrail_unavailable_response(inbound, detail),
+        }
+    }
+}
+
+async fn external_post_check(
+    http: &reqwest::Client,
+    cfg: &crate::guardrail::Config,
+    response: &mut ChatResponse,
+    call: crate::guardrail::Call<'_>,
+) -> Option<PostStop> {
+    match crate::guardrail::post(http, cfg, call, &response_text(response)).await {
+        Verdict::Allow => None,
+        Verdict::Redact { payload } => {
+            if let Some(text) = payload.as_str() {
+                replace_completion_text(response, text.to_string());
+            }
+            None
+        }
+        Verdict::Block { reason } => Some(PostStop::Blocked(reason)),
+        Verdict::Unavailable { detail } => Some(PostStop::Unavailable(detail)),
+    }
+}
+
+fn replace_completion_text(response: &mut ChatResponse, text: String) {
+    let mut pending = Some(text);
+    response.parts.retain_mut(|part| {
+        if let Part::Text(slot) = part {
+            match pending.take() {
+                Some(next) => {
+                    *slot = next;
+                    true
+                }
+                None => false,
+            }
+        } else {
+            true
+        }
+    });
+    if let Some(text) = pending {
+        response.parts.insert(0, Part::Text(text));
+    }
+}
+
+fn replace_messages(body: &mut Value, messages: Value) {
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    let key = if object.contains_key("messages") {
+        "messages"
+    } else if object.contains_key("input") {
+        "input"
+    } else {
+        "messages"
+    };
+    object.insert(key.to_string(), messages);
+}
+
+fn guardrail_error_response(
+    inbound: Dialect,
+    status: StatusCode,
+    message: &str,
+    code: &'static str,
+) -> Response {
+    let error = serde_json::json!({
+        "message": message,
+        "type": "guardrail_blocked",
+        "code": code,
+    });
+    let body = match inbound {
+        Dialect::AnthropicMessages => serde_json::json!({"type": "error", "error": error}),
+        _ => serde_json::json!({"error": error}),
+    };
+    (status, axum::Json(body)).into_response()
+}
+
+fn guardrail_blocked_response(inbound: Dialect, reason: &str) -> Response {
+    guardrail_error_response(
+        inbound,
+        StatusCode::BAD_REQUEST,
+        reason,
+        "guardrail_blocked",
+    )
+}
+
+fn guardrail_unavailable_response(inbound: Dialect, detail: &str) -> Response {
+    let message = format!("the external guardrail could not be reached: {detail}");
+    guardrail_error_response(
+        inbound,
+        StatusCode::SERVICE_UNAVAILABLE,
+        &message,
+        "guardrail_unavailable",
+    )
 }
 
 fn guard_output(

@@ -10,7 +10,10 @@ use crate::state::AppState;
 
 pub async fn get_settings(State(state): State<Arc<AppState>>) -> Response {
     match crate::settings::load(&state).await {
-        Ok(value) => ok_json(value),
+        Ok(mut value) => {
+            crate::settings::redact_secrets(&mut value);
+            ok_json(value)
+        }
         Err(e) => admin_error(&e),
     }
 }
@@ -27,7 +30,8 @@ pub async fn put_settings(
     };
     let keys = patched_keys(&patch);
     match crate::settings::merge(&state, patch).await {
-        Ok(value) => {
+        Ok(mut value) => {
+            crate::settings::redact_secrets(&mut value);
             let actor = super::auth::actor(&state, &headers).await;
             super::auth::audit(
                 &state,

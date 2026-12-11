@@ -1,10 +1,12 @@
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
+use std::time::Duration;
 
 use rrouter_core::{Error, Result};
 use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
+use crate::guardrail::{Config as GuardrailConfig, Mode as GuardrailMode};
 use crate::state::AppState;
 
 pub const BRAND_KEYS: &[&str] = &["brand_name", "brand_color", "logo_url", "footer_text"];
@@ -20,6 +22,14 @@ static CAPTURE_BODIES: AtomicBool = AtomicBool::new(false);
 static RECORD_ATTEMPTS: AtomicBool = AtomicBool::new(true);
 
 static RECORD_AUDIT: AtomicBool = AtomicBool::new(true);
+
+static GUARDRAIL: RwLock<Option<Arc<GuardrailConfig>>> = RwLock::new(None);
+
+const MAX_GUARDRAIL_URL_CHARS: usize = crate::guardrail::MAX_URL_CHARS;
+
+pub fn external_guardrail() -> Option<Arc<GuardrailConfig>> {
+    GUARDRAIL.read().ok().and_then(|slot| slot.clone())
+}
 
 #[derive(Clone, Copy)]
 pub enum CapabilityDefault {
@@ -100,6 +110,10 @@ pub fn defaults() -> Value {
         "audit_retention_days": null,
         "system_log_retention_days": null,
         "capability_defaults": capability_defaults_defaults(),
+        "guardrail_url": null,
+        "guardrail_mode": "pre",
+        "guardrail_timeout_ms": crate::guardrail::DEFAULT_TIMEOUT_MS,
+        "guardrail_fail_open": true,
     })
 }
 
@@ -244,10 +258,69 @@ fn apply_capability_defaults(settings: &Value) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = slots;
 }
 
+fn guardrail_of(settings: &Value) -> Option<GuardrailConfig> {
+    let url = settings
+        .get("guardrail_url")
+        .and_then(Value::as_str)?
+        .trim();
+    if url.is_empty() {
+        return None;
+    }
+    let mode = settings
+        .get("guardrail_mode")
+        .and_then(Value::as_str)
+        .and_then(GuardrailMode::parse)
+        .unwrap_or(GuardrailMode::Pre);
+    let timeout_ms = settings
+        .get("guardrail_timeout_ms")
+        .and_then(Value::as_u64)
+        .unwrap_or(crate::guardrail::DEFAULT_TIMEOUT_MS)
+        .clamp(
+            crate::guardrail::MIN_TIMEOUT_MS,
+            crate::guardrail::MAX_TIMEOUT_MS,
+        );
+    let fail_open = settings
+        .get("guardrail_fail_open")
+        .and_then(Value::as_bool)
+        .unwrap_or(true);
+    let secret = settings
+        .get("guardrail_secret")
+        .and_then(Value::as_str)
+        .filter(|secret| !secret.is_empty())
+        .map(str::to_string);
+    Some(GuardrailConfig {
+        url: url.to_string(),
+        mode,
+        timeout: Duration::from_millis(timeout_ms),
+        fail_open,
+        secret,
+    })
+}
+
+fn apply_guardrail(settings: &Value) {
+    let config = guardrail_of(settings).map(Arc::new);
+    *GUARDRAIL
+        .write()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = config;
+}
+
+pub fn redact_secrets(value: &mut Value) {
+    let Some(object) = value.as_object_mut() else {
+        return;
+    };
+    let set = object
+        .get("guardrail_secret")
+        .and_then(Value::as_str)
+        .is_some_and(|secret| !secret.is_empty());
+    object.remove("guardrail_secret");
+    object.insert("guardrail_secret_set".to_string(), Value::Bool(set));
+}
+
 pub async fn prime(state: &Arc<AppState>) -> Result<()> {
     let stored = load(state).await?;
     apply_compression(&stored);
     apply_capability_defaults(&stored);
+    apply_guardrail(&stored);
     CAPTURE_BODIES.store(
         stored
             .get("capture_bodies")
@@ -370,7 +443,7 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         current.insert("capability_defaults".to_string(), defaults);
     }
     for (k, v) in patch {
-        if k == "compression" || k == "capability_defaults" {
+        if k == "compression" || k == "capability_defaults" || k == "guardrail_secret_set" {
             continue;
         }
         current.insert(k, v);
@@ -378,6 +451,7 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     let merged = Value::Object(current);
     write_blob(state, &merged).await?;
     apply_compression(&merged);
+    apply_guardrail(&merged);
     apply_capability_defaults(&merged);
     if let Some(capture) = merged.get("capture_bodies").and_then(Value::as_bool) {
         CAPTURE_BODIES.store(capture, Ordering::Relaxed);
@@ -461,6 +535,90 @@ fn validate(patch: &Map<String, Value>) -> Result<()> {
                         cap.key()
                     )));
                 }
+            }
+        }
+    }
+    validate_guardrail(patch)?;
+    Ok(())
+}
+
+fn validate_guardrail(patch: &Map<String, Value>) -> Result<()> {
+    if let Some(value) = patch.get("guardrail_url") {
+        match value {
+            Value::Null => {}
+            Value::String(url) => {
+                let url = url.trim();
+                let parsed = reqwest::Url::parse(url).ok();
+                let usable = parsed.as_ref().is_some_and(|u| {
+                    matches!(u.scheme(), "http" | "https") && u.host_str().is_some()
+                });
+                if !usable
+                    || url.chars().count() > MAX_GUARDRAIL_URL_CHARS
+                    || url.chars().any(char::is_whitespace)
+                {
+                    return Err(Error::BadRequest(
+                        "guardrail_url must be an http or https URL without whitespace, or null"
+                            .into(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(Error::BadRequest(
+                    "guardrail_url must be an http or https URL, or null".into(),
+                ));
+            }
+        }
+    }
+    if let Some(value) = patch.get("guardrail_mode") {
+        match value {
+            Value::String(mode) if GuardrailMode::parse(mode).is_some() => {}
+            _ => {
+                return Err(Error::BadRequest(
+                    "guardrail_mode must be one of pre, post, both".into(),
+                ));
+            }
+        }
+    }
+    if let Some(value) = patch.get("guardrail_timeout_ms") {
+        let valid = value.as_u64().is_some_and(|ms| {
+            (crate::guardrail::MIN_TIMEOUT_MS..=crate::guardrail::MAX_TIMEOUT_MS).contains(&ms)
+        });
+        if !valid {
+            return Err(Error::BadRequest(format!(
+                "guardrail_timeout_ms must be a whole number of milliseconds between {} and {}",
+                crate::guardrail::MIN_TIMEOUT_MS,
+                crate::guardrail::MAX_TIMEOUT_MS
+            )));
+        }
+    }
+    if let Some(value) = patch.get("guardrail_fail_open") {
+        if !value.is_boolean() {
+            return Err(Error::BadRequest(
+                "guardrail_fail_open must be true or false".into(),
+            ));
+        }
+    }
+    if let Some(value) = patch.get("guardrail_secret") {
+        match value {
+            Value::Null => {}
+            Value::String(secret) => {
+                if secret.trim().is_empty() || secret.chars().any(char::is_control) {
+                    return Err(Error::BadRequest(
+                        "guardrail_secret must be a non-empty header value without control characters, or null to clear it"
+                            .into(),
+                    ));
+                }
+                if secret.chars().count() > crate::guardrail::MAX_SECRET_CHARS {
+                    return Err(Error::BadRequest(format!(
+                        "guardrail_secret is limited to {} characters",
+                        crate::guardrail::MAX_SECRET_CHARS
+                    )));
+                }
+            }
+            _ => {
+                return Err(Error::BadRequest(
+                    "guardrail_secret must be a string, or null to clear it".into(),
+                ));
             }
         }
     }
