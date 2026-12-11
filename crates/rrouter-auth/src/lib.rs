@@ -4,6 +4,7 @@ pub mod credentials;
 pub mod endpoint;
 pub mod flows;
 pub mod fresh;
+pub mod gemini;
 pub mod headers;
 pub mod loopback;
 pub mod manifest;
@@ -11,6 +12,7 @@ pub mod overrides;
 pub mod pkce;
 pub mod qoder;
 pub mod query;
+pub mod qwen;
 pub mod registry;
 
 pub use base_url::{effective_base_url, validate_base_url_override};
