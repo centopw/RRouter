@@ -105,6 +105,10 @@ struct FileConfig {
     semantic_cache_max_entries: Option<usize>,
     cache_breakpoints: Option<bool>,
     health_probe_interval_secs: Option<u64>,
+    session_header: Option<String>,
+    budget_diversion_percent: Option<u8>,
+    budget_diversion_model: Option<String>,
+    rules: Option<rrouter_router::rules::RuleFile>,
     failure_policy: Option<rrouter_router::FailurePolicy>,
     health: Option<rrouter_router::health::HealthConfig>,
     #[serde(default)]
@@ -117,6 +121,10 @@ pub struct FileLayer {
     values: BTreeMap<&'static str, String>,
     failure_policy: Option<rrouter_router::FailurePolicy>,
     health: Option<rrouter_router::health::HealthConfig>,
+    rules: Option<rrouter_router::RuleSet>,
+    session_header: Option<String>,
+    budget_diversion_percent: Option<u8>,
+    budget_diversion_model: Option<String>,
 }
 
 impl FileLayer {
@@ -163,6 +171,15 @@ impl FileLayer {
         if let Some(egress) = &file.egress {
             crate::egress::parse_pool(egress).map_err(|error| label(format!("egress: {error}")))?;
         }
+
+        let rules = match file.rules {
+            None => None,
+            Some(rules) => Some(
+                rules
+                    .into_set()
+                    .map_err(|error| label(format!("rules: {error}")))?,
+            ),
+        };
 
         let mut values = BTreeMap::new();
         insert(&mut values, "data_dir", file.data_dir);
@@ -250,7 +267,27 @@ impl FileLayer {
             values,
             failure_policy: file.failure_policy,
             health: file.health,
+            rules,
+            session_header: file.session_header,
+            budget_diversion_percent: file.budget_diversion_percent,
+            budget_diversion_model: file.budget_diversion_model,
         })
+    }
+
+    pub fn rules(&self) -> Option<&rrouter_router::RuleSet> {
+        self.rules.as_ref()
+    }
+
+    pub fn session_header(&self) -> Option<&str> {
+        self.session_header.as_deref()
+    }
+
+    pub fn budget_diversion_percent(&self) -> Option<u8> {
+        self.budget_diversion_percent
+    }
+
+    pub fn budget_diversion_model(&self) -> Option<&str> {
+        self.budget_diversion_model.as_deref()
     }
 
     pub fn failure_policy(&self) -> Option<&rrouter_router::FailurePolicy> {

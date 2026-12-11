@@ -1031,6 +1031,12 @@ async fn fetch_upstream(
     }
 
     let base = creds.base_url_override.as_deref().unwrap_or(spec.base_url);
+    if conn.provider == "ollama" {
+        let items = models_registry::fetch_ollama(&http, base).await?;
+        let stored = store_fetched(state, conn, 200, items).await?;
+        state.planner.invalidate_models();
+        return Ok(stored);
+    }
     let mut url = match (creds.base_url_override.as_deref(), spec.models_url) {
         (Some(_), _) => models_registry::models_url(base),
         (None, Some(explicit)) => explicit.to_string(),

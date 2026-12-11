@@ -692,7 +692,7 @@ pub static PROVIDERS: &[ProviderSpec] = &[
         base_url: "http://localhost:11434/v1/chat/completions",
         base_url_requires_override: false,
         responses_url: None,
-        models_url: None,
+        models_url: Some("http://localhost:11434/api/tags"),
         messages_url: None,
         images_url: None,
         audio_speech_url: None,

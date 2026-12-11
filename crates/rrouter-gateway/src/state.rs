@@ -623,6 +623,46 @@ impl AppState {
         Ok(Some(Arc::new(BudgetHold { _guards: guards })))
     }
 
+    pub(crate) async fn budget_pressure(&self, caller_key: Option<Uuid>) -> Result<Option<u8>> {
+        let Some(key_id) = caller_key else {
+            return Ok(None);
+        };
+        let Some(key) = self.store.get_api_key(key_id).await? else {
+            return Ok(None);
+        };
+        let since = rrouter_store::window_start(key.budget_window, crate::now_unix());
+        let mut worst: Option<u8> = None;
+        let mut consider = |used: u64, limit: u64| {
+            if limit == 0 {
+                return;
+            }
+            let percent = (used.saturating_mul(100) / limit).min(100) as u8;
+            worst = Some(worst.map_or(percent, |seen| seen.max(percent)));
+        };
+        if key.budget_tokens > 0 {
+            consider(
+                self.store.api_key_spend(key_id, since).await?,
+                key.budget_tokens,
+            );
+        }
+        if key.budget_micros > 0 {
+            consider(
+                self.store.api_key_cost_spend(key_id, since).await?,
+                key.budget_micros,
+            );
+        }
+        if let Some(team) = self.store.key_team_row(key_id).await? {
+            let spend = self.store.team_spend(team.id, since).await?;
+            if team.budget_tokens > 0 {
+                consider(spend.tokens, team.budget_tokens);
+            }
+            if team.budget_micros > 0 {
+                consider(spend.cost_micros, team.budget_micros);
+            }
+        }
+        Ok(worst)
+    }
+
     pub async fn admit_key(&self, caller: &Caller) -> Result<Option<RateLimits>> {
         let Caller::Key(key) = caller else {
             return Ok(None);

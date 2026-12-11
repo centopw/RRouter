@@ -16,6 +16,7 @@ pub mod model_presets;
 pub mod models;
 pub(crate) mod native;
 pub mod oauth;
+pub mod ollama;
 pub mod probes;
 pub mod providers;
 pub mod quota_pings;
