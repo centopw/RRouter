@@ -2,6 +2,31 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.43.0 — 2026-12-11
+
+### Features
+
+- feat: agent recipes, combo tiers and team-scoped model allowlists ([`1d309ae`](https://github.com/centopw/RRouter/commit/1d309ae31c5853db3d089d8a22eabd3808936598))
+- feat(gateway): replay a captured request against another model ([`c930d0c`](https://github.com/centopw/RRouter/commit/c930d0cbcea3186fe9bd0b67e890c96204c3c844))
+- feat(gateway): external guardrail callout before and after dispatch ([`faf220d`](https://github.com/centopw/RRouter/commit/faf220d618d8eec5427e5bc52d89598ff688b9fb))
+- feat(auth): Gemini CLI and Qwen Code OAuth sign-in ([`06ffe3a`](https://github.com/centopw/RRouter/commit/06ffe3a96c232d22b07dd5af6a7cfb133b65d94b))
+- feat(ui): apply the RRouter Precision design system ([`00cfb79`](https://github.com/centopw/RRouter/commit/00cfb797044303877c2dc9dca28656bb5856354e))
+
+### Bug Fixes
+
+- fix(gateway): run the liveness probe whatever the boot interval ([`917decd`](https://github.com/centopw/RRouter/commit/917decdaeefa3527ea66f5c339393c22ad0e58c7))
+- fix(ui): draw the brand mark in the provided logo colours ([`be489ed`](https://github.com/centopw/RRouter/commit/be489edeea089785e0fcb0f376ff22870e2ae616))
+- fix(ui): pick the provider pricing currency from presets, enter 1 USD = N units ([`4c04b75`](https://github.com/centopw/RRouter/commit/4c04b75d6d2c1c6f66258bfd3546c4f94b7cab8e))
+
+### Performance
+
+- perf(gateway): serve routing config from a generation-keyed snapshot, async logging ([`d19fc96`](https://github.com/centopw/RRouter/commit/d19fc96a7cf263cf16766324f5d5217e77082401))
+- perf(store): drop SQLite global mem mutex, cache statements, expose config generation ([`9468adc`](https://github.com/centopw/RRouter/commit/9468adcc5d6f16a750f57373a85804590c25fc04))
+
+### Other Changes
+
+- chore(ui): rebuild the dashboard bundle and surface map ([`a11b2e5`](https://github.com/centopw/RRouter/commit/a11b2e594caef6a1a8e3c3c0c255b0e687b03917))
+
 ## 0.42.0 — 2026-12-11
 
 ### Features
