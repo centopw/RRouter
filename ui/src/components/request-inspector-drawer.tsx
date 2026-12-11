@@ -12,7 +12,9 @@ import {
   cx,
   statusText,
 } from "./ui";
+import { useMutation } from "@tanstack/react-query";
 import { CaptureViewer } from "./capture-viewer";
+import { ModelSelect } from "./model-select";
 import { ms, splitRef, usd, when } from "../lib/format";
 import {
   canonicalEventRef,
@@ -22,6 +24,7 @@ import {
 } from "../lib/model-ref";
 import { useModels, useUsageDetail } from "../lib/queries";
 import type { RequestAttempt, UsageEvent } from "../lib/api";
+import { replayBodyText, replayRequest } from "../lib/api";
 
 export type RequestInspectorDrawerProps = {
   row: UsageEvent | null;
@@ -454,6 +457,15 @@ function RequestInspectorBody({
             <CaptureViewer requestId={row.request_id} />
           </Disclosure>
         ) : null}
+
+        {row.request_id ? (
+          <Disclosure key={`replay-${row.request_id}`} title="Replay against…">
+            <ReplayPanel
+              requestId={row.request_id}
+              originalModel={requestedRef || row.model}
+            />
+          </Disclosure>
+        ) : null}
       </div>
     </Modal>
   );
@@ -466,6 +478,114 @@ export function tokensPerSecondLabel(
   if (!outputTokens || !generationMs || outputTokens <= 0 || generationMs <= 0) return null;
   const rate = Math.round(outputTokens / (generationMs / 1000));
   return rate > 0 && Number.isFinite(rate) ? `${rate} tok/s` : null;
+}
+
+function ReplayPanel({
+  requestId,
+  originalModel,
+}: {
+  requestId: string;
+  originalModel: string;
+}) {
+  const [model, setModel] = useState("");
+  const replay = useMutation({
+    mutationFn: (target: string) => replayRequest(requestId, target),
+  });
+  const result = replay.data;
+  return (
+    <div className="space-y-3">
+      <p className="text-caption leading-relaxed text-faint">
+        Sends the captured request again through this gateway against another model. The replay is
+        recorded as its own request, tagged{" "}
+        <span className="font-mono">replay_of={requestId.slice(0, 8)}</span>.
+      </p>
+      <div className="flex flex-wrap items-end gap-2">
+        <label className="block min-w-[12rem] flex-1">
+          <span className="mb-1 block text-caption font-medium uppercase tracking-wider text-faint">
+            Target model
+          </span>
+          <ModelSelect
+            value={model}
+            onChange={setModel}
+            ariaLabel="Replay target model"
+            allowEmpty="Pick a model to replay against"
+          />
+        </label>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={!model}
+          loading={replay.isPending}
+          pendingLabel="Replaying…"
+          onClick={() => {
+            if (model) replay.mutate(model);
+          }}
+        >
+          Replay
+        </Button>
+      </div>
+      {replay.isError ? (
+        <ErrorNote
+          error={replay.error}
+          title="Replay failed"
+          onRetry={model ? () => replay.mutate(model) : undefined}
+        />
+      ) : null}
+      {result ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-faint">
+            <Badge tone={result.status >= 400 ? "neg" : "pos"}>{result.status}</Badge>
+            <span className="font-mono text-muted">{result.model}</span>
+            {result.original_model && result.original_model !== result.model ? (
+              <span>
+                was <span className="font-mono">{result.original_model}</span>
+              </span>
+            ) : null}
+            {result.request_id ? (
+              <>
+                <CopyChip value={result.request_id} label="new request ID" />
+                <Link
+                  to="/activity"
+                  title="Replays are newest first in the request log"
+                  className="inline-flex h-6 items-center rounded-full border border-line px-2 text-caption text-muted transition-colors hover:border-[var(--color-line-strong)] hover:text-fg"
+                >
+                  Open in request log →
+                </Link>
+              </>
+            ) : null}
+          </div>
+          <div className="grid gap-2 min-[720px]:grid-cols-2">
+            <ReplayBody
+              label={`Original · ${result.original_model ?? originalModel}`}
+              text={replayBodyText(result.original_response)}
+            />
+            <ReplayBody
+              label={`Replay · ${result.model}`}
+              text={replayBodyText(result.response)}
+            />
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ReplayBody({ label, text }: { label: string; text: string }) {
+  return (
+    <div className="min-w-0 overflow-hidden rounded-[var(--radius-surface)] border border-line">
+      <div className="flex items-center justify-between gap-2 border-b border-rule bg-surface-2 px-3 py-1.5">
+        <span className="min-w-0 truncate text-caption font-medium text-fg">{label}</span>
+        {text ? <CopyButton value={text} label="Copy" /> : null}
+      </div>
+      {text ? (
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-caption leading-relaxed text-muted">
+          {text}
+        </pre>
+      ) : (
+        <p className="px-3 py-2 text-small text-faint">(no body)</p>
+      )}
+    </div>
+  );
 }
 
 function LatencyBreakdown({

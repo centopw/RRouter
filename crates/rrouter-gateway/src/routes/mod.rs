@@ -21,6 +21,7 @@ pub mod probes;
 pub mod providers;
 pub mod quota_pings;
 pub mod quotas;
+pub mod replay;
 pub mod rerank;
 pub mod search;
 pub mod settings;

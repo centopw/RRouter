@@ -276,12 +276,17 @@ has nothing to return for a rejected request.
 | `GET /api/usage/{id}` | one request plus its candidate attempts |
 | `DELETE /api/usage/{id}` | delete one request-log row by row id or request id; `204` on success, `404` when absent, audited as `log_deleted`. Its attempts and captured bodies are removed in the same transaction |
 | `GET /api/usage/{id}/capture` | the stored request headers/body and response body for one request, or `captured: false` when capture was off |
+| `POST /api/usage/{id}/replay` | run a captured request again through the gateway against another model: `{"model": "...", "stream": false}`. Answers `200` once the replay has run, with `request_id` of the replay, `replay_of`, `model`, `original_model`, `status` (the gateway's status for the replay), `response` and `original_response`. The replay is an ordinary in-process gateway request, so routing, budgets, captures and usage accounting apply, and its usage row is tagged `replay_of=<id>`. Refuses with `409` and code `capture_missing`, `capture_redacted`, `capture_truncated` or `capture_unreplayable` when the stored body cannot be replayed; `/api/usage/requests/{id}/replay` is an alias |
 
 Request/response capture is opt-in (`capture_bodies`, default off) and edited on
 `/settings/runtime`. While it is on, the proxy stores up to 64 KiB of each body — request
 as the client sent it, response as the client received it, including SSE frames — with
 the values of `authorization`, `x-api-key`, `api-key` and `cookie` redacted. Captured rows
-are pruned with usage retention and deleted with their usage row.
+are pruned with usage retention and deleted with their usage row. Replay refuses a stored
+body that was truncated, was not JSON, or already carries redaction placeholders
+(`[redacted]`, `[email]`, `[phone]`, `[card]`, `[secret]`): sending placeholders upstream
+would answer a different question than the original. A streamed capture is replayed
+buffered (`stream` is forced to `false`) so both responses can be compared whole.
 
 ### Compression stats
 
