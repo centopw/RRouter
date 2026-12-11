@@ -1,6 +1,7 @@
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -955,6 +956,7 @@ pub struct Store {
     cipher: Arc<Cipher>,
     writer: Arc<Writer>,
     readers: Option<Arc<ReadPool>>,
+    config_generation: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for Store {
@@ -984,6 +986,7 @@ impl Store {
     }
 
     pub fn open_in_memory() -> Result<Self> {
+        crate::read_pool::init_memstatus();
         let mut key = [0u8; 32];
         rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut key);
         let cipher = Cipher::from_bytes(&key)?;
@@ -1001,11 +1004,13 @@ impl Store {
             cipher: Arc::new(cipher),
             writer,
             readers,
+            config_generation: Arc::new(AtomicU64::new(0)),
         }
     }
 
     #[cfg(test)]
     pub(crate) fn open_in_memory_with_queue(queue: usize) -> Result<Self> {
+        crate::read_pool::init_memstatus();
         let cipher = Cipher::from_bytes(&[7u8; 32])?;
         let mut conn = Sql::open_in_memory().map_err(migrations::db_err)?;
         Self::configure(&conn)?;
@@ -1014,6 +1019,7 @@ impl Store {
     }
 
     fn open_with(path: &Path, cipher: Cipher, readers: usize) -> Result<Self> {
+        crate::read_pool::init_memstatus();
         let flags = rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE
             | rusqlite::OpenFlags::SQLITE_OPEN_CREATE
             | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX;
@@ -1032,7 +1038,16 @@ impl Store {
         self.readers.as_ref().map_or(0, |pool| pool.size())
     }
 
+    pub fn config_generation(&self) -> u64 {
+        self.config_generation.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn bump_config(&self) {
+        self.config_generation.fetch_add(1, Ordering::Relaxed);
+    }
+
     fn configure(conn: &Sql) -> Result<()> {
+        conn.set_prepared_statement_cache_capacity(crate::read_pool::STATEMENT_CACHE);
         conn.busy_timeout(Duration::from_millis(5000))
             .map_err(migrations::db_err)?;
         conn.execute_batch(crate::read_pool::CONNECTION_PRAGMAS)
@@ -1082,6 +1097,7 @@ impl Store {
                     ],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1095,6 +1111,7 @@ impl Store {
                     params![id.to_string()],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1103,7 +1120,7 @@ impl Store {
     pub async fn account_quotas(&self) -> Result<Vec<AccountQuota>> {
         crate::store::db_read(self, move |_s, conn| -> Result<Vec<AccountQuota>> {
             let mut stmt = conn
-                .prepare(
+                .prepare_cached(
                     "SELECT connection_id, window, max_requests, max_tokens, max_cost_micros \
                  FROM account_quotas ORDER BY connection_id",
                 )
@@ -1280,6 +1297,7 @@ impl Store {
                 )
                 .map_err(migrations::db_err)?;
             }
+            s.bump_config();
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::Store("connection vanished after insert".to_string()))
@@ -1315,6 +1333,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1322,12 +1341,13 @@ impl Store {
 
     pub async fn get_connection(&self, id: Uuid) -> Result<Option<Connection>> {
         crate::store::db_read(self, move |s, conn| -> Result<Option<Connection>> {
-            let blob = conn
-                .query_row(
-                    &format!("SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"),
-                    params![id.to_string()],
-                    row_to_connection,
-                )
+            let mut stmt = conn
+                .prepare_cached(&format!(
+                    "SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"
+                ))
+                .map_err(migrations::db_err)?;
+            let blob = stmt
+                .query_row(params![id.to_string()], row_to_connection)
                 .optional()
                 .map_err(migrations::db_err)?;
             blob.map(|raw| s.decode(raw)).transpose()
@@ -1371,7 +1391,7 @@ impl Store {
                     " ORDER BY provider ASC, priority ASC, created_at ASC"
                 };
                 let mut stmt = conn
-                    .prepare(&format!(
+                    .prepare_cached(&format!(
                         "SELECT {CONN_COLUMNS} FROM connections{filter}{order}"
                     ))
                     .map_err(migrations::db_err)?;
@@ -1423,6 +1443,7 @@ impl Store {
                 .map_err(migrations::db_err)?;
                 tx.commit().map_err(migrations::db_err)?;
             }
+            s.bump_config();
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::NotFound(format!("connection {id}")))
@@ -1461,6 +1482,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1494,6 +1516,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1541,6 +1564,7 @@ impl Store {
             if !exists {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1558,6 +1582,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1586,6 +1611,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1623,6 +1649,7 @@ impl Store {
                 .map_err(migrations::db_err)?;
                 tx.commit().map_err(migrations::db_err)?;
             }
+            s.bump_config();
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::NotFound(format!("connection {id}")))
@@ -1642,6 +1669,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -1702,6 +1730,7 @@ impl Store {
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
+            s.bump_config();
             Ok(())
         }).await
     }
@@ -1734,6 +1763,7 @@ impl Store {
                 .map_err(migrations::db_err)?;
             }
             tx.commit().map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(true)
         })
         .await
@@ -1957,16 +1987,15 @@ impl Store {
                 return Ok(None);
             }
             let hash = hash_api_key(presented);
-            conn.query_row(
-                &format!(
+            let mut stmt = conn
+                .prepare_cached(&format!(
                     "SELECT {} FROM api_keys WHERE key_hash = ?1",
                     Self::KEY_COLUMNS
-                ),
-                params![hash],
-                row_to_api_key,
-            )
-            .optional()
-            .map_err(migrations::db_err)
+                ))
+                .map_err(migrations::db_err)?;
+            stmt.query_row(params![hash], row_to_api_key)
+                .optional()
+                .map_err(migrations::db_err)
         })
         .await
     }
@@ -2444,7 +2473,7 @@ impl Store {
                 "SELECT provider, cost, source FROM models \
              WHERE model = ?1 AND cost IS NOT NULL AND provider IN ({placeholders})"
             );
-            let mut stmt = conn.prepare(&sql).map_err(migrations::db_err)?;
+            let mut stmt = conn.prepare_cached(&sql).map_err(migrations::db_err)?;
             let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(providers.len() + 1);
             params.push(&model);
             for provider in providers {
@@ -2502,6 +2531,7 @@ impl Store {
                 params![alias, target],
             )
             .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(())
         })
         .await
@@ -2526,6 +2556,7 @@ impl Store {
             params![from, from, to],
         )
         .map_err(migrations::db_err)?;
+        self.bump_config();
         Ok(())
     }
 
@@ -2551,24 +2582,11 @@ impl Store {
             let Some(stored) = alias_stored_name_on(conn, alias)? else {
                 let legacy = legacy_named(conn, "model_aliases", "alias", alias)?;
                 return match legacy.first() {
-                    Some(name) => conn
-                        .query_row(
-                            "SELECT target FROM model_aliases WHERE alias = ?1",
-                            params![name],
-                            |r| r.get(0),
-                        )
-                        .optional()
-                        .map_err(migrations::db_err),
+                    Some(name) => alias_target_on(conn, name),
                     None => Ok(None),
                 };
             };
-            conn.query_row(
-                "SELECT target FROM model_aliases WHERE alias = ?1",
-                params![stored],
-                |r| r.get(0),
-            )
-            .optional()
-            .map_err(migrations::db_err)
+            alias_target_on(conn, &stored)
         })
         .await
     }
@@ -2838,7 +2856,7 @@ impl Store {
     pub async fn list_aliases(&self) -> Result<Vec<ModelAlias>> {
         crate::store::db_read(self, move |_s, conn| -> Result<Vec<ModelAlias>> {
             let mut stmt = conn
-                .prepare("SELECT alias, target FROM model_aliases ORDER BY alias ASC")
+                .prepare_cached("SELECT alias, target FROM model_aliases ORDER BY alias ASC")
                 .map_err(migrations::db_err)?;
             let rows = stmt
                 .query_map([], |r| {
@@ -2879,6 +2897,9 @@ impl Store {
                         .execute("DELETE FROM model_aliases WHERE alias = ?1", params![old])
                         .map_err(migrations::db_err)?;
                 }
+                if deleted > 0 {
+                    s.bump_config();
+                }
                 return Ok(deleted > 0);
             };
             let conn = s.conn();
@@ -2888,6 +2909,7 @@ impl Store {
                     params![stored],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         })
         .await
@@ -2912,6 +2934,7 @@ impl Store {
                 )
                 .map_err(migrations::db_err)?;
             }
+            s.bump_config();
             Ok(())
         })
         .await
@@ -2920,7 +2943,7 @@ impl Store {
     pub async fn disabled_models(&self) -> Result<Vec<String>> {
         crate::store::db_read(self, move |_s, conn| -> Result<Vec<String>> {
             let mut stmt = conn
-                .prepare("SELECT model FROM disabled_models ORDER BY model ASC")
+                .prepare_cached("SELECT model FROM disabled_models ORDER BY model ASC")
                 .map_err(migrations::db_err)?;
             let rows = stmt
                 .query_map([], |r| r.get::<_, String>(0))
@@ -3208,6 +3231,7 @@ impl Store {
                 ],
             )
             .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(())
         })
         .await
@@ -3227,6 +3251,7 @@ impl Store {
                     params![provider, model],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         })
         .await
@@ -3276,14 +3301,13 @@ impl Store {
             let provider = provider_owned.as_str();
             let model = model_owned.as_str();
 
-            conn.query_row(
-                "SELECT caps FROM models WHERE provider = ?1 AND model = ?2",
-                params![provider, model],
-                |r| r.get::<_, String>(0),
-            )
-            .optional()
-            .map(|raw| raw.map(parse_caps))
-            .map_err(migrations::db_err)
+            let mut stmt = conn
+                .prepare_cached("SELECT caps FROM models WHERE provider = ?1 AND model = ?2")
+                .map_err(migrations::db_err)?;
+            stmt.query_row(params![provider, model], |r| r.get::<_, String>(0))
+                .optional()
+                .map(|raw| raw.map(parse_caps))
+                .map_err(migrations::db_err)
         })
         .await
     }
@@ -3297,6 +3321,7 @@ impl Store {
             let n = conn
                 .execute("DELETE FROM models WHERE source = ?1", params![source])
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n)
         })
         .await
@@ -3305,7 +3330,7 @@ impl Store {
     pub async fn list_provider_profiles(&self) -> Result<Vec<ProviderProfile>> {
         crate::store::db_read(self, move |_s, conn| -> Result<Vec<ProviderProfile>> {
             let mut stmt = conn
-            .prepare(
+            .prepare_cached(
                 "SELECT provider, code, display, dialect, base_url, created_at, currency, usd_rate \
                  FROM provider_profiles ORDER BY provider ASC",
             )
@@ -3375,6 +3400,7 @@ impl Store {
                     params![code, provider],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         })
         .await
@@ -3399,6 +3425,7 @@ impl Store {
                     params![currency, usd_rate, provider],
                 )
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         })
         .await
@@ -3446,6 +3473,7 @@ impl Store {
                 ],
             )
             .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(())
         })
         .await
@@ -3491,6 +3519,7 @@ impl Store {
                 ],
             )
             .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         }).await
     }
@@ -3512,6 +3541,7 @@ impl Store {
             }
             conn.execute("DELETE FROM models WHERE provider = ?1", params![provider])
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(true)
         })
         .await
@@ -3615,6 +3645,7 @@ impl Store {
                 .map_err(migrations::db_err)?;
             }
             tx.commit().map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(true)
         })
         .await
@@ -3744,6 +3775,7 @@ impl Store {
         )
         .map_err(migrations::db_err)?;
             tx.commit().map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(Combo {
                 id,
                 name: name.to_string(),
@@ -3810,7 +3842,7 @@ impl Store {
             let name = name_owned.as_str();
 
             let mut stmt = conn
-            .prepare("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
             .map_err(migrations::db_err)?;
             let want = crate::canonical_ref(name);
             if want.is_empty() {
@@ -3835,7 +3867,7 @@ impl Store {
                 return decode_combo(row).map(Some);
             }
             let mut stmt = conn
-            .prepare("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
             .map_err(migrations::db_err)?;
             let rows = stmt
                 .query_map([], row_to_combo)
@@ -3856,7 +3888,7 @@ impl Store {
             let rows = {
                 let conn = s.conn();
                 let mut stmt = conn
-                .prepare("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+                .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
                 .map_err(migrations::db_err)?;
                 let rows = stmt
                     .query_map([], row_to_combo)
@@ -3924,6 +3956,7 @@ impl Store {
                 changed.push(*id);
             }
             tx.commit().map_err(migrations::db_err)?;
+            s.bump_config();
             Ok((changed, left_empty))
         })
         .await
@@ -3943,12 +3976,16 @@ impl Store {
                         .execute("DELETE FROM combos WHERE name = ?1", params![old])
                         .map_err(migrations::db_err)?;
                 }
+                if deleted > 0 {
+                    s.bump_config();
+                }
                 return Ok(deleted > 0);
             };
             let conn = s.conn();
             let n = conn
                 .execute("DELETE FROM combos WHERE name = ?1", params![stored])
                 .map_err(migrations::db_err)?;
+            s.bump_config();
             Ok(n > 0)
         })
         .await
@@ -5886,13 +5923,22 @@ fn folded_model(raw: Option<&str>) -> Option<String> {
     .filter(|name| !name.is_empty())
 }
 
+fn alias_target_on(conn: &Sql, name: &str) -> Result<Option<String>> {
+    let mut stmt = conn
+        .prepare_cached("SELECT target FROM model_aliases WHERE alias = ?1")
+        .map_err(migrations::db_err)?;
+    stmt.query_row(params![name], |r| r.get(0))
+        .optional()
+        .map_err(migrations::db_err)
+}
+
 fn alias_stored_name_on(conn: &Sql, alias: &str) -> Result<Option<String>> {
     let want = crate::canonical_ref(alias);
     if want.is_empty() {
         return Ok(None);
     }
     let mut stmt = conn
-        .prepare("SELECT alias FROM model_aliases ORDER BY alias ASC")
+        .prepare_cached("SELECT alias FROM model_aliases ORDER BY alias ASC")
         .map_err(migrations::db_err)?;
     let rows = stmt
         .query_map([], |r| r.get::<_, String>(0))
@@ -5944,8 +5990,13 @@ fn legacy_named(
         .collect())
 }
 
+fn cached_execute(conn: &Sql, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize> {
+    conn.prepare_cached(sql)?.execute(params)
+}
+
 pub(crate) fn insert_usage(conn: &Sql, r: &UsageRecord) -> Result<()> {
-    conn.execute(
+    cached_execute(
+        conn,
             "INSERT INTO usage \
              (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
               output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
@@ -5993,7 +6044,8 @@ pub(crate) fn insert_usage(conn: &Sql, r: &UsageRecord) -> Result<()> {
 }
 
 pub(crate) fn insert_attempt(conn: &Sql, a: &AttemptRecord) -> Result<()> {
-    conn.execute(
+    cached_execute(
+        conn,
         "INSERT INTO attempts \
              (request_id, ts, attempt, provider, model, connection_id, status, error, latency_ms, \
               key_id) \
