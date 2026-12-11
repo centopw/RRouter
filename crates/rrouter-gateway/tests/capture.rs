@@ -173,7 +173,7 @@ fn build_state(config: Config) -> AppState {
                 .build()
                 .expect("client"),
         )),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(
             Dispatcher::new(Breaker::new())
                 .with_max_attempts(config.max_attempts)

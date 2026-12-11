@@ -187,7 +187,7 @@ async fn key_model_mappings_are_cached_and_invalidated() {
 }
 
 #[tokio::test]
-async fn aliases_are_snapshotted_and_invalidated() {
+async fn aliases_follow_the_store_generation() {
     let gw = Gateway::new();
     gw.state
         .store
@@ -205,14 +205,9 @@ async fn aliases_are_snapshotted_and_invalidated() {
         .await
         .expect("re-alias");
     assert_eq!(
-        gw.state.resolve_alias("fast").await.expect("cached"),
-        "anthropic/fast-model"
-    );
-
-    gw.state.auth.cache.invalidate_config();
-    assert_eq!(
         gw.state.resolve_alias("fast").await.expect("fresh"),
-        "openai/gpt-mini"
+        "openai/gpt-mini",
+        "a config write bumps the store generation, so the next read is fresh"
     );
 }
 

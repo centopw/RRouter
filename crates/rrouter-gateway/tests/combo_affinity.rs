@@ -133,7 +133,7 @@ async fn harness() -> H {
                 .build()
                 .expect("client"),
         )),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
         http: reqwest::Client::builder()
             .timeout(Duration::from_secs(5))

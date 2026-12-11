@@ -235,7 +235,7 @@ fn build_state(config: Config) -> AppState {
         store: Arc::new(Store::open_in_memory().expect("store")),
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: Planner::new(),
+        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
         http,
         config: rrouter_gateway::config::ConfigSnapshot::from(config),

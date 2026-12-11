@@ -582,7 +582,8 @@ async fn record_usage(
     };
     let cost_micros = match candidate {
         Some(candidate) if spent > 0 => {
-            crate::models_registry::cost_micros(
+            crate::models_registry::cost_micros_cached(
+                &state.planner,
                 &state.store,
                 &candidate.provider,
                 &candidate.model,

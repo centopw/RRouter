@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use rrouter_core::{Dialect, Error, Result};
@@ -506,11 +506,210 @@ pub fn retain_by_context(
     })
 }
 
+const CONFIG_ENTRIES_MAX: usize = 2048;
+
+type Costs = HashMap<(String, String), Arc<Vec<rrouter_store::ModelCost>>>;
+
+type Caps = HashMap<(String, String), Option<Arc<serde_json::Value>>>;
+
+#[derive(Default)]
+struct ConfigCache {
+    snapshot: Mutex<Option<Arc<ConfigSnapshot>>>,
+    loads: AtomicU64,
+    hits: AtomicU64,
+}
+
+impl ConfigCache {
+    fn current(&self) -> Option<Arc<ConfigSnapshot>> {
+        self.snapshot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+    }
+
+    fn store(&self, snapshot: Arc<ConfigSnapshot>) {
+        *self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(snapshot);
+    }
+}
+
+pub struct ConfigSnapshot {
+    generation: u64,
+    aliases: Vec<rrouter_store::ModelAlias>,
+    disabled: Vec<String>,
+    providers: RuntimeProviders,
+    connections: RwLock<HashMap<Option<Uuid>, Arc<Vec<Connection>>>>,
+    combos: RwLock<HashMap<String, Option<Arc<rrouter_store::Combo>>>>,
+    costs: RwLock<Costs>,
+    caps: RwLock<Caps>,
+}
+
+fn cost_key(model: &str, providers: &[&str]) -> (String, String) {
+    (model.to_string(), providers.join("\u{0}"))
+}
+
+fn insert_bounded<K: std::hash::Hash + Eq, V>(map: &mut HashMap<K, V>, key: K, value: V) {
+    if map.len() >= CONFIG_ENTRIES_MAX && !map.contains_key(&key) {
+        return;
+    }
+    map.insert(key, value);
+}
+
+impl ConfigSnapshot {
+    fn new(
+        generation: u64,
+        aliases: Vec<rrouter_store::ModelAlias>,
+        disabled: Vec<String>,
+        profiles: &[rrouter_store::ProviderProfile],
+    ) -> Self {
+        Self {
+            generation,
+            aliases,
+            disabled,
+            providers: RuntimeProviders::from_profiles(profiles),
+            connections: RwLock::new(HashMap::new()),
+            combos: RwLock::new(HashMap::new()),
+            costs: RwLock::new(HashMap::new()),
+            caps: RwLock::new(HashMap::new()),
+        }
+    }
+
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    pub fn aliases(&self) -> &[rrouter_store::ModelAlias] {
+        &self.aliases
+    }
+
+    pub fn alias_target(&self, alias: &str) -> Option<&str> {
+        self.aliases
+            .iter()
+            .find(|row| row.alias == alias)
+            .map(|row| row.target.as_str())
+    }
+
+    pub fn disabled(&self) -> &[String] {
+        &self.disabled
+    }
+
+    pub async fn connections(
+        &self,
+        store: &Store,
+        team: Option<Uuid>,
+    ) -> Result<Arc<Vec<Connection>>> {
+        if let Some(cached) = self
+            .connections
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&team)
+        {
+            return Ok(Arc::clone(cached));
+        }
+        let loaded = Arc::new(
+            store
+                .list_connections_scoped(ConnectionScope::for_team(team), None)
+                .await?,
+        );
+        insert_bounded(
+            &mut self
+                .connections
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            team,
+            Arc::clone(&loaded),
+        );
+        Ok(loaded)
+    }
+
+    pub async fn combo(
+        &self,
+        store: &Store,
+        name: &str,
+    ) -> Result<Option<Arc<rrouter_store::Combo>>> {
+        if let Some(cached) = self
+            .combos
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(name)
+        {
+            return Ok(cached.clone());
+        }
+        let loaded = store.get_combo(name).await?.map(Arc::new);
+        insert_bounded(
+            &mut self
+                .combos
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            name.to_string(),
+            loaded.clone(),
+        );
+        Ok(loaded)
+    }
+
+    pub async fn costs(
+        &self,
+        store: &Store,
+        model: &str,
+        providers: &[&str],
+    ) -> Result<Arc<Vec<rrouter_store::ModelCost>>> {
+        let key = cost_key(model, providers);
+        if let Some(cached) = self
+            .costs
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&key)
+        {
+            return Ok(Arc::clone(cached));
+        }
+        let loaded = Arc::new(store.model_costs(model, providers).await?);
+        insert_bounded(
+            &mut self
+                .costs
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            key,
+            Arc::clone(&loaded),
+        );
+        Ok(loaded)
+    }
+
+    pub async fn caps(
+        &self,
+        store: &Store,
+        provider: &str,
+        model: &str,
+    ) -> Result<Option<Arc<serde_json::Value>>> {
+        let key = (provider.to_string(), model.to_string());
+        if let Some(cached) = self
+            .caps
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(&key)
+        {
+            return Ok(cached.clone());
+        }
+        let loaded = store.model_caps(provider, model).await?.map(Arc::new);
+        insert_bounded(
+            &mut self
+                .caps
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            key,
+            loaded.clone(),
+        );
+        Ok(loaded)
+    }
+}
+
 pub struct Planner {
     cursor: AtomicU64,
     free: FreeRotation,
     busy: Arc<Busy>,
     windows: Arc<WindowsCache>,
+    config: Arc<ConfigCache>,
 }
 
 #[derive(Debug, Default)]
@@ -577,6 +776,7 @@ impl Planner {
             free: FreeRotation::new(),
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
+            config: Arc::new(ConfigCache::default()),
         }
     }
 
@@ -586,6 +786,7 @@ impl Planner {
             free,
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
+            config: Arc::new(ConfigCache::default()),
         }
     }
 
@@ -636,6 +837,33 @@ impl Planner {
         &self.free
     }
 
+    pub fn config_loads(&self) -> u64 {
+        self.config.loads.load(Ordering::Relaxed)
+    }
+
+    pub fn config_hits(&self) -> u64 {
+        self.config.hits.load(Ordering::Relaxed)
+    }
+
+    pub async fn config(&self, store: &Store) -> Result<Arc<ConfigSnapshot>> {
+        let generation = store.config_generation();
+        if let Some(current) = self.config.current() {
+            if current.generation == generation {
+                self.config.hits.fetch_add(1, Ordering::Relaxed);
+                return Ok(current);
+            }
+        }
+        let loaded = Arc::new(ConfigSnapshot::new(
+            generation,
+            store.list_aliases().await?,
+            store.disabled_models().await?,
+            &store.list_provider_profiles().await?,
+        ));
+        self.config.store(Arc::clone(&loaded));
+        self.config.loads.fetch_add(1, Ordering::Relaxed);
+        Ok(loaded)
+    }
+
     pub async fn plan(
         &self,
         catalog: &Catalog,
@@ -659,12 +887,11 @@ impl Planner {
         let affinity = req.affinity;
         let strategy = req.strategy;
         let team = req.team_id;
-        let connections = store
-            .list_connections_scoped(ConnectionScope::for_team(team), None)
-            .await?;
-        let aliases = store.list_aliases().await?;
-        let disabled: Vec<String> = store.disabled_models().await?;
-        let providers = RuntimeProviders::from_profiles(&store.list_provider_profiles().await?);
+        let config = self.config(store).await?;
+        let connections = config.connections(store, team).await?;
+        let aliases = config.aliases();
+        let disabled = config.disabled();
+        let providers = &config.providers;
 
         if let Some(team) = team {
             if connections.is_empty() {
@@ -680,7 +907,7 @@ impl Planner {
         }
 
         let free = self
-            .free_targets(store, &connections, model, &providers)
+            .free_targets(store, &connections, model, providers)
             .await?;
         let pool = free.as_ref().map(|plan| {
             plan.targets
@@ -696,10 +923,11 @@ impl Planner {
                 self.targets(
                     catalog,
                     store,
+                    &config,
                     model,
-                    &aliases,
+                    aliases,
                     req.combo_start,
-                    &providers,
+                    providers,
                     req.default_group,
                     &mut route,
                     &mut dispatched,
@@ -757,7 +985,9 @@ impl Planner {
         let mut excluded: Vec<String> = Vec::new();
         let mut admitted: Vec<(&str, &str)> = Vec::with_capacity(seen_pairs.len());
         for (provider, model_id) in seen_pairs {
-            if let Some(reason) = policy_reason(store, req.policy, provider, model_id).await {
+            if let Some(reason) =
+                policy_reason(store, &config, req.policy, provider, model_id).await
+            {
                 excluded.push(reason);
                 continue;
             }
@@ -938,7 +1168,7 @@ impl Planner {
             None => strategy == Strategy::Cheapest,
         };
         if price_first {
-            candidates = cheapest_order(store, candidates).await;
+            candidates = cheapest_order(store, &config, candidates).await;
         }
 
         if candidates.is_empty() {
@@ -1059,7 +1289,7 @@ impl Planner {
 
         if let Some(policy) = req.policy {
             if let Some(sort) = policy.sort {
-                candidates = sort_candidates(store, candidates, sort).await;
+                candidates = sort_candidates(store, &config, candidates, sort).await;
             }
             if !policy.order.is_empty() {
                 candidates.sort_by_key(|c| (c.priority, policy.order_position(&c.provider)));
@@ -1429,6 +1659,7 @@ impl Planner {
         &self,
         catalog: &Catalog,
         store: &Store,
+        config: &ConfigSnapshot,
         model: &str,
         aliases: &[rrouter_store::ModelAlias],
         combo_start: Option<usize>,
@@ -1448,7 +1679,7 @@ impl Planner {
         }
 
         let combo_name = current.strip_prefix(COMBO_PREFIX).unwrap_or(&current);
-        if let Some(combo) = store.get_combo(combo_name).await? {
+        if let Some(combo) = config.combo(store, combo_name).await? {
             current = combo.name.clone();
             dispatched.clone_from(&current);
             route.push(RouteStep::Combo {
@@ -1614,6 +1845,7 @@ fn log_legacy_group_prefix_once(legacy_prefix: &str, slug: &str) {
 
 async fn policy_reason(
     store: &Store,
+    config: &ConfigSnapshot,
     policy: Option<&ProviderPolicy>,
     provider: &str,
     model: &str,
@@ -1648,7 +1880,7 @@ async fn policy_reason(
         return Some(format!("{provider} does not honour sampling parameters"));
     }
     if let Some(max) = policy.max_price_per_million {
-        return match target_price(store, provider, model).await {
+        return match target_price(store, config, provider, model).await {
             Some(price) if price <= max => None,
             Some(price) => Some(format!(
                 "{provider}/{model} costs {price:.4} per million, above the request's {max:.4}"
@@ -1829,7 +2061,11 @@ fn latency_order(group: &mut [&Connection], latencies: &HashMap<Uuid, f64>) {
     });
 }
 
-async fn cheapest_order(store: &Store, candidates: Vec<Candidate>) -> Vec<Candidate> {
+async fn cheapest_order(
+    store: &Store,
+    config: &ConfigSnapshot,
+    candidates: Vec<Candidate>,
+) -> Vec<Candidate> {
     let prices: Vec<Option<f64>> = {
         let mut seen: HashMap<(&str, &str), Option<f64>> = HashMap::with_capacity(candidates.len());
         let mut aligned = Vec::with_capacity(candidates.len());
@@ -1838,9 +2074,13 @@ async fn cheapest_order(store: &Store, candidates: Vec<Candidate>) -> Vec<Candid
             let price = match seen.get(&key) {
                 Some(price) => *price,
                 None => {
-                    let price =
-                        target_price(store, candidate.provider.as_str(), candidate.model.as_str())
-                            .await;
+                    let price = target_price(
+                        store,
+                        config,
+                        candidate.provider.as_str(),
+                        candidate.model.as_str(),
+                    )
+                    .await;
                     seen.insert(key, price);
                     price
                 }
@@ -1861,6 +2101,7 @@ async fn cheapest_order(store: &Store, candidates: Vec<Candidate>) -> Vec<Candid
 
 async fn sort_candidates(
     store: &Store,
+    config: &ConfigSnapshot,
     candidates: Vec<Candidate>,
     sort: ProviderSort,
 ) -> Vec<Candidate> {
@@ -1874,7 +2115,7 @@ async fn sort_candidates(
                 let price = match seen.get(&key) {
                     Some(price) => *price,
                     None => {
-                        let price = target_price(store, key.0, key.1).await;
+                        let price = target_price(store, config, key.0, key.1).await;
                         seen.insert(key, price);
                         price
                     }
@@ -1943,18 +2184,24 @@ fn price_order(a: Option<f64>, b: Option<f64>) -> std::cmp::Ordering {
     }
 }
 
-async fn target_price(store: &Store, provider: &str, model: &str) -> Option<f64> {
+async fn target_price(
+    store: &Store,
+    config: &ConfigSnapshot,
+    provider: &str,
+    model: &str,
+) -> Option<f64> {
     let vendor = crate::catalog::models_dev_provider(provider);
     let bare = model
         .strip_prefix(provider)
         .and_then(|rest| rest.strip_prefix('/'))
         .unwrap_or(model);
-    let rows = match store.model_costs(bare, &[provider, vendor]).await {
-        Ok(rows) if rows.is_empty() && bare != model => store
-            .model_costs(model, &[provider, vendor])
+    let rows = match config.costs(store, bare, &[provider, vendor]).await {
+        Ok(rows) if rows.is_empty() && bare != model => config
+            .costs(store, model, &[provider, vendor])
             .await
+            .map(|rows| rows.as_ref().clone())
             .unwrap_or_default(),
-        Ok(rows) => rows,
+        Ok(rows) => rows.as_ref().clone(),
         Err(e) => {
             tracing::debug!(error = %e, provider, model, "price lookup failed; treating as unpriced");
             return None;

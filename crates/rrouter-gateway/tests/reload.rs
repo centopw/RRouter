@@ -31,7 +31,7 @@ fn state(config: Config) -> Arc<AppState> {
         store: Arc::new(Store::open_in_memory().expect("store")),
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(reqwest::Client::new())),
-        planner: rrouter_router::Planner::new(),
+        planner: std::sync::Arc::new(rrouter_router::Planner::new()),
         dispatcher: Arc::new(dispatcher(&config)),
         http: reqwest::Client::new(),
         config: ConfigSnapshot::from(config),

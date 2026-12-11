@@ -403,6 +403,75 @@ was worth +12% throughput (4,746 → 5,318 req/s at 8k requests) and does not ch
 CPU-per-request figure. Both bench JSON sets are under
 `$HC_SWARM_DIR/shots/bench-after5` (median of 5) and `bench-after3`.
 
+**2026-12-11, joined tree — ADR 0093 (SQLite contention) + ADR 0094 (planner config
+snapshot, access-log gating, non-blocking log writer), measured.** Run on the same macOS
+arm64 host (10 vCPU) with `scripts/bench.sh`, release, `RROUTER_ACCESS_LOG=false`, default
+`RUST_LOG`, one repeat, 20,000 chat / 8,000 stream requests at c=32 plus a c=256 chat run.
+Host load average was 6.4 during the run, so per §6.1 the absolute numbers are
+informational and the Linux quiet-host rows are still outstanding.
+
+| Row | Before (ADR 0091+0092, #218) | After (this run) | Change |
+| --- | --- | --- | --- |
+| direct chat, c=32 | 0.19 ms p50 / 0.81 ms p99, 146.0k req/s | 0.19 ms p50 / 0.38 ms p99, 159.4k req/s | mock unchanged |
+| gateway chat, c=32 | 6.7 ms p50 / 33.4 ms p99, 3,616 req/s | 1.27 ms p50 / 4.21 ms p99, 22,405 req/s, 0 errors | **5.3× lower p50, 6.2× more throughput** |
+| added latency, chat | +6.5 ms p50 / +32.6 ms p99 | **+1.08 ms p50 / +3.84 ms p99** | 6.0× / 8.5× lower |
+| direct stream, c=32 | 0.21 ms (TTFB 0.18 ms) | 0.20 ms (TTFB 0.18 ms), 142.4k streams/s | mock unchanged |
+| gateway stream, c=32 | 6.3 ms (TTFB 5.5 ms) / 32.2 ms p99 (TTFB 31.9 ms), 4,400 streams/s | 1.33 ms (TTFB 1.11 ms) / 7.53 ms p99 (TTFB 7.37 ms), 20,746 streams/s, 0 errors | 4.7× lower p50 |
+| added TTFB, stream | +5.4 ms p50 / +31.4 ms p99 | **+0.93 ms p50 / +6.92 ms p99** | 5.8× / 4.5× lower |
+| gateway chat, c=256 | 72.8 ms p50 / 1,124 ms p99, 2,053 req/s | 10.98 ms p50 / 30.4 ms p99, 20,532 req/s, 0 errors | 6.6× lower p50 |
+| scaling p99 ratio c=256/c=32 | 33.7× (unusable at load 32) | 7.21× | still over the 4× bound, but now a real measurement |
+| idle RSS | 31.0 MiB | 14.9 MiB at start, 78.4 MiB max under c=32 chat | max still sampled under load |
+| **CPU per request, c=1** (`ps -o time=` delta, 50,000 requests) | 0.47 ms | **0.18 ms** | 2.6× lower |
+| **CPU per request, c=8** (same method, 50,000 requests) | 1.47 ms | **0.34 ms** | 4.3× lower |
+| CPU/request growth c=1→c=8 | 3.1× | 1.9× | contention mostly gone, not entirely |
+
+Against the §6.2 targets, on this host and with these run sizes:
+
+| Target (§6.2) | Target | Measured | Verdict |
+| --- | --- | --- | --- |
+| Added latency, non-stream p50 / p99 | ≤ 2 ms / ≤ 10 ms | 1.08 ms / 3.84 ms | **met** (was 3.2× / 3.3× over) |
+| Added TTFB, stream p50 / p99 | ≤ 2 ms / ≤ 12 ms | 0.93 ms / 6.92 ms | **met** (was 2.7× / 2.6× over) |
+| Throughput, non-stream | ≥ 3,000 req/s at p99 ≤ 25 ms, zero errors | 22,405 req/s at p99 4.21 ms, 0 errors | **met** at c=32 (target mode c=64/8 vCPU still unmeasured) |
+| Throughput, stream | ≥ 1,000 streams/s, zero errors | 20,746 streams/s, 0 errors | **met** at c=32 |
+| Concurrency scaling | p99 ratio ≤ 4× at c=256, no errors | 7.21×, 0 errors | **fails** — over the bound, though no longer unmeasurable |
+| Memory, idle | ≤ 120 MiB | 14.9 MiB after start | **met** |
+| Memory per stream, stability, startup, shutdown, DB routes, codec | (see rows) | not measured by this run | unmeasured |
+
+What moved, in order of size:
+
+1. **The planner's configuration reads left the request path (ADR 0094).** A warm keyed
+   request now issues no `list_connections_scoped`, `list_aliases`, `disabled_models`,
+   `list_provider_profiles`, `get_combo`, `model_caps` or `model_costs` statement; they
+   come from a generation-keyed `ConfigSnapshot` in `Planner`. Those were seven to nine
+   serialized statements per request on the pre-pool connection and remained the largest
+   block of store work after ADR 0092. `tests/config_snapshot.rs` asserts the warm path
+   rebuilds nothing and that a deleted connection, a retargeted combo and a retargeted
+   alias are each visible on the next request.
+2. **The per-attempt INFO line is gone when the access log is off.** `bench.sh` sets
+   `RROUTER_ACCESS_LOG=false`; before this change the gateway still wrote one `attempt`
+   INFO line per request to a synchronous stdout (230,008 lines for 230,000 requests, per
+   the paragraph above). That line was formatted and written on the worker thread; at c=32
+   it was a serialization point on the terminal/pipe. The gateway log for this run is 6
+   lines for 48,000 requests.
+3. **Logging no longer writes on the worker thread (ADR 0094).** `logging::writer`
+   formats into a line buffer and hands it to a bounded channel drained by one thread;
+   a full queue drops lines rather than blocking a request. `RUST_LOG=warn` is therefore
+   no longer needed to get full throughput, and the +12% it bought in the previous run is
+   now the default behaviour.
+
+The remaining +1.08 ms p50 and the 1.9× CPU growth from c=1 to c=8 are what is left after
+those three. Since a warm request now does no configuration SQL, the candidates are the
+per-request usage write path (`try_queue_usage` and its writer thread), the auth cache
+miss window, and lock contention inside the shared `RwLock`s of the snapshot and the
+store's read pool. That is ADR 0093's remaining mem-mutex finding, not a gateway read.
+
+Harness caveat: 20,000 chat requests at 22.4k req/s is a 0.9 s window, so p99 rests on 200
+samples and p99.9 is not reported; the c=256 row runs the same 20,000 requests. Rows are
+single-run at host load 6.4 and must be re-taken on the quiet Linux runner before they are
+read as release numbers. JSON artifacts are under `$HC_SWARM_DIR/shots/bench-r5` (bench
+run) and `cpu2-c1.json` / `cpu2-c8.json` (the CPU probe; `ps -o time=` sampled before and
+after each 50,000-request run).
+
 ---
 
 ## 7. Acceptance criteria

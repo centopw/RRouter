@@ -16,7 +16,7 @@ use rrouter_core::{
     ChatRequest, ChatResponse, Dialect, Error, Part, Refusal, Result, StreamEvent, Usage,
 };
 use rrouter_router::{Candidate, Plan, PlanRequest, ProviderPolicy};
-use rrouter_store::{AttemptRecord, ConnectionScope, Guardrails, UsageRecord};
+use rrouter_store::{AttemptRecord, Guardrails, UsageRecord};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::OwnedSemaphorePermit;
@@ -350,16 +350,20 @@ pub(crate) async fn qoder_stream(resp: reqwest::Response) -> Result<ByteStream> 
 async fn resolve_combo(
     state: &AppState,
     model: &str,
-) -> Result<Option<(String, rrouter_store::Combo)>> {
+) -> Result<Option<(String, std::sync::Arc<rrouter_store::Combo>)>> {
+    let config = state.planner.config(&state.store).await?;
     let direct = model.strip_prefix("combo:").unwrap_or(model);
-    if let Some(combo) = state.store.get_combo(direct).await? {
+    if let Some(combo) = config.combo(&state.store, direct).await? {
         return Ok(Some((direct.to_string(), combo)));
     }
     if model == direct {
-        if let Some(target) = state.store.alias_target(model).await? {
-            let name = target.strip_prefix("combo:").unwrap_or(&target);
-            if let Some(combo) = state.store.get_combo(name).await? {
-                return Ok(Some((name.to_string(), combo)));
+        if let Some(target) = config.alias_target(model).map(str::to_string) {
+            let name = target
+                .strip_prefix("combo:")
+                .map(str::to_string)
+                .unwrap_or(target);
+            if let Some(combo) = config.combo(&state.store, &name).await? {
+                return Ok(Some((name, combo)));
             }
         }
     }
@@ -1522,23 +1526,22 @@ async fn hint_candidate(
     team_id: Option<Uuid>,
 ) -> Result<Option<Candidate>> {
     let connections = state
-        .store
-        .list_connections_scoped(ConnectionScope::for_team(team_id), None)
+        .planner
+        .config(&state.store)
+        .await?
+        .connections(&state.store, team_id)
         .await?;
-    Ok(connections
-        .into_iter()
-        .filter(|c| c.is_active)
-        .find_map(|c| {
-            let spec = state.provider_spec(&c.provider)?;
-            kind.native(spec)?;
-            Some(Candidate {
-                provider: c.provider.clone(),
-                model: String::new(),
-                connection: c.id,
-                priority: c.priority,
-                dialect: spec.default_dialect,
-            })
-        }))
+    Ok(connections.iter().filter(|c| c.is_active).find_map(|c| {
+        let spec = state.provider_spec(&c.provider)?;
+        kind.native(spec)?;
+        Some(Candidate {
+            provider: c.provider.clone(),
+            model: String::new(),
+            connection: c.id,
+            priority: c.priority,
+            dialect: spec.default_dialect,
+        })
+    }))
 }
 
 fn multipart_field(raw: &[u8], name: &str) -> Option<String> {
@@ -4183,7 +4186,8 @@ impl Attempt<'_> {
         prepared: &Prepared,
     ) -> std::result::Result<reqwest::Response, Box<Failure>> {
         let mut repair: Vec<&'static str> = Vec::new();
-        let efforts = crate::models_registry::published_efforts_for(
+        let efforts = crate::models_registry::published_efforts_cached(
+            &self.state.planner,
             self.state.store.as_ref(),
             &candidate.provider,
             &candidate.model,
@@ -4782,17 +4786,27 @@ impl RequestTrace {
             labels.key
         };
         crate::metrics::attempt_finished(&candidate.provider, status);
-        tracing::info!(
-            trace_id = %self.trace.trace_id,
-            span_id = %child.span_id,
-            parent_span_id = %child.parent_span_id.as_deref().unwrap_or(""),
-            provider = %candidate.provider,
-            model = %candidate.model,
-            auth_mode,
-            status,
-            latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32,
-            "attempt"
-        );
+        let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
+        macro_rules! attempt_line {
+            ($level:path) => {
+                $level!(
+                    trace_id = %self.trace.trace_id,
+                    span_id = %child.span_id,
+                    parent_span_id = %child.parent_span_id.as_deref().unwrap_or(""),
+                    provider = %candidate.provider,
+                    model = %candidate.model,
+                    auth_mode,
+                    status,
+                    latency_ms,
+                    "attempt"
+                )
+            };
+        }
+        if state.config.load().access_log {
+            attempt_line!(tracing::info);
+        } else {
+            attempt_line!(tracing::debug);
+        }
         if status == 200 {
             if let Some(conn_id) = logged_conn {
                 spawn_latency(
@@ -5787,6 +5801,7 @@ fn spawn_record(
     service_tier: Option<String>,
 ) {
     let store = Arc::clone(&state.store);
+    let planner = Arc::clone(&state.planner);
     let access_log = state.config.load().access_log;
     tokio::spawn(async move {
         let _budget_hold = budget_hold;
@@ -5797,7 +5812,8 @@ fn spawn_record(
             cache_write_tokens: rec.cache_write_tokens,
             reasoning_tokens: rec.reasoning_tokens,
         };
-        rec.cost_micros = crate::models_registry::cost_micros(
+        rec.cost_micros = crate::models_registry::cost_micros_cached(
+            &planner,
             &store,
             &rec.provider,
             &rec.model,
@@ -6917,7 +6933,7 @@ mod egress_refusal_tests {
                     .build()
                     .expect("client"),
             )),
-            planner: rrouter_router::Planner::new(),
+            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
             dispatcher: Arc::new(rrouter_router::Dispatcher::new(
                 rrouter_router::Breaker::new(),
             )),

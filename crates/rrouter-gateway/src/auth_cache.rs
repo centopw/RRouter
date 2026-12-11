@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use rrouter_store::{ApiKey, KeyModel, ModelAlias, ModelPreset, Team};
+use rrouter_store::{ApiKey, KeyModel, ModelPreset, Team};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -45,7 +45,6 @@ struct Inner {
     keys: HashMap<String, KeyEntry>,
     teams: HashMap<Uuid, TeamEntry>,
     models: HashMap<Uuid, ModelsEntry>,
-    aliases: Option<Snapshot<Arc<Vec<ModelAlias>>>>,
     preset: Option<Snapshot<Arc<Option<ModelPreset>>>>,
 }
 
@@ -196,27 +195,6 @@ impl AuthCache {
         );
     }
 
-    pub fn get_aliases(&self) -> Option<Arc<Vec<ModelAlias>>> {
-        let inner = self.read();
-        let snapshot = inner.aliases.as_ref()?;
-        if snapshot.generation != inner.generation || !self.fresh(snapshot.loaded) {
-            return None;
-        }
-        Some(Arc::clone(&snapshot.value))
-    }
-
-    pub fn put_aliases(&self, generation: u64, aliases: Arc<Vec<ModelAlias>>) {
-        let mut inner = self.write();
-        if inner.generation != generation {
-            return;
-        }
-        inner.aliases = Some(Snapshot {
-            generation,
-            loaded: Instant::now(),
-            value: aliases,
-        });
-    }
-
     pub fn get_preset(&self) -> Option<Arc<Option<ModelPreset>>> {
         let inner = self.read();
         let snapshot = inner.preset.as_ref()?;
@@ -259,7 +237,6 @@ impl AuthCache {
     pub fn invalidate_config(&self) {
         let mut inner = self.write();
         inner.generation = inner.generation.wrapping_add(1);
-        inner.aliases = None;
         inner.preset = None;
     }
 }

@@ -1488,7 +1488,7 @@ mod tests {
             store,
             catalog: Arc::new(rrouter_router::Catalog::builtin()),
             refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-            planner: rrouter_router::Planner::new(),
+            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
             dispatcher: Arc::new(rrouter_router::Dispatcher::new(
                 rrouter_router::Breaker::new(),
             )),
