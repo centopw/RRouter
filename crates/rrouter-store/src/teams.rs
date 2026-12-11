@@ -50,6 +50,7 @@ pub struct Team {
     pub budget_tokens: u64,
     pub budget_micros: u64,
     pub budget_window: BudgetWindow,
+    pub allowed_models: Option<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -73,6 +74,7 @@ pub struct TeamPatch {
     pub budget_tokens: Option<u64>,
     pub budget_micros: Option<u64>,
     pub budget_window: Option<BudgetWindow>,
+    pub allowed_models: Option<Option<Vec<String>>>,
 }
 
 impl TeamPatch {
@@ -88,6 +90,9 @@ impl TeamPatch {
         }
         if let Some(window) = self.budget_window {
             team.budget_window = window;
+        }
+        if let Some(allowed) = &self.allowed_models {
+            team.allowed_models = allowed.clone();
         }
     }
 }
@@ -109,10 +114,27 @@ fn check_name(name: &str) -> Result<String> {
     Ok(name)
 }
 
-const TEAM_COLUMNS: &str = "id, name, created_at, budget_tokens, budget_micros, budget_window";
+const TEAM_COLUMNS: &str =
+    "id, name, created_at, budget_tokens, budget_micros, budget_window, allowed_models";
 
 const TEAM_COLUMNS_T: &str = "t.id, t.name, t.created_at, t.budget_tokens, t.budget_micros, \
-     t.budget_window";
+     t.budget_window, t.allowed_models";
+
+pub(crate) fn decode_allowlist(
+    raw: Option<String>,
+    column: usize,
+) -> rusqlite::Result<Option<Vec<String>>> {
+    match raw {
+        Some(text) => serde_json::from_str(&text).map(Some).map_err(|e| {
+            rusqlite::Error::FromSqlConversionFailure(
+                column,
+                rusqlite::types::Type::Text,
+                Box::new(e),
+            )
+        }),
+        None => Ok(None),
+    }
+}
 
 fn row_to_team(r: &Row<'_>) -> rusqlite::Result<Team> {
     Ok(Team {
@@ -122,6 +144,7 @@ fn row_to_team(r: &Row<'_>) -> rusqlite::Result<Team> {
         budget_tokens: r.get_u64(3)?,
         budget_micros: r.get_u64(4)?,
         budget_window: BudgetWindow::from_stored(&r.get::<_, String>(5)?),
+        allowed_models: decode_allowlist(r.get(6)?, 6)?,
     })
 }
 
@@ -170,6 +193,7 @@ impl Store {
                 budget_tokens,
                 budget_micros,
                 budget_window,
+                allowed_models: None,
             };
             s.conn()
                 .execute(
@@ -254,13 +278,17 @@ impl Store {
             s.conn()
                 .execute(
                     "UPDATE teams SET name = ?2, budget_tokens = ?3, budget_micros = ?4, \
-                 budget_window = ?5 WHERE id = ?1",
+                 budget_window = ?5, allowed_models = ?6 WHERE id = ?1",
                     params![
                         id.to_string(),
                         team.name,
                         sql_u64(team.budget_tokens),
                         sql_u64(team.budget_micros),
                         team.budget_window.as_str(),
+                        match &team.allowed_models {
+                            Some(models) => Some(serde_json::to_string(models)?),
+                            None => None,
+                        },
                     ],
                 )
                 .map_err(migrations::db_err)?;

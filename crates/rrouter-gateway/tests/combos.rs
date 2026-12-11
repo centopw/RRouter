@@ -283,3 +283,105 @@ async fn removing_the_last_account_prunes_that_providers_combo_members() {
         "a chain whose only member went is kept as written"
     );
 }
+
+async fn combo_row(h: &H, owner: &str, name: &str) -> Option<Value> {
+    let (status, body) = h.get("/api/combos", &auth_headers(owner)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    body["data"]
+        .as_array()
+        .expect("data")
+        .iter()
+        .find(|row| row["name"] == json!(name))
+        .cloned()
+}
+
+#[tokio::test]
+async fn combo_tier_round_trips_and_never_changes_routing() {
+    let h = harness();
+    let owner = h.setup().await;
+    let models = ["openai/gpt-4.1", "claude/claude-sonnet-4-5"];
+
+    let (status, created) = h
+        .post(
+            "/api/combos",
+            json!({"name": "keep-coding", "models": models, "tier": "subscription"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    assert_eq!(created["tier"], "subscription");
+    assert_eq!(created["strategy"], "fallback", "a tier is not a strategy");
+    assert_eq!(members(&created), models.to_vec());
+
+    let listed = combo_row(&h, &owner, "keep-coding").await.expect("listed");
+    assert_eq!(listed["tier"], "subscription", "{listed}");
+
+    let stored = h
+        .state
+        .store
+        .get_combo("keep-coding")
+        .await
+        .expect("store")
+        .expect("combo");
+    assert_eq!(stored.tier, Some(rrouter_store::ComboTier::Subscription));
+
+    let (status, plain) = h
+        .post(
+            "/api/combos",
+            json!({"name": "plain", "models": ["openai/gpt-4.1"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{plain}");
+    assert_eq!(
+        plain["tier"],
+        Value::Null,
+        "an unlabelled combo has no tier"
+    );
+
+    let (status, moved) = h
+        .post(
+            "/api/combos",
+            json!({"name": "keep-coding", "models": models, "tier": "free"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{moved}");
+    assert_eq!(moved["tier"], "free");
+    assert_eq!(members(&moved), models.to_vec(), "the chain is untouched");
+
+    let (status, kept) = h
+        .post(
+            "/api/combos",
+            json!({"name": "plain", "models": ["openai/gpt-4.1"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{kept}");
+
+    let (status, cleared) = h
+        .post(
+            "/api/combos",
+            json!({"name": "keep-coding", "models": models, "tier": null}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{cleared}");
+    assert_eq!(cleared["tier"], Value::Null, "null clears the label");
+
+    let (status, body) = h
+        .post(
+            "/api/combos",
+            json!({"name": "bad-tier", "models": ["openai/gpt-4.1"], "tier": "premium"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("subscription"),
+        "{body}"
+    );
+}

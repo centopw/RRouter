@@ -497,6 +497,7 @@ pub struct Combo {
     pub models: Vec<String>,
     pub strategy: ComboStrategy,
     pub router_model: Option<String>,
+    pub tier: Option<ComboTier>,
     pub cursor: i64,
     pub created_at: i64,
 }
@@ -506,6 +507,37 @@ pub enum ComboStrategy {
     Fallback,
     RoundRobin,
     Smart,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ComboTier {
+    Subscription,
+    Paid,
+    Free,
+}
+
+impl ComboTier {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Subscription => "subscription",
+            Self::Paid => "paid",
+            Self::Free => "free",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim() {
+            "subscription" => Some(Self::Subscription),
+            "paid" => Some(Self::Paid),
+            "free" => Some(Self::Free),
+            _ => None,
+        }
+    }
+
+    pub fn from_stored(raw: &str) -> Option<Self> {
+        Self::parse(raw)
+    }
 }
 
 impl ComboStrategy {
@@ -2091,7 +2123,7 @@ impl Store {
         crate::store::db_read(self, move |_s, conn| -> Result<Option<Team>> {
             conn.query_row(
                 "SELECT t.id, t.name, t.created_at, t.budget_tokens, t.budget_micros, \
-                        t.budget_window \
+                        t.budget_window, t.allowed_models \
                  FROM teams t JOIN api_keys k ON k.team_id = t.id WHERE k.id = ?1",
                 params![key_id.to_string()],
                 |r| {
@@ -2102,6 +2134,7 @@ impl Store {
                         budget_tokens: r.get_u64(3)?,
                         budget_micros: r.get_u64(4)?,
                         budget_window: BudgetWindow::from_stored(&r.get::<_, String>(5)?),
+                        allowed_models: crate::teams::decode_allowlist(r.get(6)?, 6)?,
                     })
                 },
             )
@@ -3743,11 +3776,11 @@ impl Store {
             let tx = conn
                 .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
                 .map_err(migrations::db_err)?;
-            let existing: Option<(Uuid, i64)> = tx
+            let existing: Option<(Uuid, i64, Option<String>)> = tx
                 .query_row(
-                    "SELECT id, created_at FROM combos WHERE name = ?1",
+                    "SELECT id, created_at, tier FROM combos WHERE name = ?1",
                     params![name],
-                    |r| Ok((uuid_col(r.get(0)?)?, r.get(1)?)),
+                    |r| Ok((uuid_col(r.get(0)?)?, r.get(1)?, r.get(2)?)),
                 )
                 .optional()
                 .map_err(migrations::db_err)?;
@@ -3758,7 +3791,7 @@ impl Store {
                     ));
                 }
             }
-            let (id, created_at) = existing.unwrap_or_else(|| (Uuid::new_v4(), now()));
+            let (id, created_at, tier) = existing.unwrap_or_else(|| (Uuid::new_v4(), now(), None));
             tx.execute(
             "INSERT INTO combos (id, name, models, strategy, router_model, cursor, created_at) \
              VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) \
@@ -3783,11 +3816,39 @@ impl Store {
                 models: unique,
                 strategy,
                 router_model,
+                tier: tier.as_deref().and_then(ComboTier::from_stored),
                 cursor: 0,
                 created_at,
             })
         })
         .await
+    }
+
+    pub async fn set_combo_tier(
+        &self,
+        name: &str,
+        tier: Option<ComboTier>,
+    ) -> Result<Option<Combo>> {
+        let Some(combo) = self.get_combo(name).await? else {
+            return Ok(None);
+        };
+        let stored = combo.stored_name.clone();
+        let text = tier.map(|tier| tier.as_str().to_string());
+        let changed = crate::store::db(self, move |s| -> Result<bool> {
+            let n = s
+                .conn()
+                .execute(
+                    "UPDATE combos SET tier = ?2 WHERE name = ?1",
+                    params![stored, text],
+                )
+                .map_err(migrations::db_err)?;
+            Ok(n > 0)
+        })
+        .await?;
+        if !changed {
+            return Ok(None);
+        }
+        self.get_combo(name).await
     }
 
     pub async fn next_combo_start(&self, name: &str) -> Result<Option<usize>> {
@@ -3842,7 +3903,7 @@ impl Store {
             let name = name_owned.as_str();
 
             let mut stmt = conn
-            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
             .map_err(migrations::db_err)?;
             let want = crate::canonical_ref(name);
             if want.is_empty() {
@@ -3867,7 +3928,7 @@ impl Store {
                 return decode_combo(row).map(Some);
             }
             let mut stmt = conn
-            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
             .map_err(migrations::db_err)?;
             let rows = stmt
                 .query_map([], row_to_combo)
@@ -3888,7 +3949,7 @@ impl Store {
             let rows = {
                 let conn = s.conn();
                 let mut stmt = conn
-                .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at FROM combos ORDER BY name ASC")
+                .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
                 .map_err(migrations::db_err)?;
                 let rows = stmt
                     .query_map([], row_to_combo)
@@ -5763,6 +5824,7 @@ struct RawCombo {
     router_model: Option<String>,
     cursor: i64,
     created_at: i64,
+    tier: Option<String>,
 }
 
 fn row_to_quota_ping(r: &Row<'_>) -> rusqlite::Result<QuotaPing> {
@@ -5808,6 +5870,7 @@ fn row_to_combo(r: &Row<'_>) -> rusqlite::Result<RawCombo> {
         router_model: r.get(4)?,
         cursor: r.get(5)?,
         created_at: r.get(6)?,
+        tier: r.get(7)?,
     })
 }
 
@@ -5827,6 +5890,7 @@ fn decode_combo(raw: RawCombo) -> Result<Combo> {
         models,
         strategy: ComboStrategy::from_stored(&raw.strategy),
         router_model: raw.router_model,
+        tier: raw.tier.as_deref().and_then(ComboTier::from_stored),
         cursor: raw.cursor,
         created_at: raw.created_at,
     })

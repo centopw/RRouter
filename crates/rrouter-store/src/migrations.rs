@@ -4,13 +4,18 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 53;
+pub const SCHEMA_VERSION: i64 = 54;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54,
 ];
+
+const V54: &str = r#"
+ALTER TABLE combos ADD COLUMN tier TEXT;
+ALTER TABLE teams ADD COLUMN allowed_models TEXT;
+"#;
 
 const V53: &str = r#"
 ALTER TABLE usage ADD COLUMN end_user TEXT;
@@ -1254,6 +1259,34 @@ mod tests {
             c.execute(debit, rusqlite::params!["debit-2"]).is_err(),
             "the same request cannot be charged twice"
         );
+    }
+
+    #[test]
+    fn upgrades_from_v53_landing_tier_and_team_allowlist() {
+        let mut c = Connection::open_in_memory().expect("open");
+        at_version(&mut c, 53);
+        assert_eq!(user_version(&c), 53);
+
+        migrate(&mut c).expect("upgrade");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+
+        assert!(has_column(&c, "combos", "tier"), "combos.tier");
+        assert!(
+            has_column(&c, "teams", "allowed_models"),
+            "teams.allowed_models"
+        );
+
+        c.execute(
+            "INSERT INTO teams (id, name, created_at) VALUES ('t', 'Eng', 1)",
+            [],
+        )
+        .expect("team");
+        let allowlist: Option<String> = c
+            .query_row("SELECT allowed_models FROM teams WHERE id = 't'", [], |r| {
+                r.get(0)
+            })
+            .expect("allowlist");
+        assert_eq!(allowlist, None, "an unlabelled team is unrestricted");
     }
 
     #[test]

@@ -22,7 +22,8 @@ POST /api/combos
   "name": "chat-default",
   "models": ["openai/gpt-4.1-mini", "anthropic/claude-haiku-4-5", "openai/gpt-4.1"],
   "strategy": "fallback",
-  "router_model": null
+  "router_model": null,
+  "tier": "subscription"
 }
 ```
 
@@ -32,7 +33,8 @@ The response echoes the stored row, including `strategy`, `router_model` and the
 ```json
 {
   "id": "…", "name": "chat-default", "models": ["openai/gpt-4.1-mini", "..."],
-  "strategy": "fallback", "router_model": null, "cursor": 0, "created_at": 1760000000
+  "strategy": "fallback", "router_model": null, "tier": "subscription",
+  "cursor": 0, "created_at": 1760000000
 }
 ```
 
@@ -45,6 +47,10 @@ The response echoes the stored row, including `strategy`, `router_model` and the
   decision model is `400` (it is never silently downgraded to fallback).
 - `router_model` names a normal model ref (not this combo, to avoid recursion); it must be
   routable through an active connection.
+- `tier` is `subscription`, `paid`, `free` or `null`, and is **a label only**: it records what
+  the chain is expected to spend and never changes routing, ordering or the strategy
+  ([ADR 0097](decisions/0097-curation.md)). Absent `tier` keeps the stored label, `null`
+  clears it, anything else is `400`.
 
 Clients call the combo by name:
 

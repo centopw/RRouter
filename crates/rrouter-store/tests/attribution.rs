@@ -103,6 +103,8 @@ fn open_at_previous_version(dir: &Path) -> Store {
          DROP INDEX IF EXISTS idx_usage_tag_ts; \
          ALTER TABLE usage DROP COLUMN end_user; \
          ALTER TABLE usage DROP COLUMN tag; \
+         ALTER TABLE combos DROP COLUMN tier; \
+         ALTER TABLE teams DROP COLUMN allowed_models; \
          PRAGMA user_version = 52;",
     )
     .expect("rewind to v52");
@@ -122,6 +124,8 @@ fn upgrades_a_v52_database_and_keeps_legacy_rows_null() {
     assert_eq!(user_version(&conn), rrouter_store::SCHEMA_VERSION);
     assert!(column_exists(&conn, "usage", "end_user"));
     assert!(column_exists(&conn, "usage", "tag"));
+    assert!(column_exists(&conn, "combos", "tier"));
+    assert!(column_exists(&conn, "teams", "allowed_models"));
     assert!(index_exists(&conn, "usage", "idx_usage_session_ts"));
     assert!(index_exists(&conn, "usage", "idx_usage_end_user_ts"));
     assert!(index_exists(&conn, "usage", "idx_usage_tag_ts"));

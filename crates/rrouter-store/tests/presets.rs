@@ -814,6 +814,8 @@ fn v29_database_upgrades_to_v30_and_seeds_the_default() {
              ALTER TABLE combos DROP COLUMN strategy; \
              ALTER TABLE combos DROP COLUMN router_model; \
              ALTER TABLE combos DROP COLUMN cursor; \
+             ALTER TABLE combos DROP COLUMN tier; \
+             ALTER TABLE teams DROP COLUMN allowed_models; \
              ALTER TABLE eval_suites DROP COLUMN system_prompt; \
              ALTER TABLE eval_runs DROP COLUMN judge_model; \
              DROP INDEX IF EXISTS idx_api_keys_system_kind; ALTER TABLE api_keys DROP COLUMN kind; ALTER TABLE api_keys DROP COLUMN sealed_secret; ALTER TABLE api_keys DROP COLUMN owner_user_id; ALTER TABLE api_keys DROP COLUMN last_used_at; ALTER TABLE api_keys DROP COLUMN default_group; \

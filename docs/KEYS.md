@@ -17,6 +17,12 @@ Spend is read from the usage table, not a drifting counter. The API Keys page ed
 renames keys, maps models and shows spend. Keys are stored as SHA-256 hashes; plaintext is
 shown once.
 
+A team can carry its own `allowed_models` (same exact refs, `provider/*` globs and bare ids).
+Every key in the team must satisfy both lists, so the effective set is team ∩ key; a model
+the team refuses is `403 team_model_not_allowed`, a key refusal stays `403
+model_not_allowed`. `null` means "no team restriction"; an empty array denies every model
+([ADR 0097](decisions/0097-curation.md)).
+
 During setup, save the client key before continuing to the first request. The test sends
 a short chat completion using that key. If you run the example from a separate client,
 the wizard checks the usage log for a successful inference on the same key. In Quick

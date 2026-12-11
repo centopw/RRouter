@@ -4,7 +4,7 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::State;
 use axum::response::Response;
-use serde_json::json;
+use serde_json::{json, Value};
 
 use super::{admin_error, body_json, ok_json};
 use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
@@ -125,6 +125,7 @@ fn combo_view(c: &rrouter_store::Combo, metadata: &ComboMetadata) -> serde_json:
         "models": c.models,
         "strategy": c.strategy.as_str(),
         "router_model": c.router_model,
+        "tier": c.tier.map(rrouter_store::ComboTier::as_str),
         "cursor": c.cursor,
         "created_at": c.created_at,
         "members": metadata.members_json(),
@@ -195,19 +196,66 @@ pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response 
         None => rrouter_store::ComboStrategy::Fallback,
     };
     let router_model = value.get("router_model").and_then(|v| v.as_str());
+    let tier = match parse_tier(&value) {
+        Ok(tier) => tier,
+        Err(e) => return admin_error(&e),
+    };
     match state
         .store
         .upsert_combo_with(&name, &models, strategy, router_model)
         .await
     {
-        Ok(combo) => match RegistrySnapshot::load(&state).await {
-            Ok(snapshot) => ok_json(combo_view(
-                &combo,
-                &combo_meta::combo_metadata(&snapshot.index(), &combo),
-            )),
+        Ok(combo) => match apply_tier(&state, &combo, tier).await {
+            Ok(combo) => match RegistrySnapshot::load(&state).await {
+                Ok(snapshot) => ok_json(combo_view(
+                    &combo,
+                    &combo_meta::combo_metadata(&snapshot.index(), &combo),
+                )),
+                Err(e) => admin_error(&e),
+            },
             Err(e) => admin_error(&e),
         },
         Err(e) => admin_error(&e),
+    }
+}
+
+enum TierPatch {
+    Keep,
+    Clear,
+    Set(rrouter_store::ComboTier),
+}
+
+fn parse_tier(value: &Value) -> Result<TierPatch, rrouter_core::Error> {
+    match value.get("tier") {
+        None => Ok(TierPatch::Keep),
+        Some(Value::Null) => Ok(TierPatch::Clear),
+        Some(Value::String(raw)) => rrouter_store::ComboTier::parse(raw)
+            .map(TierPatch::Set)
+            .ok_or_else(|| {
+                rrouter_core::Error::BadRequest(format!(
+                    "unknown combo tier {raw:?}; use subscription, paid or free"
+                ))
+            }),
+        Some(_) => Err(rrouter_core::Error::BadRequest(
+            "tier must be subscription, paid, free or null".into(),
+        )),
+    }
+}
+
+async fn apply_tier(
+    state: &AppState,
+    combo: &rrouter_store::Combo,
+    patch: TierPatch,
+) -> Result<rrouter_store::Combo, rrouter_core::Error> {
+    let tier = match patch {
+        TierPatch::Keep => return Ok(combo.clone()),
+        TierPatch::Clear => None,
+        TierPatch::Set(tier) => Some(tier),
+    };
+    match state.store.set_combo_tier(&combo.stored_name, tier).await {
+        Ok(Some(updated)) => Ok(updated),
+        Ok(None) => Ok(combo.clone()),
+        Err(e) => Err(e),
     }
 }
 

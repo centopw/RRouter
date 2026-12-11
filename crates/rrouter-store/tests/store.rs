@@ -267,9 +267,11 @@ const UNDO_AFTER_V24: &str = "\
     ALTER TABLE combos DROP COLUMN strategy; \
     ALTER TABLE combos DROP COLUMN router_model; \
     ALTER TABLE combos DROP COLUMN cursor; \
+    ALTER TABLE combos DROP COLUMN tier; \
     ALTER TABLE combos DROP COLUMN legacy_names; \
     ALTER TABLE model_aliases DROP COLUMN legacy_names; \
-    ALTER TABLE usage DROP COLUMN legacy_names; ";
+    ALTER TABLE usage DROP COLUMN legacy_names; \
+    ALTER TABLE teams DROP COLUMN allowed_models; ";
 
 fn rewind_past_v24(conn: &rusqlite::Connection) {
     conn.execute_batch(UNDO_AFTER_V24)
