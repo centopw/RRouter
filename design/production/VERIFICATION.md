@@ -288,8 +288,14 @@ Two harnesses, split by what each can measure:
    decoder at 1-byte and 8 KiB chunking; guards F13/F15 regressions at PR time when run
    manually and nightly when scheduled.
 
-`bench.rs` needs a `[[bin]]` entry in `crates/rrouter-gateway/Cargo.toml`, which no impl
-slice owns (§9).
+**Landed 2026-12-11:** `crates/rrouter-gateway/src/bin/bench.rs` (`mock`, `run`,
+`compare`; `bench soak` above is still `scripts/soak.sh`), the `[[bin]] bench` entry in
+`crates/rrouter-gateway/Cargo.toml`, `crates/rrouter-translate/benches/codec.rs` with
+`criterion` as a dev-dependency only (not in the lock before this change; dev-only, so no
+release binary links it), and `scripts/bench.sh`, which is the §6.4 procedure end to end:
+release build, mock, seeded key + connection, direct-then-gateway chat and stream, the
+c=32 vs c=256 scaling pair, `compare`, artifacts under `$BENCH_OUT`
+(`BENCH_REPEATS` picks the median-p99 run).
 
 ### 6.4 Baseline procedure
 
@@ -314,7 +320,27 @@ RROUTER_DATA_DIR=$(mktemp -d) ./target/release/rrouter &
 
 | Date | Runner | Profile | p50 | p99 | Notes |
 | --- | --- | --- | --- | --- | --- |
-| — | — | — | unmeasured | unmeasured | no harness exists yet; first run fills this table |
+| 2026-12-11 | r3-bench, macOS arm64 (three peer agents compiling), release | direct chat, c=32, 30k | 0.42 ms | 4.0 ms | mock only; 41.6k req/s |
+| 2026-12-11 | ″ | gateway chat, c=32, 30k | 46.2 ms | 129.4 ms | +45.8 ms p50; 635 req/s; 0 errors |
+| 2026-12-11 | ″ | direct stream, c=32, 10k | 0.43 ms (TTFB 0.35 ms) | 1.1 ms (TTFB 0.87 ms) | 66.4k streams/s |
+| 2026-12-11 | ″ | gateway stream, c=32, 10k | 45.3 ms (TTFB 45.0 ms) | 99.5 ms (TTFB 99.2 ms) | 650 streams/s; 0 errors |
+| 2026-12-11 | ″ | gateway chat, c=256, 30k | 324.5 ms | 545.6 ms | 768 req/s; scaling ratio 4.22× vs c=32 |
+| 2026-12-11 | ″ | codec, criterion | — | — | `sse_codec` 8 KiB chunks 3.08 µs for 2 KiB (≈0.66 GB/s) meets ≥ 50 MB/s; 1 B chunks 59.1 µs (≈35 MB/s) misses it |
+
+The first run is a baseline, not a pass: 635 req/s at c=32 is 4.7× short of the 3,000
+target, p99 is 13× over the 10 ms bound, and the c=256 scaling ratio (4.22×) is over its
+4× bound. The shape of the miss is the finding: throughput saturates at ≈950 req/s by
+c=8 and stays flat through c=32 (`bench run` chat, 300 requests, no API key), so the
+ceiling is a serialized ≈1.0 ms per request rather than the proxy. With API-key
+verification on the request path the serialized unit is ≈1.6 ms (635 req/s); both
+`Store::verify_api_key` and the usage write go through the store's single `Sql`
+connection, so the reader pool in #47 is the suspect, not the HTTP path. Entering
+concurrency therefore multiplies latency almost linearly while throughput stays flat,
+which is exactly what the c=256 row shows. RSS 126 MB at c=32 is over the 120 MiB bound
+and was sampled under load, not idle, so the idle bound is still unmeasured. Harness
+caveat: peer agents were compiling on the same host, so absolute numbers deserve a quiet
+host rerun before the table is read as a release decision; the direct run stayed 60×
+faster than the gateway, so the delta itself is not a client bottleneck.
 
 ---
 
