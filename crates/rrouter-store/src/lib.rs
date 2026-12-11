@@ -53,3 +53,7 @@ pub use webhooks::{
     MAX_PAYLOAD_LEN, MAX_SECRET_ENV_LEN, MAX_URL_LEN, MAX_WEBHOOKS, OUTBOX_RETENTION_SECS,
     STATUS_DEAD, STATUS_DELIVERED, STATUS_DELIVERING, STATUS_PENDING, STATUS_UNMATCHED,
 };
+
+pub fn sqlite_memstatus_disabled() -> bool {
+    read_pool::memstatus_disabled()
+}
