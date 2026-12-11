@@ -18,6 +18,10 @@ otel = [
 name = "rrouter"
 path = "src/main.rs"
 
+[[bin]]
+name = "bench"
+path = "src/bin/bench.rs"
+
 [dependencies]
 rrouter-core.workspace = true
 rrouter-rtk.workspace = true
