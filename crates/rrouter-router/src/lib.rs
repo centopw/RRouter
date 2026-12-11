@@ -8,6 +8,7 @@ pub mod health;
 pub mod planner;
 pub mod policy;
 pub mod retry;
+pub mod rules;
 pub mod stream_dispatch;
 
 pub use breaker::{Breaker, BreakerState};
@@ -18,13 +19,16 @@ pub use dispatch::{AttemptOutcome, Dispatcher, DEFAULT_MAX_ATTEMPTS};
 pub use free_mode::FreeRotation;
 pub use planner::{
     canary_seed, estimate_prompt_tokens, request_models, requested_max_tokens, retain_by_context,
-    CanaryRule, ContextFit, ContextLengthExceeded, PlanRequest, Planner, Strategy,
+    BusyGuard, CanaryRule, ContextFit, ContextLengthExceeded, PlanRequest, Planner, Strategy,
     CONTEXT_LENGTH_EXCEEDED,
 };
 pub use policy::{candidate_allowed, model_allowed, DataCollection, ProviderPolicy, ProviderSort};
 pub use retry::{
     classify, retry_after, ClassRules, ErrorClass, FailurePolicy, RetryAction,
     DEFAULT_RETRY_AFTER_CEILING_SECS,
+};
+pub use rules::{
+    Decision as RuleDecision, Rule, RuleAction, RuleContext, RuleFile, RuleSet, RULES_VERSION,
 };
 pub use stream_dispatch::{
     peek_first_frame, with_idle_timeout, ByteStream, Peeked, StreamVerdict, PEEK_LIMIT,

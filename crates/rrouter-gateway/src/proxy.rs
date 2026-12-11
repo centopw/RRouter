@@ -370,6 +370,7 @@ async fn combo_rotation(
     state: &Arc<AppState>,
     model: &str,
     canonical: &ChatRequest,
+    affinity: u64,
     key: Option<Uuid>,
     trace: &RequestTrace,
 ) -> Result<Option<usize>> {
@@ -380,7 +381,7 @@ async fn combo_rotation(
         rrouter_store::ComboStrategy::Fallback => Ok(None),
         rrouter_store::ComboStrategy::RoundRobin => Ok(match combo.models.len() {
             0 => Some(0),
-            count => Some((affinity_of(canonical) % count as u64) as usize),
+            count => Some((affinity % count as u64) as usize),
         }),
         rrouter_store::ComboStrategy::Smart => Ok(Some(
             smart_start(state, &name, &combo, canonical, key, trace).await?,
@@ -1873,7 +1874,20 @@ async fn handle(
             canonical = rrouter_translate::parse_request(inbound, &body)?;
         }
     }
-    let policy = provider_policy(&body, headers)?;
+    let mut policy = provider_policy(&body, headers)?;
+    let routing = state.config.routing();
+    let mut model = model;
+    apply_rules(
+        &routing.rules,
+        &mut model,
+        &mut policy,
+        caller.key_id(),
+        caller.team_id(),
+        Some(headers),
+        &body,
+    )?;
+    divert_on_budget(state, &routing, caller.key_id(), &mut model).await?;
+    trace.set_model(&model);
     if let Err(err) = admit_model_or_explain(state, &caller, &model, trace).await {
         return try_free_fallback(
             state,
@@ -1920,9 +1934,10 @@ async fn handle(
         );
     }
     let key_id = caller.key_id();
-    let affinity = affinity_of(&canonical);
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
-    let combo_start = combo_rotation(state, &model, &canonical, key_id, trace).await?;
+    let combo_start = combo_rotation(state, &model, &canonical, affinity, key_id, trace).await?;
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(&body)?;
     let fit = rrouter_router::ContextFit {
@@ -2356,7 +2371,8 @@ pub async fn complete_for(
     };
     let canonical = rrouter_translate::parse_request(inbound, body)?;
     let model = state.mapped_model(key, &canonical.model).await?;
-    let combo_start = combo_rotation(state, &model, &canonical, key, &trace).await?;
+    let affinity = affinity_of(&canonical);
+    let combo_start = combo_rotation(state, &model, &canonical, affinity, key, &trace).await?;
     complete_traced(
         state,
         inbound,
@@ -2398,7 +2414,23 @@ async fn complete_traced(
     trace.set_requested_model(&canonical.model);
     trace.set_reasoning_effort(body);
     let config = state.config.load();
-    let affinity = affinity_of(&canonical);
+    let routing = state.config.routing();
+    let mut model = model;
+    let mut policy_owned = policy.cloned();
+    apply_rules(
+        &routing.rules,
+        &mut model,
+        &mut policy_owned,
+        key,
+        team_id,
+        client,
+        body,
+    )?;
+    divert_on_budget(state, &routing, key, &mut model).await?;
+    trace.set_model(&model);
+    let affinity = client
+        .and_then(|headers| session_affinity(headers, routing.session_header.as_deref(), key))
+        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(body)?;
@@ -2417,7 +2449,7 @@ async fn complete_traced(
                 stream: canonical.stream,
                 affinity: Some(affinity),
                 strategy: config.strategy,
-                policy,
+                policy: policy_owned.as_ref(),
                 allowed_models,
                 team_id,
                 canary: config.canary.as_ref(),
@@ -2679,6 +2711,103 @@ async fn reassemble_stream(
         finish_reason: finish,
         usage,
     })
+}
+
+#[allow(clippy::too_many_arguments)]
+fn apply_rules(
+    rules: &rrouter_router::RuleSet,
+    model: &mut String,
+    policy: &mut Option<ProviderPolicy>,
+    key: Option<Uuid>,
+    team: Option<Uuid>,
+    headers: Option<&HeaderMap>,
+    body: &Value,
+) -> Result<()> {
+    if rules.is_empty() {
+        return Ok(());
+    }
+    let owned: Vec<(String, String)> = headers
+        .map(|headers| {
+            rules
+                .header_names()
+                .iter()
+                .filter_map(|name| {
+                    headers
+                        .get(name.as_str())
+                        .and_then(|value| value.to_str().ok())
+                        .map(|value| (name.clone(), value.to_string()))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let refs: Vec<(&str, &str)> = owned
+        .iter()
+        .map(|(name, value)| (name.as_str(), value.as_str()))
+        .collect();
+    let ctx = rrouter_router::RuleContext {
+        model,
+        key_id: key,
+        team_id: team,
+        headers: &refs,
+        prompt_tokens: rrouter_router::estimate_prompt_tokens(body),
+    };
+    let Some((rule, decision)) = rules.evaluate(&ctx) else {
+        return Ok(());
+    };
+    tracing::info!(rule = %rule.id, model = %ctx.model, "routing rule matched");
+    match decision {
+        rrouter_router::RuleDecision::Route(target) => *model = target,
+        rrouter_router::RuleDecision::Reject(message) => {
+            return Err(Error::Forbidden {
+                code: "routing_rule",
+                message,
+            })
+        }
+        rrouter_router::RuleDecision::Providers(order) => {
+            *policy = Some(ProviderPolicy {
+                order,
+                ..policy.clone().unwrap_or_default()
+            });
+        }
+    }
+    Ok(())
+}
+
+async fn divert_on_budget(
+    state: &Arc<AppState>,
+    routing: &crate::config::RoutingSettings,
+    key: Option<Uuid>,
+    model: &mut String,
+) -> Result<()> {
+    let Some(target) = routing.budget_diversion_model.as_deref() else {
+        return Ok(());
+    };
+    if routing.budget_diversion_percent == 0 {
+        return Ok(());
+    }
+    let Some(used) = state.budget_pressure(key).await? else {
+        return Ok(());
+    };
+    if used >= routing.budget_diversion_percent {
+        tracing::info!(model = %model, diversion = %target, used_percent = used, "budget threshold reached; diverting");
+        *model = target.to_string();
+    }
+    Ok(())
+}
+
+fn session_affinity(headers: &HeaderMap, header: Option<&str>, key: Option<Uuid>) -> Option<u64> {
+    let name = header?;
+    let value = headers.get(name)?.to_str().ok()?;
+    if value.is_empty() {
+        return None;
+    }
+    let mut material = Vec::with_capacity(value.len() + 17);
+    if let Some(key) = key {
+        material.extend_from_slice(key.as_bytes());
+    }
+    material.push(0);
+    material.extend_from_slice(value.as_bytes());
+    Some(rrouter_router::canary_seed(&material))
 }
 
 fn affinity_of(req: &ChatRequest) -> u64 {
@@ -4099,6 +4228,7 @@ impl Attempt<'_> {
         candidate: &Candidate,
         trace: &AttemptTrace,
     ) -> Result<(reqwest::Response, Dialect)> {
+        let _busy = self.state.planner.enter_busy(candidate.connection);
         let prepared = self.prepare(candidate, trace).await?;
         let dialect = prepared.dialect;
         match self.post_repairing(candidate, &prepared).await {
@@ -6033,6 +6163,57 @@ fn embeddings_url(base_url: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn ruleset(json: &str) -> rrouter_router::RuleSet {
+        serde_json::from_str::<rrouter_router::rules::RuleFile>(json)
+            .expect("rule file")
+            .into_set()
+            .expect("rules")
+    }
+
+    #[test]
+    fn a_rule_rewrites_the_model_and_can_replace_the_provider_order() {
+        let body = serde_json::json!({"model": "gpt-4.1", "messages": []});
+        let set = ruleset(
+            r#"{"rules":[
+                {"id":"block","match":{"header":{"name":"x-tier","value":"blocked"}},"action":{"reject":"not served"}}
+            ]}"#,
+        );
+        let mut model = "gpt-4.1".to_string();
+        let mut policy = None;
+        let mut headers = HeaderMap::new();
+        headers.insert("x-tier", HeaderValue::from_static("blocked"));
+        let err = apply_rules(
+            &set,
+            &mut model,
+            &mut policy,
+            None,
+            None,
+            Some(&headers),
+            &body,
+        )
+        .expect_err("blocked tier");
+        assert!(err.to_string().contains("not served"), "{err}");
+
+        let set = ruleset(
+            r#"{"rules":[{"id":"cheap","match":{"model":"gpt-4*"},"action":{"route":"openai/gpt-4.1-mini"}}]}"#,
+        );
+        let mut model = "gpt-4.1".to_string();
+        let mut policy = None;
+        apply_rules(&set, &mut model, &mut policy, None, None, None, &body).expect("route");
+        assert_eq!(model, "openai/gpt-4.1-mini");
+        assert!(policy.is_none());
+
+        let set = ruleset(
+            r#"{"rules":[{"id":"order","match":{"model":"openai/gpt-4.1-mini"},"action":{"providers":["github","openai"]}}]}"#,
+        );
+        apply_rules(&set, &mut model, &mut policy, None, None, None, &body).expect("order");
+        assert_eq!(model, "openai/gpt-4.1-mini");
+        assert_eq!(
+            policy.as_ref().map(|policy| policy.order.clone()),
+            Some(vec!["github".to_string(), "openai".to_string()])
+        );
+    }
 
     #[test]
     fn published_efforts_rewrite_the_outbound_effort_on_both_openai_wires() {

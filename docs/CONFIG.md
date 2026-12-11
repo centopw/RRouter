@@ -51,7 +51,7 @@ Every key is optional and matches the environment variable in lowercase:
 | `semantic_cache_ttl_secs` | `RROUTER_SEMANTIC_CACHE_TTL_SECS` | clamped to 1–86400, default 3600 |
 | `semantic_cache_max_entries` | `RROUTER_SEMANTIC_CACHE_MAX_ENTRIES` | clamped to 1–100000, default 1000 |
 | `shutdown_grace_secs` | `RROUTER_SHUTDOWN_GRACE_SECS` | `0` waits indefinitely |
-| `strategy` | `RROUTER_STRATEGY` | `priority`, `weighted`, `least_latency`, `cheapest` |
+| `strategy` | `RROUTER_STRATEGY` | `priority`, `weighted`, `least_latency`, `least_busy`, `usage_based`, `cheapest` |
 | `cache` | `RROUTER_CACHE` | `off`, `sqlite` |
 | `cache_ttl_secs` | `RROUTER_CACHE_TTL_SECS` | clamped to 1–86400 |
 | `cache_max_entries` | `RROUTER_CACHE_MAX_ENTRIES` | clamped to 1–100000 |
@@ -60,6 +60,10 @@ Every key is optional and matches the environment variable in lowercase:
 | `access_log` | `RROUTER_ACCESS_LOG` | |
 | `cache_breakpoints` | `RROUTER_CACHE_BREAKPOINTS` | default `true`; insert Anthropic prompt-cache breakpoints automatically when a request is re-encoded; reloadable |
 | `health_probe_interval_secs` | `RROUTER_HEALTH_PROBE_INTERVAL_SECS` | default 30; `0` disables the paid-path liveness probe; clamped to 0–86400; reloadable |
+| `session_header` | — | default `x-rrouter-session`; the request header whose value pins a session to one candidate (combo member or account) while it stays healthy; `""` disables; reloadable |
+| `budget_diversion_percent` | — | `0`–`100`, default `0` (off); when a key or team budget is at or above this share of its limit, the request is diverted instead of rejected; reloadable |
+| `budget_diversion_model` | — | the route a budget-diverted request goes to (for example `free`); required for diversion to happen; reloadable |
+| `rules` | — | ordered, versioned conditional routing rules, see below; reloadable |
 | `failure_policy` | — | nested error-class retry policy, see below; restart-only |
 | `health` | — | nested candidate-health settings, see below; restart-only |
 | `egress` | `RROUTER_EGRESS_POOL` | nested `{"pool":[…]}`; the free-mode egress pool, see below |
@@ -73,6 +77,60 @@ OpenTelemetry export settings (`RROUTER_OTEL_ENDPOINT`, `RROUTER_OTEL_SERVICE_NA
 `RROUTER_OTEL_SAMPLE_RATIO`) are **environment-only**: they are read only by builds with
 the `otel` cargo feature, and the config file loader rejects them as unknown keys rather
 than silently ignoring them. See [TELEMETRY.md](TELEMETRY.md) §6.
+
+## Routing rules
+
+`rules` is an ordered, versioned list evaluated once per chat request, before planning.
+The first rule whose every match field holds decides the request; later rules are not
+consulted.
+
+```json
+{
+  "rules": {
+    "version": 1,
+    "rules": [
+      {"id": "blocked-tier",
+       "match": {"header": {"name": "x-tier", "value": "blocked"}},
+       "action": {"reject": "this tier is not served here"}},
+      {"id": "long-to-cheap",
+       "match": {"model": "gpt-4*", "min_prompt_tokens": 50000},
+       "action": {"route": "free/gpt-4o-mini"}},
+      {"id": "team-first",
+       "match": {"team": "9f1c…"},
+       "action": {"providers": ["anthropic", "openai"]}}
+    ]
+  }
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `id` | unique, non-empty; the matched id is logged |
+| `match.model` | glob over the requested model id (`*` and `?`), e.g. `gpt-4*` or `openai/*` |
+| `match.key` | API key id (uuid) |
+| `match.team` | team id (uuid) |
+| `match.header` | `name` (case-insensitive) plus an optional exact `value` |
+| `match.min_prompt_tokens` / `max_prompt_tokens` | inclusive bounds on the estimated prompt size |
+| `action.route` | replace the requested model before planning (alias, combo, `free/…` ref) |
+| `action.providers` | replace the request's provider order (`provider.order`) for this request |
+| `action.reject` | answer 403 `routing_rule` before the provider is contacted |
+
+All match fields in a rule must hold; at least one is required. Exactly one action is
+required. `version` is `1` only. The list is validated when the file loads and again on
+reload: unknown fields, duplicate ids, an unknown version, an empty match, a malformed
+header name, a non-uuid key/team, `min_prompt_tokens` above `max_prompt_tokens`, and a
+missing or doubled action all refuse the load with the offending rule index. A rule change
+is reloadable.
+
+## Budget diversion
+
+With `budget_diversion_percent` set, a request from a key (or team) that has spent at least
+that share of its token or cost budget is planned against `budget_diversion_model` instead
+of being rejected at the limit. Diversion is best-effort: if the diverted route cannot be
+planned, the request fails as before, and a request at 100% still answers `budget_exhausted`
+when no diversion target is configured. This is the same free-pool fallback that a 429 or
+a `budget_exhausted` triggers, moved earlier so the request is never attempted against a
+paid provider.
 
 ## Failure policy
 
@@ -278,7 +336,7 @@ is bookkeeping, not behaviour.
 
 | Class | Fields |
 | --- | --- |
-| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token`, `cache_breakpoints`, `health_probe_interval_secs` |
+| Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token`, `cache_breakpoints`, `health_probe_interval_secs`, `session_header`, `budget_diversion_percent`, `budget_diversion_model`, `rules` |
 | Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs`, `failure_policy`, `health` |
 | Rejected at reload | `allow_remote_admin: false` on a non-loopback bind, and `allow_remote_admin: true` without `admin_token` (or dropping the token while the flag is on) — the same combinations startup refuses, so adopting them would silently disconnect the admin API |
 

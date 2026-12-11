@@ -388,6 +388,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/app/", get(ui::app_index))
         .route("/app/{*path}", get(ui::app_asset))
         .merge(ops)
+        .merge(routes::ollama::router())
         .route("/{*path}", get(ui::asset))
         .nest("/api", api)
         .with_state(Arc::clone(&state))

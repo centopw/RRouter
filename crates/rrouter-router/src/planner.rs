@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use rrouter_core::{Dialect, Error, Result};
@@ -244,6 +245,8 @@ pub enum Strategy {
     Priority,
     Weighted,
     LeastLatency,
+    LeastBusy,
+    UsageBased,
     Cheapest,
 }
 
@@ -253,6 +256,8 @@ impl Strategy {
             "priority" => Some(Self::Priority),
             "weighted" => Some(Self::Weighted),
             "least_latency" => Some(Self::LeastLatency),
+            "least_busy" => Some(Self::LeastBusy),
+            "usage_based" => Some(Self::UsageBased),
             "cheapest" => Some(Self::Cheapest),
             _ => None,
         }
@@ -263,6 +268,8 @@ impl Strategy {
             Self::Priority => "priority",
             Self::Weighted => "weighted",
             Self::LeastLatency => "least_latency",
+            Self::LeastBusy => "least_busy",
+            Self::UsageBased => "usage_based",
             Self::Cheapest => "cheapest",
         }
     }
@@ -502,6 +509,59 @@ pub fn retain_by_context(
 pub struct Planner {
     cursor: AtomicU64,
     free: FreeRotation,
+    busy: Arc<Busy>,
+    windows: Arc<WindowsCache>,
+}
+
+#[derive(Debug, Default)]
+struct Busy {
+    counts: Mutex<HashMap<Uuid, u32>>,
+}
+
+impl Busy {
+    fn enter(self: &Arc<Self>, connection: Uuid) -> BusyGuard {
+        let mut counts = self.counts.lock().unwrap_or_else(|p| p.into_inner());
+        *counts.entry(connection).or_insert(0) += 1;
+        BusyGuard {
+            busy: Arc::clone(self),
+            connection,
+        }
+    }
+
+    fn snapshot(&self) -> HashMap<Uuid, u32> {
+        self.counts
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+}
+
+pub struct BusyGuard {
+    busy: Arc<Busy>,
+    connection: Uuid,
+}
+
+impl Drop for BusyGuard {
+    fn drop(&mut self) {
+        let mut counts = self.busy.counts.lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(count) = counts.get_mut(&self.connection) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                counts.remove(&self.connection);
+            }
+        }
+    }
+}
+
+type Windows = Arc<HashMap<(String, String), u32>>;
+
+type CachedWindows = Option<(u64, Instant, Windows)>;
+
+#[derive(Debug, Default)]
+struct WindowsCache {
+    generation: AtomicU64,
+    loads: AtomicU64,
+    cached: Mutex<CachedWindows>,
 }
 
 impl Default for Planner {
@@ -515,6 +575,8 @@ impl Planner {
         Self {
             cursor: AtomicU64::new(0),
             free: FreeRotation::new(),
+            busy: Arc::new(Busy::default()),
+            windows: Arc::new(WindowsCache::default()),
         }
     }
 
@@ -522,7 +584,52 @@ impl Planner {
         Self {
             cursor: AtomicU64::new(0),
             free,
+            busy: Arc::new(Busy::default()),
+            windows: Arc::new(WindowsCache::default()),
         }
+    }
+
+    pub fn enter_busy(&self, connection: Uuid) -> BusyGuard {
+        self.busy.enter(connection)
+    }
+
+    pub fn invalidate_models(&self) {
+        self.windows.generation.fetch_add(1, Ordering::Relaxed);
+        let mut cached = self
+            .windows
+            .cached
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *cached = None;
+    }
+
+    pub fn windows_loads(&self) -> u64 {
+        self.windows.loads.load(Ordering::Relaxed)
+    }
+
+    async fn cached_context_windows(&self, store: &Store) -> Result<Windows> {
+        let generation = self.windows.generation.load(Ordering::Relaxed);
+        {
+            let cached = self
+                .windows
+                .cached
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            if let Some((at, loaded_at, windows)) = cached.as_ref() {
+                if *at == generation && loaded_at.elapsed() < WINDOWS_MAX_AGE {
+                    return Ok(Arc::clone(windows));
+                }
+            }
+        }
+        let loaded = Arc::new(context_windows(store).await?);
+        self.windows.loads.fetch_add(1, Ordering::Relaxed);
+        let mut cached = self
+            .windows
+            .cached
+            .lock()
+            .unwrap_or_else(|p| p.into_inner());
+        *cached = Some((generation, Instant::now(), Arc::clone(&loaded)));
+        Ok(loaded)
     }
 
     pub fn free_rotation(&self) -> &FreeRotation {
@@ -730,6 +837,19 @@ impl Planner {
             Strategy::LeastLatency => store.connection_latencies().await?,
             _ => HashMap::new(),
         };
+        let usage = match strategy {
+            Strategy::UsageBased => {
+                let since = now_unix() - USAGE_WINDOW_SECS;
+                store
+                    .account_usage_by_connection(Some(since))
+                    .await?
+                    .into_iter()
+                    .map(|(connection, usage)| (connection, usage.tokens))
+                    .collect()
+            }
+            _ => HashMap::new(),
+        };
+        let busy = self.busy.snapshot();
         let mut candidates = Vec::with_capacity(active.len());
         let offset = affinity.unwrap_or_else(|| self.next_offset());
         let target_count = seen_pairs.len();
@@ -793,6 +913,8 @@ impl Planner {
                             Strategy::Priority | Strategy::Cheapest => rotate(group, offset),
                             Strategy::Weighted => weighted_order(group, offset),
                             Strategy::LeastLatency => latency_order(group, &latencies),
+                            Strategy::LeastBusy => busy_order(group, &busy),
+                            Strategy::UsageBased => usage_order(group, &usage),
                         }
                     }
                     group_start = group_end;
@@ -975,9 +1097,9 @@ impl Planner {
     ) -> Result<Plan> {
         let max_tokens = fit.max_tokens.unwrap_or(0);
         let windows = if fit.prompt_tokens + max_tokens == 0 {
-            HashMap::new()
+            Arc::new(HashMap::new())
         } else {
-            context_windows(store).await?
+            self.cached_context_windows(store).await?
         };
         let mut chain: Vec<&str> = Vec::with_capacity(fit.models.len() + 1);
         chain.push(req.model);
@@ -1550,6 +1672,28 @@ fn quota_utilization(state: &AccountQuotaState) -> f64 {
     ratio(state.usage.requests, state.quota.max_requests)
         .max(ratio(state.usage.tokens, state.quota.max_tokens))
         .max(ratio(state.usage.cost_micros, state.quota.max_cost_micros))
+}
+
+const USAGE_WINDOW_SECS: i64 = 3_600;
+
+const WINDOWS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+
+fn busy_order(group: &mut [&Connection], busy: &HashMap<Uuid, u32>) {
+    group.sort_by_key(|connection| {
+        (
+            busy.get(&connection.id).copied().unwrap_or(0),
+            connection.id,
+        )
+    });
+}
+
+fn usage_order(group: &mut [&Connection], usage: &HashMap<Uuid, u64>) {
+    group.sort_by_key(|connection| {
+        (
+            usage.get(&connection.id).copied().unwrap_or(0),
+            connection.id,
+        )
+    });
 }
 
 fn headroom_order(candidates: &mut [Candidate], headroom: &HashMap<Uuid, f64>) {

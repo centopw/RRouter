@@ -200,6 +200,10 @@ pub struct RoutingSettings {
     pub health: rrouter_router::health::HealthConfig,
     pub cache_breakpoints: bool,
     pub health_probe_interval_secs: u64,
+    pub session_header: Option<String>,
+    pub budget_diversion_percent: u8,
+    pub budget_diversion_model: Option<String>,
+    pub rules: rrouter_router::RuleSet,
 }
 
 impl Default for RoutingSettings {
@@ -209,6 +213,10 @@ impl Default for RoutingSettings {
             health: rrouter_router::health::HealthConfig::default().sanitized(),
             cache_breakpoints: true,
             health_probe_interval_secs: DEFAULT_HEALTH_PROBE_INTERVAL_SECS,
+            session_header: Some(DEFAULT_SESSION_HEADER.to_string()),
+            budget_diversion_percent: 0,
+            budget_diversion_model: None,
+            rules: rrouter_router::RuleSet::empty(),
         }
     }
 }
@@ -242,6 +250,38 @@ impl RoutingSettings {
                 "health_probe_interval_secs",
                 self.health_probe_interval_secs.to_string(),
                 candidate.health_probe_interval_secs.to_string(),
+            );
+        }
+        if self.session_header != candidate.session_header {
+            push_changed(
+                &mut plan,
+                "session_header",
+                describe_session_header(&self.session_header),
+                describe_session_header(&candidate.session_header),
+            );
+        }
+        if self.budget_diversion_percent != candidate.budget_diversion_percent {
+            push_changed(
+                &mut plan,
+                "budget_diversion_percent",
+                self.budget_diversion_percent.to_string(),
+                candidate.budget_diversion_percent.to_string(),
+            );
+        }
+        if self.budget_diversion_model != candidate.budget_diversion_model {
+            push_changed(
+                &mut plan,
+                "budget_diversion_model",
+                self.budget_diversion_model.clone().unwrap_or_default(),
+                candidate.budget_diversion_model.clone().unwrap_or_default(),
+            );
+        }
+        if self.rules != candidate.rules {
+            push_changed(
+                &mut plan,
+                "rules",
+                self.rules.rules.len().to_string(),
+                candidate.rules.rules.len().to_string(),
             );
         }
         plan
@@ -1270,6 +1310,17 @@ impl Config {
                 .sanitized(),
             cache_breakpoints,
             health_probe_interval_secs,
+            session_header: session_header_setting(file.as_ref(), &mut problems),
+            budget_diversion_percent: budget_diversion_percent_setting(
+                file.as_ref(),
+                &mut problems,
+            ),
+            budget_diversion_model: budget_diversion_model_setting(file.as_ref()),
+            rules: file
+                .as_ref()
+                .and_then(FileLayer::rules)
+                .cloned()
+                .unwrap_or_else(rrouter_router::RuleSet::empty),
         };
 
         #[cfg(feature = "otel")]
@@ -1453,12 +1504,56 @@ fn log_format_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> LogFormat
     }
 }
 
+const DEFAULT_SESSION_HEADER: &str = "x-rrouter-session";
+
+fn describe_session_header(value: &Option<String>) -> String {
+    value.clone().unwrap_or_default()
+}
+
+fn session_header_setting(file: Option<&FileLayer>, problems: &mut Vec<String>) -> Option<String> {
+    let Some(raw) = file.and_then(FileLayer::session_header) else {
+        return Some(DEFAULT_SESSION_HEADER.to_string());
+    };
+    if raw.is_empty() {
+        return None;
+    }
+    let name = raw.trim().to_ascii_lowercase();
+    let valid = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
+    if !valid {
+        problems.push(format!("session_header {raw:?} is not an HTTP header name"));
+        return Some(DEFAULT_SESSION_HEADER.to_string());
+    }
+    Some(name)
+}
+
+fn budget_diversion_percent_setting(file: Option<&FileLayer>, problems: &mut Vec<String>) -> u8 {
+    match file.and_then(FileLayer::budget_diversion_percent) {
+        None => 0,
+        Some(percent) if percent <= 100 => percent,
+        Some(percent) => {
+            problems.push(format!(
+                "budget_diversion_percent {percent} is not a percentage between 0 and 100"
+            ));
+            0
+        }
+    }
+}
+
+fn budget_diversion_model_setting(file: Option<&FileLayer>) -> Option<String> {
+    file.and_then(FileLayer::budget_diversion_model)
+        .map(|model| model.trim().to_string())
+        .filter(|model| !model.is_empty())
+}
+
 fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Strategy {
     match raw {
         None => Strategy::Priority,
         Some(raw) => Strategy::parse(&raw.value).unwrap_or_else(|| {
             problems.push(format!(
-                "{} is not one of priority, weighted, least_latency, cheapest",
+                "{} is not one of priority, weighted, least_latency, least_busy,                  usage_based, cheapest",
                 raw.describe()
             ));
             Strategy::Priority
