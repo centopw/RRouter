@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  siAlibabacloud,
   siAnthropic,
   siGithub,
   siGoogle,
@@ -31,6 +32,10 @@ export const PROVIDER_BRANDS: Record<string, Brand> = {
   "opencode-go": { color: "#E87040", cssColor: "var(--provider-opencode-go)", domain: "opencode.ai" },
   github: { path: siGithub.path, color: "#181717", cssColor: "var(--provider-github)", domain: "github.com" },
   gemini: { path: siGooglegemini.path, color: "#4285F4", cssColor: "var(--provider-gemini)", domain: "gemini.google.com" },
+  "gemini-cli": { path: siGooglegemini.path, color: "#4285F4", cssColor: "var(--provider-gemini)", domain: "gemini.google.com" },
+  "google-gemini": { path: siGooglegemini.path, color: "#4285F4", cssColor: "var(--provider-gemini)", domain: "gemini.google.com" },
+  "qwen-code": { path: siAlibabacloud.path, color: "#FF6A00", domain: "qwen.ai" },
+  qwen: { path: siAlibabacloud.path, color: "#FF6A00", domain: "qwen.ai" },
   "google-antigravity": { path: siGoogle.path, color: "#4285F4", cssColor: "var(--provider-google-antigravity)", domain: "antigravity.google" },
   antigravity: { path: siGoogle.path, color: "#4285F4", cssColor: "var(--provider-antigravity)", domain: "antigravity.google" },
   openrouter: { path: siOpenrouter.path, color: "#6366F1", cssColor: "var(--provider-openrouter)", domain: "openrouter.ai" },

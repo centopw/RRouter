@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { OSES, RECIPES, type OS, type Protocol, type Recipe } from "../src/pages/quickstart/recipes.ts";
+import {
+  CATEGORIES,
+  CATEGORY_LABELS,
+  OSES,
+  RECIPES,
+  type OS,
+  type Protocol,
+  type Recipe,
+} from "../src/pages/quickstart/recipes.ts";
 
 const CTX = {
   origin: "https://gateway.example.test",
@@ -140,4 +148,76 @@ test("aider, continue and zed point at the gateway without pretending to be test
   assert.equal(zed.language_models.openai.available_models[0]?.name, CTX.model);
   const env = recipe("zed").build(CTX).env as Record<OS, string>;
   assert.ok(env.macos.includes("OPENAI_API_KEY"));
+});
+
+test("every recipe declares a known category and a one-line description", () => {
+  for (const entry of RECIPES) {
+    assert.ok(CATEGORY_LABELS[entry.category], `${entry.id} has a known category`);
+    assert.ok(entry.description.trim().length > 20, `${entry.id} describes itself`);
+    assert.ok(!entry.description.includes("\n"), `${entry.id} description is one line`);
+  }
+  const counts = CATEGORIES.map((entry) => ({
+    id: entry.id,
+    count: RECIPES.filter((recipe) => recipe.category === entry.id).length,
+  }));
+  assert.deepEqual(counts, [
+    { id: "cli", count: 7 },
+    { id: "ide", count: 8 },
+    { id: "sdk", count: 4 },
+  ]);
+  assert.equal(RECIPES.length, 19);
+});
+
+test("the new CLI recipes export the endpoint and key the tool reads", () => {
+  assert.equal(recipe("antigravity").category, "cli");
+  const antigravity = protocolCode("antigravity", "openai");
+  assert.ok(antigravity.includes(`OPENAI_BASE_URL=${CTX.openai}`));
+  assert.ok(antigravity.includes(`OPENAI_API_KEY=${CTX.key}`));
+  assert.ok(antigravity.includes(`OPENAI_MODEL=${CTX.model}`));
+  const antigravityAnthropic = protocolCode("antigravity", "anthropic");
+  assert.ok(antigravityAnthropic.includes(`ANTHROPIC_BASE_URL=${CTX.origin}`));
+  assert.ok(antigravityAnthropic.includes(`ANTHROPIC_AUTH_TOKEN=${CTX.key}`));
+
+  assert.equal(recipe("gemini-cli").category, "cli");
+  const gemini = protocolCode("gemini-cli", "openai");
+  assert.ok(gemini.includes(`GOOGLE_GEMINI_BASE_URL=${CTX.origin}`));
+  assert.ok(gemini.includes(`GEMINI_API_KEY=${CTX.key}`));
+  assert.ok(gemini.includes(`GEMINI_MODEL=${CTX.model}`));
+
+  assert.equal(recipe("qwen-code").category, "cli");
+  const qwen = protocolCode("qwen-code", "openai");
+  assert.ok(qwen.includes(`OPENAI_BASE_URL=${CTX.openai}`));
+  assert.ok(qwen.includes(`OPENAI_API_KEY=${CTX.key}`));
+  assert.ok(qwen.includes(`OPENAI_MODEL=${CTX.model}`));
+  assert.ok(recipe("qwen-code").build(CTX).file?.macos.includes(".qwen"));
+});
+
+test("the new IDE recipes paste the base URL for each wire format they offer", () => {
+  assert.equal(recipe("windsurf").category, "ide");
+  assert.ok(protocolCode("windsurf", "openai").includes(`Base URL: ${CTX.openai}`));
+  assert.ok(protocolCode("windsurf", "openai").includes(`API key: ${CTX.key}`));
+
+  for (const id of ["roo-code", "kilo-code"]) {
+    assert.equal(recipe(id).category, "ide");
+    const openai = protocolCode(id, "openai");
+    assert.ok(openai.includes("Provider: OpenAI Compatible"));
+    assert.ok(openai.includes(`Base URL: ${CTX.openai}`));
+    assert.ok(openai.includes(`Model ID: ${CTX.model}`));
+    const anthropic = protocolCode(id, "anthropic");
+    assert.ok(anthropic.includes("Provider: Anthropic"));
+    assert.ok(anthropic.includes(`Base URL: ${CTX.origin}`));
+  }
+});
+
+test("the curl recipe hits both endpoints with the matching auth header", () => {
+  assert.equal(recipe("curl").category, "sdk");
+  const openai = protocolCode("curl", "openai");
+  assert.ok(openai.includes(`curl -sS ${CTX.openai}/chat/completions`));
+  assert.ok(openai.includes(`Authorization: Bearer ${CTX.key}`));
+  assert.ok(openai.includes(`"model": "${CTX.model}"`));
+  const anthropic = protocolCode("curl", "anthropic");
+  assert.ok(anthropic.includes(`curl -sS ${CTX.origin}/v1/messages`));
+  assert.ok(anthropic.includes(`x-api-key: ${CTX.key}`));
+  assert.ok(anthropic.includes("anthropic-version: 2023-06-01"));
+  assert.ok(anthropic.includes('"max_tokens": 256'));
 });

@@ -9,6 +9,7 @@ import {
   useAccountSubscriptions,
   useConnections,
   useIsAdmin,
+  useKeys,
   useModelProviders,
   useUsage,
   useUsageByModel,
@@ -40,6 +41,7 @@ import {
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
 import { UsageTable, type AccountInfo } from "./usage/table";
+import { RecentRequestsCard } from "./usage/recent-requests";
 import { UsageAttributionCard } from "./usage/attribution";
 import { UnroutedDisclosure } from "./usage/unrouted";
 import { buildUnroutedSummary } from "./usage/unrouted-model";
@@ -66,6 +68,8 @@ export default function UsagePage() {
   const modelProviders = useModelProviders();
   const quotas = useAccountQuotas(isAdmin);
   const subscriptions = useAccountSubscriptions(isAdmin);
+  const keys = useKeys();
+  const baseUrl = `${window.location.origin}/v1`;
 
   const quotaLoaded = isAdmin && quotas.isSuccess && subscriptions.isSuccess;
   const quotaError = isAdmin && (quotas.isError || subscriptions.isError);
@@ -90,6 +94,11 @@ export default function UsagePage() {
     }
     return map;
   }, [modelProviders.data]);
+
+  const keyNames = useMemo(
+    () => new Map((keys.data ?? []).map((k) => [k.id, k.name ?? "—"] as const)),
+    [keys.data],
+  );
 
   const providersWithQuota = useMemo(() => {
     const inactive = new Set(
@@ -325,12 +334,18 @@ export default function UsagePage() {
         title="Usage Overview"
         subtitle="Monitor your quota across tracked providers"
         actions={
-          <Segmented
-            options={RANGES.map((item) => ({ id: item.id, label: item.id }))}
-            value={range.id}
-            onChange={(id) => setFilter("range", id, { replace: true })}
-            ariaLabel="Usage range"
-          />
+          <>
+            <span className="inline-flex items-center gap-1.5 font-mono text-caption text-bgw-sage">
+              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
+              Live · just now
+            </span>
+            <Segmented
+              options={RANGES.map((item) => ({ id: item.id, label: item.id }))}
+              value={range.id}
+              onChange={(id) => setFilter("range", id, { replace: true })}
+              ariaLabel="Usage range"
+            />
+          </>
         }
       />
 
@@ -401,6 +416,17 @@ export default function UsagePage() {
           colorByProvider={colorByProvider}
           loading={recentEvents.isLoading}
         />}
+      </div>
+
+      <div className="mb-4">
+        <RecentRequestsCard
+          events={filteredRecentEvents}
+          providerDisplayMap={providerDisplayMap}
+          keyNames={keyNames}
+          baseUrl={baseUrl}
+          loading={recentEvents.isLoading}
+          rangeLabel={range.id}
+        />
       </div>
 
       <UsageAttributionCard hours={range.hours} rangeLabel={range.id} />

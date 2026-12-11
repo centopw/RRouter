@@ -294,9 +294,10 @@ def hooks_and_calls(page: str, closure: dict[str, int], bodies: dict[str, tuple[
         for name in HOOK_CALL.findall(read(file)):
             if name in bodies and name not in used and file != bodies[name][0]:
                 used[name] = file
-        # Follow this file's own imports, so a call in `components/table.tsx` is not
-        # charged to the page through some unrelated shared file.
-        for spec in IMPORT.findall(read(file)):
+        # Follow this file's own imports and re-exports, matching `import_closure`.
+        # A barrel that re-exports a component (`request-log.tsx` -> the drawer) is how
+        # the page reaches the hook that asks the endpoint.
+        for spec in IMPORT.findall(read(file)) + REEXPORT.findall(read(file)):
             target = resolve(file, spec)
             if target and target in closure and target not in visited:
                 visited.add(target)

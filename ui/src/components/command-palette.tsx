@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { useDialogFocus } from "./use-dialog-focus";
 import * as Dialog from "@radix-ui/react-dialog";
-import { Graph, Plugs, Plus } from "@phosphor-icons/react";
+import { GraphIcon, MagnifyingGlassIcon, PlugsIcon, PlusIcon } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import { cx } from "../lib/cx";
 import { useFeatureFlag } from "../lib/flags";
@@ -17,7 +17,7 @@ export type PaletteEntry = {
   run: () => void;
 };
 
-const iconGlyph = (Icon: typeof Plus) => <Icon size={17} weight="regular" aria-hidden />;
+const iconGlyph = (Icon: typeof PlusIcon) => <Icon size={17} weight="regular" aria-hidden />;
 
 export function CommandPalette({
   open,
@@ -71,7 +71,7 @@ export function CommandPalette({
         label: "Manage API keys",
         hint: "/access/keys",
         keywords: "new key token secret access",
-        icon: iconGlyph(Plus),
+        icon: iconGlyph(PlusIcon),
         adminOnly: true,
         run: () => go("/access/keys"),
       },
@@ -81,7 +81,7 @@ export function CommandPalette({
         hint: "/providers",
         keywords: "add connect upstream account oauth",
         adminOnly: true,
-        icon: iconGlyph(Plugs),
+        icon: iconGlyph(PlugsIcon),
         run: () => go("/providers"),
       },
       {
@@ -89,7 +89,7 @@ export function CommandPalette({
         label: "Live routing topology",
         hint: "/routing/topology",
         keywords: "map graph live upstream traffic",
-        icon: iconGlyph(Graph),
+        icon: iconGlyph(GraphIcon),
         run: () => go("/routing/topology"),
       },
     ];
@@ -206,27 +206,30 @@ export function CommandPalette({
     >
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-[var(--z-command)] bg-[var(--color-scrim-modal)]" />
-        <Dialog.Content {...focus} className="dialog-panel fixed left-1/2 top-[14vh] z-[var(--z-command)] w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-[var(--radius-overlay)] border border-line-strong bg-surface shadow-[var(--shadow-modal)] focus:outline-none">
+        <Dialog.Content {...focus} className="dialog-panel fixed left-1/2 top-[14vh] z-[var(--z-command)] w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-surface shadow-[var(--shadow-modal)] focus:outline-none">
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <Dialog.Description className="sr-only">
             Run quick actions or jump to a dashboard page or model.
           </Dialog.Description>
-          <input
-            role="combobox"
-            aria-expanded={open}
-            aria-controls={listboxId}
-            aria-autocomplete="list"
-            aria-activedescendant={activeEntry ? optionId(activeEntry.id) : undefined}
-            value={query}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setActiveIndex(0);
-            }}
-            onKeyDown={onInputKeyDown}
-            placeholder="Run an action, or jump to a page or model…"
-            aria-label="Search actions, pages and models"
-            className="h-11 w-full border-b border-line bg-transparent px-4 text-lead text-fg placeholder:text-faint focus:outline-none"
-          />
+          <div className="relative border-b border-line">
+            <MagnifyingGlassIcon size={17} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
+            <input
+              role="combobox"
+              aria-expanded={open}
+              aria-controls={listboxId}
+              aria-autocomplete="list"
+              aria-activedescendant={activeEntry ? optionId(activeEntry.id) : undefined}
+              value={query}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setActiveIndex(0);
+              }}
+              onKeyDown={onInputKeyDown}
+              placeholder="Search models, providers, keys, or trace IDs..."
+              aria-label="Search actions, pages and models"
+              className="h-12 w-full bg-transparent pl-11 pr-4 text-base text-fg placeholder:text-faint focus:outline-none"
+            />
+          </div>
           <div
             ref={listRef}
             id={listboxId}
@@ -289,7 +292,7 @@ export function CommandPalette({
               </PaletteSection>
             ) : null}
             {results.all.length === 0 ? (
-              <div className="px-3 py-6 text-center text-body text-faint">no matches</div>
+              <div className="px-3 py-6 text-center text-sm text-muted">No matches</div>
             ) : null}
           </div>
           <div className="flex items-center justify-between border-t border-line bg-surface-2 px-3 py-1.5 text-caption text-faint">
@@ -305,7 +308,7 @@ export function CommandPalette({
 export function PaletteSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mb-1">
-      <div className="px-2 py-1 text-caption uppercase tracking-[0.1em] text-faint">{title}</div>
+      <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted">{title}</div>
       {children}
     </div>
   );
@@ -337,8 +340,8 @@ export function PaletteResultItem({
       onMouseEnter={onHover}
       onClick={onSelect}
       className={cx(
-        "flex w-full items-center justify-between gap-2 rounded-[var(--radius-control)] px-2.5 py-2 text-left text-body transition-colors",
-        active ? "bg-[var(--color-selected)] font-medium text-fg" : "text-muted hover:bg-surface-2 hover:text-fg",
+        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+        active ? "bg-[var(--color-selected)] font-semibold text-[var(--color-accent)]" : "text-muted hover:bg-surface-2 hover:text-fg",
       )}
     >
       {monoLabel ? (

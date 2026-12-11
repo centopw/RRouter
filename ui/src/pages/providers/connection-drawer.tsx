@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
+import { ArrowsClockwise, Plus } from "@phosphor-icons/react";
 import { HealthBadge } from "../../components/molecules/HealthBadge";
 import {
   AlertBanner,
@@ -8,9 +9,11 @@ import {
   ErrorNote,
   Field,
   Input,
+  Meter,
   Modal,
   Select,
   Toggle,
+  cx,
 } from "../../components/ui";
 import {
   api,
@@ -18,14 +21,15 @@ import {
   type AccountQuotaRow,
   type AccountSubscription,
   type Connection,
+  type Model,
   type ModelProvider,
   type Team,
 } from "../../lib/api";
-import { ms } from "../../lib/format";
+import { compact, ms } from "../../lib/format";
 import { reenableConsequence } from "../../lib/refusal";
 import { paceSentence } from "../usage/headline";
 import { accountRisk } from "../usage/pace";
-import { QuotaCell as UsageQuotaCell } from "../usage/quota";
+import { quotaBars, resetsIn } from "../usage/quota";
 import {
   accountStatus,
   apiKeyReplacement,
@@ -70,6 +74,15 @@ export function ConnectionDrawer({
   onToggle,
   onRemove,
   onClose,
+  accounts,
+  addable,
+  models,
+  modelsLoaded,
+  probing,
+  onProbeQuota,
+  onAddAccount,
+  onRemoveAccount,
+  onSelectAccount,
 }: {
   connection: Connection;
   spec?: ModelProvider;
@@ -88,6 +101,15 @@ export function ConnectionDrawer({
   onToggle: () => void;
   onRemove: () => void;
   onClose: () => void;
+  accounts: Connection[];
+  addable: Array<{ id: string; display: string; kind: "oauth" | "key" }>;
+  models?: Model[];
+  modelsLoaded: boolean;
+  probing: boolean;
+  onProbeQuota: () => void;
+  onAddAccount: (providerId: string) => void;
+  onRemoveAccount: (connection: Connection) => void;
+  onSelectAccount: (connection: Connection) => void;
 }) {
   const { invalidate } = useInvalidateProviders();
 
@@ -224,6 +246,14 @@ export function ConnectionDrawer({
     connection.proxy || connection.free_rpm || connection.free_mode,
   );
   const showTeamField = teams.length > 0 || connection.team_id !== null;
+  const quotaWindows = quotaBars(quota, subscription);
+  const plan =
+    spec?.kind === "oauth" || subscription
+      ? "SUBSCRIPTION"
+      : spec?.kind === "local"
+        ? "FREE"
+        : "PER 1M";
+  const servedModels = (models ?? []).filter((model) => model.provider === connection.provider);
 
   const patchField = (updater: () => void) => {
     setTouched(true);
@@ -291,8 +321,8 @@ export function ConnectionDrawer({
 
   return (
     <Modal
-      title={label}
-      description={`${display}${spec?.code ? ` · ${spec.code}` : ""} · ${connection.id}`}
+      title={display}
+      description={`${label} · ${connection.id}`}
       variant="drawer"
       width="lg"
       open
@@ -329,20 +359,24 @@ export function ConnectionDrawer({
         ) : undefined
       }
     >
-      <div className="flex flex-col gap-5">
-        <section className="flex flex-wrap items-center gap-2 border-b border-line pb-4">
-          <span className="text-caption text-muted">{credentialShapeOf(connection)}</span>
-          <span className="text-caption text-faint" aria-hidden>
-            ·
-          </span>
-          <Link
-            to={`/models?provider=${encodeURIComponent(connection.provider)}`}
-            onClick={onClose}
-            className="text-caption font-medium text-[var(--color-accent-text)] underline-offset-2 hover:underline"
-          >
-            Models →
-          </Link>
-          <span className="ml-auto flex items-center">
+      <div className="flex flex-col gap-4">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-ink">
+              {spec?.code ?? connection.provider}
+            </span>
+            <span
+              className={cx(
+                "rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                plan === "SUBSCRIPTION"
+                  ? "bg-bgw-primary-soft text-bgw-primary"
+                  : plan === "FREE"
+                    ? "bg-bgw-sage-soft text-bgw-sage"
+                    : "bg-bgw-subtle text-bgw-ink",
+              )}
+            >
+              {plan}
+            </span>
             <HealthBadge
               status={status.health}
               label={status.label}
@@ -353,8 +387,21 @@ export function ConnectionDrawer({
                   : undefined
               }
             />
-          </span>
-        </section>
+          </div>
+          {isAdmin && addable.length > 0 ? (
+            <Button
+              variant="primary"
+              size="sm"
+              onClick={() => onAddAccount(addable[0]!.id)}
+              title={`Add another ${addable[0]!.display} ${addable[0]!.kind === "oauth" ? "OAuth account" : "API key"}.`}
+            >
+              <Plus size={13} aria-hidden />
+              {addable[0]!.kind === "oauth" ? "Add OAuth account" : "Add API key"}
+            </Button>
+          ) : null}
+        </div>
+
+        <p className="text-[11px] text-bgw-muted">{credentialShapeOf(connection)}</p>
 
         {refusal ? (
           <AlertBanner tone={refusal.tone} title={refusal.title} className="mb-0">
@@ -372,11 +419,107 @@ export function ConnectionDrawer({
           </AlertBanner>
         ) : null}
 
+
+        <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+          <div className="flex flex-wrap items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-bgw-ink">Subscription Quota Windows</h3>
+              <p className="mt-0.5 text-xs text-bgw-muted">
+                {subscription?.plan
+                  ? `${subscription.plan} · live meters from this account`
+                  : "Live meters reported by the upstream account."}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={cx(
+                  "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  quotaWindows.length > 0
+                    ? "bg-bgw-sage-soft text-bgw-sage"
+                    : "bg-bgw-amber-soft text-bgw-amber",
+                )}
+              >
+                {quotaWindows.length > 0 ? "Tracked" : "Probe pending"}
+              </span>
+              {isAdmin ? (
+                <Button
+                  variant="secondary"
+                  size="sm"
+                  loading={probing}
+                  disabled={probing}
+                  onClick={onProbeQuota}
+                >
+                  <ArrowsClockwise size={13} aria-hidden />
+                  Run quota probe
+                </Button>
+              ) : null}
+            </div>
+          </div>
+          {quotaWindows.length > 0 ? (
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {quotaWindows.map((bar) => {
+                const reset = resetsIn(bar.resets_at);
+                return (
+                  <div
+                    key={bar.id}
+                    className="flex flex-col gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="min-w-0 truncate font-mono text-[11px] text-bgw-muted">
+                        {bar.label}
+                      </span>
+                      <span className="shrink-0 font-mono font-bold tabular-nums text-bgw-ink">
+                        {Math.round(bar.percent)}%
+                      </span>
+                    </div>
+                    <Meter
+                      percent={bar.percent}
+                      label={`${bar.label}, ${Math.round(bar.percent)}% used`}
+                    />
+                    <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+                      {reset || bar.detail}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          ) : (
+            <p className="text-xs text-bgw-muted">
+              {subscription?.error
+                ? "Limits unavailable — the provider did not answer."
+                : quotaLoaded
+                  ? "No quota window is reported for this account."
+                  : "Loading quota windows…"}
+            </p>
+          )}
+          {paceWarnings.length > 0 ? (
+            <ul className="flex flex-col gap-1 text-[11px] text-[var(--color-warn)] tnum">
+              {paceWarnings.map((entry) => {
+                const line = paceSentence(entry.pace, now);
+                if (!line) return null;
+                return (
+                  <li key={entry.window.id}>
+                    {entry.window.label}: {line}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+        </section>
+
         {isAdmin ? (
-          <section className="flex flex-col gap-2">
+          <>
+            <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+              <div>
+                <h3 className="text-sm font-bold text-bgw-ink">Routing Configuration</h3>
+                <p className="mt-0.5 text-xs text-bgw-muted">
+                  Priority, failover behavior, and egress for this account.
+                </p>
+              </div>
+          <section className="flex flex-col gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="block text-small font-medium text-fg">Enabled</span>
+                <span className="block text-sm font-bold text-bgw-ink">Enabled</span>
                 <p className="text-caption text-muted">
                   {connection.is_active
                     ? "Traffic can route to this account."
@@ -441,42 +584,162 @@ export function ConnectionDrawer({
               </span>
             ) : null}
           </section>
-        ) : null}
+            <section className="flex flex-col gap-4">
+              <h3 className="text-xs font-bold uppercase tracking-wider text-bgw-muted">
+                {showTeamField ? "Routing &amp; team" : "Routing"}
+              </h3>
+              <p className="text-small leading-relaxed text-muted">
+                {team.length === 0
+                  ? "Everyone can route here. "
+                  : "Only this team's keys route here. "}
+                Accounts with lower priority are tried first. Accounts sharing a priority balance
+                traffic by weight — the sharing rule only applies under{" "}
+                <span className="font-mono text-caption text-fg">RROUTER_STRATEGY=weighted</span>.
+              </p>
+              {showTeamField ? (
+                <Field
+                  label="Owner team"
+                  hint="Team accounts serve only that team's keys; shared serves instance-wide keys."
+                >
+                  <Select
+                    value={team}
+                    onChange={(value) => patchField(() => setTeam(value))}
+                    ariaLabel="connection team"
+                    disabled={busy}
+                  >
+                    <option value="">Shared / instance-wide</option>
+                    {teams.map((row) => (
+                      <option key={row.id} value={row.id}>
+                        {row.name}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              ) : null}
+              <div className="grid grid-cols-2 gap-3">
+                <Field
+                  label="Priority"
+                  hint="Lower numbers are tried first (−100…100)"
+                  error={priorityProblem ?? undefined}
+                >
+                  <Input
+                    type="number"
+                    value={priority}
+                    onChange={(value) => patchField(() => setPriority(value))}
+                    ariaLabel="connection priority"
+                    className="tnum"
+                    disabled={busy}
+                  />
+                </Field>
+                <Field
+                  label="Traffic share (weight)"
+                  hint="Share among equal-priority accounts (1…1000); weighted strategy only"
+                  error={weightProblem ?? undefined}
+                >
+                  <Input
+                    type="number"
+                    value={weight}
+                    onChange={(value) => patchField(() => setWeight(value))}
+                    ariaLabel="connection weight"
+                    className="tnum"
+                    disabled={busy}
+                  />
+                </Field>
+              </div>
+            </section>
 
-        <section className="flex flex-col gap-2.5 border-t border-line pt-4">
-          <div className="flex items-baseline justify-between gap-3">
-            <h3 className="text-small font-semibold text-fg">Limits</h3>
-            <Link
-              to={`/usage?provider=${encodeURIComponent(connection.provider)}`}
-              onClick={onClose}
-              className="text-caption font-medium text-[var(--color-accent-text)] underline-offset-2 hover:underline"
+            <details
+              open={egressOpenByDefault}
+              className="rounded-xl border border-bgw-border bg-bgw-elevated"
             >
-              Usage &amp; history →
-            </Link>
-          </div>
-          <UsageQuotaCell
-            quota={quota}
-            subscription={subscription}
-            loaded={quotaLoaded}
-          />
-          {paceWarnings.length > 0 ? (
-            <ul className="flex flex-col gap-1 text-caption text-[var(--color-warn)] tnum">
-              {paceWarnings.map((entry) => {
-                const line = paceSentence(entry.pace, now);
-                if (!line) return null;
-                return (
-                  <li key={entry.window.id}>
-                    {entry.window.label}: {line}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : null}
-        </section>
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+                <span>Egress &amp; free mode</span>
+                <span className="text-caption font-normal text-faint">
+                  {connection.proxy ? "proxy set" : "proxy · free-mode cap"}
+                </span>
+              </summary>
+              <div className="flex flex-col gap-4 border-t border-bgw-border px-3 py-3">
+                <p className="text-caption leading-relaxed text-muted">
+                  A proxy set here applies to every upstream request this account makes, including
+                  token refresh. The dashboard only ever displays it masked.
+                </p>
 
-        {isAdmin ? (
-          <>
-            <section className="flex flex-col gap-4 border-t border-line pt-4">
+                <Field
+                  label="Egress proxy"
+                  optional
+                  hint={
+                    clearProxy
+                      ? "Saving removes the proxy: this account connects directly again."
+                      : connection.proxy
+                        ? "Saved already — leave empty to keep it, or type a new URL to replace it."
+                        : "scheme://[user:pass@]host[:port] — http, https, socks5 or socks5h."
+                  }
+                  error={proxyProblemText ?? undefined}
+                  aside={
+                    connection.proxy ? (
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          patchField(() => {
+                            setClearProxy((value) => !value);
+                            setProxy("");
+                          })
+                        }
+                        className="text-caption text-muted underline underline-offset-2 hover:text-fg disabled:opacity-50"
+                      >
+                        {clearProxy ? "keep proxy" : "clear proxy"}
+                      </button>
+                    ) : null
+                  }
+                >
+                  <Input
+                    value={proxy}
+                    onChange={(value) => patchField(() => setProxy(value))}
+                    placeholder={
+                      connection.proxy ?? (clearProxy ? "" : "http://user:pass@10.0.0.1:8080")
+                    }
+                    ariaLabel="connection egress proxy"
+                    mono
+                    disabled={busy || clearProxy}
+                  />
+                </Field>
+
+                {connection.proxy ? (
+                  <p className="text-caption leading-relaxed text-faint">
+                    Saved proxy{" "}
+                    <span className="font-mono text-muted">{connection.proxy}</span>
+                    {clearProxy ? " — will be removed when this drawer saves." : " (masked)."}
+                  </p>
+                ) : null}
+
+                <Field
+                  label="Free-mode requests per minute"
+                  optional
+                  hint="Proactive cap for this account. Empty uses the free-mode default."
+                  error={freeRpmProblemText ?? undefined}
+                >
+                  <Input
+                    type="number"
+                    value={freeRpm}
+                    onChange={(value) => patchField(() => setFreeRpm(value))}
+                    placeholder="default"
+                    ariaLabel="connection free-mode requests per minute"
+                    className="tnum"
+                    disabled={busy}
+                  />
+                </Field>
+              </div>
+            </details>
+            </section>
+            <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+              <div>
+                <h3 className="text-sm font-bold text-bgw-ink">Endpoint &amp; pricing</h3>
+                <p className="mt-0.5 text-xs text-bgw-muted">
+                  Name, credentials, currency and the upstream origin this account routes to.
+                </p>
+              </div>
+            <section className="flex flex-col gap-4">
               <h3 className="text-small font-semibold text-fg">Identity &amp; endpoint</h3>
               <Field
                 label="Name"
@@ -629,156 +892,12 @@ export function ConnectionDrawer({
               ) : null}
             </section>
 
-            <section className="flex flex-col gap-4 border-t border-line pt-4">
-              <h3 className="text-small font-semibold text-fg">
-                {showTeamField ? "Routing & team" : "Routing"}
-              </h3>
-              <p className="text-small leading-relaxed text-muted">
-                {team.length === 0
-                  ? "Everyone can route here. "
-                  : "Only this team's keys route here. "}
-                Accounts with lower priority are tried first. Accounts sharing a priority balance
-                traffic by weight — the sharing rule only applies under{" "}
-                <span className="font-mono text-caption text-fg">RROUTER_STRATEGY=weighted</span>.
-              </p>
-              {showTeamField ? (
-                <Field
-                  label="Owner team"
-                  hint="Team accounts serve only that team's keys; shared serves instance-wide keys."
-                >
-                  <Select
-                    value={team}
-                    onChange={(value) => patchField(() => setTeam(value))}
-                    ariaLabel="connection team"
-                    disabled={busy}
-                  >
-                    <option value="">Shared / instance-wide</option>
-                    {teams.map((row) => (
-                      <option key={row.id} value={row.id}>
-                        {row.name}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-              ) : null}
-              <div className="grid grid-cols-2 gap-3">
-                <Field
-                  label="Priority"
-                  hint="Lower numbers are tried first (−100…100)"
-                  error={priorityProblem ?? undefined}
-                >
-                  <Input
-                    type="number"
-                    value={priority}
-                    onChange={(value) => patchField(() => setPriority(value))}
-                    ariaLabel="connection priority"
-                    className="tnum"
-                    disabled={busy}
-                  />
-                </Field>
-                <Field
-                  label="Traffic share (weight)"
-                  hint="Share among equal-priority accounts (1…1000); weighted strategy only"
-                  error={weightProblem ?? undefined}
-                >
-                  <Input
-                    type="number"
-                    value={weight}
-                    onChange={(value) => patchField(() => setWeight(value))}
-                    ariaLabel="connection weight"
-                    className="tnum"
-                    disabled={busy}
-                  />
-                </Field>
-              </div>
             </section>
-
-            <details
-              open={egressOpenByDefault}
-              className="rounded-lg border border-line bg-surface-2/60"
-            >
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-small font-medium text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
-                <span>Egress &amp; free mode</span>
-                <span className="text-caption font-normal text-faint">
-                  {connection.proxy ? "proxy set" : "proxy · free-mode cap"}
-                </span>
-              </summary>
-              <div className="flex flex-col gap-4 border-t border-line px-3 py-3">
-                <p className="text-caption leading-relaxed text-muted">
-                  A proxy set here applies to every upstream request this account makes, including
-                  token refresh. The dashboard only ever displays it masked.
-                </p>
-
-                <Field
-                  label="Egress proxy"
-                  optional
-                  hint={
-                    clearProxy
-                      ? "Saving removes the proxy: this account connects directly again."
-                      : connection.proxy
-                        ? "Saved already — leave empty to keep it, or type a new URL to replace it."
-                        : "scheme://[user:pass@]host[:port] — http, https, socks5 or socks5h."
-                  }
-                  error={proxyProblemText ?? undefined}
-                  aside={
-                    connection.proxy ? (
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() =>
-                          patchField(() => {
-                            setClearProxy((value) => !value);
-                            setProxy("");
-                          })
-                        }
-                        className="text-caption text-muted underline underline-offset-2 hover:text-fg disabled:opacity-50"
-                      >
-                        {clearProxy ? "keep proxy" : "clear proxy"}
-                      </button>
-                    ) : null
-                  }
-                >
-                  <Input
-                    value={proxy}
-                    onChange={(value) => patchField(() => setProxy(value))}
-                    placeholder={
-                      connection.proxy ?? (clearProxy ? "" : "http://user:pass@10.0.0.1:8080")
-                    }
-                    ariaLabel="connection egress proxy"
-                    mono
-                    disabled={busy || clearProxy}
-                  />
-                </Field>
-
-                {connection.proxy ? (
-                  <p className="text-caption leading-relaxed text-faint">
-                    Saved proxy{" "}
-                    <span className="font-mono text-muted">{connection.proxy}</span>
-                    {clearProxy ? " — will be removed when this drawer saves." : " (masked)."}
-                  </p>
-                ) : null}
-
-                <Field
-                  label="Free-mode requests per minute"
-                  optional
-                  hint="Proactive cap for this account. Empty uses the free-mode default."
-                  error={freeRpmProblemText ?? undefined}
-                >
-                  <Input
-                    type="number"
-                    value={freeRpm}
-                    onChange={(value) => patchField(() => setFreeRpm(value))}
-                    placeholder="default"
-                    ariaLabel="connection free-mode requests per minute"
-                    className="tnum"
-                    disabled={busy}
-                  />
-                </Field>
-              </div>
-            </details>
           </>
         ) : (
-          <dl className="grid grid-cols-2 gap-3 border-t border-line pt-4 text-small">
+          <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
+            <h3 className="text-sm font-bold text-bgw-ink">Routing</h3>
+          <dl className="grid grid-cols-2 gap-3 text-small">
             <div>
               <dt className="text-caption text-faint">Account label</dt>
               <dd className="mt-0.5 font-medium text-fg">{label}</dd>
@@ -808,7 +927,156 @@ export function ConnectionDrawer({
               </div>
             ) : null}
           </dl>
+          </section>
         )}
+
+        <section className="flex flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
+            <div>
+              <h3 className="text-sm font-bold text-bgw-ink">
+                Connected Accounts ({accounts.length})
+              </h3>
+              <p className="mt-0.5 text-xs text-bgw-muted">
+                Add multiple sessions to rotate automatically before hitting provider caps.
+              </p>
+            </div>
+            {isAdmin && addable.length > 0 ? (
+              <Button
+                variant="secondary"
+                size="sm"
+                onClick={() => onAddAccount(addable[0]!.id)}
+              >
+                <Plus size={13} aria-hidden />
+                {addable[0]!.kind === "oauth" ? "Add OAuth account" : "Add API key"}
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex flex-col gap-2 p-4">
+            {accounts.map((account) => {
+              const rowStatus =
+                account.id === connection.id
+                  ? status
+                  : accountStatus(account, undefined, undefined, spec ? [spec] : undefined);
+              return (
+                <div
+                  key={account.id}
+                  className={cx(
+                    "flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-bgw-elevated p-4",
+                    account.id === connection.id ? "border-bgw-strong" : "border-bgw-border",
+                  )}
+                >
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="mt-1 flex shrink-0">
+                      <HealthBadge status={rowStatus.health} label={rowStatus.label} />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-bold text-bgw-ink">
+                        <span className="min-w-0 truncate">
+                          {account.name ??
+                            derivedIdentifiers(account, display)[0]?.text ??
+                            `${display} account`}
+                        </span>
+                        {account.id === connection.id ? (
+                          <span className="rounded bg-bgw-primary-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+                            editing
+                          </span>
+                        ) : null}
+                        {!account.is_active ? (
+                          <span className="rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted">
+                            off
+                          </span>
+                        ) : null}
+                      </div>
+                      <div className="mt-0.5 min-w-0 truncate font-mono text-[11px] text-bgw-muted">
+                        {account.id.slice(0, 8)} · priority {account.priority} · weight{" "}
+                        {account.weight} · {rowStatus.label}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    {isAdmin && account.id !== connection.id ? (
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => onSelectAccount(account)}
+                      >
+                        Edit
+                      </Button>
+                    ) : null}
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled
+                      title="Tokens refresh automatically on the next request; this build exposes no manual refresh endpoint."
+                    >
+                      Refresh token
+                    </Button>
+                    {isAdmin ? (
+                      <Button
+                        variant="danger"
+                        size="sm"
+                        disabled={dirty}
+                        title={dirty ? "Save or discard your edits first." : undefined}
+                        onClick={() => onRemoveAccount(account)}
+                      >
+                        Disconnect
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        <section className="flex flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
+            <h3 className="text-sm font-bold text-bgw-ink">
+              Served Models
+              {modelsLoaded ? ` (${servedModels.length})` : ""}
+            </h3>
+            <Link
+              to={`/models?provider=${encodeURIComponent(connection.provider)}`}
+              onClick={onClose}
+              className="font-mono text-[11px] text-bgw-muted underline-offset-2 hover:text-bgw-ink hover:underline"
+            >
+              Prefix: {spec?.code ?? connection.provider}/
+            </Link>
+          </div>
+          {!modelsLoaded ? (
+            <p className="px-5 py-3 text-xs text-bgw-muted">Loading models…</p>
+          ) : servedModels.length === 0 ? (
+            <p className="px-5 py-3 text-xs text-bgw-muted">
+              No models are listed for this provider yet.
+            </p>
+          ) : (
+            <div className="flex flex-col divide-y divide-bgw-border text-xs font-mono tabular-nums">
+              {servedModels.slice(0, 5).map((model) => (
+                <div
+                  key={model.ref}
+                  className="flex flex-wrap items-center justify-between gap-3 px-5 py-2.5 hover:bg-bgw-elevated"
+                >
+                  <span className="min-w-0 truncate font-semibold text-bgw-ink">
+                    {model.ref}
+                  </span>
+                  <span className="shrink-0 text-bgw-muted">
+                    {model.context ? `${compact(model.context)} ctx` : model.source}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {servedModels.length > 5 ? (
+            <Link
+              to={`/models?provider=${encodeURIComponent(connection.provider)}`}
+              onClick={onClose}
+              className="border-t border-bgw-border px-5 py-2.5 text-[11px] font-medium text-bgw-primary underline-offset-2 hover:underline"
+            >
+              Show all {servedModels.length} models →
+            </Link>
+          ) : null}
+        </section>
+
 
         {needsBaseUrlOverride(connection, spec ? [spec] : undefined) && !isAdmin ? (
           <p className="text-small text-muted">
@@ -816,7 +1084,6 @@ export function ConnectionDrawer({
           </p>
         ) : null}
       </div>
-
       {savedNotice ? (
         <p role="status" className="mt-4 text-small text-muted">
           {savedNotice}

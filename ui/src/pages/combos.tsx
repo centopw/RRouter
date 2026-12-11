@@ -1,13 +1,38 @@
 import { QueryContent } from "../components/query-content";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { PencilSimple, Play, Plus, Trash } from "@phosphor-icons/react";
+import {
+  CaretDown,
+  CaretUp,
+  Check,
+  DotsSixVertical,
+  MagnifyingGlass,
+  Play,
+  Plus,
+  Trash,
+  X,
+} from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
-  Badge,
+  DndContext,
+  KeyboardSensor,
+  PointerSensor,
+  closestCenter,
+  useSensor,
+  useSensors,
+  type DragEndEvent,
+} from "@dnd-kit/core";
+import { restrictToVerticalAxis } from "@dnd-kit/modifiers";
+import {
+  SortableContext,
+  arrayMove,
+  sortableKeyboardCoordinates,
+  useSortable,
+  verticalListSortingStrategy,
+} from "@dnd-kit/sortable";
+import { CSS } from "@dnd-kit/utilities";
+import {
   Button,
-  Card,
-  CardHeader,
   ConfirmDialog,
   ErrorNote,
   Field,
@@ -17,15 +42,10 @@ import {
   Select,
   cx,
 } from "../components/ui";
-import { KpiTile } from "../components/molecules/KpiTile";
-import { DataTable, type Column } from "../components/table";
-import { ModelChain } from "../components/model-select";
 import { IconButton } from "../components/atoms";
 import { qk, useCombos, useModels } from "../lib/queries";
 import { api, type Combo, type ComboStrategy, type ComboTier } from "../lib/api";
 import { canonicalSlug, normalisedPreview } from "../lib/model-name";
-
-const PAGE_SIZES = [10, 25, 50, 100];
 
 const STRATEGIES: Array<{
   id: ComboStrategy;
@@ -76,28 +96,6 @@ function strategyOf(combo: Combo): ComboStrategy {
   return combo.strategy ?? "fallback";
 }
 
-function CandidateChain({ combo }: { combo: Combo }) {
-  if (combo.models.length === 0) {
-    return <span className="block truncate text-small text-faint">no candidates</span>;
-  }
-  const full = combo.models.map((model, index) => `${index + 1}. ${model}`).join(" → ");
-  return (
-    <span className="block truncate text-small" title={full}>
-      {combo.models.map((model, index) => (
-        <span key={`${model}-${index}`}>
-          {index > 0 ? (
-            <span aria-hidden className="px-1 text-faint">
-              →
-            </span>
-          ) : null}
-          <span className="text-faint tnum">{index + 1}</span>{" "}
-          <span className="font-mono text-fg">{model}</span>
-        </span>
-      ))}
-    </span>
-  );
-}
-
 function formProblem(
   name: string,
   models: string[],
@@ -123,21 +121,26 @@ export default function Combos() {
   const formRef = useRef<HTMLFormElement>(null);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [name, setName] = useState("");
-  const [chain, setChain] = useState<string[]>([""]);
+  const [chain, setChain] = useState<string[]>([]);
   const [strategy, setStrategy] = useState<ComboStrategy>("fallback");
   const [routerModel, setRouterModel] = useState("");
   const [tier, setTier] = useState<ComboTier | "">("");
+  const [query, setQuery] = useState("");
+  const [providerFilter, setProviderFilter] = useState("all");
+  const [customRef, setCustomRef] = useState("");
+  const sensors = useSensors(
+    useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
+    useSensor(KeyboardSensor, { coordinateGetter: sortableKeyboardCoordinates }),
+  );
   const [pending, setPending] = useState<Combo | null>(null);
   const [editing, setEditing] = useState(false);
-  const [page, setPage] = useState(1);
-  const [size, setSize] = useState(PAGE_SIZES[0]!);
   const [opened, setOpened] = useState<{
     name: string;
     chain: string[];
     strategy: ComboStrategy;
     routerModel: string;
     tier: ComboTier | "";
-  }>({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
+  }>({ name: "", chain: [], strategy: "fallback", routerModel: "", tier: "" });
 
   const invalidate = () => {
     void client.invalidateQueries({ queryKey: qk.combos });
@@ -147,29 +150,35 @@ export default function Combos() {
 
   const reset = () => {
     setName("");
-    setChain([""]);
+    setChain([]);
+    setQuery("");
+    setProviderFilter("all");
+    setCustomRef("");
     setStrategy("fallback");
     setRouterModel("");
     setTier("");
     setEditing(false);
-    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
+    setOpened({ name: "", chain: [], strategy: "fallback", routerModel: "", tier: "" });
     setDrawerOpen(false);
   };
 
   const openCreate = () => {
     setName("");
-    setChain([""]);
+    setChain([]);
+    setQuery("");
+    setProviderFilter("all");
+    setCustomRef("");
     setStrategy("fallback");
     setRouterModel("");
     setTier("");
     setEditing(false);
-    setOpened({ name: "", chain: [""], strategy: "fallback", routerModel: "", tier: "" });
+    setOpened({ name: "", chain: [], strategy: "fallback", routerModel: "", tier: "" });
     save.reset();
     setDrawerOpen(true);
   };
 
   const openEdit = (combo: Combo) => {
-    const nextChain = combo.models.length > 0 ? combo.models : [""];
+    const nextChain = combo.models.length > 0 ? combo.models : [];
     const nextStrategy = strategyOf(combo);
     const nextRouterModel = combo.router_model ?? "";
     const nextTier = tierOf(combo) ?? "";
@@ -178,6 +187,9 @@ export default function Combos() {
     setStrategy(nextStrategy);
     setRouterModel(nextRouterModel);
     setTier(nextTier);
+    setQuery("");
+    setProviderFilter("all");
+    setCustomRef("");
     setEditing(true);
     setOpened({
       name: combo.name,
@@ -227,7 +239,6 @@ export default function Combos() {
     [models.data],
   );
 
-  const chosen = STRATEGIES.find((entry) => entry.id === strategy) ?? STRATEGIES[0]!;
   const pendingStrategy = pending ? strategyOf(pending) : "fallback";
   const pendingNoun =
     STRATEGIES.find((entry) => entry.id === pendingStrategy)?.noun ?? "fallback chain";
@@ -256,9 +267,6 @@ export default function Combos() {
   const namesChecking = namesPending && !namesFailed;
   const blocked =
     problem !== null || nameError !== undefined || namesPending || save.isPending;
-  const lastPage = Math.max(1, Math.ceil(comboList.length / size));
-  const currentPage = Math.min(page, lastPage);
-  const pagedCombos = comboList.slice((currentPage - 1) * size, currentPage * size);
   const comboStats = (() => {
     const byStrategy = { fallback: 0, round_robin: 0, smart: 0 };
     let candidates = 0;
@@ -269,101 +277,73 @@ export default function Combos() {
     return { byStrategy, candidates };
   })();
 
-  const columns: Array<Column<Combo>> = [
-    {
-      key: "name",
-      title: "Name",
-      render: (r) => (
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="min-w-0 truncate font-mono text-small text-fg" title={r.name}>
-            {r.name}
-          </span>
-          <span className="shrink-0 text-caption text-faint tnum sm:hidden">
-            {r.models.length} step{r.models.length === 1 ? "" : "s"}
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: "strategy",
-      title: "Strategy",
-      width: "9rem",
-      className: "hidden sm:table-cell",
-      render: (r) => {
-        const kind = strategyOf(r);
-        const entry = STRATEGIES.find((candidate) => candidate.id === kind);
-        return (
-          <span className="flex min-w-0 items-center gap-2">
-            <Badge title={entry?.body}>{entry?.badge ?? "fallback"}</Badge>
-            <span className="shrink-0 text-caption text-faint tnum">
-              {r.models.length} step{r.models.length === 1 ? "" : "s"}
-            </span>
-            {kind === "smart" ? (
-              <span
-                className="truncate font-mono text-caption text-faint"
-                title={`router model: ${r.router_model ?? "missing"}`}
-              >
-                {r.router_model ?? "router: missing"}
-              </span>
-            ) : null}
-          </span>
-        );
-      },
-    },
-    {
-      key: "tier",
-      title: "Tier",
-      width: "8rem",
-      className: "hidden md:table-cell",
-      render: (r) => {
-        const tier = tierOf(r);
-        if (tier === null) {
-          return <span className="text-caption text-faint">unset</span>;
+  const providerOptions = useMemo(() => {
+    const set = new Set<string>();
+    for (const model of models.data ?? []) set.add(model.provider);
+    return [...set].sort((a, b) => a.localeCompare(b));
+  }, [models.data]);
+
+  const pickerModels = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const chosen = new Set(chain);
+    return (models.data ?? [])
+      .filter((model) => {
+        if (providerFilter === "selected" && !chosen.has(model.ref)) return false;
+        if (
+          providerFilter !== "all" &&
+          providerFilter !== "selected" &&
+          model.provider !== providerFilter
+        ) {
+          return false;
         }
-        const entry = TIERS.find((candidate) => candidate.id === tier);
+        if (needle === "") return true;
         return (
-          <Badge tone={entry?.tone ?? "neutral"} title={entry?.body}>
-            {entry?.label ?? tier}
-          </Badge>
+          model.ref.toLowerCase().includes(needle) ||
+          (model.display ?? "").toLowerCase().includes(needle) ||
+          model.provider.toLowerCase().includes(needle)
         );
-      },
-    },
-    {
-      key: "models",
-      title: "Candidates",
-      className: "hidden sm:table-cell",
-      render: (r) => <CandidateChain combo={r} />,
-    },
-    {
-      key: "actions",
-      title: "Actions",
-      srOnlyTitle: true,
-      align: "right",
-      width: "8.5rem",
-      render: (r) => (
-        <span className="flex items-center justify-end gap-0.5">
-          <Link
-            to={`/playground/chat?model=${encodeURIComponent(r.name)}`}
-            aria-label={`Test combo ${r.name} in Playground`}
-            title={`Test combo ${r.name} in Playground`}
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          >
-            <Play size={15} aria-hidden />
-          </Link>
-          <IconButton label={`Edit combo ${r.name}`} onClick={() => openEdit(r)}>
-            <PencilSimple size={15} aria-hidden />
-          </IconButton>
-          <IconButton
-            label={`Delete combo ${r.name}`}
-            onClick={() => setPending(r)}
-            className="hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]"
-          >
-            <Trash size={15} aria-hidden />
-          </IconButton>
-        </span>
-      ),
-    },
-  ];
+      })
+      .sort((a, b) => {
+        const first = chain.indexOf(a.ref);
+        const second = chain.indexOf(b.ref);
+        if (first >= 0 && second >= 0) return first - second;
+        if (first >= 0) return -1;
+        if (second >= 0) return 1;
+        return a.ref.localeCompare(b.ref);
+      });
+  }, [models.data, query, providerFilter, chain]);
+
+  const toggleModel = (ref: string) => {
+    setChain((prev) =>
+      prev.includes(ref) ? prev.filter((item) => item !== ref) : [...prev, ref],
+    );
+  };
+
+  const moveModel = (index: number, delta: number) => {
+    setChain((prev) => {
+      const to = index + delta;
+      if (to < 0 || to >= prev.length) return prev;
+      return arrayMove(prev, index, to);
+    });
+  };
+
+  const onDragEnd = (event: DragEndEvent) => {
+    const { active, over } = event;
+    if (!over || active.id === over.id) return;
+    setChain((prev) => {
+      const from = prev.indexOf(String(active.id));
+      const to = prev.indexOf(String(over.id));
+      if (from < 0 || to < 0) return prev;
+      return arrayMove(prev, from, to);
+    });
+  };
+
+  const addCustom = () => {
+    const ref = customRef.trim();
+    if (ref === "") return;
+    setChain((prev) => (prev.includes(ref) ? prev : [...prev, ref]));
+    setCustomRef("");
+  };
 
   return (
     <>
@@ -378,32 +358,40 @@ export default function Combos() {
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label="Combos"
-          value={comboList.length}
-          suffix={comboList.length === 1 ? "chain" : "chains"}
-          tone="info"
-          detail={`${comboStats.candidates.toLocaleString()} candidate slots`}
-        />
-        <KpiTile
-          label="Fallback"
-          value={comboStats.byStrategy.fallback}
-          tone={comboStats.byStrategy.fallback > 0 ? "accent" : "neutral"}
-          detail="Try candidates in order"
-        />
-        <KpiTile
-          label="Round robin"
-          value={comboStats.byStrategy.round_robin}
-          tone={comboStats.byStrategy.round_robin > 0 ? "pos" : "neutral"}
-          detail="Rotate the starting model"
-        />
-        <KpiTile
-          label="Smart"
-          value={comboStats.byStrategy.smart}
-          tone={comboStats.byStrategy.smart > 0 ? "warn" : "neutral"}
-          detail="Router model picks first"
-        />
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Combos</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{comboList.length}</span>
+          <span className="text-[11px] text-bgw-muted">
+            {comboList.length === 1 ? "chain" : "chains"} · {comboStats.candidates.toLocaleString()} candidate slots
+          </span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Strategy mix</span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { label: "Fallback", value: comboStats.byStrategy.fallback },
+              { label: "Round robin", value: comboStats.byStrategy.round_robin },
+              { label: "Smart", value: comboStats.byStrategy.smart },
+            ].map((entry) => (
+              <span
+                key={entry.label}
+                className="inline-flex items-center gap-1 rounded-lg bg-bgw-subtle px-2 py-1 font-mono text-[11px] tabular-nums text-bgw-ink"
+              >
+                {entry.label}
+                <span className="font-semibold">{entry.value}</span>
+              </span>
+            ))}
+          </div>
+          <span className="text-[11px] text-bgw-muted">Fallback, round robin and smart routing</span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Tiered chains</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
+            {comboList.filter((combo) => tierOf(combo) !== null).length}
+          </span>
+          <span className="text-[11px] text-bgw-sage">Subscription, paid or free labelled</span>
+        </section>
       </div>
 
       <Modal
@@ -417,6 +405,9 @@ export default function Combos() {
         width="lg"
         footer={({ requestClose }) => (
           <>
+            {problem && (name.trim() !== "" || chain.length > 0) ? (
+              <p className="w-full text-right text-xs text-[var(--color-neg-ink)]">{problem}</p>
+            ) : null}
             <Button variant="quiet" onClick={requestClose} disabled={save.isPending}>
               Cancel
             </Button>
@@ -445,84 +436,84 @@ export default function Combos() {
               onRetry={() => void combos.refetch()}
             />
           ) : null}
-          <Field
-            label="Combo name"
-            hint={
-              editing
-                ? "The name is the combo's key. To rename it, delete this combo and create the new one."
-                : namesChecking
-                  ? "Checking the saved combos for this name…"
-                  : "The name clients send"
-            }
-            error={nameError}
-          >
-            <Input
-              value={name}
-              onChange={setName}
-              placeholder="smart"
-              ariaLabel="combo name"
-              autoFocus
-              disabled={save.isPending}
-              readOnly={editing}
-              className={editing ? "bg-surface-2 text-muted" : undefined}
-            />
-            <NamePreviewHint name={editing ? "" : name} />
-          </Field>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <div className="sm:col-span-2">
+              <Field
+                label="Combo name"
+                hint={
+                  editing
+                    ? "The name is the combo's key. To rename it, delete this combo and create the new one."
+                    : namesChecking
+                      ? "Checking the saved combos for this name…"
+                      : "The name clients send"
+                }
+                error={nameError}
+              >
+                <Input
+                  value={name}
+                  onChange={setName}
+                  placeholder="smart"
+                  ariaLabel="combo name"
+                  autoFocus
+                  disabled={save.isPending}
+                  readOnly={editing}
+                  className={editing ? "bg-bgw-subtle text-bgw-muted" : undefined}
+                />
+                <NamePreviewHint name={editing ? "" : name} />
+              </Field>
+            </div>
+            <Field label="Tier" hint="Spend label; routing is unchanged">
+              <Select
+                ariaLabel="combo tier"
+                value={tier}
+                onChange={(next) => setTier(next as ComboTier | "")}
+              >
+                <option value="">unset</option>
+                {TIERS.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
 
           <fieldset className="min-w-0">
-            <legend className="mb-2 text-caption font-medium uppercase tracking-[0.08em] text-faint">
+            <legend className="mb-2 font-mono text-[10px] font-semibold uppercase tracking-wider text-bgw-muted">
               Strategy
             </legend>
-            <div className="grid gap-2">
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
               {STRATEGIES.map((entry) => {
                 const active = strategy === entry.id;
                 return (
-                  <label
+                  <button
                     key={entry.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setStrategy(entry.id)}
                     className={cx(
-                      "flex min-w-0 cursor-pointer items-start gap-2 rounded-[8px] border px-3 py-2.5 transition-colors",
+                      "rounded-xl p-3 text-left transition-colors",
                       active
-                        ? "border-[var(--color-accent-text)] bg-[var(--color-selected)]"
-                        : "border-line bg-surface hover:border-line-strong",
+                        ? "border-2 border-bgw-primary bg-bgw-primary-soft/60"
+                        : "border border-bgw-border bg-bgw-elevated hover:border-bgw-strong",
                     )}
                   >
-                    <input
-                      type="radio"
-                      name="combo-strategy"
-                      value={entry.id}
-                      checked={active}
-                      onChange={() => setStrategy(entry.id)}
-                      className="mt-0.5 h-3.5 w-3.5 shrink-0 accent-[var(--color-accent-text)]"
-                    />
-                    <span className="min-w-0">
-                      <span className="block text-body font-medium text-fg">{entry.label}</span>
-                      <span className="mt-0.5 block text-caption leading-relaxed text-faint">
-                        {entry.body}
-                      </span>
+                    <span
+                      className={cx(
+                        "block text-xs font-bold",
+                        active ? "text-bgw-primary" : "text-bgw-ink",
+                      )}
+                    >
+                      {entry.label}
                     </span>
-                  </label>
+                    <span className="mt-1 block text-[11px] leading-snug text-bgw-muted">
+                      {entry.body}
+                    </span>
+                  </button>
                 );
               })}
             </div>
           </fieldset>
-
-          <Field
-            label="Tier"
-            hint="A label for what the chain spends; it does not change routing"
-          >
-            <Select
-              ariaLabel="combo tier"
-              value={tier}
-              onChange={(next) => setTier(next as ComboTier | "")}
-            >
-              <option value="">unset</option>
-              {TIERS.map((entry) => (
-                <option key={entry.id} value={entry.id}>
-                  {entry.label}
-                </option>
-              ))}
-            </Select>
-          </Field>
 
           {strategy === "smart" ? (
             <div className="flex min-w-0 flex-col gap-1.5">
@@ -542,25 +533,173 @@ export default function Combos() {
                   ))}
                 </Select>
               </Field>
-              <p className="text-caption leading-relaxed text-[var(--color-warn)]">
+              <p className="text-[11px] leading-relaxed text-bgw-amber">
                 Costs one extra model call per request (latency plus tokens). If the router
                 fails or returns nothing usable, the first candidate in the chain is used.
               </p>
             </div>
           ) : null}
 
+          <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-bgw-ink">
+                Selected chain ({chain.length})
+              </span>
+              <span className="font-mono text-[10px] text-bgw-muted">priority order</span>
+            </div>
+            {chain.length === 0 ? (
+              <p className="mt-2 text-xs text-bgw-muted">
+                Click models below to build your fallback chain.
+              </p>
+            ) : (
+              <DndContext
+                sensors={sensors}
+                collisionDetection={closestCenter}
+                modifiers={[restrictToVerticalAxis]}
+                onDragEnd={onDragEnd}
+              >
+                <SortableContext items={chain} strategy={verticalListSortingStrategy}>
+                  <ul className="mt-2 flex flex-col gap-1.5">
+                    {chain.map((ref, index) => (
+                      <ChainRow
+                        key={ref}
+                        modelRef={ref}
+                        index={index}
+                        total={chain.length}
+                        onMove={(delta) => moveModel(index, delta)}
+                        onRemove={() => toggleModel(ref)}
+                      />
+                    ))}
+                  </ul>
+                </SortableContext>
+              </DndContext>
+            )}
+          </div>
+
           <Field
-            label="Candidates"
-            hint={`Tried ${chosen.id === "fallback" ? "top to bottom" : "after the chosen starting model"}`}
+            label="Models"
+            hint="Click a model to add or remove it. Picked models stay pinned on top with their slot."
           >
-            <ModelChain models={chain} onChange={setChain} />
+            <div className="flex flex-col gap-2">
+              <div className="relative">
+                <MagnifyingGlass
+                  size={14}
+                  aria-hidden
+                  className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-bgw-muted"
+                />
+                <input
+                  type="search"
+                  value={query}
+                  onChange={(event) => setQuery(event.target.value)}
+                  placeholder="Search models or providers…"
+                  aria-label="search models"
+                  className="w-full rounded-lg border border-bgw-border bg-bgw-surface py-1.5 pl-8 pr-3 text-xs text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  { id: "all", label: "All" },
+                  { id: "selected", label: "Selected only" },
+                  ...providerOptions.map((provider) => ({ id: provider, label: provider })),
+                ].map((filter) => {
+                  const active = providerFilter === filter.id;
+                  return (
+                    <button
+                      key={filter.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setProviderFilter(filter.id)}
+                      className={cx(
+                        "rounded-lg border px-2 py-1 text-[11px] font-medium transition-colors",
+                        active
+                          ? "border-bgw-primary bg-bgw-primary-soft text-bgw-primary"
+                          : "border-bgw-border bg-bgw-surface text-bgw-muted hover:text-bgw-ink",
+                      )}
+                    >
+                      {filter.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="max-h-64 overflow-y-auto rounded-xl border border-bgw-border bg-bgw-surface">
+                {pickerModels.length === 0 ? (
+                  <p className="px-3 py-6 text-center text-xs text-bgw-muted">
+                    No matching models.
+                  </p>
+                ) : (
+                  <ul className="divide-y divide-bgw-border">
+                    {pickerModels.map((model) => {
+                      const slot = chain.indexOf(model.ref);
+                      const picked = slot >= 0;
+                      return (
+                        <li key={model.ref}>
+                          <button
+                            type="button"
+                            aria-pressed={picked}
+                            onClick={() => toggleModel(model.ref)}
+                            className={cx(
+                              "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
+                              picked ? "bg-bgw-primary-soft/50" : "hover:bg-bgw-elevated",
+                            )}
+                          >
+                            {picked ? (
+                              <span className="shrink-0 rounded bg-bgw-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-on-primary">
+                                #{slot + 1}
+                              </span>
+                            ) : (
+                              <span aria-hidden className="w-7 shrink-0" />
+                            )}
+                            <span
+                              className="min-w-0 flex-1 truncate font-mono text-bgw-ink"
+                              title={model.ref}
+                            >
+                              {model.ref}
+                            </span>
+                            <span className="shrink-0 rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted">
+                              {model.provider}
+                            </span>
+                            {picked ? (
+                              <Check
+                                size={14}
+                                weight="bold"
+                                aria-hidden
+                                className="shrink-0 text-bgw-primary"
+                              />
+                            ) : (
+                              <Plus size={12} aria-hidden className="shrink-0 text-bgw-muted" />
+                            )}
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-[180px] flex-1">
+                  <Input
+                    value={customRef}
+                    onChange={setCustomRef}
+                    placeholder="custom/model-id"
+                    ariaLabel="custom model id"
+                  />
+                </div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={addCustom}
+                  disabled={customRef.trim() === ""}
+                >
+                  <Plus size={12} aria-hidden />
+                  Add model
+                </Button>
+              </div>
+            </div>
           </Field>
 
-          {problem && (name.trim() !== "" || chain.some(Boolean)) ? (
-            <p role="alert" className="text-small text-neg">
-              {problem}
-            </p>
-          ) : null}
           {save.isError ? <ErrorNote error={save.error} /> : null}
         </form>
       </Modal>
@@ -591,45 +730,141 @@ export default function Combos() {
       />
 
       <QueryContent query={combos} label="combos">
-        <Card>
-          <CardHeader
-            title="Saved combos"
-            action={
-              <span className="text-caption text-faint tnum">
-                {comboList.length} total
-              </span>
-            }
-          />
-          <DataTable
-            columns={columns}
-            rows={pagedCombos}
-            rowKey={(r) => r.name}
-            tableLayout="fixed"
-            stickyRight="actions"
-            scrollLabel="saved combos"
-            pagination={{
-              page: currentPage,
-              size,
-              total: comboList.length,
-              sizes: PAGE_SIZES,
-              label: "combos",
-              onPage: setPage,
-              onSize: (next) => {
-                setSize(next);
-                setPage(1);
-              },
-            }}
-            empty={
-              <div className="flex flex-col items-center gap-2">
-                <span>No combos yet. A combo is a name your clients can send in place of a model.</span>
-                <Button variant="secondary" onClick={openCreate}>
-                  <Plus size={15} aria-hidden />
-                  Create combo
-                </Button>
-              </div>
-            }
-          />
-        </Card>
+        {comboList.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-10 text-center">
+            <p className="text-sm text-bgw-muted">
+              No combos yet. A combo is a name your clients can send in place of a model.
+            </p>
+            <Button variant="secondary" onClick={openCreate}>
+              <Plus size={15} aria-hidden />
+              Create combo
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+            {comboList.map((combo) => {
+              const kind = strategyOf(combo);
+              const strategyEntry = STRATEGIES.find((entry) => entry.id === kind) ?? STRATEGIES[0]!;
+              const tierEntry = TIERS.find((entry) => entry.id === tierOf(combo));
+              return (
+                <article
+                  key={combo.name}
+                  className="flex flex-col justify-between gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="min-w-0 truncate font-mono text-sm font-bold text-bgw-ink">
+                          {combo.name}
+                        </h2>
+                        <span
+                          className={cx(
+                            "rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                            kind === "fallback"
+                              ? "bg-bgw-primary-soft text-bgw-primary"
+                              : kind === "smart"
+                                ? "bg-bgw-amber-soft text-bgw-amber"
+                                : "bg-bgw-subtle text-bgw-ink",
+                          )}
+                          title={strategyEntry.body}
+                        >
+                          {strategyEntry.label.toUpperCase()}
+                        </span>
+                        {tierEntry ? (
+                          <span
+                            className={cx(
+                              "rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                              tierEntry.tone === "pos"
+                                ? "bg-bgw-sage-soft text-bgw-sage"
+                                : tierEntry.tone === "accent"
+                                  ? "bg-bgw-primary-soft text-bgw-primary"
+                                  : "bg-bgw-subtle text-bgw-muted",
+                            )}
+                            title={tierEntry.body}
+                          >
+                            {tierEntry.label.toUpperCase()}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 font-mono text-[11px] text-bgw-muted">
+                        {combo.models.length} candidate{combo.models.length === 1 ? "" : "s"} · {strategyEntry.noun}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-bgw-muted">
+                      {combo.models.length} step{combo.models.length === 1 ? "" : "s"}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-xs">
+                    {combo.models.length === 0 ? (
+                      <span className="text-bgw-muted">no candidates</span>
+                    ) : (
+                      combo.models.map((candidate, index) => {
+                        const provider = candidate.split("/")[0] ?? candidate;
+                        return (
+                          <div
+                            key={`${candidate}-${index}`}
+                            className={cx(
+                              "flex items-center justify-between gap-2",
+                              index === 0 ? "font-semibold text-bgw-ink" : "text-bgw-muted",
+                            )}
+                            title={candidate}
+                          >
+                            <span className="min-w-0 truncate">
+                              {index + 1}. {candidate}
+                            </span>
+                            <span
+                              className={cx(
+                                "shrink-0 text-[11px]",
+                                index === 0 ? "text-bgw-primary" : "text-bgw-muted",
+                              )}
+                            >
+                              {provider}
+                            </span>
+                          </div>
+                        );
+                      })
+                    )}
+                    {kind === "smart" ? (
+                      <div className="flex items-center justify-between gap-2 border-t border-bgw-border pt-1.5 text-bgw-muted">
+                        <span className="min-w-0 truncate">router · {combo.router_model ?? "missing"}</span>
+                        <span className="shrink-0 text-[11px]">first pick</span>
+                      </div>
+                    ) : null}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-2">
+                    <span className="font-mono text-[11px] text-bgw-muted">{strategyEntry.body}</span>
+                    <div className="flex items-center gap-1.5">
+                      <Link
+                        to={`/playground/chat?model=${encodeURIComponent(combo.name)}`}
+                        title={`Test combo ${combo.name} in Playground`}
+                        className="inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                      >
+                        <Play size={12} aria-hidden />
+                        Test
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => openEdit(combo)}
+                        className="inline-flex h-7 shrink-0 items-center justify-center rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                      >
+                        Edit
+                      </button>
+                      <IconButton
+                        label={`Delete combo ${combo.name}`}
+                        onClick={() => setPending(combo)}
+                        className="hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]"
+                      >
+                        <Trash size={15} aria-hidden />
+                      </IconButton>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </QueryContent>
     </>
   );
@@ -642,5 +877,79 @@ function NamePreviewHint({ name }: { name: string }) {
     <span className="block font-mono text-caption text-faint">
       saved as <span className="text-muted">{preview}</span>
     </span>
+  );
+}
+
+function ChainRow({
+  modelRef,
+  index,
+  total,
+  onMove,
+  onRemove,
+}: {
+  modelRef: string;
+  index: number;
+  total: number;
+  onMove: (delta: number) => void;
+  onRemove: () => void;
+}) {
+  const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
+    id: modelRef,
+  });
+  const provider = modelRef.split("/")[0] ?? modelRef;
+  return (
+    <li
+      ref={setNodeRef}
+      style={{ transform: CSS.Transform.toString(transform), transition }}
+      className={cx(
+        "flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2 py-1.5",
+        isDragging && "opacity-70",
+      )}
+    >
+      <button
+        type="button"
+        {...attributes}
+        {...listeners}
+        aria-label={`Reorder ${modelRef}`}
+        className="cursor-grab touch-none rounded p-0.5 text-bgw-muted hover:text-bgw-ink active:cursor-grabbing"
+      >
+        <DotsSixVertical size={14} aria-hidden />
+      </button>
+      <span className="shrink-0 rounded bg-bgw-primary-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+        #{index + 1}
+      </span>
+      <span className="min-w-0 flex-1 truncate font-mono text-xs text-bgw-ink" title={modelRef}>
+        {modelRef}
+      </span>
+      <span className="shrink-0 rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted">
+        {provider}
+      </span>
+      <button
+        type="button"
+        onClick={() => onMove(-1)}
+        disabled={index === 0}
+        aria-label={`Move ${modelRef} up`}
+        className="rounded p-0.5 text-bgw-muted transition-colors hover:text-bgw-ink disabled:opacity-30"
+      >
+        <CaretUp size={12} aria-hidden />
+      </button>
+      <button
+        type="button"
+        onClick={() => onMove(1)}
+        disabled={index === total - 1}
+        aria-label={`Move ${modelRef} down`}
+        className="rounded p-0.5 text-bgw-muted transition-colors hover:text-bgw-ink disabled:opacity-30"
+      >
+        <CaretDown size={12} aria-hidden />
+      </button>
+      <button
+        type="button"
+        onClick={onRemove}
+        aria-label={`Remove ${modelRef}`}
+        className="rounded p-0.5 text-bgw-muted transition-colors hover:text-[var(--color-neg-ink)]"
+      >
+        <X size={12} aria-hidden />
+      </button>
+    </li>
   );
 }

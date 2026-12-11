@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowRight, Check, CheckCircle, Key } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
-import { BrandMark } from "../../components/brand-mark";
+import { BrandLogo } from "../../components/brand-mark";
 import { OAuthDialog } from "../../components/oauth-dialog";
 import { ProviderIcon } from "../../components/provider-icon";
 import { Button, ErrorNote, Field, Select, cx } from "../../components/ui";
@@ -75,8 +75,7 @@ export default function Setup() {
     <div className="min-h-dvh bg-bg text-fg">
       <header className="border-b border-line bg-surface">
         <div className="mx-auto flex min-h-16 max-w-[1120px] items-center gap-3 px-4 sm:px-8">
-          <BrandMark decorative className="h-7 w-11" />
-          <span className="text-lead font-semibold">RRouter</span>
+          <BrandLogo decorative className="h-7 w-auto shrink-0 text-fg" />
           <span className="border-l border-line pl-3 text-small text-muted">Gateway setup</span>
           <Button variant="quiet" onClick={() => exit("/activity")} className="ml-auto">
             {step === "done" ? "Open dashboard" : "Finish later"}

@@ -2,14 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { X } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
-import {
-  CheckCircle,
-  EyeSlash,
-  GearSix,
-  Sparkle,
-  WarningCircle,
-} from "@phosphor-icons/react";
-import { KpiTile, type KpiTone } from "../components/molecules/KpiTile";
+import { GearSix } from "@phosphor-icons/react";
 import { ProbeDialog } from "../components/model-probe";
 import {
   AlertBanner,
@@ -18,9 +11,7 @@ import {
   ConfirmDialog,
   EmptyState,
   ErrorNote,
-  Meter,
   PageHeader,
-  SectionLabel,
 } from "../components/ui";
 import { PaginationBar } from "../components/table";
 import { useFeatureFlag } from "../lib/flags";
@@ -43,9 +34,21 @@ import {
 } from "../lib/queries";
 import { api, type Alias, type Combo, type Model, type ProbeRun } from "../lib/api";
 import { useModelActions } from "./models/actions";
+import {
+  ActiveProvidersCard,
+  BentoModelGrid,
+  DirectoryHeader,
+  ModelDetailDrawer,
+  RoutingPolicyCard,
+  quickMatches,
+  type BentoView,
+  type QuickFilter,
+  type RoutePolicy,
+} from "./models/bento";
 import { type ModelColumnsOptions } from "./models/columns";
 import { useUnifiedColumns } from "./models/columns-unified";
 import { CustomModelModal } from "./models/custom-model";
+import { ModelSyncActions } from "./models/sync-actions";
 import { KINDS, ModelFilters, type KindKey } from "./models/filters";
 import { GroupManager, type GroupCandidate } from "./models/groups";
 import {
@@ -63,8 +66,6 @@ import {
   sizeOf,
   statusParam,
   statusesOf,
-  summarizeModelKpis,
-  type ModelKpiSummary,
   type StatusKey,
 } from "./models/params";
 import {
@@ -105,277 +106,6 @@ function providerOfRow(row: UnifiedRow): string {
   if (row.model) return row.model.provider;
   const cut = row.ref.indexOf("/");
   return cut < 0 ? row.ref : row.ref.slice(0, cut);
-}
-
-function sameStatusSet(a: ReadonlySet<StatusKey>, b: readonly StatusKey[]): boolean {
-  return a.size === b.length && b.every((status) => a.has(status));
-}
-
-function NotRoutedDetail({
-  hidden,
-  unrouted,
-  disabled,
-}: {
-  hidden: number;
-  unrouted: number;
-  disabled: number;
-}) {
-  const desktopParts: string[] = [];
-  if (hidden > 0 || (unrouted === 0 && disabled === 0)) {
-    desktopParts.push(`${hidden.toLocaleString()} hidden`);
-  }
-  if (unrouted > 0 || (hidden === 0 && disabled === 0)) {
-    desktopParts.push(`${unrouted.toLocaleString()} not in preset`);
-  }
-  if (disabled > 0) {
-    desktopParts.push(
-      hidden > 0 && unrouted > 0
-        ? `${disabled.toLocaleString()} off`
-        : `${disabled.toLocaleString()} disabled`,
-    );
-  }
-
-  const fullTitle = [
-    hidden > 0 ? `${hidden.toLocaleString()} hidden` : null,
-    unrouted > 0 ? `${unrouted.toLocaleString()} not in preset` : null,
-    disabled > 0 ? `${disabled.toLocaleString()} disabled` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-
-  const compactParts: string[] = [];
-  if (hidden > 0 || (unrouted === 0 && disabled === 0)) {
-    compactParts.push(`${hidden.toLocaleString()}h`);
-  }
-  if (unrouted > 0 || (hidden === 0 && disabled === 0)) {
-    compactParts.push(`${unrouted.toLocaleString()} out`);
-  }
-  if (disabled > 0) {
-    compactParts.push(`${disabled.toLocaleString()} off`);
-  }
-
-  return (
-    <span title={fullTitle || undefined}>
-      <span className="hidden sm:inline">{desktopParts.join(" · ")}</span>
-      <span className="sm:hidden">{compactParts.join(" · ")}</span>
-    </span>
-  );
-}
-
-function ModelsKpiRow({
-  kpis,
-  statusAware,
-  requestedStatus,
-  freeOnly,
-  onSelectStatuses,
-  onToggleFree,
-}: {
-  kpis: ModelKpiSummary;
-  statusAware: boolean;
-  requestedStatus: ReadonlySet<StatusKey>;
-  freeOnly: boolean;
-  onSelectStatuses: (next: readonly StatusKey[]) => void;
-  onToggleFree: () => void;
-}) {
-  const attentionCount = kpis.unavailable;
-  const attentionTone: KpiTone = attentionCount === 0 ? "pos" : "warn";
-
-  if (!statusAware) {
-    const availTone: KpiTone =
-      kpis.enabledTotal === 0 ? "neutral" : kpis.unavailable > 0 ? "warn" : "pos";
-    return (
-      <div className="mb-5 grid grid-cols-1 gap-3 xl:grid-cols-12">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:col-span-7">
-        <KpiTile
-          icon={<CheckCircle size={18} weight="fill" />}
-          tone={availTone}
-          label="Available"
-          value={kpis.available.toLocaleString()}
-          suffix={`of ${kpis.enabledTotal.toLocaleString()}`}
-          detail={
-            kpis.disabled > 0
-              ? `${kpis.disabled.toLocaleString()} disabled`
-              : kpis.unavailable > 0
-                ? `${kpis.unavailable.toLocaleString()} unavailable`
-                : "All enabled ready"
-          }
-        />
-        <KpiTile
-          icon={<Sparkle size={18} weight="fill" />}
-          tone={kpis.free > 0 ? "info" : "neutral"}
-          label="Free"
-          value={kpis.free.toLocaleString()}
-          detail={kpis.free > 0 ? "$0 /1M catalog price" : "No $0 models"}
-          onClick={onToggleFree}
-          active={freeOnly}
-        />
-        <KpiTile
-          icon={<WarningCircle size={18} weight="fill" />}
-          tone={attentionTone}
-          label="Needs attention"
-          value={attentionCount.toLocaleString()}
-          detail={attentionCount > 0 ? `${attentionCount.toLocaleString()} unavailable` : "All healthy"}
-          className="col-span-2 sm:col-span-1"
-        />
-        </div>
-        <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
-          <div className="flex items-center justify-between gap-2">
-            <SectionLabel>Catalog</SectionLabel>
-            <span className="font-mono text-caption tabular-nums text-faint">
-              {kpis.total.toLocaleString()} ids
-            </span>
-          </div>
-          <div className="flex flex-col gap-2">
-            <div className="flex items-baseline justify-between gap-3">
-              <span className="text-small text-muted">Enabled &amp; available</span>
-              <span className="font-mono text-small font-semibold tabular-nums text-fg">
-                {kpis.available.toLocaleString()} / {kpis.enabledTotal.toLocaleString()}
-              </span>
-            </div>
-            <Meter
-              percent={kpis.enabledTotal > 0 ? (kpis.available / kpis.enabledTotal) * 100 : 100}
-              label={`${kpis.available} of ${kpis.enabledTotal} enabled models available`}
-            />
-          </div>
-          <dl className="grid grid-cols-3 gap-2 border-t border-line pt-3 text-caption">
-            <div>
-              <dt className="text-faint">routed</dt>
-              <dd className="font-mono tabular-nums text-fg">{kpis.routed.toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt className="text-faint">free</dt>
-              <dd className="font-mono tabular-nums text-fg">{kpis.free.toLocaleString()}</dd>
-            </div>
-            <div>
-              <dt className="text-faint">unavailable</dt>
-              <dd className="font-mono tabular-nums text-fg">{kpis.unavailable.toLocaleString()}</dd>
-            </div>
-          </dl>
-        </Card>
-      </div>
-    );
-  }
-
-  const routedTone: KpiTone =
-    kpis.routed === 0 ? "neutral" : kpis.routedUnavailable > 0 ? "warn" : "pos";
-  const routedDetail =
-    kpis.routed === 0
-      ? "None in preset"
-      : kpis.routedUnavailable > 0
-        ? `${kpis.routedAvailable.toLocaleString()} available · ${kpis.routedUnavailable.toLocaleString()} unavailable`
-        : `${kpis.routedAvailable.toLocaleString()} available`;
-
-  const attentionTargets = kpis.unavailableStatuses;
-  const attentionActive =
-    attentionTargets.length > 0 && sameStatusSet(requestedStatus, attentionTargets);
-  const attentionDetail =
-    attentionCount === 0
-      ? "All healthy"
-      : kpis.routedUnavailable > 0
-        ? `${kpis.routedUnavailable.toLocaleString()} routed · unavailable`
-        : `${attentionCount.toLocaleString()} unavailable`;
-
-  const notRoutedTargets: StatusKey[] =
-    kpis.notRoutedStatuses.length > 0 ? kpis.notRoutedStatuses : ["hidden", "unrouted", "disabled"];
-  const notRoutedActive = sameStatusSet(requestedStatus, notRoutedTargets);
-
-  return (
-    <div className="mb-5 grid grid-cols-1 gap-3 xl:grid-cols-12">
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 xl:col-span-7">
-      <KpiTile
-        icon={<CheckCircle size={18} weight="fill" />}
-        tone={routedTone}
-        label="Routed"
-        value={kpis.routed.toLocaleString()}
-        suffix={`of ${kpis.total.toLocaleString()}`}
-        detail={routedDetail}
-        onClick={() => onSelectStatuses(["routed"])}
-      />
-
-      <KpiTile
-        icon={<Sparkle size={18} weight="fill" />}
-        tone={kpis.free > 0 ? "info" : "neutral"}
-        label="Free"
-        value={kpis.free.toLocaleString()}
-        detail={
-          kpis.free > 0
-            ? `${kpis.routedFree.toLocaleString()} routed · $0 /1M`
-            : "No $0 models"
-        }
-        onClick={onToggleFree}
-        active={freeOnly}
-      />
-
-      <KpiTile
-        icon={<WarningCircle size={18} weight="fill" />}
-        tone={attentionTone}
-        label="Needs attention"
-        value={attentionCount.toLocaleString()}
-        detail={attentionDetail}
-        onClick={
-          attentionTargets.length > 0
-            ? () => onSelectStatuses(attentionActive ? ["routed"] : attentionTargets)
-            : undefined
-        }
-        active={attentionActive}
-      />
-
-      <KpiTile
-        icon={<EyeSlash size={18} weight="fill" />}
-        tone="neutral"
-        label="Not routed"
-        value={kpis.notRouted.toLocaleString()}
-        detail={
-          <NotRoutedDetail
-            hidden={kpis.hidden}
-            unrouted={kpis.unrouted}
-            disabled={kpis.disabled}
-          />
-        }
-        onClick={() => onSelectStatuses(notRoutedActive ? ["routed"] : notRoutedTargets)}
-        active={notRoutedActive}
-      />
-      </div>
-      <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
-        <div className="flex items-center justify-between gap-2">
-          <SectionLabel>Preset coverage</SectionLabel>
-          <span className="font-mono text-caption tabular-nums text-faint">
-            {kpis.routed.toLocaleString()} / {kpis.total.toLocaleString()}
-          </span>
-        </div>
-        <div className="flex flex-col gap-2">
-          <div className="flex items-baseline justify-between gap-3">
-            <span className="text-small text-muted">Models routed in this preset</span>
-            <span className="font-mono text-small font-semibold tabular-nums text-fg">
-              {kpis.total > 0 ? Math.round((kpis.routed / kpis.total) * 100) : 0}%
-            </span>
-          </div>
-          <Meter
-            percent={kpis.total > 0 ? (kpis.routed / kpis.total) * 100 : 0}
-            label={`${kpis.routed} of ${kpis.total} models routed`}
-          />
-        </div>
-        <dl className="grid grid-cols-3 gap-2 border-t border-line pt-3 text-caption">
-          <div>
-            <dt className="text-faint">available</dt>
-            <dd className="font-mono tabular-nums text-[var(--color-pos-ink)]">
-              {kpis.routedAvailable.toLocaleString()}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-faint">unavailable</dt>
-            <dd className="font-mono tabular-nums text-[var(--color-warn-ink)]">
-              {kpis.routedUnavailable.toLocaleString()}
-            </dd>
-          </div>
-          <div>
-            <dt className="text-faint">hidden</dt>
-            <dd className="font-mono tabular-nums text-fg">{kpis.hidden.toLocaleString()}</dd>
-          </div>
-        </dl>
-      </Card>
-    </div>
-  );
 }
 
 export default function Models() {
@@ -484,6 +214,10 @@ export default function Models() {
   const [undo, setUndo] = useState<{ ref: string } | null>(null);
   const [probing, setProbing] = useState<Array<{ id: string; label: string }> | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
+  const [view, setView] = useState<BentoView>("cards");
+  const [quick, setQuick] = useState<QuickFilter>("all");
+  const [policy, setPolicy] = useState<RoutePolicy>("cost");
+  const [detailRef, setDetailRef] = useState<string | null>(null);
 
   const all = useMemo(
     () =>
@@ -566,10 +300,9 @@ export default function Models() {
     ],
   );
 
-  const kpis = useMemo(
-    () => summarizeModelKpis(allRows, modelByRef),
-    [allRows, modelByRef],
-  );
+  const kpis = {
+    available: allRows.filter((row) => row.status === "routed").length,
+  };
 
   const groupChoices = useMemo(() => {
     const knownProviders = new Set(all.map((model) => model.provider));
@@ -682,7 +415,7 @@ export default function Models() {
 
   const flatRows = useMemo(() => {
     if (boardMode) return [];
-    return [...statusRows].sort((a, b) => {
+    return statusRows.filter((row) => quickMatches(row, quick)).sort((a, b) => {
       const ap = entryPosition.get(a.ref);
       const bp = entryPosition.get(b.ref);
       if (ap !== undefined && bp !== undefined) return ap - bp;
@@ -702,7 +435,7 @@ export default function Models() {
         providerOfRow(a).localeCompare(providerOfRow(b)) || a.ref.localeCompare(b.ref)
       );
     });
-  }, [boardMode, statusRows, entryPosition, displayOf]);
+  }, [boardMode, statusRows, entryPosition, displayOf, quick]);
 
   const total = boardMode ? boardRows.length : flatRows.length;
   const page = pageOf(params, "page", total, size);
@@ -1104,12 +837,6 @@ export default function Models() {
     [setFilters],
   );
 
-  const selectStatuses = useCallback(
-    (next: readonly StatusKey[]) =>
-      setFilters({ status: statusParam(new Set<StatusKey>(next)), page: "1" }),
-    [setFilters],
-  );
-
   const canClear =
     urlQuery !== "" ||
     params.has("provider") ||
@@ -1208,6 +935,8 @@ export default function Models() {
     }
   })();
 
+  const detailModel = detailRef ? (modelByRef.get(detailRef) ?? null) : null;
+
   const pagination = {
     page,
     size,
@@ -1221,23 +950,49 @@ export default function Models() {
     <>
       <PageHeader
         title="Models"
-        subtitle={showPresetLine ? undefined : "Models, aliases and combos this gateway can serve."}
+        subtitle={
+          showPresetLine
+            ? undefined
+            : "Every model this gateway can serve, with live price, context and route health."
+        }
         actions={
-          isAdmin ? (
-            <AddMenu
-              onAddCustom={() => setCustomOpen(true)}
-              onAddAlias={() => {
-                createAlias.reset();
-                setAliasOpen(true);
-              }}
-              onAddCombo={() => {
-                createCombo.reset();
-                setComboOpen(true);
-              }}
-            />
-          ) : undefined
+          <>
+            {isAdmin ? (
+              <>
+                <ModelSyncActions providers={providers.data ?? []} />
+                <AddMenu
+                  onAddCustom={() => setCustomOpen(true)}
+                  onAddAlias={() => {
+                    createAlias.reset();
+                    setAliasOpen(true);
+                  }}
+                  onAddCombo={() => {
+                    createCombo.reset();
+                    setComboOpen(true);
+                  }}
+                />
+              </>
+            ) : null}
+          </>
         }
       />
+
+      {!loading && !models.isError && allRows.length > 0 ? (
+        <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+          <RoutingPolicyCard
+            policy={policy}
+            onPolicy={setPolicy}
+            routes={allRows.filter((row) => row.status === "routed").length || kpis.available}
+            free={allRows.filter((row) => rowIsFree(row, modelByRef)).length}
+            hidden={allRows.filter((row) => row.status === "hidden").length}
+            defaultPreset={
+              presets.data?.data.find((preset) => preset.id === presets.data?.default_id)?.name ??
+              null
+            }
+          />
+          <ActiveProvidersCard providers={providers.data ?? []} models={all} />
+        </div>
+      ) : null}
 
       {showPresetLine && presets.data && presetId ? (
         <PresetControls
@@ -1381,17 +1136,31 @@ export default function Models() {
           isAdmin={isAdmin}
           providerLabels={providerLabels}
         >
-          {!loading && !models.isError && allRows.length > 0 ? (
-            <ModelsKpiRow
-              kpis={kpis}
-              statusAware={statusAware}
-              requestedStatus={requestedStatus}
-              freeOnly={freeOnly}
-              onSelectStatuses={selectStatuses}
-              onToggleFree={() => setFilters({ free: freeOnly ? null : "1", page: "1" })}
+          <Card className="rounded-2xl">
+            <DirectoryHeader
+              total={total}
+              quick={quick}
+              onQuick={(next) => {
+                setQuick(next);
+                setFilters({ page: "1" });
+              }}
+              view={view}
+              onView={setView}
+              advanced={
+                (effectiveProvider !== ALL ? 1 : 0) +
+                (statusAware ? requestedStatus.size : 0) +
+                (requestedKind !== "all" ? 1 : 0) +
+                (customOnly ? 1 : 0) +
+                (freeOnly ? 1 : 0)
+              }
+              onAdvancedActive={
+                effectiveProvider !== ALL ||
+                (statusAware && requestedStatus.size > 0) ||
+                requestedKind !== "all" ||
+                customOnly ||
+                freeOnly
+              }
             />
-          ) : null}
-          <Card>
             <ModelFilters
               query={draft}
               onQuery={setDraft}
@@ -1466,6 +1235,16 @@ export default function Models() {
                 actions={rowActions}
                 controls={controls}
                 onHide={hideRow}
+              />
+            ) : view === "cards" ? (
+              <BentoModelGrid
+                rows={pageSlice}
+                probes={probes}
+                labelOf={displayOf}
+                onOpen={setDetailRef}
+                onProbe={(model) =>
+                  setProbing([{ id: model.ref, label: model.display ?? model.id }])
+                }
               />
             ) : (
               <FlatTable caption={caption} rows={pageSlice} columns={columns} />
@@ -1588,6 +1367,16 @@ export default function Models() {
             }
           }}
           onSubmit={(payload) => createCombo.mutate(payload)}
+        />
+      ) : null}
+
+      {detailModel ? (
+        <ModelDetailDrawer
+          model={detailModel}
+          routes={all.filter((model) => model.id === detailModel.id)}
+          probes={probes}
+          labelOf={displayOf}
+          onClose={() => setDetailRef(null)}
         />
       ) : null}
 

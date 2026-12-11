@@ -1,15 +1,13 @@
 import { QueryContent } from "../components/query-content";
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Copy, PencilSimple, Plus, Star, Trash } from "@phosphor-icons/react";
-import { Badge, Button, EmptyState, ErrorNote, Modal, PageHeader, Meter } from "../components/ui";
-import { KpiTile } from "../components/molecules/KpiTile";
+import { ArrowSquareOut, Copy, Plus, Star, Trash } from "@phosphor-icons/react";
+import { Badge, Button, EmptyState, ErrorNote, Modal, PageHeader } from "../components/ui";
 import { IconButton } from "../components/atoms";
-import { DataTable, type Column } from "../components/table";
 import { when } from "../lib/format";
 import { useModelProviders, usePresetIndex, usePresetLayout } from "../lib/queries";
 import { groupsOf } from "../lib/layout-draft";
-import type { LayoutItem, ModelProvider, PresetSummary } from "../lib/api";
+import type { LayoutItem, ModelProvider } from "../lib/api";
 import {
   PresetDefaultDialog,
   PresetDeleteDialog,
@@ -19,10 +17,10 @@ import {
 } from "./models/preset-header";
 
 const quietLink =
-  "inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 const primaryLink =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-accent px-3.5 text-body font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-accent px-3.5 text-xs font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 type GroupRow = {
   id: string;
@@ -82,7 +80,7 @@ export default function Presets() {
     const visible = rows.reduce((sum, preset) => sum + preset.visible_count, 0);
     const defaultId = presets.data?.default_id ?? null;
     const defaultName = rows.find((preset) => preset.id === defaultId)?.name ?? null;
-    return { entries, visible, defaultName, activeId: presets.data?.active_id ?? null };
+    return { entries, visible, defaultName };
   }, [rows, presets.data]);
   const selected = rows.find((preset) => preset.id === selectedId) ?? null;
   const providerName = useMemo(
@@ -134,122 +132,6 @@ export default function Presets() {
     return out;
   }, [layout.data, providerName]);
 
-  const columns: Array<Column<PresetSummary>> = [
-    {
-      key: "name",
-      title: "Name",
-      render: (preset) => (
-        <span className="flex min-w-0 flex-col gap-0.5">
-          <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setSelectedId(preset.id)}
-              className="min-w-0 truncate text-left font-medium text-fg hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
-              title="Show this preset's read-only layout"
-            >
-              {preset.name}
-            </button>
-            {preset.is_default ? <Badge tone="pos">default</Badge> : null}
-            {presets.data?.active_id === preset.id ? <Badge tone="accent">active</Badge> : null}
-          </span>
-          {preset.description ? (
-            <span className="truncate text-caption text-faint" title={preset.description}>
-              {preset.description}
-            </span>
-          ) : null}
-          <span className="flex flex-wrap items-center gap-2 text-caption text-faint sm:hidden">
-            <span className="tnum">
-              {preset.visible_count} / {preset.entry_count} models
-            </span>
-            <span>{when(preset.updated_at)}</span>
-          </span>
-        </span>
-      ),
-    },
-    {
-      key: "models",
-      title: "Models",
-      align: "right",
-      width: "6.5rem",
-      className: "hidden sm:table-cell",
-      render: (preset) => (
-        <span
-          className="tnum"
-          title={`${preset.visible_count} visible of ${preset.entry_count} stored entries; a plan with no stored rows merges the live catalog`}
-        >
-          <span className="text-fg">{preset.visible_count}</span>
-          <span className="text-faint"> / {preset.entry_count}</span>
-        </span>
-      ),
-    },
-    {
-      key: "default",
-      title: "Default",
-      width: "6rem",
-      className: "hidden sm:table-cell",
-      render: (preset) =>
-        preset.is_default ? (
-          <Badge tone="pos" title="New keys and callers without a preference fall back to this plan">
-            default
-          </Badge>
-        ) : (
-          <span className="text-faint">—</span>
-        ),
-    },
-    {
-      key: "updated",
-      title: "Updated",
-      width: "9rem",
-      className: "hidden md:table-cell",
-      render: (preset) => <span className="tnum text-muted">{when(preset.updated_at)}</span>,
-    },
-    {
-      key: "actions",
-      title: "Actions",
-      srOnlyTitle: true,
-      align: "right",
-      width: "12.5rem",
-      render: (preset) => (
-        <span className="flex items-center justify-end gap-0.5">
-          <Link to={`/models?preset=${encodeURIComponent(preset.id)}`} className={quietLink}>
-            Open
-          </Link>
-          <IconButton
-            label={`Rename ${preset.name}`}
-            onClick={() => crud.openForm({ kind: "edit", preset })}
-          >
-            <PencilSimple size={15} aria-hidden />
-          </IconButton>
-          <IconButton
-            label={`Duplicate ${preset.name}`}
-            onClick={() => crud.openForm({ kind: "duplicate", preset })}
-          >
-            <Copy size={15} aria-hidden />
-          </IconButton>
-          <IconButton
-            label={`Make ${preset.name} the default`}
-            disabled={preset.is_default}
-            title={
-              preset.is_default
-                ? "This preset is already the default"
-                : "New keys and callers without a preference fall back to the default"
-            }
-            onClick={() => crud.openDefault(preset)}
-          >
-            <Star size={15} aria-hidden />
-          </IconButton>
-          <IconButton
-            label={`Delete ${preset.name}`}
-            onClick={() => crud.openDelete(preset)}
-            className="hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]"
-          >
-            <Trash size={15} aria-hidden />
-          </IconButton>
-        </span>
-      ),
-    },
-  ];
-
   const document = layout.data?.layout;
   const visibleItems = document?.items.filter((item) => item.visible).length ?? 0;
   const totalItems = document?.items.length ?? 0;
@@ -267,39 +149,28 @@ export default function Presets() {
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label="Presets"
-          value={rows.length}
-          suffix={rows.length === 1 ? "plan" : "plans"}
-          tone="info"
-          detail={`${presetStats.entries.toLocaleString()} stored entries`}
-        />
-        <KpiTile
-          label="Default"
-          value={presetStats.defaultName ?? "None"}
-          tone={presetStats.defaultName ? "accent" : "neutral"}
-          detail="Applied to new requests"
-        />
-        <KpiTile
-          label="Visible"
-          value={presetStats.visible.toLocaleString()}
-          suffix={`of ${presetStats.entries.toLocaleString()}`}
-          tone="pos"
-          meter={
-            <Meter
-              percent={presetStats.entries > 0 ? (presetStats.visible / presetStats.entries) * 100 : 0}
-              label={`${presetStats.visible} of ${presetStats.entries} stored models visible`}
-            />
-          }
-          detail="Listed by /v1/models"
-        />
-        <KpiTile
-          label="Active"
-          value={presetStats.activeId ? (rows.find((preset) => preset.id === presetStats.activeId)?.name ?? "Custom") : "None"}
-          tone={presetStats.activeId ? "pos" : "neutral"}
-          detail="Serving this gateway"
-        />
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Model presets</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{rows.length}</span>
+          <span className="text-[11px] text-bgw-muted">
+            {presetStats.entries.toLocaleString()} stored entries
+          </span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Visible models</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
+            {presetStats.visible.toLocaleString()}
+          </span>
+          <span className="text-[11px] text-bgw-muted">Listed by /v1/models</span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Default preset</span>
+          <span className="truncate text-lg font-bold text-bgw-ink" title={presetStats.defaultName ?? undefined}>
+            {presetStats.defaultName ?? "None"}
+          </span>
+          <span className="text-[11px] text-bgw-muted">Applied to new requests</span>
+        </section>
       </div>
 
       {crud.defaultError ? (
@@ -309,29 +180,131 @@ export default function Presets() {
       ) : null}
 
       <QueryContent query={presets} label="presets">
-        <div className="overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface">
-          <DataTable
-            columns={columns}
-            rows={presets.data ? rows : undefined}
-            rowKey={(preset) => preset.id}
-            rowHeaderKey="name"
-            scrollLabel="presets"
-            caption="Presets: name, model count, default state and last update"
-            empty={
-              <div className="flex flex-col items-center gap-2">
-                <span>No presets yet. Create one to start a routing plan.</span>
-                <Button
-                  variant="primary"
-                  arrow={false}
-                  onClick={() => crud.openForm({ kind: "create" })}
+        {rows.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-10 text-center">
+            <p className="text-sm text-bgw-muted">No presets yet. Create one to start a routing plan.</p>
+            <Button variant="primary" arrow={false} onClick={() => crud.openForm({ kind: "create" })}>
+              <Plus size={15} aria-hidden />
+              New preset
+            </Button>
+          </div>
+        ) : (
+          <div className="grid grid-cols-1 items-stretch gap-4 lg:grid-cols-2">
+            {rows.map((preset) => {
+              const active = presets.data?.active_id === preset.id;
+              const hidden = Math.max(0, preset.entry_count - preset.visible_count);
+              return (
+                <article
+                  key={preset.id}
+                  className="flex flex-col justify-between gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5"
                 >
-                  <Plus size={15} aria-hidden />
-                  New preset
-                </Button>
-              </div>
-            }
-          />
-        </div>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h2 className="min-w-0 truncate text-sm font-bold text-bgw-ink">
+                          <button
+                            type="button"
+                            onClick={() => setSelectedId(preset.id)}
+                            title="Show this preset's read-only layout"
+                            className="max-w-full truncate text-left hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                          >
+                            {preset.name}
+                          </button>
+                        </h2>
+                        {preset.is_default ? (
+                          <span className="rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-sage">
+                            DEFAULT
+                          </span>
+                        ) : null}
+                        {active ? (
+                          <span className="rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+                            ACTIVE
+                          </span>
+                        ) : null}
+                      </div>
+                      <p
+                        className="mt-0.5 max-w-full truncate font-mono text-[11px] text-bgw-muted"
+                        title={preset.description ?? undefined}
+                      >
+                        {preset.description ?? `scope ${preset.scope} · revision ${preset.revision}`}
+                      </p>
+                    </div>
+                    <span className="shrink-0 font-mono text-xs tabular-nums text-bgw-muted">
+                      {preset.visible_count}/{preset.entry_count} models
+                    </span>
+                  </div>
+
+                  <div className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-xs">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="truncate font-semibold text-bgw-ink">
+                        1. {preset.visible_count} visible model{preset.visible_count === 1 ? "" : "s"}
+                      </span>
+                      <span className="shrink-0 text-[11px] text-bgw-sage">/v1/models</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-bgw-muted">
+                      <span className="truncate">
+                        2. {preset.entry_count} stored entr{preset.entry_count === 1 ? "y" : "ies"}
+                      </span>
+                      <span className="shrink-0 text-[11px]">{hidden} hidden</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-2 text-bgw-muted">
+                      <span className="truncate">3. revision {preset.revision}</span>
+                      <span className="shrink-0 text-[11px]">{preset.scope}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-2">
+                    <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+                      updated {when(preset.updated_at)}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Link
+                        to={`/models?preset=${encodeURIComponent(preset.id)}`}
+                        title="Open this preset in the Models editor"
+                        className={quietLink}
+                      >
+                        Open
+                        <ArrowSquareOut size={12} aria-hidden />
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => crud.openForm({ kind: "edit", preset })}
+                        className={quietLink}
+                      >
+                        Edit
+                      </button>
+                      <IconButton
+                        label={`Duplicate ${preset.name}`}
+                        onClick={() => crud.openForm({ kind: "duplicate", preset })}
+                      >
+                        <Copy size={15} aria-hidden />
+                      </IconButton>
+                      <IconButton
+                        label={`Make ${preset.name} the default`}
+                        disabled={preset.is_default}
+                        title={
+                          preset.is_default
+                            ? "This preset is already the default"
+                            : "New keys and callers without a preference fall back to the default"
+                        }
+                        onClick={() => crud.openDefault(preset)}
+                      >
+                        <Star size={15} aria-hidden />
+                      </IconButton>
+                      <IconButton
+                        label={`Delete ${preset.name}`}
+                        onClick={() => crud.openDelete(preset)}
+                        className="hover:bg-[var(--color-neg-tint)] hover:text-[var(--color-neg-ink)]"
+                      >
+                        <Trash size={15} aria-hidden />
+                      </IconButton>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+        )}
       </QueryContent>
 
       <PresetFormModal

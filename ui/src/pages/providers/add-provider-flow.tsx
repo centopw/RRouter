@@ -1,10 +1,17 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
-import { CheckCircle, MagnifyingGlass, WarningCircle, X } from "@phosphor-icons/react";
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle,
+  MagnifyingGlass,
+  WarningCircle,
+  X,
+} from "@phosphor-icons/react";
 import { Heading } from "../../components/atoms";
 import { ProbeDialog } from "../../components/model-probe";
-import { ProviderIcon } from "../../components/provider-icon";
+import { ProviderIcon, providerBrand } from "../../components/provider-icon";
 import {
   Badge,
   Button,
@@ -133,6 +140,8 @@ export function ProviderCodesModal({
 
 type AddStep = "pick" | "credential" | "result";
 
+type PickerCategory = "all" | "oauth" | "key" | "custom";
+
 type DraftFields = {
   name: string;
   team: string;
@@ -178,6 +187,7 @@ export function AddProviderFlow({
   const [keyProvider, setKeyProvider] = useState<string | null>(null);
   const [customProtocol, setCustomProtocol] = useState<"openai" | "anthropic" | null>(null);
   const [query, setQuery] = useState("");
+  const [category, setCategory] = useState<PickerCategory>("all");
   const [draft, setDraft] = useState<DraftFields>(EMPTY_DRAFT);
   const [created, setCreated] = useState<{ connection: Connection; display: string } | null>(null);
   const [probeResult, setProbeResult] = useState<ConnectionTestResult | null>(null);
@@ -189,6 +199,7 @@ export function AddProviderFlow({
 
   useEffect(() => {
     setQuery("");
+    setCategory("all");
     setDraft(EMPTY_DRAFT);
     setCreated(null);
     setProbeResult(null);
@@ -324,7 +335,12 @@ export function AddProviderFlow({
       }
       open={open}
       variant="dialog"
-      width={step === "pick" ? "lg" : "md"}
+      width={step === "pick" ? "xl" : "md"}
+      description={
+        step === "pick"
+          ? "Sign in to a subscription, paste an API key, or point the gateway at your own endpoint."
+          : undefined
+      }
       onClose={onClose}
       footer={
         step === "result" && created ? (
@@ -373,152 +389,205 @@ export function AddProviderFlow({
           )
         ) : null
       }
+      subHeader={
+        step === "pick" ? (
+          <div className="flex flex-col">
+            <div className="relative">
+              <MagnifyingGlass
+                size={16}
+                aria-hidden
+                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-bgw-muted"
+              />
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape" && query !== "") {
+                    event.preventDefault();
+                    setQuery("");
+                  }
+                }}
+                aria-label="Search providers"
+                placeholder="Search providers…"
+                autoComplete="off"
+                spellCheck={false}
+                className="h-10 w-full min-w-0 rounded-xl border border-bgw-border bg-bgw-elevated pl-9 pr-9 text-body text-bgw-ink placeholder:text-bgw-muted transition-colors focus:border-bgw-primary focus:bg-bgw-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25 [&::-webkit-search-cancel-button]:hidden"
+              />
+              {query !== "" ? (
+                <button
+                  type="button"
+                  onClick={() => setQuery("")}
+                  aria-label="Clear provider search"
+                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                >
+                  <X size={12} aria-hidden />
+                </button>
+              ) : null}
+            </div>
+
+            <div
+              role="group"
+              aria-label="Filter provider category"
+              className="mt-3 flex flex-wrap items-center gap-1.5"
+            >
+              {(
+                [
+                  { id: "all", label: "All", count: signIn.length + keyMatches.length + 2 },
+                  { id: "oauth", label: "OAuth Sign-in", count: signIn.length },
+                  { id: "key", label: "API Key", count: keyMatches.length },
+                  { id: "custom", label: "Custom Endpoint", count: 2 },
+                ] as const
+              ).map((tab) => {
+                const active = category === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setCategory(tab.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-small font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] ${
+                      active
+                        ? "bg-bgw-primary-soft text-bgw-primary"
+                        : "text-bgw-muted hover:bg-bgw-elevated hover:text-bgw-ink"
+                    }`}
+                  >
+                    {tab.label}
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] tnum ${
+                        active
+                          ? "bg-bgw-primary text-bgw-on-primary"
+                          : "bg-bgw-subtle text-bgw-muted"
+                      }`}
+                    >
+                      {tab.count}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        ) : null
+      }
     >
       {step === "pick" ? (
-        <div className="flex flex-col gap-3">
-          <div className="relative">
-            <MagnifyingGlass
-              size={14}
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint"
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === "Escape" && query !== "") {
-                  event.preventDefault();
-                  setQuery("");
-                }
-              }}
-              aria-label="Search providers"
-              placeholder="Search sign-in and API-key providers…"
-              autoComplete="off"
-              spellCheck={false}
-              className="h-9 w-full min-w-0 rounded-[var(--radius-input)] border border-[var(--color-line-strong)] bg-surface pl-8 pr-8 text-body text-fg placeholder:text-faint focus:border-[var(--color-focus-ring)] focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25 [&::-webkit-search-cancel-button]:hidden"
-            />
-            {query !== "" ? (
-              <button
-                type="button"
-                onClick={() => setQuery("")}
-                aria-label="Clear provider search"
-                className="absolute right-1 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full text-faint hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-              >
-                <X size={12} aria-hidden />
-              </button>
-            ) : null}
-          </div>
-
-          <div className="h-[min(48vh,380px)] overflow-y-auto pr-1">
+        <div className="flex flex-col gap-6">
+          <div className="flex flex-col gap-6">
             {noMatch ? (
-              <div className="flex flex-col items-start gap-2 px-1 py-3">
-                <p className="text-body text-faint">
-                  No provider matches <span className="text-fg">“{query.trim()}”</span>.
+              <div className="flex flex-col items-start gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-6">
+                <p className="text-body text-bgw-muted">
+                  No provider matches <span className="text-bgw-ink">“{query.trim()}”</span>.
                 </p>
                 <Button variant="quiet" size="sm" onClick={() => setQuery("")}>
                   Clear search
                 </Button>
               </div>
             ) : (
-              <div className="flex flex-col gap-5">
-                <section className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="text-small font-semibold text-fg">Sign in</h3>
-                    <span className="text-caption text-faint">
-                      subscription or account sign-in
-                    </span>
-                  </div>
-                  <ProviderCatalogGrid
-                    empty={
-                      <p className="px-1 py-2 text-body text-faint">No sign-in provider matches.</p>
-                    }
-                    items={signIn.map((provider) => {
-                      const spec = providers.find((row) => row.id === provider.id);
-                      return {
-                        id: provider.id,
-                        title: provider.display,
-                        meta: [
-                          provider.id === "openrouter"
-                            ? "browser sign-in · creates an API key"
-                            : isAntigravity(provider.id)
-                              ? "Google Cloud Code Assist · browser sign-in"
-                              : provider.flow === "device_code"
-                                ? "device code"
-                                : "browser sign-in",
-                          spec?.compaction === "anthropic_messages"
-                            ? "compaction beta"
-                            : spec?.compaction === "openai_responses"
-                              ? "server compact"
-                              : null,
-                        ]
-                          .filter((part): part is string => part !== null)
-                          .join(" · "),
-                        scope: spec?.scope ?? "none",
-                        onClick: () => onChooseOAuth(provider),
-                      };
-                    })}
-                  />
-                </section>
+              <>
+                {category !== "custom" ? (
+                  <section className="flex flex-col gap-3">
+                    <SectionHeading title="OAuth sign-in" caption="Subscription or account sign-in" />
+                    {signIn.length === 0 ? (
+                      <p className="px-1 text-body text-bgw-muted">No sign-in provider matches.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {signIn.map((provider) => {
+                          const spec = providers.find((row) => row.id === provider.id);
+                          return (
+                            <ProviderCard
+                              key={provider.id}
+                              id={provider.id}
+                              title={provider.display}
+                              auth={provider.flow === "device_code" ? "Device code" : "OAuth"}
+                              meta={
+                                provider.id === "openrouter"
+                                  ? "Browser sign-in · creates an API key"
+                                  : isAntigravity(provider.id)
+                                    ? "Google Cloud Code Assist"
+                                    : provider.flow === "device_code"
+                                      ? "Device code sign-in"
+                                      : "Browser sign-in"
+                              }
+                              scope={spec?.scope ?? "none"}
+                              onClick={() => onChooseOAuth(provider)}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
 
-                <section className="flex flex-col gap-2">
-                  <div className="flex items-baseline justify-between gap-3">
-                    <h3 className="text-small font-semibold text-fg">API key</h3>
-                    <span className="text-caption text-faint tnum">
-                      {keyProviders.length} available
-                    </span>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-2">
-                    {(
-                      [
-                        { protocol: "openai", body: "OpenAI-compatible · any chat API" },
-                        { protocol: "anthropic", body: "Anthropic Messages · any messages API" },
-                      ] as const
-                    ).map((item) => (
-                      <button
-                        key={item.protocol}
-                        type="button"
-                        onClick={() => choose(item.protocol, item.protocol)}
-                        className="flex items-center gap-3 rounded-[var(--radius-card)] border border-line bg-surface px-3 py-2.5 text-left transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-                      >
-                        <ProviderIcon provider={item.protocol} size={22} />
-                        <span className="min-w-0">
-                          <span className="block truncate text-body font-medium">
-                            Custom endpoint
-                          </span>
-                          <span className="block truncate text-caption text-muted">
-                            {item.body}
-                          </span>
-                        </span>
-                      </button>
-                    ))}
-                  </div>
-                  <ProviderCatalogGrid
-                    empty={
-                      <p className="px-1 py-2 text-body text-faint">
-                        No API-key provider matches.
-                      </p>
-                    }
-                    items={keyMatches.map((provider) => ({
-                      id: provider.id,
-                      title: provider.display,
-                      meta:
-                        provider.kind === "oauth"
-                          ? "paste an API key · or sign in above"
-                          : providerMeta(provider),
-                      scope: provider.scope,
-                      onClick: () => choose(provider.id, null),
-                    }))}
-                  />
-                </section>
-              </div>
+                {category !== "oauth" ? (
+                  <section className="flex flex-col gap-3">
+                    <SectionHeading title="API key" caption="Paste a key from the provider console" />
+                    {keyMatches.length === 0 ? (
+                      <p className="px-1 text-body text-bgw-muted">No API-key provider matches.</p>
+                    ) : (
+                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                        {keyMatches.map((provider) => (
+                          <ProviderCard
+                            key={provider.id}
+                            id={provider.id}
+                            title={provider.display}
+                            auth="API key"
+                            meta={
+                              provider.kind === "oauth"
+                                ? "API key, or sign in above"
+                                : providerMeta(provider)
+                            }
+                            scope={provider.scope}
+                            onClick={() => choose(provider.id, null)}
+                          />
+                        ))}
+                      </div>
+                    )}
+                  </section>
+                ) : null}
+
+                {category === "all" || category === "custom" ? (
+                  <section className="flex flex-col gap-3">
+                    <SectionHeading
+                      title="Custom endpoint"
+                      caption="Ollama · vLLM · LiteLLM · self-hosted"
+                    />
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      {(
+                        [
+                          {
+                            protocol: "openai",
+                            title: "OpenAI-compatible",
+                            body: "Any chat-completions API",
+                          },
+                          {
+                            protocol: "anthropic",
+                            title: "Anthropic Messages",
+                            body: "Any messages API",
+                          },
+                        ] as const
+                      ).map((item) => (
+                        <ProviderCard
+                          key={item.protocol}
+                          id={item.protocol}
+                          title={item.title}
+                          auth="Endpoint"
+                          meta={item.body}
+                          scope="none"
+                          endpoint
+                          onClick={() => choose(item.protocol, item.protocol)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+              </>
             )}
           </div>
 
-          <p className="text-caption leading-relaxed text-faint">
+          <p className="text-caption leading-relaxed text-bgw-muted">
             Missing a provider?{" "}
             <a
-              className="text-muted underline underline-offset-2 hover:text-fg"
+              className="text-bgw-ink underline underline-offset-2 hover:text-bgw-primary"
               href="https://github.com/centopw/RRouter/issues/new?template=provider-api.yml"
               target="_blank"
               rel="noreferrer"
@@ -527,7 +596,7 @@ export function AddProviderFlow({
             </a>{" "}
             ·{" "}
             <a
-              className="text-muted underline underline-offset-2 hover:text-fg"
+              className="text-bgw-ink underline underline-offset-2 hover:text-bgw-primary"
               href="https://github.com/centopw/RRouter/issues/new?template=provider-oauth.yml"
               target="_blank"
               rel="noreferrer"
@@ -674,48 +743,67 @@ function AddTestResultPanel({
   );
 }
 
-function ProviderCatalogGrid({
-  items,
-  empty,
-}: {
-  items: Array<{
-    id: string;
-    title: string;
-    meta: string;
-    scope: ModelProvider["scope"];
-    onClick: () => void;
-  }>;
-  empty: ReactNode;
-}) {
-  if (items.length === 0) return <>{empty}</>;
+function SectionHeading({ title, caption }: { title: string; caption: string }) {
   return (
-    <ul className="grid gap-2 sm:grid-cols-2">
-      {items.map((item) => (
-        <li key={item.id} className="min-w-0">
-          <button
-            type="button"
-            onClick={item.onClick}
-            className="flex h-full w-full items-center gap-3 rounded-lg border border-line bg-surface-2 px-3 py-2.5 text-left transition-colors hover:border-[var(--color-line-strong)] hover:bg-[var(--color-selected)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          >
-            <ProviderIcon provider={item.id} size={20} />
-            <span className="min-w-0 flex-1">
-              <span className="flex flex-wrap items-center gap-1.5">
-                <span className="truncate text-body font-medium text-fg">{item.title}</span>
-                {item.scope === "global" ? (
-                  <Badge tone="neutral">connected · shared</Badge>
-                ) : item.scope === "team" ? (
-                  <Badge tone="neutral">connected · team</Badge>
-                ) : null}
-              </span>
-              <span className="mt-0.5 block truncate text-caption text-faint">{item.meta}</span>
-            </span>
-            <span className="shrink-0 text-caption text-faint" aria-hidden>
-              →
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+      <h3 className="text-small font-semibold text-bgw-ink">{title}</h3>
+      <span className="text-caption text-bgw-muted">{caption}</span>
+    </div>
+  );
+}
+
+function ProviderCard({
+  id,
+  title,
+  meta,
+  auth,
+  scope,
+  endpoint = false,
+  onClick,
+}: {
+  id: string;
+  title: string;
+  meta: string;
+  auth: string;
+  scope: ModelProvider["scope"];
+  endpoint?: boolean;
+  onClick: () => void;
+}) {
+  const tint = endpoint ? "var(--color-muted)" : (providerBrand(id).cssColor ?? providerBrand(id).color);
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="group flex h-full w-full items-center gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5 text-left transition-colors hover:border-bgw-primary hover:bg-bgw-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+    >
+      <span
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border"
+        style={{ backgroundColor: `color-mix(in srgb, ${tint} 12%, transparent)` }}
+      >
+        <ProviderIcon provider={id} size={20} custom={endpoint} />
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="truncate text-body font-semibold text-bgw-ink">{title}</span>
+          {scope === "none" ? null : (
+            <Badge tone="pos" shape="pill" size="md" className="shrink-0">
+              {scope === "team" ? "Connected · team" : "Connected"}
+            </Badge>
+          )}
+        </span>
+        <span className="mt-1 flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0 rounded-full border border-bgw-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-bgw-muted">
+            {auth}
+          </span>
+          <span className="truncate text-caption text-bgw-muted">{meta}</span>
+        </span>
+      </span>
+      <ArrowRight
+        size={16}
+        aria-hidden
+        className="shrink-0 text-bgw-muted transition-colors group-hover:text-bgw-primary"
+      />
+    </button>
   );
 }
 
@@ -952,31 +1040,59 @@ function ApiKeyForm({
         save.mutate();
       }}
     >
-      <Field
-        label={isCustom ? "Protocol" : "Provider"}
-        hint={
-          isCustom
-            ? `${protocol} wire shape; models are added on the Models page.`
-            : fixedProvider === "opencode"
-              ? "OpenCode Console key for pay-as-you-go or Go. Free models live under Free mode."
-              : undefined
-        }
-      >
-        {fixedProvider ? (
-          <div className="flex h-9 items-center gap-2 rounded-lg border border-line bg-surface-2 px-3 text-body text-muted">
-            <ProviderIcon provider={fixedProvider} size={16} />
-            {isCustom ? protocol : (fixedDisplay ?? fixedProvider)}
-          </div>
-        ) : (
-          <Select value={provider} onChange={setProvider} ariaLabel="api key provider">
+      <div className="flex items-center gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+        <button
+          type="button"
+          onClick={onBack}
+          disabled={save.isPending}
+          aria-label="Back to providers"
+          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-bgw-border bg-bgw-surface text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:opacity-50"
+        >
+          <ArrowLeft size={16} aria-hidden />
+        </button>
+        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border bg-bgw-subtle">
+          <ProviderIcon
+            provider={isCustom ? (customProtocol ?? "openai") : (selectedId || "custom")}
+            size={20}
+            custom={isCustom}
+          />
+        </span>
+        <span className="min-w-0 flex-1">
+          <span className="block truncate text-body font-semibold text-bgw-ink">
+            {isCustom
+              ? providerName || "Custom endpoint"
+              : (fixedDisplay ?? selected?.display ?? "Provider")}
+          </span>
+          <span className="block truncate text-caption text-bgw-muted">
+            {isCustom
+              ? `${protocol} wire shape`
+              : selected?.kind === "oauth"
+                ? "API key, or sign in from the provider list"
+                : "API key account"}
+          </span>
+        </span>
+      </div>
+
+      {fixedProvider === null ? (
+        <Field label={isCustom ? "Protocol" : "Provider"}>
+          <Select
+            value={provider}
+            onChange={setProvider}
+            ariaLabel="api key provider"
+            className="h-10 rounded-xl"
+          >
             {providers.map((p) => (
               <option key={p.id} value={p.id}>
                 {p.display} · {p.code}
               </option>
             ))}
           </Select>
-        )}
-      </Field>
+        </Field>
+      ) : fixedProvider === "opencode" ? (
+        <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption leading-relaxed text-bgw-muted">
+          OpenCode Console key for pay-as-you-go or Go. Free models live under Free mode.
+        </p>
+      ) : null}
 
       <Field label="API key" hint="Stored encrypted; tested immediately after saving.">
         <Input
@@ -988,6 +1104,7 @@ function ApiKeyForm({
           type="password"
           placeholder="sk-…"
           ariaLabel="api key"
+          className="h-10 rounded-xl"
           autoFocus
         />
       </Field>
@@ -1002,6 +1119,7 @@ function ApiKeyForm({
             onChange={(name) => onDraftChange({ ...draft, name })}
             placeholder="Acme Gateway"
             ariaLabel="provider name"
+            className="h-10 rounded-xl"
           />
         </Field>
       ) : null}
@@ -1025,6 +1143,7 @@ function ApiKeyForm({
             placeholder={requiresBaseUrl ? example : "https://api.example.com/v1"}
             ariaLabel="base url"
             mono
+            className="h-10 rounded-xl"
           />
         </Field>
       ) : null}
@@ -1036,6 +1155,7 @@ function ApiKeyForm({
             onChange={(name) => onDraftChange({ ...draft, name })}
             placeholder="production-key"
             ariaLabel="account label"
+            className="h-10 rounded-xl"
           />
         </Field>
       ) : null}
@@ -1049,6 +1169,7 @@ function ApiKeyForm({
             value={draft.team}
             onChange={(team) => onDraftChange({ ...draft, team })}
             ariaLabel="connection owner team"
+            className="h-10 rounded-xl"
           >
             <option value="">Shared / instance-wide</option>
             {teamList.map((row) => (
@@ -1060,14 +1181,14 @@ function ApiKeyForm({
         </Field>
       ) : null}
 
-      <details className="group rounded-lg border border-line bg-surface-2/60">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-lg px-3 py-2 text-small font-medium text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+      <details className="group rounded-xl border border-bgw-border bg-bgw-elevated">
+        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-small font-medium text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
           <span>Advanced</span>
-          <span className="text-caption font-normal text-faint">
+          <span className="text-caption font-normal text-bgw-muted">
             {isCustom ? "provider code" : "endpoint · provider code"}
           </span>
         </summary>
-        <div className="flex flex-col gap-3 border-t border-line px-3 py-3">
+        <div className="flex flex-col gap-3 border-t border-bgw-border px-3 py-3">
           {!isCustom && !requiresBaseUrl ? (
             <div className="flex min-w-0 flex-col gap-1">
               <span className="text-caption font-semibold text-ink-soft">
@@ -1100,6 +1221,7 @@ function ApiKeyForm({
                       placeholder="https://api.example.com/v1"
                       ariaLabel="base url override"
                       mono
+                      className="h-10 rounded-xl"
                     />
                   </Field>
                 </div>
@@ -1141,7 +1263,7 @@ function ApiKeyForm({
                 ariaLabel="provider code"
                 disabled={!selected}
                 mono
-                className="max-w-[180px]"
+                className="h-10 max-w-[180px] rounded-xl"
               />
             </Field>
             <p className="text-caption text-faint">
@@ -1165,10 +1287,7 @@ function ApiKeyForm({
         </p>
       ) : null}
 
-      <div className="flex items-center justify-between gap-2 border-t border-line pt-4">
-        <Button variant="quiet" onClick={onBack} disabled={save.isPending}>
-          Back
-        </Button>
+      <div className="flex items-center justify-end gap-2 border-t border-bgw-border pt-4">
         <Button type="submit" variant="primary" loading={save.isPending} disabled={!ready}>
           {isCustom ? "Add endpoint and test" : "Save and test"}
         </Button>

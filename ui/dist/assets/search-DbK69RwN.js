@@ -1,0 +1,1 @@
+import{t as e}from"./shared-CkEp20AQ.js";import{vt as t}from"./ui-C9gXD_gk.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`})}export{r as default};

@@ -122,6 +122,7 @@ export const qk = {
   templateVersions: (id: string) => ["template-versions", id] as const,
   usage: (limit: number) => ["usage", limit] as const,
   usageDetail: (requestId: string) => ["usage-detail", requestId] as const,
+  requestCapture: (requestId: string) => ["request-capture", requestId] as const,
   usagePages: (filters: UsageFilters) => ["usage-pages", filters] as const,
   series: (hours: number, bucket?: string, by?: string) =>
     ["usage-series", hours, bucket ?? "", by ?? ""] as const,
@@ -580,6 +581,32 @@ export function useUsageDetail(requestId: string | null) {
       return body.data ?? null;
     },
     enabled: requestId !== null && requestId !== "",
+  });
+}
+
+export type RequestCapture = {
+  request_id: string;
+  captured: boolean;
+  enabled: boolean;
+  ts?: number;
+  request_headers?: Record<string, string> | null;
+  request_body?: string;
+  response_body?: string | null;
+  request_bytes?: number;
+  response_bytes?: number;
+  request_truncated?: boolean;
+  response_truncated?: boolean;
+};
+
+export function useRequestCapture(requestId: string | null) {
+  return useQuery({
+    queryKey: qk.requestCapture(requestId ?? ""),
+    queryFn: () =>
+      api.get<RequestCapture>(
+        `/api/usage/${encodeURIComponent(requestId ?? "")}/capture`,
+      ),
+    enabled: Boolean(requestId),
+    staleTime: 30_000,
   });
 }
 

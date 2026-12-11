@@ -13,6 +13,7 @@ import { Checkbox, Toggle } from "../../components/atoms";
 import { useIsAdmin, useKeys, useTeams, useUsers } from "../../lib/queries";
 import { setGroupAccess } from "../../lib/api";
 import type { DraftEntry, DraftGroup } from "../../lib/layout-draft";
+import { cx } from "../../lib/cx";
 import { PROVIDER_PILL } from "./rows";
 import { groupDisplayName } from "./unified-rows";
 
@@ -159,9 +160,24 @@ export function GroupManager({
     );
   }, [candidates, filter]);
 
-  const visibleCandidates = showAllCandidates
-    ? filteredCandidates
-    : filteredCandidates.slice(0, INITIAL_CANDIDATE_CAP);
+  const { selected, visibleRest, restCount } = useMemo(() => {
+    const inGroup = openModels
+      ? candidates.filter((candidate) => entryByRef.get(candidate.ref)?.group === openModels)
+      : [];
+    const rest = filteredCandidates.filter(
+      (candidate) => !openModels || entryByRef.get(candidate.ref)?.group !== openModels,
+    );
+    return {
+      selected: inGroup,
+      visibleRest: showAllCandidates ? rest : rest.slice(0, INITIAL_CANDIDATE_CAP),
+      restCount: rest.length,
+    };
+  }, [candidates, filteredCandidates, entryByRef, openModels, showAllCandidates]);
+
+  const sections = [
+    { key: "selected", title: `Selected (${selected.length})`, items: selected, tinted: true },
+    { key: "remaining", title: "Remaining", items: visibleRest, tinted: false },
+  ].filter((section) => section.items.length > 0);
 
   return (
     <Modal
@@ -262,47 +278,66 @@ export function GroupManager({
                     setShowAllCandidates(false);
                   }}
                 />
-                <div className="mt-2 max-h-64 overflow-y-auto rounded-[var(--radius-input)] border border-line bg-surface">
-                  {visibleCandidates.map((candidate) => {
-                    const entry = entryByRef.get(candidate.ref);
-                    const checked = entry?.group === group.id;
-                    return (
-                      <div
-                        key={candidate.ref}
-                        className="flex items-center gap-2 border-b border-[var(--color-rule)] px-2 py-1.5 last:border-b-0"
+                <div className="mt-2 max-h-72 overflow-y-auto rounded-[var(--radius-input)] border border-line bg-surface">
+                  {sections.map((section) => (
+                    <div key={section.key}>
+                      <p
+                        className={cx(
+                          "sticky top-0 z-10 flex items-center justify-between border-b border-line px-2 py-1 text-caption font-semibold",
+                          section.tinted
+                            ? "bg-[var(--color-accent)]/10 text-accent-text"
+                            : "bg-surface-2 text-muted",
+                        )}
                       >
-                        <Checkbox
-                          checked={checked}
-                          ariaLabel={
-                            checked
-                              ? `Remove ${candidate.ref} from ${displayName}`
-                              : `Add ${candidate.ref} to ${displayName}, showing it in this preset`
-                          }
-                          onChange={(next) =>
-                            onAssign(candidate.ref, next ? group.id : null)
-                          }
-                        />
-                        <span className={PROVIDER_PILL}>{candidate.provider}</span>
-                        <span className="min-w-0 flex-1 truncate font-mono text-caption">
-                          {candidate.label}
-                        </span>
-                        {candidate.kind !== "model" ? (
-                          <Badge tone="neutral">{candidate.kind}</Badge>
-                        ) : null}
-                        {entry && !entry.visible ? (
-                          <Badge tone="warn">hidden</Badge>
-                        ) : null}
-                      </div>
-                    );
-                  })}
-                  {filteredCandidates.length > visibleCandidates.length ? (
+                        <span>{section.title}</span>
+                        <span className="font-mono tnum">{section.items.length}</span>
+                      </p>
+                      {section.items.map((candidate) => {
+                        const entry = entryByRef.get(candidate.ref);
+                        const checked = section.tinted;
+                        return (
+                          <div
+                            key={candidate.ref}
+                            className={cx(
+                              "flex items-center gap-2 border-b border-[var(--color-rule)] px-2 py-1.5 last:border-b-0",
+                              checked &&
+                                "border-l-2 border-l-[var(--color-accent)] bg-[var(--color-accent)]/5",
+                            )}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              ariaLabel={
+                                checked
+                                  ? `Remove ${candidate.ref} from ${displayName}`
+                                  : `Add ${candidate.ref} to ${displayName}, showing it in this preset`
+                              }
+                              onChange={(next) =>
+                                onAssign(candidate.ref, next ? group.id : null)
+                              }
+                            />
+                            <span className={PROVIDER_PILL}>{candidate.provider}</span>
+                            <span className="min-w-0 flex-1 truncate font-mono text-caption">
+                              {candidate.label}
+                            </span>
+                            {candidate.kind !== "model" ? (
+                              <Badge tone="neutral">{candidate.kind}</Badge>
+                            ) : null}
+                            {entry && !entry.visible ? (
+                              <Badge tone="warn">hidden</Badge>
+                            ) : null}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ))}
+                  {!showAllCandidates && restCount > visibleRest.length ? (
                     <div className="border-t border-line px-2 py-1.5 text-center">
                       <button
                         type="button"
                         onClick={() => setShowAllCandidates(true)}
                         className="text-caption text-accent-text underline underline-offset-2"
                       >
-                        Show all {filteredCandidates.length.toLocaleString()} entries
+                        Show all {restCount.toLocaleString()} more entries
                       </button>
                     </div>
                   ) : null}

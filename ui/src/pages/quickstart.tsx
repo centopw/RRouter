@@ -1,34 +1,92 @@
-import { useId, useState } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
+import { Check } from "@phosphor-icons/react";
 import {
-  Badge,
-  Button,
-  Card,
-  CopyButton,
-  Dot,
-  Field,
-  Input,
-  ErrorNote,
-  PageHeader,
-  SectionLabel,
-  Segmented,
-  Select,
-} from "../components/ui";
+  siAlibabacloud,
+  siAnthropic,
+  siClaude,
+  siCurl,
+  siCursor,
+  siGooglegemini,
+  siGoogle,
+  siOpenai,
+  siWindsurf,
+  siZedindustries,
+} from "simple-icons";
+import { Badge, Button, CopyButton, cx, PageHeader, Segmented, Select, useCopy } from "../components/ui";
 import { ConnectionCard } from "../components/connection-card";
 import { CreateKeyModal } from "../components/create-key-modal";
 import { qk, useIsAdmin, useModels } from "../lib/queries";
-
 import {
+  CATEGORIES,
+  CATEGORY_LABELS,
   defaultOs,
   OSES,
   OS_LABELS,
   PROTOCOL_LABELS,
   RECIPES,
+  type Category,
   type OS,
   type Protocol,
   type Recipe,
 } from "./quickstart/recipes";
+
+const BRANDS: Record<Recipe["id"], { color: string; path?: string; letter?: string }> = {
+  "claude-code": { color: "#D97757", path: siClaude.path },
+  codex: { color: "#10A37F", path: siOpenai.path },
+  omp: { color: "#C2410C", letter: "o" },
+  opencode: { color: "#1D1B18", letter: "oc" },
+  antigravity: { color: "#4285F4", path: siGoogle.path },
+  "gemini-cli": { color: "#4285F4", path: siGooglegemini.path },
+  "qwen-code": { color: "#FF6A00", path: siAlibabacloud.path },
+  cursor: { color: "#0F0F0F", path: siCursor.path },
+  windsurf: { color: "#09B6A2", path: siWindsurf.path },
+  cline: { color: "#4F46E5", letter: "C" },
+  "roo-code": { color: "#D9480F", letter: "R" },
+  "kilo-code": { color: "#6366F1", letter: "K" },
+  aider: { color: "#16A34A", letter: "a" },
+  continue: { color: "#7C3AED", letter: "C" },
+  zed: { color: "#084CCF", path: siZedindustries.path },
+  "openai-sdk": { color: "#0A6E54", path: siOpenai.path },
+  "anthropic-sdk": { color: "#D97757", path: siAnthropic.path },
+  curl: { color: "#073551", path: siCurl.path },
+  generic: { color: "#57534E", letter: "+" },
+};
+
+const ENDPOINTS: Array<[string, string]> = [
+  ["/v1/chat/completions", "OpenAI Chat Completions"],
+  ["/v1/responses", "OpenAI Responses"],
+  ["/v1/messages", "Anthropic Messages"],
+  ["/v1/responses/compact", "OpenAI server compaction"],
+  ["/v1/models", "Models available to this key"],
+];
+
+function ToolLogo({ id, size = "md" }: { id: Recipe["id"]; size?: "md" | "lg" }) {
+  const brand = BRANDS[id];
+  const box = size === "lg" ? "size-11" : "size-9";
+  const glyph = size === "lg" ? "size-6" : "size-5";
+  return (
+    <span
+      aria-hidden
+      className={cx("flex shrink-0 items-center justify-center rounded-xl", box)}
+      style={{ backgroundColor: `${brand.color}1F` }}
+    >
+      {brand.path ? (
+        <svg viewBox="0 0 24 24" className={glyph} fill={brand.color}>
+          <path d={brand.path} />
+        </svg>
+      ) : (
+        <span
+          className={cx("font-black leading-none tracking-tight", size === "lg" ? "text-lg" : "text-sm")}
+          style={{ color: brand.color }}
+        >
+          {brand.letter}
+        </span>
+      )}
+    </span>
+  );
+}
 
 function InlineCode({ text }: { text: string }) {
   return (
@@ -37,7 +95,7 @@ function InlineCode({ text }: { text: string }) {
         part.startsWith("`") && part.endsWith("`") ? (
           <code
             key={index}
-            className="rounded bg-surface-3 px-1 py-0.5 font-mono text-[0.95em] text-fg"
+            className="rounded-[var(--radius-xs)] bg-bgw-subtle px-1 py-0.5 font-mono text-[11px] text-bgw-ink"
           >
             {part.slice(1, -1)}
           </code>
@@ -49,17 +107,96 @@ function InlineCode({ text }: { text: string }) {
   );
 }
 
-function Sample({ code, preview, label }: { code: string; preview: string; label: string }) {
+function CategoryPill({
+  on,
+  onClick,
+  children,
+}: {
+  on: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
   return (
-    <div className="rounded-lg border border-line bg-[var(--color-surface-2)]">
-      <pre className="overflow-x-auto px-3 py-2.5 text-caption leading-relaxed text-muted">
-        <code>{preview}</code>
-      </pre>
-      <div className="flex items-center justify-between border-t border-line px-3 py-1.5">
-        <span className="text-caption text-faint">{label}</span>
-        <CopyButton value={code} label="Copy configuration" className="h-7 px-2 text-caption" />
+    <button
+      type="button"
+      aria-pressed={on}
+      onClick={onClick}
+      className={cx(
+        "inline-flex h-8 items-center rounded-full border px-3 text-[11px] font-semibold transition-colors",
+        on
+          ? "border-bgw-primary bg-bgw-primary text-bgw-on-primary"
+          : "border-bgw-border bg-bgw-elevated text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
+      )}
+    >
+      {children}
+    </button>
+  );
+}
+
+function CodeCopy({ value }: { value: string }) {
+  const [copied, copy] = useCopy();
+  const done = copied === value;
+  return (
+    <button
+      type="button"
+      onClick={() => copy(value)}
+      className="inline-flex h-7 shrink-0 items-center rounded-lg bg-bgw-primary px-2.5 text-[11px] font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+    >
+      {done ? "Copied" : "Copy"}
+      <span role="status" aria-live="polite" className="sr-only">
+        {done ? "Copied to clipboard" : ""}
+      </span>
+    </button>
+  );
+}
+
+function ToolCard({
+  recipe,
+  active,
+  onSelect,
+}: {
+  recipe: Recipe;
+  active: boolean;
+  onSelect: (next: Recipe) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={active}
+      onClick={() => onSelect(recipe)}
+      className={cx(
+        "flex min-w-0 flex-col gap-2 rounded-xl p-2.5 text-left transition-colors",
+        active
+          ? "border-2 border-bgw-primary bg-bgw-primary-soft/60"
+          : "border border-bgw-border bg-bgw-elevated hover:border-bgw-strong hover:bg-bgw-surface",
+      )}
+    >
+      <div className="flex items-start justify-between gap-1.5">
+        <ToolLogo id={recipe.id} />
+        {recipe.tested ? (
+          <span
+            title="Verified: this snippet is asserted in ui/tests/recipes.test.ts"
+            className="mt-0.5 flex size-4 items-center justify-center rounded-full bg-bgw-sage-soft text-bgw-sage"
+          >
+            <Check size={9} weight="bold" aria-hidden />
+            <span className="sr-only">Verified</span>
+          </span>
+        ) : null}
       </div>
-    </div>
+      <div className="min-w-0">
+        <div
+          className={cx(
+            "truncate text-[13px] font-bold",
+            active ? "text-bgw-primary" : "text-bgw-ink",
+          )}
+        >
+          {recipe.name}
+        </div>
+        <div className="truncate text-[10px] text-bgw-muted" title={recipe.summary}>
+          {recipe.summary}
+        </div>
+      </div>
+    </button>
   );
 }
 
@@ -69,6 +206,7 @@ export default function QuickStart() {
   const models = useModels();
   const [params, setParams] = useSearchParams();
   const [initialOs] = useState(defaultOs);
+  const [category, setCategory] = useState<Category | "all">("all");
   const [apiKey, setApiKey] = useState("");
   const [minted, setMinted] = useState<string | null>(null);
   const [creatingKey, setCreatingKey] = useState(false);
@@ -112,6 +250,13 @@ export default function QuickStart() {
   const env = content.env?.[os];
   const path = content.file?.[os];
   const showOs = content.file ? new Set(Object.values(content.file)).size > 1 : false;
+  const baseUrl = protocol === "openai" ? openai : origin;
+  const baseLabel = protocol === "openai" ? "OpenAI base URL" : "Anthropic base URL";
+
+  const visible = useMemo(
+    () => RECIPES.filter((recipe) => category === "all" || recipe.category === category),
+    [category],
+  );
 
   const update = (patch: Record<string, string | null>) =>
     setParams(
@@ -133,136 +278,316 @@ export default function QuickStart() {
 
   return (
     <>
-      <PageHeader title="Quick start" subtitle="Connect your app to this gateway." />
-      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-12">
-      <Card className="grid gap-5 p-5 md:grid-cols-2 xl:col-span-7">
-        <Field label="Client" hint="The guide below updates when you choose a client.">
-          <Select
-            value={guide.id}
-            ariaLabel="Choose client"
-            onChange={(id) => {
-              const choice = RECIPES.find((row) => row.id === id);
-              if (choice) selectTool(choice);
-            }}
-          >
-            {RECIPES.map((recipe) => (
-              <option value={recipe.id} key={recipe.id}>
-                {recipe.name}
-              </option>
-            ))}
-          </Select>
-        </Field>
-        {models.isError ? (
-          <ErrorNote error={models.error} onRetry={() => void models.refetch()} />
-        ) : models.isLoading ? (
-          <p role="status" className="text-small text-muted">
-            Loading models…
-          </p>
-        ) : availableModels.length ? (
-          <Field label="Model">
+      <PageHeader
+        title="Quick start"
+        subtitle="Pick a client, copy its base URL and a key, and it is talking to the gateway in two minutes."
+      />
+
+      <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
+        <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-4 xl:col-span-5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-sm font-bold text-bgw-ink">Choose your tool</h2>
+            <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+              {RECIPES.length} tools
+            </span>
+          </div>
+
+          <div className="mt-3">
             <Select
-              value={modelRef}
-              onChange={(ref) => update({ model: ref })}
-              ariaLabel="Choose model"
+              value={guide.id}
+              ariaLabel="Choose client"
+              onChange={(id) => {
+                const choice = RECIPES.find((row) => row.id === id);
+                if (choice) selectTool(choice);
+              }}
             >
-              {modelGroups.map((group) => (
-                <optgroup key={group.provider} label={group.provider}>
-                  {group.models.map((model) => (
-                    <option value={model.ref} key={model.ref}>
-                      {model.ref}
-                    </option>
-                  ))}
-                </optgroup>
+              {RECIPES.map((recipe) => (
+                <option value={recipe.id} key={recipe.id}>
+                  {recipe.name}
+                </option>
               ))}
             </Select>
-          </Field>
-        ) : (
-          <div>
-            <h2 className="text-body font-medium">No enabled model available</h2>
-            {isAdmin ? (
-              <Link to="/models" className="text-small text-accent-text underline">
-                Open Models to enable one
-              </Link>
-            ) : (
-              <p className="text-small text-muted">
-                Ask your administrator for a model your key can call.
-              </p>
-            )}
           </div>
-        )}
-        <div className="border-t border-line pt-4 md:col-span-2">
-          <Field
-            label="Gateway API key"
-            hint={
-              minted === apiKey && minted
-                ? "Copy the key now. You can retrieve it only during this visit."
-                : isAdmin
-                  ? "Paste an existing key or create one. Copied examples include the key."
-                  : "Use the client key supplied by your administrator."
-            }
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={apiKey}
-                type="password"
-                autoComplete="off"
-                ariaLabel="Gateway API key"
-                placeholder="sk-rr-…"
-                className="flex-1 font-mono"
-                onChange={(value) => {
-                  setApiKey(value);
-                  setMinted(null);
-                }}
-              />
-              {apiKey.trim() && <CopyButton value={apiKey.trim()} label="Copy key" />}
-              {isAdmin && <Button onClick={() => setCreatingKey(true)}>Create key</Button>}
-            </div>
-          </Field>
-        </div>
-      </Card>
 
-      <Card className="flex flex-col justify-between gap-3 p-5 xl:col-span-5">
-        <div className="flex items-center justify-between gap-2">
-          <SectionLabel>Gateway</SectionLabel>
-          <Badge tone="pos">
-            <Dot tone="pos" />
-            online
-          </Badge>
-        </div>
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2">
-            <span className="min-w-0 truncate font-mono text-small text-fg">{openai}</span>
-            <CopyButton value={openai} label="Copy" className="h-7 shrink-0 px-2 text-caption" />
+          <div className="mt-2.5 flex flex-wrap items-center gap-1.5">
+            <CategoryPill on={category === "all"} onClick={() => setCategory("all")}>
+              All
+            </CategoryPill>
+            {CATEGORIES.map((entry) => (
+              <CategoryPill
+                key={entry.id}
+                on={category === entry.id}
+                onClick={() => setCategory(entry.id)}
+              >
+                {entry.label}
+              </CategoryPill>
+            ))}
           </div>
-          <div className="flex items-center justify-between gap-2 rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2">
-            <span className="min-w-0 truncate font-mono text-small text-fg">{origin}</span>
-            <CopyButton value={origin} label="Copy" className="h-7 shrink-0 px-2 text-caption" />
+
+          <div className="mt-3 grid grid-cols-2 gap-2.5">
+            {visible.map((recipe) => (
+              <ToolCard
+                key={recipe.id}
+                recipe={recipe}
+                active={recipe.id === guide.id}
+                onSelect={selectTool}
+              />
+            ))}
           </div>
-        </div>
-        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 border-t border-line pt-3 text-caption">
-          <div>
-            <dt className="text-faint">wire format</dt>
-            <dd className="font-medium text-fg">{PROTOCOL_LABELS[protocol]}</dd>
+        </section>
+
+        <section className="min-w-0 overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface xl:col-span-7 xl:sticky xl:top-4">
+          <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-4">
+            <div className="flex min-w-0 items-start gap-3">
+              <ToolLogo id={guide.id} size="lg" />
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h2 className="text-lg font-bold tracking-tight text-bgw-ink">
+                    Setup {guide.name}
+                  </h2>
+                  <Badge>{CATEGORY_LABELS[guide.category]}</Badge>
+                  <Badge
+                    tone={guide.tested ? "pos" : "warn"}
+                    title={
+                      guide.tested
+                        ? "This configuration text is asserted by ui/tests/recipes.test.ts"
+                        : "Not covered by a test yet; check it against the tool's documentation"
+                    }
+                  >
+                    {guide.tested ? "Verified" : "unverified"}
+                  </Badge>
+                </div>
+                <p id={wireHintId} className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                  {guide.description}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {guide.protocols.length > 1 ? (
+                <Segmented
+                  ariaLabel="Wire format"
+                  aria-describedby={wireHintId}
+                  value={protocol}
+                  onChange={(next) => update({ api: next })}
+                  options={guide.protocols.map((id) => ({ id, label: PROTOCOL_LABELS[id] }))}
+                />
+              ) : (
+                <Badge tone="info">{PROTOCOL_LABELS[guide.protocols[0]!]}</Badge>
+              )}
+              {showOs ? (
+                <Segmented
+                  ariaLabel="Operating system"
+                  aria-describedby={fileHintId}
+                  value={os}
+                  onChange={(next) => update({ os: next })}
+                  options={OSES.map((id) => ({ id, label: OS_LABELS[id] }))}
+                />
+              ) : null}
+            </div>
           </div>
-          <div>
-            <dt className="text-faint">models</dt>
-            <dd className="font-mono tabular-nums text-fg">
-              {availableModels.length.toLocaleString()} available
-            </dd>
+
+          <div className="mt-4 grid grid-cols-1 items-end gap-3 border-y border-bgw-border bg-bgw-elevated px-5 py-4 sm:grid-cols-2">
+            <div className="min-w-0">
+              <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted">
+                {baseLabel}
+              </span>
+              <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface pl-3 pr-1.5">
+                <span className="min-w-0 truncate font-mono text-xs text-bgw-ink" title={baseUrl}>
+                  {baseUrl}
+                </span>
+                <CopyButton value={baseUrl} label="Copy" className="h-7 shrink-0 px-2 text-[11px]" />
+              </div>
+            </div>
+
+            <div className="min-w-0">
+              <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted">
+                Model
+              </span>
+              {models.isError ? (
+                <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface px-3">
+                  <span className="truncate text-xs text-bgw-muted">Models unavailable</span>
+                  <Button
+                    variant="quiet"
+                    size="sm"
+                    onClick={() => void models.refetch()}
+                    className="h-7 shrink-0 px-2 text-[11px]"
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : models.isLoading ? (
+                <div className="flex h-10 items-center rounded-xl border border-bgw-border bg-bgw-surface px-3 text-xs text-bgw-muted">
+                  Loading models…
+                </div>
+              ) : availableModels.length ? (
+                <Select
+                  value={modelRef}
+                  onChange={(ref) => update({ model: ref })}
+                  ariaLabel="Choose model"
+                  className="h-10 rounded-xl border-bgw-border bg-bgw-surface"
+                >
+                  {modelGroups.map((group) => (
+                    <optgroup key={group.provider} label={group.provider}>
+                      {group.models.map((model) => (
+                        <option value={model.ref} key={model.ref}>
+                          {model.ref}
+                        </option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </Select>
+              ) : (
+                <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface px-3">
+                  <span className="truncate text-xs text-bgw-muted">No enabled model</span>
+                  {isAdmin ? (
+                    <Link to="/models" className="shrink-0 text-[11px] font-semibold text-bgw-primary underline">
+                      Enable one
+                    </Link>
+                  ) : (
+                    <span className="shrink-0 text-[11px] text-bgw-muted">ask an admin</span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            <div className="min-w-0 sm:col-span-2">
+              <label
+                htmlFor="quickstart-key"
+                className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted"
+              >
+                Gateway API key
+              </label>
+              <div className="flex h-10 min-w-0 items-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-surface pl-3 pr-1.5">
+                <input
+                  id="quickstart-key"
+                  value={apiKey}
+                  type="password"
+                  autoComplete="off"
+                  aria-label="Gateway API key"
+                  placeholder="sk-rr-…"
+                  onChange={(event) => {
+                    setApiKey(event.target.value);
+                    setMinted(null);
+                  }}
+                  className="h-full min-w-0 flex-1 bg-transparent font-mono text-xs text-bgw-ink placeholder:text-bgw-strong focus:outline-none"
+                />
+                {minted === apiKey && minted ? (
+                  <span className="shrink-0 text-[10px] font-semibold text-bgw-amber">shown once</span>
+                ) : null}
+                {apiKey.trim() ? (
+                  <CopyButton value={apiKey.trim()} label="Copy key" className="h-7 shrink-0 px-2 text-[11px]" />
+                ) : null}
+                {isAdmin ? (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => setCreatingKey(true)}
+                    className="h-7 shrink-0 px-2 text-[11px]"
+                  >
+                    + Mint key
+                  </Button>
+                ) : null}
+              </div>
+            </div>
           </div>
-          <div>
-            <dt className="text-faint">api key</dt>
-            <dd className="text-fg">
-              {minted ? "minted just now" : apiKey.trim() ? "custom" : "not set"}
-            </dd>
+
+          <div className="space-y-3.5 px-5 py-4">
+            <div className="overflow-hidden rounded-xl border border-bgw-strong">
+              <div className="flex flex-wrap items-center justify-between gap-2 bg-[#1C1917] px-3 py-2">
+                <div className="flex min-w-0 items-center gap-2">
+                  {content.file ? (
+                    <>
+                      <code
+                        className="min-w-0 truncate rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#E7E5E4]"
+                        title={path}
+                      >
+                        {path}
+                      </code>
+                      <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-[#A8A29E]">
+                        {content.lang}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[#A8A29E]">
+                      {content.lang}
+                    </span>
+                  )}
+                </div>
+                <CodeCopy value={code} />
+              </div>
+              <pre className="overflow-x-auto bg-[#141210] px-3 py-3 font-mono text-[12px] leading-relaxed text-[#E7E5E4]">
+                <code>{preview.code[protocol] ?? ""}</code>
+              </pre>
+            </div>
+
+            <p id={fileHintId} className="sr-only">
+              {showOs
+                ? `The ${OS_LABELS[os]} configuration path is ${path ?? "not a file"}.`
+                : "The gateway is available on every operating system."}
+            </p>
+
+            {env ? (
+              <div className="flex min-w-0 items-center gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2">
+                <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wide text-bgw-muted">
+                  {os === "windows" ? "powershell" : "shell"}
+                </span>
+                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-bgw-ink" title={env}>
+                  {preview.env?.[os] ?? ""}
+                </code>
+                <CopyButton value={env} label="Copy" className="h-6 shrink-0 px-2 text-[11px]" />
+              </div>
+            ) : null}
+
+            <ol className="space-y-1.5">
+              {content.steps.map((step, index) => (
+                <li key={step} className="flex gap-2.5 text-xs leading-relaxed text-bgw-muted">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-bgw-primary-soft text-[10px] font-bold text-bgw-primary tnum">
+                    {index + 1}
+                  </span>
+                  <span className="min-w-0">
+                    <InlineCode text={step} />
+                  </span>
+                </li>
+              ))}
+            </ol>
+
+            {content.note ? (
+              <p className="rounded-xl border border-bgw-border bg-bgw-primary-soft/40 px-3 py-2 text-[11px] leading-relaxed text-bgw-muted">
+                <InlineCode text={content.note} />
+              </p>
+            ) : null}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3">
+              <span className="text-[11px] text-bgw-muted">
+                {apiKey.trim() ? "Snippets include your key." : "Snippets update as you type a key."}
+              </span>
+              <Link
+                to={`/playground/chat?model=${encodeURIComponent(modelRef)}`}
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-bgw-primary px-3 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+              >
+                Test in Playground →
+              </Link>
+            </div>
           </div>
-          <div>
-            <dt className="text-faint">client</dt>
-            <dd className="truncate text-fg">{guide.name}</dd>
-          </div>
-        </dl>
-      </Card>
+        </section>
       </div>
+
+      <details className="mt-4 rounded-2xl border border-bgw-border bg-bgw-surface px-5 py-4">
+        <summary className="cursor-pointer text-sm font-bold text-bgw-ink">
+          Gateway URLs and supported endpoints
+        </summary>
+        <div className="mt-4 grid gap-4 lg:grid-cols-2">
+          <ConnectionCard showQuickStartLink={false} />
+          <dl className="divide-y divide-bgw-border text-xs">
+            {ENDPOINTS.map(([endpoint, name]) => (
+              <div key={endpoint} className="flex flex-wrap items-center justify-between gap-2 py-2">
+                <dt className="font-mono text-bgw-ink">{endpoint}</dt>
+                <dd className="text-[11px] text-bgw-muted">{name}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </details>
 
       {creatingKey ? (
         <CreateKeyModal
@@ -276,143 +601,6 @@ export default function QuickStart() {
           }}
         />
       ) : null}
-
-      <Card className="min-w-0 overflow-hidden">
-        <div className="border-b border-line px-5 py-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lead font-semibold text-fg">{guide.name} configuration</h2>
-                <Badge
-                  tone={guide.tested ? "pos" : "neutral"}
-                  title={
-                    guide.tested
-                      ? "This configuration text is asserted by ui/tests/recipes.test.ts"
-                      : "Not covered by a test yet; check it against the tool's documentation"
-                  }
-                >
-                  {guide.tested ? "tested" : "untested"}
-                </Badge>
-              </div>
-              <p id={wireHintId} className="mt-0.5 text-small text-muted">
-                {guide.summary}
-              </p>
-            </div>
-            {guide.protocols.length > 1 ? (
-              <Segmented
-                ariaLabel="Wire format"
-                aria-describedby={wireHintId}
-                value={protocol}
-                onChange={(next) => update({ api: next })}
-                options={guide.protocols.map((id) => ({ id, label: PROTOCOL_LABELS[id] }))}
-              />
-            ) : (
-              <Badge>{PROTOCOL_LABELS[guide.protocols[0]!]}</Badge>
-            )}
-          </div>
-        </div>
-
-        <div className="space-y-5 px-5 py-4">
-          {content.file ? (
-            <div>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span
-                  id={fileHintId}
-                  className="text-caption font-medium tracking-wide text-faint uppercase"
-                >
-                  File to edit
-                </span>
-                {showOs ? (
-                  <Segmented
-                    ariaLabel="Operating system"
-                    aria-describedby={fileHintId}
-                    value={os}
-                    onChange={(next) => update({ os: next })}
-                    options={OSES.map((id) => ({ id, label: OS_LABELS[id] }))}
-                  />
-                ) : null}
-              </div>
-              <div className="mt-2 flex items-center gap-2 rounded-lg border border-line bg-[var(--color-surface-2)] px-3 py-2">
-                <code className="min-w-0 flex-1 break-all font-mono text-small text-fg">{path}</code>
-                <CopyButton value={path ?? ""} label="Copy path" className="h-7 px-2 text-caption" />
-              </div>
-            </div>
-          ) : (
-            <div className="rounded-lg border border-line bg-[var(--color-surface-2)] px-3 py-2.5">
-              <div className="text-caption font-medium tracking-wide text-faint uppercase">
-                Where to configure
-              </div>
-              <p className="mt-1 text-small text-muted">
-                No file: this tool stores the endpoint in its own settings.
-              </p>
-            </div>
-          )}
-
-          <ol className="space-y-2">
-            {content.steps.map((step, index) => (
-              <li key={step} className="flex gap-2 text-small leading-relaxed text-muted">
-                <span className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full bg-surface-3 text-caption font-semibold text-fg tnum">
-                  {index + 1}
-                </span>
-                <span>
-                  <InlineCode text={step} />
-                </span>
-              </li>
-            ))}
-          </ol>
-
-          <div>
-            <div className="mb-2 flex items-center gap-2">
-              <span className="text-caption font-medium tracking-wide text-faint uppercase">
-                {content.file ? "Configuration" : "Values to paste"}
-              </span>
-              {content.env ? (
-                <span className="text-caption text-faint">· set the key separately</span>
-              ) : null}
-            </div>
-            <Sample code={code} preview={preview.code[protocol] ?? ""} label={content.lang} />
-          </div>
-
-          {env ? (
-            <div>
-              <div className="mb-2 text-caption font-medium tracking-wide text-faint uppercase">
-                Set the key
-              </div>
-              <Sample
-                code={env}
-                preview={preview.env?.[os] ?? ""}
-                label={os === "windows" ? "powershell" : "shell"}
-              />
-            </div>
-          ) : null}
-
-          {content.note ? (
-            <p className="text-caption leading-relaxed text-faint">
-              <InlineCode text={content.note} />
-            </p>
-          ) : null}
-        </div>
-      </Card>
-      <details className="mt-4 rounded-[var(--radius-card)] border border-line bg-surface px-5 py-4">
-        <summary className="cursor-pointer font-medium">Gateway URLs and supported endpoints</summary>
-        <div className="mt-4">
-          <ConnectionCard showQuickStartLink={false} />
-        </div>
-        <dl className="divide-y divide-line text-small">
-          {[
-            ["/v1/chat/completions", "OpenAI Chat Completions"],
-            ["/v1/responses", "OpenAI Responses"],
-            ["/v1/messages", "Anthropic Messages"],
-            ["/v1/responses/compact", "OpenAI server compaction"],
-            ["/v1/models", "Models available to this key"],
-          ].map(([path, name]) => (
-            <div key={path} className="flex flex-wrap justify-between gap-2 py-2">
-              <dt className="font-mono">{path}</dt>
-              <dd className="text-muted">{name}</dd>
-            </div>
-          ))}
-        </dl>
-      </details>
     </>
   );
 }

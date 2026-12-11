@@ -1,6 +1,5 @@
 import { type ReactNode } from "react";
 import { cx } from "../../lib/cx";
-import { Heading } from "../atoms/Heading";
 
 const PADDING = {
   default: "px-5 py-3.5",
@@ -33,9 +32,7 @@ export function CardHeader({
             {icon}
           </span>
         ) : null}
-        <Heading level={2} variant="lead" className="truncate">
-          {title}
-        </Heading>
+        <h2 className="truncate text-sm font-bold tracking-tight text-bgw-ink">{title}</h2>
         {meta ? <span className="shrink-0 text-caption text-faint tnum">{meta}</span> : null}
       </div>
       {action}

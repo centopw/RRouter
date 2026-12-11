@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Button, ErrorNote } from "../components/ui";
+import { Code, Trash } from "@phosphor-icons/react";
+import { Button, ErrorNote, Toggle, useCopy } from "../components/ui";
 import { Heading } from "../components/atoms";
+import { EffortPicker } from "../components/effort-picker";
+import { ModelSelect } from "../components/model-select";
 import { findModelRef } from "../lib/model-ref";
 import { useModels, usePlaygroundKey, useSystem, useTemplates } from "../lib/queries";
 import {
   Composer,
   ENDPOINTS,
+  MAX_OUTPUT_TOKENS,
   buildWireRequest,
   describeTemperature,
   parseTemperature,
@@ -37,6 +41,7 @@ export default function Playground() {
   const [searchParams, setSearchParams] = useSearchParams();
   const modelParam = searchParams.get("model");
   const templateParam = searchParams.get("template");
+  const promptParam = searchParams.get("prompt");
 
   const [dialect, setDialect] = useState<Dialect>("chat");
   const [model, setModel] = useState(() => searchParams.get("model")?.trim() ?? "");
@@ -44,10 +49,15 @@ export default function Playground() {
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [temp, setTemp] = useState("1");
+  const [temperatureOn, setTemperatureOn] = useState(() => !/claude/i.test(model));
+  const [maxTokens, setMaxTokens] = useState(MAX_OUTPUT_TOKENS);
+  const [topP, setTopP] = useState("1");
+  const [stream, setStream] = useState(true);
   const [effort, setEffort] = useState("");
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [scrolledUp, setScrolledUp] = useState(false);
+  const [copiedCurl, copyCurl] = useCopy();
 
   const nextId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -93,6 +103,15 @@ export default function Playground() {
     setSearchParams(next, { replace: true });
   }, [templateParam, templates.data, searchParams, setSearchParams]);
 
+  useEffect(() => {
+    if (!promptParam) return;
+    setSystemPrompt(promptParam);
+    setSettingsOpen(true);
+    const next = new URLSearchParams(searchParams);
+    next.delete("prompt");
+    setSearchParams(next, { replace: true });
+  }, [promptParam, searchParams, setSearchParams]);
+
   const selected = models.data?.find((entry) => entry.ref === model);
   const levels = selected?.reasoning?.supported_efforts ?? NO_LEVELS;
   const mandatory = selected?.reasoning?.mandatory ?? false;
@@ -122,6 +141,10 @@ export default function Playground() {
   useEffect(() => {
     if (Number.parseFloat(temp) > tempInfo.max) setTemp(String(tempInfo.max));
   }, [temp, tempInfo.max]);
+
+  useEffect(() => {
+    setTemperatureOn(!/claude/i.test(model));
+  }, [model]);
 
   useEffect(() => {
     if (!streaming) return;
@@ -183,9 +206,13 @@ export default function Playground() {
       text,
       turns,
       systemText: systemPrompt.trim(),
-      temperature: tempInfo.supported ? parseTemperature(temp, tempInfo.max) : undefined,
+      temperature:
+        temperatureOn && tempInfo.supported ? parseTemperature(temp, tempInfo.max) : undefined,
       effort,
       authKey: apiKey.trim(),
+      maxTokens,
+      topP: Number.parseFloat(topP),
+      stream,
     });
 
     pinnedToBottomRef.current = true;
@@ -289,31 +316,54 @@ export default function Playground() {
         requestId = response.headers.get("x-request-id");
         httpStatus = response.status;
         if (!response.ok) throw new Error(httpErrorMessage(await response.text(), response.status));
-        if (!response.body) throw new Error("The gateway returned no response body.");
 
-        reader = response.body.getReader();
-        const decoder = new TextDecoder();
-        let buffer = "";
-        let finished = false;
-        while (!finished) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          const chunk = decoder.decode(value, { stream: true });
-          raw += chunk;
-          buffer = `${buffer}${chunk}`.replace(/\r\n/g, "\n");
-          let cut = buffer.indexOf("\n\n");
-          while (cut !== -1) {
-            const frame = buffer.slice(0, cut);
-            buffer = buffer.slice(cut + 2);
-            if (applyFrame(frame) === "stop") {
-              finished = true;
-              break;
+        if (stream) {
+          if (!response.body) throw new Error("The gateway returned no response body.");
+          reader = response.body.getReader();
+          const decoder = new TextDecoder();
+          let buffer = "";
+          let finished = false;
+          while (!finished) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            const chunk = decoder.decode(value, { stream: true });
+            raw += chunk;
+            buffer = `${buffer}${chunk}`.replace(/\r\n/g, "\n");
+            let cut = buffer.indexOf("\n\n");
+            while (cut !== -1) {
+              const frame = buffer.slice(0, cut);
+              buffer = buffer.slice(cut + 2);
+              if (applyFrame(frame) === "stop") {
+                finished = true;
+                break;
+              }
+              cut = buffer.indexOf("\n\n");
             }
-            cut = buffer.indexOf("\n\n");
           }
+          if (!finished && buffer.trim() !== "") applyFrame(buffer);
+          cancelScheduledFlush();
+        } else {
+          const body = await response.text();
+          raw = body;
+          const parsed = JSON.parse(body) as {
+            choices?: Array<{ message?: { content?: unknown } }>;
+            content?: Array<{ text?: unknown }>;
+            usage?: {
+              prompt_tokens?: unknown;
+              completion_tokens?: unknown;
+              input_tokens?: unknown;
+              output_tokens?: unknown;
+            };
+          };
+          const content =
+            dialect === "chat" ? parsed.choices?.[0]?.message?.content : parsed.content?.[0]?.text;
+          pendingText = typeof content === "string" ? content : "";
+          if (pendingText !== "") ttft = Math.round(performance.now() - startedAt);
+          const prompt = parsed.usage?.prompt_tokens ?? parsed.usage?.input_tokens;
+          const completion = parsed.usage?.completion_tokens ?? parsed.usage?.output_tokens;
+          promptTokens = typeof prompt === "number" ? prompt : null;
+          completionTokens = typeof completion === "number" ? completion : null;
         }
-        if (!finished && buffer.trim() !== "") applyFrame(buffer);
-        cancelScheduledFlush();
         applyBuffered({
           status: "done",
           latency: Math.round(performance.now() - startedAt),
@@ -348,104 +398,305 @@ export default function Playground() {
         ? "No models are registered yet."
         : undefined;
   const modelLabel = models.data?.find((m) => m.ref === model)?.display ?? model;
+  const temperature = parseTemperature(temp, tempInfo.max);
+  const topPValue = Number.parseFloat(topP);
+
+  const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
+  const curlHeaders = [
+    shellQuote("content-type: application/json"),
+    shellQuote(
+      dialect === "messages"
+        ? "x-api-key: $RROUTER_API_KEY"
+        : "authorization: Bearer $RROUTER_API_KEY",
+    ),
+    ...(dialect === "messages" ? [shellQuote("anthropic-version: 2023-06-01")] : []),
+    shellQuote("x-rrouter-playground: 1"),
+  ];
+  const curlMessages = systemPrompt.trim()
+    ? [{ role: "system", content: systemPrompt.trim() }, { role: "user", content: draft }]
+    : [{ role: "user", content: draft }];
+  const curlBody = {
+    model: model || "<model>",
+    stream,
+    ...(temperatureOn ? { temperature } : {}),
+    max_tokens: maxTokens,
+    top_p: topPValue,
+    ...(dialect === "messages"
+      ? {
+          messages: [{ role: "user", content: draft }],
+          ...(systemPrompt.trim() ? { system: systemPrompt.trim() } : {}),
+        }
+      : { messages: curlMessages }),
+  };
+  const curlCommand = [
+    `curl -sS ${shellQuote(`${window.location.origin}${ENDPOINTS[dialect]}`)}`,
+    ...curlHeaders.map((header) => `  -H ${header}`),
+    `  -d ${shellQuote(JSON.stringify(curlBody))}`,
+  ].join(" \\\n");
 
   return (
-    <div className="mx-auto flex h-[calc(100dvh-10rem)] min-h-[420px] w-full max-w-[880px] flex-col gap-4 pb-2 min-[820px]:h-[calc(100dvh-6rem)]">
-      <header className="flex flex-wrap items-center justify-between gap-3">
+    <div className="flex w-full flex-col gap-4 lg:h-[calc(100vh-14.5rem)] lg:min-h-[560px]">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <Heading level={1} className="text-subtitle font-semibold leading-tight tracking-[-0.02em] text-fg">
+          <Heading level={1} className="text-title font-bold tracking-tight text-bgw-ink">
             Playground
           </Heading>
-          <p className="mt-0.5 text-small text-muted">
-            A live conversation through the gateway. Same endpoint, headers and SSE frames a client sees.
+          <p className="mt-0.5 text-xs text-bgw-muted">
+            Test models, presets, and routing policies live against your connected providers.
           </p>
         </div>
         <div className="flex items-center gap-2">
-          <span className="hidden font-mono text-caption text-faint min-[700px]:inline">
-            {ENDPOINTS[dialect]}
-          </span>
-          {turns.length > 0 && !streaming ? (
-            <Button
-              size="sm"
-              variant="quiet"
-              onClick={() => {
-                pinnedToBottomRef.current = true;
-                setScrolledUp(false);
-                setTurns([]);
-              }}
+          <div
+            role="group"
+            aria-label="Playground mode"
+            className="inline-flex items-center rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-xs font-medium"
+          >
+            <span className="rounded-lg bg-bgw-surface px-2.5 py-1 font-semibold text-bgw-ink">
+              Single
+            </span>
+            <button
+              type="button"
+              disabled
+              title="Compare mode is not available yet"
+              className="rounded-lg px-2.5 py-1 text-bgw-muted opacity-50"
             >
-              Clear
-            </Button>
-          ) : null}
+              Compare
+            </button>
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={turns.length === 0 || streaming}
+            onClick={() => {
+              pinnedToBottomRef.current = true;
+              setScrolledUp(false);
+              setTurns([]);
+            }}
+          >
+            <Trash size={13} aria-hidden />
+            Clear
+          </Button>
         </div>
-      </header>
+      </div>
 
       {models.isError ? <ErrorNote error={models.error} onRetry={() => void models.refetch()} /> : null}
       {key.isError ? (
         <ErrorNote error={key.error} onRetry={() => void key.refetch()} />
       ) : keyMissing && !key.isLoading ? (
-        <div className="rounded-[var(--radius-card)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-small text-[var(--color-warn-ink)]">
+        <div className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-xs text-[var(--color-warn-ink)]">
           This gateway requires a key and the playground's own key was not issued.
         </div>
       ) : null}
 
-      <div className="relative flex min-h-[260px] flex-1 flex-col overflow-hidden rounded-[var(--radius-overlay)] border border-line bg-[var(--color-bg)]">
-        <div
-          ref={transcriptRef}
-          onScroll={handleTranscriptScroll}
-          className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto overscroll-contain px-4 py-5 min-[700px]:px-6"
-        >
-          {turns.length === 0 ? (
-            <EmptyPlayground model={modelLabel} onPick={setDraft} />
-          ) : (
-            turns.map((turn) => <TurnCard key={turn.id} turn={turn} />)
-          )}
-        </div>
-        {scrolledUp && turns.length > 0 ? (
-          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+      <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
+        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border bg-bgw-elevated px-5 py-3.5">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <span className="shrink-0 text-xs font-medium text-bgw-muted">Target:</span>
+              <div className="min-w-0 max-w-[280px] flex-1">
+                <ModelSelect
+                  value={model}
+                  onChange={setModel}
+                  ariaLabel="model"
+                  plain
+                  footer={
+                    <EffortPicker
+                      levels={levels}
+                      value={effort}
+                      onChange={setEffort}
+                      mandatory={mandatory}
+                    />
+                  }
+                />
+              </div>
+              <span className="hidden shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary sm:inline">
+                {ENDPOINTS[dialect]}
+              </span>
+            </div>
+            <span className="text-xs font-mono text-bgw-muted">
+              Key: <span className="font-semibold text-bgw-ink">Playground</span>
+            </span>
+          </div>
+
+          <div className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden">
+            <div
+              ref={transcriptRef}
+              onScroll={handleTranscriptScroll}
+              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5"
+            >
+              {turns.length === 0 ? (
+                <EmptyPlayground model={modelLabel} onPick={setDraft} />
+              ) : (
+                turns.map((turn) => <TurnCard key={turn.id} turn={turn} />)
+              )}
+            </div>
+            {scrolledUp && turns.length > 0 ? (
+              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
+                <button
+                  type="button"
+                  onClick={jumpToBottom}
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-xs font-medium text-bgw-ink shadow-[var(--shadow-popover)] transition-colors hover:bg-bgw-subtle"
+                >
+                  <span aria-hidden>↓</span>
+                  Jump to bottom
+                </button>
+              </div>
+            ) : null}
+          </div>
+
+          <Composer
+            draft={draft}
+            onDraftChange={setDraft}
+            model={model}
+            onModelChange={setModel}
+            modelLabel={modelLabel}
+            modelHint={modelHint}
+            effort={effort}
+            onEffortChange={setEffort}
+            levels={levels}
+            mandatory={mandatory}
+            dialect={dialect}
+            onDialectChange={setDialect}
+            temp={temp}
+            temperatureMax={tempInfo.max}
+            systemPrompt={systemPrompt}
+            onSystemPromptChange={setSystemPrompt}
+            activeTemplateId={activeTemplateId}
+            onActiveTemplateIdChange={setActiveTemplateId}
+            apiKey={apiKey}
+            keyError={key.isError}
+            needsKey={needsKey}
+            streaming={streaming}
+            settingsOpen={settingsOpen}
+            onSettingsOpenChange={setSettingsOpen}
+            onSend={send}
+            onAbortStream={() => abortRef.current?.abort()}
+          />
+        </section>
+
+        <aside className="flex flex-col justify-between gap-5 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-4">
+          <div className="flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-bgw-ink">Parameters</h2>
+              <button
+                type="button"
+                onClick={() => {
+                  setTemp("1");
+                  setTemperatureOn(!/claude/i.test(model));
+                  setMaxTokens(MAX_OUTPUT_TOKENS);
+                  setTopP("1");
+                  setStream(true);
+                }}
+                className="text-xs font-medium text-bgw-primary hover:underline"
+              >
+                Reset
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="flex items-center gap-2 font-medium text-bgw-muted">
+                  Temperature
+                  <Toggle
+                    checked={temperatureOn}
+                    onChange={setTemperatureOn}
+                    label="send temperature"
+                    size="sm"
+                    disabled={!tempInfo.supported}
+                  />
+                </span>
+                <span
+                  className={
+                    temperatureOn
+                      ? "font-mono font-semibold tabular-nums text-bgw-ink"
+                      : "font-mono font-semibold tabular-nums text-bgw-muted"
+                  }
+                >
+                  {temperatureOn ? temperature.toFixed(2) : "Omitted"}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={tempInfo.max}
+                step={0.05}
+                value={temperature}
+                disabled={!temperatureOn || !tempInfo.supported}
+                onChange={(event) => setTemp(event.target.value)}
+                aria-label="temperature"
+                className="w-full accent-[var(--color-accent)] disabled:opacity-40"
+              />
+              <span className="text-[11px] text-bgw-muted">
+                {!temperatureOn
+                  ? "Omitted from the request and the cURL export."
+                  : (tempInfo.hint ?? (tempInfo.supported ? "Lower is more deterministic." : "Unsupported for this model."))}
+              </span>
+            </div>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="flex items-center justify-between text-xs">
+                <span className="font-medium text-bgw-muted">Max Output Tokens</span>
+                <span className="font-mono font-semibold tabular-nums text-bgw-ink">
+                  {maxTokens.toLocaleString()}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={256}
+                max={MAX_OUTPUT_TOKENS}
+                step={256}
+                value={maxTokens}
+                onChange={(event) => setMaxTokens(Number(event.target.value))}
+                aria-label="max output tokens"
+                className="w-full accent-[var(--color-accent)]"
+              />
+              <span className="text-[11px] text-bgw-muted">Capped at {MAX_OUTPUT_TOKENS.toLocaleString()} for the playground.</span>
+            </label>
+
+            <label className="flex flex-col gap-1.5">
+              <span className="flex items-center justify-between text-xs">
+                <span className="font-medium text-bgw-muted">Top-P</span>
+                <span className="font-mono font-semibold tabular-nums text-bgw-ink">
+                  {topPValue.toFixed(2)}
+                </span>
+              </span>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={topP}
+                onChange={(event) => setTopP(event.target.value)}
+                aria-label="top p"
+                className="w-full accent-[var(--color-accent)]"
+              />
+              <span className="text-[11px] text-bgw-muted">Nucleus sampling cutoff.</span>
+            </label>
+
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+              <div>
+                <div className="text-xs font-semibold text-bgw-ink">Stream</div>
+                <div className="text-[11px] text-bgw-muted">SSE frames, live tokens</div>
+              </div>
+              <Toggle checked={stream} onChange={setStream} label="stream responses" size="sm" />
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
             <button
               type="button"
-              onClick={jumpToBottom}
-              className="pointer-events-auto inline-flex items-center gap-1.5 rounded-full border border-[var(--color-line-strong)] bg-surface px-3 py-1.5 text-small font-medium text-fg shadow-[var(--shadow-popover)] transition-opacity hover:bg-surface-2"
+              onClick={() => copyCurl(curlCommand)}
+              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
             >
-              <span aria-hidden>↓</span>
-              Jump to bottom
+              <Code size={14} aria-hidden />
+              {copiedCurl !== null ? "Copied cURL" : "Export as cURL"}
             </button>
+            <span className="text-center font-mono text-[10px] text-bgw-muted">
+              {ENDPOINTS[dialect]}
+            </span>
           </div>
-        ) : null}
+        </aside>
       </div>
-
-      <Composer
-        draft={draft}
-        onDraftChange={setDraft}
-        model={model}
-        onModelChange={setModel}
-        modelLabel={modelLabel}
-        modelHint={modelHint}
-        effort={effort}
-        onEffortChange={setEffort}
-        levels={levels}
-        mandatory={mandatory}
-        dialect={dialect}
-        onDialectChange={setDialect}
-        temp={temp}
-        onTempChange={setTemp}
-        temperatureMax={tempInfo.max}
-        temperatureSupported={tempInfo.supported}
-        temperatureHint={tempInfo.hint}
-        systemPrompt={systemPrompt}
-        onSystemPromptChange={setSystemPrompt}
-        activeTemplateId={activeTemplateId}
-        onActiveTemplateIdChange={setActiveTemplateId}
-        apiKey={apiKey}
-        keyError={key.isError}
-        needsKey={needsKey}
-        streaming={streaming}
-        settingsOpen={settingsOpen}
-        onSettingsOpenChange={setSettingsOpen}
-        onSend={send}
-        onAbortStream={() => abortRef.current?.abort()}
-      />
     </div>
   );
 }

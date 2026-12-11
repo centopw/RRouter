@@ -1,17 +1,8 @@
 import { useEffect, useState } from "react";
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  CopyChip,
-  ErrorNote,
-  Field,
-  Input,
-  PageHeader,
-} from "../../components/ui";
+import { Link } from "react-router-dom";
+import { ArrowRight, Devices, UserCircle } from "@phosphor-icons/react";
+import { Badge, Button, ErrorNote, Field, Input, PageHeader } from "../../components/ui";
 import { useMe, useUpdateMe } from "../../lib/queries";
-import { when } from "../../lib/format";
 
 export default function ProfileSettings() {
   const me = useMe();
@@ -26,7 +17,6 @@ export default function ProfileSettings() {
 
   const user = me.data?.user;
   const sessions = me.data?.sessions ?? [];
-  const currentSession = sessions.find((session) => session.current) ?? null;
   const loaded = me.isSuccess;
 
   const saveName = () => {
@@ -42,7 +32,7 @@ export default function ProfileSettings() {
     <>
       <PageHeader
         title="Profile"
-        subtitle="How you appear in the dashboard and audit trail, and the session you are signed in on."
+        subtitle="How you appear in the dashboard and audit trail. Session details live on their own page."
       />
 
       {me.isError ? (
@@ -56,21 +46,49 @@ export default function ProfileSettings() {
         </p>
       ) : null}
 
-      <div className="grid gap-4 min-[900px]:grid-cols-2">
-        <Card>
-          <CardHeader
-            title="Identity"
-            action={user ? <Badge tone="accent">{user.role}</Badge> : null}
-          />
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
+            <div>
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <UserCircle size={14} weight="bold" className="text-bgw-primary" />
+                Identity
+              </h2>
+              <p className="mt-0.5 text-xs text-bgw-muted">
+                Shown in the sidebar and next to everything you do.
+              </p>
+            </div>
+            {user ? <Badge tone="accent" size="md">{user.role}</Badge> : null}
+          </div>
+
           {loaded && user ? (
-            <div className="flex flex-col gap-4 px-5 pb-5">
-              <Field label="name" hint="Shown in the sidebar and the audit trail.">
-                <Input value={name} onChange={setName} ariaLabel="display name" />
-              </Field>
-              <Field label="email" hint="Your sign-in identity; ask an admin to change it.">
-                <Input value={user.email} onChange={() => {}} disabled ariaLabel="email" />
-              </Field>
-              <div className="flex justify-end">
+            <div className="flex flex-col gap-4 px-5 py-4">
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden="true"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bgw-primary-soft text-base font-bold text-bgw-primary"
+                >
+                  {user.name.trim().slice(0, 1).toUpperCase() || "?"}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-semibold text-bgw-ink">{user.name}</p>
+                  <p className="truncate text-caption text-bgw-muted">{user.email}</p>
+                </div>
+              </div>
+
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="name" hint="Shown in the sidebar and the audit trail.">
+                  <Input value={name} onChange={setName} ariaLabel="display name" />
+                </Field>
+                <Field label="email" hint="Your sign-in identity; ask an admin to change it.">
+                  <Input value={user.email} onChange={() => {}} disabled ariaLabel="email" />
+                </Field>
+              </div>
+
+              <div className="flex items-center justify-between gap-3 border-t border-bgw-border pt-3">
+                <span className="text-caption text-bgw-muted">
+                  {name.trim() === user.name ? "saved" : "unsaved change"}
+                </span>
                 <Button
                   variant="primary"
                   disabled={update.isPending || name.trim() === "" || name.trim() === user.name}
@@ -81,62 +99,34 @@ export default function ProfileSettings() {
               </div>
             </div>
           ) : (
-            <p className="px-5 pb-5 text-small text-faint" role="status">
+            <p className="px-5 py-4 text-small text-bgw-muted" role="status">
               {me.isPending
                 ? "Reading your profile…"
                 : "Profile unavailable until the request above succeeds."}
             </p>
           )}
-        </Card>
+        </section>
 
-        <Card>
-          <CardHeader
-            title="This session"
-            action={currentSession ? <Badge tone="pos">this device</Badge> : null}
-          />
-          {!loaded ? (
-            <p className="px-5 pb-5 text-small text-faint" role="status">
-              {me.isPending
-                ? "Reading the session you are signed in on…"
-                : "Session unavailable until the request above succeeds."}
+        <section className="flex flex-col justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
+          <div>
+            <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+              <Devices size={14} weight="bold" className="text-bgw-primary" />
+              Signed-in devices
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+              {sessions.length === 0
+                ? "No active sessions reported yet."
+                : `${sessions.length} active ${sessions.length === 1 ? "session" : "sessions"}. Each stores the address and user agent that created it.`}
             </p>
-          ) : currentSession ? (
-            <div className="flex flex-col gap-3 px-5 pb-5">
-              <div>
-                <p className="text-small font-medium text-fg">
-                  {currentSession.device_label ?? "Unknown device"}
-                </p>
-                <p className="mt-1 text-caption text-muted tnum">
-                  Signed in {when(currentSession.created_at)} · expires{" "}
-                  {when(currentSession.expires_at)}
-                </p>
-              </div>
-              {currentSession.user_agent ? (
-                <p className="font-mono text-caption text-faint" title={currentSession.user_agent}>
-                  {currentSession.user_agent}
-                </p>
-              ) : null}
-              <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-caption text-faint">
-                {currentSession.ip ? (
-                  <span className="font-mono tnum" title="address that created this session">
-                    {currentSession.ip}
-                  </span>
-                ) : null}
-                <CopyChip
-                  value={currentSession.id}
-                  label="session reference"
-                  className="w-[min(320px,46vw)]"
-                />
-              </div>
-              <p className="text-caption text-faint">
-                A session stores the address and user agent that created it, the label derived
-                from that user agent, and its own timestamps.
-              </p>
-            </div>
-          ) : (
-            <p className="px-5 pb-5 text-small text-faint">No current session reported.</p>
-          )}
-        </Card>
+          </div>
+          <Link
+            to="/settings/sessions"
+            className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-subtle"
+          >
+            Review and revoke
+            <ArrowRight size={13} weight="bold" />
+          </Link>
+        </section>
       </div>
 
       {failure ? (

@@ -1,18 +1,26 @@
 import { QueryContent } from "../components/query-content";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useNavigate } from "react-router-dom";
+import {
+  BracketsCurly,
+  Bug,
+  Code,
+  Database,
+  Rocket,
+} from "@phosphor-icons/react";
 import {
   Badge,
   Button,
   Card,
   CardHeader,
-  EmptyState,
   ErrorNote,
   Field,
   Input,
   Modal,
   ConfirmDialog,
   PageHeader,
+  cx,
+  type BadgeTone,
 } from "../components/ui";
 import { DataTable, type Column } from "../components/table";
 import { ago, when } from "../lib/format";
@@ -38,6 +46,236 @@ type Draft = {
 const bodyClass =
   "w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 font-mono text-small leading-relaxed text-fg placeholder:text-faint focus:border-[var(--color-accent)]/60 focus:outline-none";
 
+function StarterTemplates({
+  className,
+  isAdmin,
+  addingName,
+  error,
+  errorName,
+  isInstalled,
+  onAdd,
+  onCustomize,
+  onTry,
+}: {
+  className?: string;
+  isAdmin: boolean;
+  addingName: string | null;
+  error: unknown;
+  errorName: string | null;
+  isInstalled: (starter: StarterTemplate) => boolean;
+  onAdd: (starter: StarterTemplate) => void;
+  onCustomize: (starter: StarterTemplate) => void;
+  onTry: (starter: StarterTemplate) => void;
+}) {
+  return (
+    <section
+      className={cx(
+        "rounded-2xl border border-bgw-border bg-bgw-surface p-5",
+        className,
+      )}
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0">
+          <h2 className="text-sm font-bold text-bgw-ink">Starter templates</h2>
+          <p className="mt-0.5 text-xs text-bgw-muted">
+            Practical system prompts with {`{{variable}}`} slots. Add one as-is, edit a copy, or
+            open it in the Playground.
+          </p>
+        </div>
+        <Badge tone="neutral" size="md" shape="pill">
+          {STARTER_TEMPLATES.length} examples
+        </Badge>
+      </div>
+
+      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {STARTER_TEMPLATES.map((starter) => {
+          const installed = isInstalled(starter);
+          const adding = addingName === starter.name;
+          return (
+            <article
+              key={starter.name}
+              className="flex min-w-0 flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-4"
+            >
+              <div className="flex items-start justify-between gap-3">
+                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-bgw-primary-soft text-bgw-primary">
+                  {starter.icon}
+                </span>
+                <Badge tone={starter.tone} size="md" shape="pill">
+                  {starter.category}
+                </Badge>
+              </div>
+
+              <div className="min-w-0">
+                <h3 className="text-sm font-bold text-bgw-ink">{starter.name}</h3>
+                <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                  {starter.description}
+                </p>
+              </div>
+
+              <pre className="max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-[11px] leading-relaxed text-bgw-muted">
+                {starter.body}
+              </pre>
+
+              {errorName === starter.name && error ? <ErrorNote error={error} /> : null}
+
+              <div className="mt-auto flex flex-wrap items-center gap-2">
+                {isAdmin ? (
+                  installed ? (
+                    <Button variant="secondary" size="sm" disabled>
+                      Added
+                    </Button>
+                  ) : (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      onClick={() => onAdd(starter)}
+                      disabled={adding}
+                      loading={adding}
+                      pendingLabel="Adding…"
+                    >
+                      Add template
+                    </Button>
+                  )
+                ) : null}
+                {isAdmin ? (
+                  <Button variant="quiet" size="sm" onClick={() => onCustomize(starter)}>
+                    Customize
+                  </Button>
+                ) : null}
+                <Button variant="ghost" size="sm" onClick={() => onTry(starter)}>
+                  Try in Playground
+                </Button>
+              </div>
+            </article>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+type StarterTemplate = {
+  name: string;
+  description: string;
+  category: string;
+  tone: BadgeTone;
+  icon: ReactNode;
+  body: string;
+};
+
+const STARTER_TEMPLATES: StarterTemplate[] = [
+  {
+    name: "PR Code Review",
+    description:
+      "Reviews a pull-request diff for correctness, risk and missing tests, then orders the findings by severity.",
+    category: "Engineering",
+    tone: "info",
+    icon: <Code size={18} weight="bold" />,
+    body: `You are a senior {{language}} engineer reviewing a pull request for the {{repository}} repository. Review the diff below as if you were the primary reviewer.
+
+Focus, in order:
+1. Correctness: logic errors, unhandled cases, off-by-one, race conditions, incorrect error paths.
+2. Risk: data loss, security holes, permission checks, migrations that cannot roll back.
+3. Maintainability: names, duplication, dead code, missing types.
+4. Tests: what the change does not cover.
+
+For every finding give: the file and line, the problem, why it matters, and a concrete fix. Rank findings critical / major / minor. Do not restate the diff and do not praise. End with a single verdict: approve, request changes, or needs discussion.
+
+Diff:
+{{diff}}`,
+  },
+  {
+    name: "Structured JSON Extractor",
+    description:
+      "Turns messy free text into typed JSON that matches a supplied schema, and refuses to invent fields.",
+    category: "Data",
+    tone: "pos",
+    icon: <BracketsCurly size={18} weight="bold" />,
+    body: `You extract structured data from unstructured text.
+
+Output rules:
+- Reply with one JSON object only. No prose, no markdown fences.
+- The object must validate against this JSON Schema:
+{{schema}}
+- Every value must come from the source text. If a field is absent, use null rather than guessing.
+- Never add fields that the schema does not define.
+- Numbers must be JSON numbers, not strings.
+
+If the text cannot yield a valid object at all, reply with {"error": "<one-line reason>"}.
+
+Source text:
+{{source_text}}`,
+  },
+  {
+    name: "SQL Query Assistant",
+    description:
+      "Writes one portable SQL query from a plain-English question against the given schema, with the assumptions spelled out.",
+    category: "Data",
+    tone: "pos",
+    icon: <Database size={18} weight="bold" />,
+    body: `You are a careful SQL analyst for a {{dialect}} database.
+
+Schema:
+{{schema}}
+
+Task: answer the question with exactly one SQL query.
+
+Rules:
+- Use only the tables and columns in the schema. Never invent names.
+- Prefer explicit JOINs and qualified column names.
+- Use {{date_column}} for any time filter and report the granularity you chose.
+- If the question is ambiguous, pick the most reasonable reading and list every assumption in one short paragraph after the query.
+- Never mutate data: no INSERT, UPDATE, DELETE, DDL or temp tables.
+
+Question:
+{{question}}`,
+  },
+  {
+    name: "Incident Postmortem Summary",
+    description:
+      "Turns a raw incident timeline into a blameless postmortem with root cause, impact and owned action items.",
+    category: "Operations",
+    tone: "warn",
+    icon: <Bug size={18} weight="bold" />,
+    body: `You write blameless incident postmortems for {{service}}.
+
+Produce these sections, in this order:
+1. Summary: two sentences a non-engineer can follow.
+2. Impact: who was affected, for how long, and with what user-visible effect (numbers from the timeline only).
+3. Timeline: the key moments in UTC, one line each.
+4. Root cause: the mechanism, not the person. Distinguish trigger from underlying cause.
+5. What went well and what made detection or recovery slow.
+6. Action items: each with an owner role and a due date. Prefer preventing the class of failure over patching this instance.
+
+Do not assign blame and do not speculate beyond the timeline. Mark anything you infer as an assumption.
+
+Incident {{incident_id}} timeline:
+{{timeline}}`,
+  },
+  {
+    name: "Release Changelog Writer",
+    description:
+      "Groups commits into a user-facing changelog with clear categories, breaking changes first.",
+    category: "Operations",
+    tone: "accent",
+    icon: <Rocket size={18} weight="bold" />,
+    body: `You write the user-facing changelog for release {{version}} of {{product}}.
+
+Input commits:
+{{commits}}
+
+Rules:
+- Group under: Breaking changes, Features, Fixes, Performance, Internal.
+- Write for an operator using the product, not for the person who wrote the commit. Drop ticket ids and internal code names.
+- A breaking change states what breaks and the migration step.
+- Omit pure refactors and dependency bumps unless they change behaviour or security posture.
+- Keep each entry to one sentence, imperative or past tense, consistent across the list.
+- If a commit's user impact is unclear, put it under Internal and say what is unknown.
+
+Output Markdown, newest significance first.`,
+  },
+];
+
 export default function Templates() {
   const templates = useTemplates();
   const isAdmin = useIsAdmin();
@@ -48,6 +286,32 @@ export default function Templates() {
   const create = useCreateTemplate();
   const update = useUpdateTemplate();
   const remove = useDeleteTemplate();
+  const [showStarters, setShowStarters] = useState(false);
+
+  const existingNames = new Set(
+    (templates.data ?? []).map((row) => row.name.trim().toLowerCase()),
+  );
+
+  const isInstalled = (starter: StarterTemplate) =>
+    existingNames.has(starter.name.trim().toLowerCase());
+
+  const addStarter = (starter: StarterTemplate) => {
+    create.reset();
+    create.mutate({ name: starter.name, body: starter.body });
+  };
+
+  const addingName = create.isPending ? (create.variables?.name ?? null) : null;
+
+  const tryStarter = (starter: StarterTemplate) => {
+    const saved = templates.data?.find(
+      (row) => row.name.trim().toLowerCase() === starter.name.trim().toLowerCase(),
+    );
+    navigate(
+      saved
+        ? `/playground/chat?template=${encodeURIComponent(saved.id)}`
+        : `/playground/chat?prompt=${encodeURIComponent(starter.body)}`,
+    );
+  };
 
   const open = (next: { id: string | null; name: string; body: string }) => {
     setAttempted(false);
@@ -192,11 +456,22 @@ export default function Templates() {
             : "Reusable system prompts, newest revision first. Every earlier body is kept in the history."
         }
         actions={
-          isAdmin ? (
-            <Button variant="primary" onClick={() => open({ id: null, name: "", body: "" })}>
-              New template
-            </Button>
-          ) : undefined
+          <span className="flex flex-wrap items-center gap-2">
+            {rows && rows.length > 0 ? (
+              <Button
+                variant="quiet"
+                onClick={() => setShowStarters((shown) => !shown)}
+                title="pre-configured prompts you can adapt"
+              >
+                Starter examples
+              </Button>
+            ) : null}
+            {isAdmin ? (
+              <Button variant="primary" onClick={() => open({ id: null, name: "", body: "" })}>
+                New template
+              </Button>
+            ) : null}
+          </span>
         }
       />
 
@@ -207,39 +482,50 @@ export default function Templates() {
       ) : null}
 
       <QueryContent query={templates} label="templates">
-        <Card>
-          <CardHeader
-            title="Saved templates"
-            action={
-              <span className="text-caption text-faint tnum">
-                {rows ? `${rows.length} ${rows.length === 1 ? "template" : "templates"}` : null}
-              </span>
-            }
+        {rows && rows.length === 0 ? (
+          <StarterTemplates
+            isAdmin={isAdmin}
+            addingName={addingName}
+            error={create.isError ? create.error : null}
+            errorName={create.isError ? (create.variables?.name ?? null) : null}
+            isInstalled={isInstalled}
+            onAdd={addStarter}
+            onCustomize={(starter) => open({ id: null, name: starter.name, body: starter.body })}
+            onTry={tryStarter}
           />
-          {rows && rows.length === 0 ? (
-            <EmptyState>
-              <p className="mx-auto max-w-[440px] text-body text-muted">
-                A template is a reusable system prompt: the instructions a model reads before the
-                conversation. Save one here and load it into the Playground instead of retyping
-                it for every test.
-              </p>
-              {isAdmin ? (
-                <div className="mt-3">
-                  <Button variant="ghost" onClick={() => open({ id: null, name: "", body: "" })}>
-                    write the first template
-                  </Button>
-                </div>
-              ) : null}
-            </EmptyState>
-          ) : (
-            <DataTable
-              columns={columns}
-              rows={rows}
-              rowKey={(row) => row.id}
-              empty="No templates yet."
-            />
-          )}
-        </Card>
+        ) : (
+          <>
+            {showStarters ? (
+              <StarterTemplates
+                className="mb-6"
+                isAdmin={isAdmin}
+                addingName={addingName}
+                error={create.isError ? create.error : null}
+                errorName={create.isError ? (create.variables?.name ?? null) : null}
+                isInstalled={isInstalled}
+                onAdd={addStarter}
+                onCustomize={(starter) => open({ id: null, name: starter.name, body: starter.body })}
+                onTry={tryStarter}
+              />
+            ) : null}
+            <Card>
+              <CardHeader
+                title="Saved templates"
+                action={
+                  <span className="text-caption text-faint tnum">
+                    {rows ? `${rows.length} ${rows.length === 1 ? "template" : "templates"}` : null}
+                  </span>
+                }
+              />
+              <DataTable
+                columns={columns}
+                rows={rows}
+                rowKey={(row) => row.id}
+                empty="No templates yet."
+              />
+            </Card>
+          </>
+        )}
       </QueryContent>
 
       {draft ? (

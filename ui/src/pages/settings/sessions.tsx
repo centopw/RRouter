@@ -1,20 +1,8 @@
 import { useState } from "react";
-import {
-  Badge,
-  Button,
-  Card,
-  CardHeader,
-  ConfirmDialog,
-  CopyChip,
-  EmptyState,
-  ErrorNote,
-  PageHeader,
-  cx,
-} from "../../components/ui";
-import { DataTable, type Column } from "../../components/table";
+import { Devices, SignOut } from "@phosphor-icons/react";
+import { Button, ConfirmDialog, CopyChip, ErrorNote, PageHeader, cx } from "../../components/ui";
 import type { SessionRow } from "../../lib/auth";
 import { useMe, useRevokeOtherSessions, useRevokeSession } from "../../lib/queries";
-import { usePhone } from "../../lib/media";
 import { when } from "../../lib/format";
 
 function shortRef(id: string): string {
@@ -34,7 +22,7 @@ export default function SessionsSettings() {
 
   const sessions = me.data?.sessions ?? [];
   const currentSession = sessions.find((session) => session.current) ?? null;
-  const phone = usePhone();
+  const others = sessions.filter((session) => !session.current);
 
   const confirmRevoke = (session: SessionRow) =>
     setConfirming({
@@ -42,39 +30,6 @@ export default function SessionsSettings() {
       message: `${shortRef(session.id)}, signed in ${when(session.created_at)}. That device has to sign in again.`,
       run: () => revoke.mutate(session.id, { onError: setFailure }),
     });
-
-  const columns: Array<Column<SessionRow>> = [
-    {
-      key: "created",
-      title: "signed in",
-      render: (row) => (
-        <div className="flex flex-col">
-          <span className="whitespace-nowrap text-muted tnum">{when(row.created_at)}</span>
-          <span className="whitespace-nowrap text-caption text-faint tnum md:hidden">
-            expires {when(row.expires_at)}
-          </span>
-        </div>
-      ),
-    },
-    {
-      key: "expires",
-      title: "expires",
-      className: "hidden md:table-cell",
-      render: (row) => <span className="whitespace-nowrap text-muted tnum">{when(row.expires_at)}</span>,
-    },
-    {
-      key: "current",
-      title: "device",
-      render: (row) => <SessionDevice session={row} clamped />,
-    },
-    {
-      key: "actions",
-      title: "",
-      align: "right",
-      render: (row) =>
-        row.current ? null : <SessionRevoke session={row} onConfirm={confirmRevoke} />,
-    },
-  ];
 
   return (
     <>
@@ -107,11 +62,19 @@ export default function SessionsSettings() {
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title="Devices"
-          action={
-            sessions.length > 1 ? (
+      <div className="grid gap-4 lg:grid-cols-12">
+        <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
+          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
+            <div>
+              <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <Devices size={14} weight="bold" className="text-bgw-primary" />
+                Devices
+              </h2>
+              <p className="mt-0.5 text-xs text-bgw-muted">
+                {sessions.length} active {sessions.length === 1 ? "session" : "sessions"}
+              </p>
+            </div>
+            {sessions.length > 1 ? (
               <Button
                 variant="danger"
                 disabled={revokeOthers.isPending}
@@ -126,164 +89,141 @@ export default function SessionsSettings() {
               >
                 sign out others
               </Button>
-            ) : null
-          }
-        />
-        {currentSession ? (
-          <div className="border-b border-line px-5 py-4">
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0">
-                <p className="text-small font-medium text-fg">This device</p>
-                <p className="mt-1 text-small text-fg">
-                  {currentSession.device_label ?? "Unknown device"}
-                </p>
-                <p className="mt-1 text-caption text-muted tnum">
-                  Signed in {when(currentSession.created_at)} · expires{" "}
-                  {when(currentSession.expires_at)}
-                </p>
-                <div className="mt-1 flex min-w-0 flex-col gap-0.5 text-caption text-faint">
-                  {currentSession.user_agent ? (
-                    <span className="max-w-[62ch] truncate font-mono" title={currentSession.user_agent}>
-                      {currentSession.user_agent}
-                    </span>
-                  ) : null}
-                  <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5">
-                    {currentSession.ip ? (
-                      <span className="font-mono tnum" title="address that created this session">
-                        {currentSession.ip}
+            ) : null}
+          </div>
+
+          <ul aria-label="Active sessions" className="flex flex-col">
+            {currentSession ? (
+              <li className="border-b border-bgw-border bg-bgw-sage-soft/40 px-5 py-4">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-small font-semibold text-bgw-ink">
+                        {currentSession.device_label ?? "Unknown device"}
                       </span>
-                    ) : null}
-                    <span className="font-mono tnum" title="session reference">
-                      {shortRef(currentSession.id)}
-                    </span>
-                  </span>
+                      <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-[11px] font-semibold text-bgw-sage">
+                        This device
+                      </span>
+                    </div>
+                    <p className="mt-1 text-caption text-bgw-muted tnum">
+                      Signed in {when(currentSession.created_at)} · expires{" "}
+                      {when(currentSession.expires_at)}
+                    </p>
+                    <div className="mt-1 flex min-w-0 flex-col gap-0.5 text-caption text-bgw-muted">
+                      {currentSession.user_agent ? (
+                        <span
+                          className="min-w-0 max-w-[62ch] truncate font-mono"
+                          title={currentSession.user_agent}
+                        >
+                          {currentSession.user_agent}
+                        </span>
+                      ) : null}
+                      {currentSession.ip ? (
+                        <span className="font-mono tnum" title="address that created this session">
+                          {currentSession.ip}
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                  <CopyChip
+                    value={currentSession.id}
+                    label="session reference"
+                    className="w-[min(320px,46vw)]"
+                  />
                 </div>
-              </div>
-              <div className="flex shrink-0 items-center gap-2">
-                <Badge tone="pos">this device</Badge>
-                <CopyChip
-                  value={currentSession.id}
-                  label="session reference"
-                  className="w-[min(320px,46vw)]"
-                />
-              </div>
-            </div>
-          </div>
-        ) : null}
-        {phone ? (
-          sessions.length === 0 ? (
-            <EmptyState>No active sessions.</EmptyState>
-          ) : (
-            <SessionCards sessions={sessions} onConfirm={confirmRevoke} />
-          )
-        ) : (
-          <DataTable
-            columns={columns}
-            rows={sessions}
-            rowKey={(row) => row.id}
-            rowHeaderKey="created"
-            loading={me.isLoading}
-            empty="No active sessions."
-          />
-        )}
-        <p className="border-t border-line px-5 py-3 text-caption text-faint">
-          Addresses are taken from <span className="font-mono">X-Forwarded-For</span> when a proxy
-          sets it and from the connection otherwise. The header is not authenticated, so behind a
-          proxy these addresses are only as trustworthy as that proxy; a direct caller can send
-          any value.
-        </p>
-      </Card>
-    </>
-  );
-}
+              </li>
+            ) : null}
 
-function SessionDevice({ session, clamped = false }: { session: SessionRow; clamped?: boolean }) {
-  return (
-    <div className={cx("flex min-w-0 flex-col gap-0.5", clamped && "max-w-[34ch]")}>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span
-          className={cx(
-            "min-w-0 truncate text-small",
-            session.device_label ? "text-fg" : "text-faint",
-          )}
-          title={session.device_label ?? "the gateway did not recognise this user agent"}
-        >
-          {session.device_label ?? "Unknown device"}
-        </span>
-        {session.current ? <Badge tone="pos">this device</Badge> : null}
+            {me.isLoading ? (
+              <li className="px-5 py-4 text-small text-bgw-muted" role="status">
+                Reading your sessions…
+              </li>
+            ) : others.length === 0 ? (
+              <li className="px-5 py-4 text-small text-bgw-muted">
+                {currentSession ? "No other devices are signed in." : "No active sessions."}
+              </li>
+            ) : (
+              others.map((session) => (
+                <li key={session.id} className="border-b border-bgw-border px-5 py-4 last:border-b-0">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <span
+                        className={cx(
+                          "block min-w-0 truncate text-small font-semibold",
+                          session.device_label ? "text-bgw-ink" : "text-bgw-muted",
+                        )}
+                        title={session.device_label ?? "the gateway did not recognise this user agent"}
+                      >
+                        {session.device_label ?? "Unknown device"}
+                      </span>
+                      <p className="mt-1 text-caption text-bgw-muted tnum">
+                        Signed in {when(session.created_at)} · expires{" "}
+                        {when(session.expires_at)}
+                      </p>
+                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-bgw-muted">
+                        {session.ip ? (
+                          <span
+                            className="font-mono tnum"
+                            title="address that created this session"
+                          >
+                            {session.ip}
+                          </span>
+                        ) : null}
+                        <span className="font-mono tnum" title="session reference">
+                          {shortRef(session.id)}
+                        </span>
+                        {session.user_agent ? (
+                          <span
+                            className="min-w-0 max-w-[38ch] truncate font-mono"
+                            title={session.user_agent}
+                          >
+                            {session.user_agent}
+                          </span>
+                        ) : null}
+                      </div>
+                      {!session.device_label && !session.user_agent && !session.ip ? (
+                        <p className="mt-1 text-caption text-bgw-muted">
+                          recorded before this gateway stored session details
+                        </p>
+                      ) : null}
+                    </div>
+                    <Button
+                      variant="danger"
+                      ariaLabel={`Sign out ${shortRef(session.id)}, signed in ${when(session.created_at)}`}
+                      onClick={() => confirmRevoke(session)}
+                    >
+                      <SignOut size={13} weight="bold" />
+                      revoke
+                    </Button>
+                  </div>
+                </li>
+              ))
+            )}
+          </ul>
+
+          <p className="border-t border-bgw-border px-5 py-3 text-caption leading-relaxed text-bgw-muted">
+            Addresses are taken from <span className="font-mono">X-Forwarded-For</span> when a proxy
+            sets it and from the connection otherwise. The header is not authenticated, so behind a
+            proxy these addresses are only as trustworthy as that proxy; a direct caller can send
+            any value.
+          </p>
+        </section>
+
+        <aside className="flex min-w-0 flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
+          <h2 className="text-sm font-bold text-bgw-ink">How revocation works</h2>
+          <ul className="flex flex-col gap-2 text-caption leading-relaxed text-bgw-muted">
+            <li className="border-b border-bgw-border pb-2">
+              Revoking one device ends that browser only; everywhere else stays signed in.
+            </li>
+            <li className="border-b border-bgw-border pb-2">
+              Changing your password ends every other session automatically.
+            </li>
+            <li>
+              A revoked device must sign in again — there is no grace period.
+            </li>
+          </ul>
+        </aside>
       </div>
-      {session.user_agent ? (
-        <span className="min-w-0 truncate font-mono text-caption text-faint" title={session.user_agent}>
-          {session.user_agent}
-        </span>
-      ) : null}
-      <span className="flex min-w-0 flex-wrap items-center gap-1.5 text-caption text-faint">
-        {session.ip ? (
-          <span className="shrink-0 font-mono tnum" title="address that created this session">
-            {session.ip}
-          </span>
-        ) : null}
-        <span className="min-w-0 truncate font-mono tnum" title="session reference">
-          {shortRef(session.id)}
-        </span>
-      </span>
-      {!session.device_label && !session.user_agent && !session.ip ? (
-        <span className="text-caption text-faint">
-          recorded before this gateway stored session details
-        </span>
-      ) : null}
-    </div>
-  );
-}
-
-function SessionRevoke({
-  session,
-  onConfirm,
-}: {
-  session: SessionRow;
-  onConfirm: (session: SessionRow) => void;
-}) {
-  return (
-    <Button
-      variant="danger"
-      ariaLabel={`Sign out ${shortRef(session.id)}, signed in ${when(session.created_at)}`}
-      onClick={() => onConfirm(session)}
-    >
-      revoke
-    </Button>
-  );
-}
-
-function SessionCards({
-  sessions,
-  onConfirm,
-}: {
-  sessions: SessionRow[];
-  onConfirm: (session: SessionRow) => void;
-}) {
-  return (
-    <ul aria-label="Active sessions" className="flex flex-col">
-      {sessions.map((session) => (
-        <li
-          key={session.id}
-          className="border-b border-[var(--color-rule)] px-5 py-3 last:border-b-0"
-        >
-          <SessionDevice session={session} />
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption text-muted tnum">
-            <span>
-              signed in <span className="whitespace-nowrap">{when(session.created_at)}</span>
-            </span>
-            <span>
-              expires <span className="whitespace-nowrap">{when(session.expires_at)}</span>
-            </span>
-          </div>
-          {session.current ? null : (
-            <div className="mt-2">
-              <SessionRevoke session={session} onConfirm={onConfirm} />
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
+    </>
   );
 }

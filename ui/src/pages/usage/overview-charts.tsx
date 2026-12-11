@@ -1,7 +1,8 @@
 import { useCallback, useId, useState } from "react";
+import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
 import { ChartLineUp } from "@phosphor-icons/react";
-import { Card, CardHeader } from "../../components/ui";
+import { Card, CardHeader, cx } from "../../components/ui";
 import { bucketLabel, niceMax, xLabelIndices, type RangeSpec } from "../../lib/activity";
 import { compact } from "../../lib/format";
 import { fitLabels, scale } from "./chart-geometry";
@@ -189,6 +190,37 @@ export function UsageBreakdownCard({
 const TREND_HEIGHT = 200;
 const TREND_PAD = { top: 18, right: 16, bottom: 24, left: 46 };
 const TREND_X_LABEL_MIN_GAP = 72;
+const EXACT = new Intl.NumberFormat("en-US");
+
+function LegendToggle({
+  id,
+  label,
+  color,
+  hidden,
+  onToggle,
+}: {
+  id: string;
+  label: string;
+  color: string;
+  hidden: boolean;
+  onToggle: (id: string) => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-pressed={!hidden}
+      title={hidden ? `Show ${label}` : `Hide ${label}`}
+      onClick={() => onToggle(id)}
+      className={cx(
+        "inline-flex items-center gap-1.5 rounded transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+        hidden ? "text-faint line-through opacity-50" : "text-muted",
+      )}
+    >
+      <span aria-hidden className="h-2 w-2 rounded-full" style={{ backgroundColor: color }} />
+      {label}
+    </button>
+  );
+}
 
 export function UsageTrendCard({
   trend,
@@ -202,6 +234,10 @@ export function UsageTrendCard({
   loading: boolean;
 }) {
   const [ref, width] = useContainerWidth();
+  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [pinnedIdx, setPinnedIdx] = useState<number | null>(null);
+  const [keyboardIdx, setKeyboardIdx] = useState<number | null>(null);
+  const [hidden, setHidden] = useState<ReadonlySet<string>>(() => new Set());
   const gradId = `trend-total-${useId().replace(/[^\w-]/g, "")}`;
   const nowSec = Math.floor(now / 1000);
 
@@ -243,6 +279,56 @@ export function UsageTrendCard({
   const latestTotal = trend.total[trend.total.length - 1] ?? 0;
   const lastPt = totalPoints[totalPoints.length - 1];
 
+  const totalVisible = !hidden.has("__total__");
+  const visibleProviders = trend.providers.filter((series) => !hidden.has(series.id));
+  const seriesForDots = [
+    ...(totalVisible
+      ? [{ id: "__total__", label: "Total", color: "var(--color-series-1)", values: trend.total }]
+      : []),
+    ...visibleProviders,
+  ];
+  const activeIdx = hoverIdx ?? keyboardIdx ?? pinnedIdx;
+  const tipX = activeIdx === null ? 0 : Math.min(Math.max(x(activeIdx), 90), Math.max(90, width - 90));
+
+  const indexAt = (offsetX: number) => {
+    const span = Math.max(1, right - TREND_PAD.left);
+    const raw = ((offsetX - TREND_PAD.left) / span) * lastIdx;
+    return Math.min(lastIdx, Math.max(0, Math.round(raw)));
+  };
+  const toggleSeries = (id: string) =>
+    setHidden((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const handlePointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    setHoverIdx(indexAt(event.clientX - rect.left));
+  };
+  const handleClick = (event: ReactPointerEvent<HTMLDivElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    const idx = indexAt(event.clientX - rect.left);
+    setPinnedIdx((prev) => (prev === idx ? null : idx));
+  };
+  const handleKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (lastIdx < 0) return;
+    const base = keyboardIdx ?? pinnedIdx ?? 0;
+    if (event.key === "ArrowLeft") {
+      event.preventDefault();
+      setKeyboardIdx(Math.max(0, base - 1));
+    } else if (event.key === "ArrowRight") {
+      event.preventDefault();
+      setKeyboardIdx(Math.min(lastIdx, base + 1));
+    } else if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      setPinnedIdx((prev) => (prev === base ? null : base));
+    } else if (event.key === "Escape") {
+      setPinnedIdx(null);
+      setKeyboardIdx(null);
+    }
+  };
+
   const ariaLabel =
     trend.maxValue > 0
       ? `Usage trend over ${range.id} (${metricLabel}): peak ${compact(trend.maxValue)}, latest ${compact(latestTotal)}`
@@ -257,23 +343,22 @@ export function UsageTrendCard({
         padding="none"
         action={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption">
-            <span className="inline-flex items-center gap-1.5 text-muted">
-              <span
-                aria-hidden
-                className="h-2 w-2 rounded-full"
-                style={{ backgroundColor: "var(--color-series-1)" }}
-              />
-              Total
-            </span>
+            <LegendToggle
+              id="__total__"
+              label="Total"
+              color="var(--color-series-1)"
+              hidden={!totalVisible}
+              onToggle={toggleSeries}
+            />
             {trend.providers.map((series) => (
-              <span key={series.id} className="inline-flex items-center gap-1.5 text-muted">
-                <span
-                  aria-hidden
-                  className="h-2 w-2 rounded-full"
-                  style={{ backgroundColor: series.color }}
-                />
-                {series.label}
-              </span>
+              <LegendToggle
+                key={series.id}
+                id={series.id}
+                label={series.label}
+                color={series.color}
+                hidden={hidden.has(series.id)}
+                onToggle={toggleSeries}
+              />
             ))}
             <Link
               to="/activity"
@@ -300,7 +385,19 @@ export function UsageTrendCard({
           No traffic recorded in the last {range.id}.
         </div>
       ) : (
-        <div ref={ref} className="w-full" style={{ height: TREND_HEIGHT }}>
+        <>
+        <div
+          ref={ref}
+          className="relative w-full touch-pan-y select-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          style={{ height: TREND_HEIGHT }}
+          tabIndex={0}
+          role="group"
+          aria-label={`${ariaLabel}. Hover or use the left and right arrow keys to inspect a bucket; Enter pins it.`}
+          onPointerMove={handlePointerMove}
+          onPointerLeave={() => setHoverIdx(null)}
+          onClick={handleClick}
+          onKeyDown={handleKeyDown}
+        >
           {width > 0 ? (
             <svg
               width={width}
@@ -337,9 +434,9 @@ export function UsageTrendCard({
                 </g>
               ))}
 
-              {totalArea ? <path d={totalArea} fill={`url(#${gradId})`} /> : null}
+              {totalVisible && totalArea ? <path d={totalArea} fill={`url(#${gradId})`} /> : null}
 
-              {trend.providers.map((series) => {
+              {visibleProviders.map((series) => {
                 const pts = series.values.map((v, i) => ({ x: x(i), y: y(v) }));
                 return (
                   <path
@@ -354,15 +451,17 @@ export function UsageTrendCard({
                 );
               })}
 
-              <path
-                d={totalLine}
-                fill="none"
-                stroke="var(--color-series-1)"
-                strokeWidth="2.25"
-                strokeLinecap="round"
-              />
+              {totalVisible ? (
+                <path
+                  d={totalLine}
+                  fill="none"
+                  stroke="var(--color-series-1)"
+                  strokeWidth="2.25"
+                  strokeLinecap="round"
+                />
+              ) : null}
 
-              {lastPt ? (
+              {lastPt && totalVisible ? (
                 <g>
                   <circle
                     cx={lastPt.x}
@@ -403,6 +502,31 @@ export function UsageTrendCard({
                 </g>
               ) : null}
 
+              {activeIdx !== null ? (
+                <g aria-hidden>
+                  <line
+                    x1={x(activeIdx)}
+                    x2={x(activeIdx)}
+                    y1={TREND_PAD.top - 4}
+                    y2={bottom}
+                    stroke="var(--color-faint)"
+                    strokeWidth="1"
+                    strokeDasharray="3 3"
+                  />
+                  {seriesForDots.map((series) => (
+                    <circle
+                      key={series.id}
+                      cx={x(activeIdx)}
+                      cy={y(series.values[activeIdx] ?? 0)}
+                      r="3.5"
+                      fill={series.color}
+                      stroke="var(--color-surface)"
+                      strokeWidth="2"
+                    />
+                  ))}
+                </g>
+              ) : null}
+
               {xLabels.map((label) => {
                 const idx = Number(label.key);
                 const anchor = idx === 0 ? "start" : idx === lastIdx ? "end" : "middle";
@@ -420,7 +544,72 @@ export function UsageTrendCard({
               })}
             </svg>
           ) : null}
+
+          {activeIdx !== null && seriesForDots.length > 0 ? (
+            <div
+              role="status"
+              className="pointer-events-none absolute top-1 z-10 min-w-[9.5rem] -translate-x-1/2 rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2 shadow-md"
+              style={{ left: tipX }}
+            >
+              <p className="mb-1 text-caption font-semibold text-bgw-ink">
+                {bucketLabel(trend.starts[activeIdx] ?? 0, range.seconds, nowSec)}
+              </p>
+              <dl className="space-y-0.5 text-caption">
+                {seriesForDots.map((series) => (
+                  <div key={series.id} className="flex items-center justify-between gap-5">
+                    <dt className="inline-flex items-center gap-1.5 text-muted">
+                      <span
+                        aria-hidden
+                        className="h-1.5 w-1.5 rounded-full"
+                        style={{ backgroundColor: series.color }}
+                      />
+                      {series.label}
+                    </dt>
+                    <dd className="tnum font-medium text-bgw-ink">
+                      {EXACT.format(series.values[activeIdx] ?? 0)}
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+              <p className="mt-1 text-[10px] uppercase tracking-wide text-faint">{metricLabel}</p>
+            </div>
+          ) : null}
         </div>
+        {pinnedIdx !== null && trend.starts[pinnedIdx] !== undefined ? (
+          <div className="sticky bottom-2 z-20 flex flex-wrap items-center gap-x-3 gap-y-1 self-start rounded-2xl border border-bgw-border bg-bgw-surface px-3 py-2 shadow-md">
+            <span className="text-caption font-semibold text-bgw-ink">
+              {bucketLabel(trend.starts[pinnedIdx]!, range.seconds, nowSec)}
+            </span>
+            {seriesForDots.map((series) => (
+              <span key={series.id} className="inline-flex items-center gap-1.5 text-caption text-muted">
+                <span
+                  aria-hidden
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: series.color }}
+                />
+                {series.label}
+                <span className="tnum font-medium text-bgw-ink">
+                  {EXACT.format(series.values[pinnedIdx] ?? 0)}
+                </span>
+              </span>
+            ))}
+            <Link
+              to="/activity"
+              className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+            >
+              View in Activity →
+            </Link>
+            <button
+              type="button"
+              aria-label="Clear selected bucket"
+              onClick={() => setPinnedIdx(null)}
+              className="ml-auto inline-flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-[var(--color-row-hover)] hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            >
+              ×
+            </button>
+          </div>
+        ) : null}
+        </>
       )}
     </Card>
   );

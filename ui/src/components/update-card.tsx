@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
+import { ArrowsClockwise, ArrowSquareOut } from "@phosphor-icons/react";
 import { Badge, Button, Card, CardHeader, ConfirmDialog, CopyButton, Disclosure, ErrorNote } from "./ui";
 import { Checkbox, Grid, Stack } from "./atoms";
 import { useToast } from "./toast";
@@ -64,9 +65,12 @@ export function UpdateCard() {
 
   if (!status) {
     return (
-      <Card className="mt-5">
-        <CardHeader title="Software updates" />
-        <div className="px-5 pb-5 text-small text-faint">
+      <Card>
+        <CardHeader
+          title="Software updates"
+          icon={<ArrowsClockwise size={15} weight="bold" />}
+        />
+        <div className="px-5 pb-5 text-small text-bgw-muted">
           {failure ? <ErrorNote error={failure} /> : "loading…"}
         </div>
       </Card>
@@ -99,9 +103,10 @@ export function UpdateCard() {
         onClose={() => setConfirming(false)}
       />
 
-      <Card className="mt-5">
+      <Card>
         <CardHeader
           title="Software updates"
+          icon={<ArrowsClockwise size={15} weight="bold" />}
           action={
             <Badge tone="neutral">
               <span className="font-mono tnum">v{status.current_version}</span>
@@ -110,15 +115,15 @@ export function UpdateCard() {
         />
         <Stack gap="lg" className="px-5 pb-5">
           <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-small">
-            <span className="text-muted">
+            <span className="text-bgw-muted">
               {newer ? "latest" : "last seen"}{" "}
-              <span className="font-mono text-fg tnum">
+              <span className="font-mono text-bgw-ink tnum">
                 {status.latest_version ? `v${status.latest_version}` : "—"}
               </span>
             </span>
-            <span className="text-muted">
+            <span className="text-bgw-muted">
               checked{" "}
-              <span className="text-fg tnum">
+              <span className="text-bgw-ink tnum">
                 {status.checked_at ? when(status.checked_at) : "never"}
               </span>
             </span>
@@ -132,18 +137,18 @@ export function UpdateCard() {
             {status.downloaded ? <Badge tone="pos">downloaded</Badge> : null}
           </div>
 
-          <div className="rounded-lg border border-line bg-surface-2 px-3 py-2.5">
+          <div className="rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2.5">
             <div className="flex flex-wrap items-baseline gap-2">
-              <span className="text-small font-medium">Deployment</span>
+              <span className="text-small font-medium text-bgw-ink">Deployment</span>
               <Badge tone="neutral">{status.deployment.label}</Badge>
-              <span className="text-caption text-faint">
+              <span className="text-caption text-bgw-muted">
                 {status.deployment.automatic ? "this process can finish the upgrade" : "supervisor owns the upgrade"}
               </span>
             </div>
-            <p className="mt-1 text-caption leading-relaxed text-muted">{status.deployment.detail}</p>
+            <p className="mt-1 text-caption leading-relaxed text-bgw-muted">{status.deployment.detail}</p>
             {status.deployment.command ? (
               <div className="mt-2 flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded border border-line bg-surface px-2 py-1 font-mono text-caption text-fg">
+                <code className="min-w-0 flex-1 truncate rounded border border-bgw-border bg-bgw-surface px-2 py-1 font-mono text-caption text-fg">
                   {status.deployment.command}
                 </code>
                 <CopyButton value={status.deployment.command} label="Copy command" />
@@ -152,18 +157,18 @@ export function UpdateCard() {
           </div>
 
           <Grid cols={2} gap="md" className="max-[700px]:grid-cols-1">
-            <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+            <label className="flex items-start gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
               <Checkbox
                 checked={status.options.auto_check}
                 onChange={(next) => void saveOptions({ auto_check: next })}
                 className="mt-0.5"
               />
               <span>
-                <span className="block text-small font-medium">Check daily</span>
-                <span className="block text-caption text-faint">Ask GitHub once a day for a newer release.</span>
+                <span className="block text-small font-medium text-bgw-ink">Check daily</span>
+                <span className="block text-caption text-bgw-muted">Ask GitHub once a day for a newer release.</span>
               </span>
             </label>
-            <label className="flex items-start gap-3 rounded-lg border border-line px-3 py-2.5">
+            <label className="flex items-start gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
               <Checkbox
                 checked={status.options.auto_download}
                 disabled={!status.deployment.can_download}
@@ -171,8 +176,8 @@ export function UpdateCard() {
                 className="mt-0.5"
               />
               <span>
-                <span className="block text-small font-medium">Download automatically</span>
-                <span className="block text-caption text-faint">
+                <span className="block text-small font-medium text-bgw-ink">Download automatically</span>
+                <span className="block text-caption text-bgw-muted">
                   {status.deployment.can_download
                     ? "Verify and stage the archive; nothing restarts by itself."
                     : `${status.deployment.label} replaces the whole install, so there is no binary to stage.`}
@@ -183,7 +188,7 @@ export function UpdateCard() {
 
           {status.notes ? (
             <Disclosure title="Release notes" contentClassName="pt-0">
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap font-sans text-caption leading-relaxed text-muted">
+              <pre className="max-h-56 overflow-auto whitespace-pre-wrap font-sans text-caption leading-relaxed text-bgw-muted">
                 {status.notes}
               </pre>
             </Disclosure>
@@ -191,7 +196,7 @@ export function UpdateCard() {
 
           {status.error ? <ErrorNote error={status.error} /> : null}
           {!status.error && status.last_error ? (
-            <p className="text-caption text-faint">
+            <p className="text-caption text-bgw-muted">
               The last automatic check failed: {status.last_error}
             </p>
           ) : null}
@@ -216,15 +221,16 @@ export function UpdateCard() {
               </Button>
             ) : null}
             <a
-              className="ml-auto text-small text-[var(--color-accent-text)] hover:underline"
+              className="ml-auto inline-flex items-center gap-1 text-small text-bgw-primary hover:underline"
               href={status.release_url}
               target="_blank"
               rel="noreferrer"
             >
-              release page →
+              release page
+              <ArrowSquareOut size={12} weight="bold" />
             </a>
           </div>
-          <p className="text-caption leading-relaxed text-faint">
+          <p className="text-caption leading-relaxed text-bgw-muted">
             Downloads are verified against the release SHA-256. The staged binary lives under
             the data directory; restarting is the only step that changes the running process.
           </p>

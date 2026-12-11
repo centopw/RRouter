@@ -5,17 +5,13 @@ import { PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   Button,
-  Card,
-  CardHeader,
   ConfirmDialog,
   ErrorNote,
   Field,
   Input,
   Modal,
-  Meter,
   PageHeader,
 } from "../components/ui";
-import { KpiTile } from "../components/molecules/KpiTile";
 import { IconButton } from "../components/atoms";
 import { DataTable, type Column } from "../components/table";
 import { ModelSelect } from "../components/model-select";
@@ -127,7 +123,7 @@ export default function Aliases() {
     {
       key: "target",
       title: "Target",
-      render: (r) => <span className="font-mono text-small text-muted">{r.target}</span>,
+      render: (r) => <span className="font-mono text-small text-bgw-muted">{r.target}</span>,
     },
     {
       key: "actions",
@@ -171,35 +167,28 @@ export default function Aliases() {
         }
       />
 
-      <div className="mb-5 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <KpiTile
-          label="Aliases"
-          value={aliasList.length}
-          suffix={aliasList.length === 1 ? "name" : "names"}
-          tone="info"
-          detail="Stable client-facing ids"
-        />
-        <KpiTile
-          label="Providers"
-          value={aliasStats.providers}
-          suffix={aliasStats.providers === 1 ? "upstream" : "upstreams"}
-          tone="accent"
-          detail="Reached through aliases"
-        />
-        <KpiTile
-          label="Shared targets"
-          value={aliasStats.shared}
-          tone={aliasStats.shared > 0 ? "warn" : "neutral"}
-          detail={aliasStats.shared > 0 ? "Several aliases point here" : "Every alias is distinct"}
-        />
-        <KpiTile
-          label="Coverage"
-          value={aliasList.length > 0 ? "100" : "0"}
-          suffix="%"
-          tone={aliasList.length > 0 ? "pos" : "neutral"}
-          meter={<Meter percent={aliasList.length > 0 ? 100 : 0} label="Alias table coverage" />}
-          detail="Names resolvable by clients"
-        />
+      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Aliases</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{aliasList.length}</span>
+          <span className="text-[11px] text-bgw-muted">Stable client-facing ids</span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Providers</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
+            {aliasStats.providers}
+          </span>
+          <span className="text-[11px] text-bgw-muted">Reached through aliases</span>
+        </section>
+        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
+          <span className="text-xs text-bgw-muted">Shared targets</span>
+          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">
+            {aliasStats.shared}
+          </span>
+          <span className="text-[11px] text-bgw-muted">
+            {aliasStats.shared > 0 ? "Several aliases point here" : "Every alias is distinct"}
+          </span>
+        </section>
       </div>
 
       <Modal
@@ -278,15 +267,13 @@ export default function Aliases() {
       </Modal>
 
       <QueryContent query={aliases} label="aliases">
-        <Card>
-          <CardHeader
-            title="Saved aliases"
-            action={
-              <span className="text-caption text-faint tnum">
-                {aliasList.length} total
-              </span>
-            }
-          />
+        <div className="overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-4">
+            <h2 className="text-sm font-bold text-bgw-ink">Saved aliases</h2>
+            <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+              {aliasList.length} total
+            </span>
+          </div>
           <ConfirmDialog
             open={pending !== null}
             title="Delete alias"
@@ -328,7 +315,7 @@ export default function Aliases() {
               </div>
             }
           />
-        </Card>
+        </div>
       </QueryContent>
     </>
   );
