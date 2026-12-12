@@ -16,10 +16,51 @@ Expose the Service through an Ingress. Do not publish the pod port directly.
 
 ## Storage and replicas
 
+### Single-node (default: SQLite)
+
 - The PVC is `ReadWriteOnce` and holds `rrouter.db`, `master.key` and `/ext` assets.
 - `replicas: 1` and `strategy: Recreate` are deliberate. SQLite is single-writer; scaling up
   will corrupt or lock the database.
 - Back up the volume with the gateway running using `scripts/backup.sh` or `VACUUM INTO`.
+
+### High Availability (multi-replica: Postgres + Redis)
+
+For active-active horizontal scaling and zero-downtime `RollingUpdate` upgrades, configure
+an external Postgres database and Redis cluster:
+
+- `RROUTER_STORE_BACKEND=postgres` and `RROUTER_DATABASE_URL=postgres://...`
+- `RROUTER_MASTER_KEY` from a shared Secret (required in Postgres mode; startup refuses to
+  proceed without it so every replica decrypts credentials with the same key)
+- `RROUTER_REDIS_URL=redis://...` for distributed RPM/TPM sliding windows, budget locks,
+  global concurrency limits, circuit-breaker/429-cooldown pub/sub sync, OAuth refresh locks,
+  and leader-leased background workers
+- `RROUTER_CACHE=redis` (and optionally `RROUTER_SEMANTIC_CACHE=redis`) for shared response caching
+- `RROUTER_REDIS_FAILURE_POLICY=fail_open` (default) or `fail_closed`
+
+With Helm:
+
+```sh
+helm upgrade --install rrouter deploy/helm/rrouter \
+  --set store.backend=postgres \
+  --set store.existingSecret=rrouter-postgres \
+  --set redis.existingSecret=rrouter-redis \
+  --set masterKey.existingSecret=rrouter-master-key \
+  --set cache.mode=redis \
+  --set persistence.enabled=false \
+  --set replicaCount=3
+```
+
+When `store.backend=postgres` and `replicaCount > 1`, the chart automatically switches to
+`RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`) and creates a `PodDisruptionBudget`.
+
+To migrate an existing SQLite database into Postgres before switching:
+
+```sh
+rrouter admin migrate-to-postgres \
+  --sqlite /data/rrouter.db \
+  --postgres "$RROUTER_DATABASE_URL" \
+  --master-key "$RROUTER_MASTER_KEY"
+```
 
 ## Admin authentication
 

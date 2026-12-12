@@ -140,8 +140,13 @@ pub fn spawn_refresh(state: std::sync::Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(60)).await;
         loop {
-            if let Err(e) = refresh_once(&state).await {
-                tracing::debug!(error = %e, "subscription usage refresh failed");
+            if state
+                .is_leader("provider_usage", Duration::from_secs(90))
+                .await
+            {
+                if let Err(e) = refresh_once(&state).await {
+                    tracing::debug!(error = %e, "subscription usage refresh failed");
+                }
             }
             tokio::time::sleep(Duration::from_secs(60)).await;
         }

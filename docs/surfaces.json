@@ -7883,6 +7883,7 @@
     "crates/rrouter-gateway/tests/config_snapshot.rs",
     "crates/rrouter-gateway/tests/egress_deploy.rs",
     "crates/rrouter-gateway/tests/google_cca.rs",
+    "crates/rrouter-gateway/tests/ha_postgres_redis.rs",
     "crates/rrouter-gateway/tests/integration/auth.rs",
     "crates/rrouter-gateway/tests/integration/auth_cache.rs",
     "crates/rrouter-gateway/tests/integration/capture.rs",
