@@ -4935,25 +4935,31 @@ fn semantic_cache_scan_is_scoped_and_expires() {
 
     let shared = scan("text-embedding-3-small", "openai", "gpt-4.1", None, now);
     assert_eq!(shared.len(), 1);
-    assert_eq!(shared[0].body, "shared body");
-    assert_eq!(
-        shared[0].prompt_hash,
-        rrouter_store::cache_key("hello"),
-        "the exact-text dedupe key is stored"
-    );
+    let shared_body = rt()
+        .block_on(store.semantic_cache_claim_hit(shared[0].id, now))
+        .expect("claim shared");
+    assert_eq!(shared_body.as_deref(), Some("shared body"));
+    let expired_claim = rt()
+        .block_on(store.semantic_cache_claim_hit(shared[0].id, now + 61))
+        .expect("claim expired");
+    assert_eq!(expired_claim, None, "expired row cannot be claimed");
+    let missing_claim = rt()
+        .block_on(store.semantic_cache_claim_hit(999_999, now))
+        .expect("claim missing");
+    assert_eq!(missing_claim, None, "missing row returns None");
 
-    assert!(
-        scan(
-            "text-embedding-3-small",
-            "openai",
-            "gpt-4.1",
-            Some(team),
-            now
-        )
-        .len()
-            == 1,
-        "the team sees its own row"
+    let team_rows = scan(
+        "text-embedding-3-small",
+        "openai",
+        "gpt-4.1",
+        Some(team),
+        now,
     );
+    assert_eq!(team_rows.len(), 1, "the team sees its own row");
+    let team_body = rt()
+        .block_on(store.semantic_cache_claim_hit(team_rows[0].id, now))
+        .expect("claim team");
+    assert_eq!(team_body.as_deref(), Some("team body"));
     assert!(
         scan("text-embedding-3-large", "openai", "gpt-4.1", None, now).is_empty(),
         "a different embedding model is a different vector space"
@@ -5024,7 +5030,11 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
             .semantic_cache_scan(&scope, now, 8)
             .await
             .expect("scan");
-        assert_eq!(row[0].body, "second", "the latest response wins");
+        let body = store
+            .semantic_cache_claim_hit(row[0].id, now)
+            .await
+            .expect("claim");
+        assert_eq!(body.as_deref(), Some("second"), "the latest response wins");
 
         store.prune_expired_cache(now + 61).await.expect("prune");
         assert!(
@@ -5036,6 +5046,48 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
             "the sweep drops expired semantic rows"
         );
     });
+}
+
+#[test]
+fn semantic_cache_scan_uses_index_without_temp_btree() {
+    let dir = TempDir::new("semantic-eqp");
+    let _store = dir.store();
+    let conn = rusqlite::Connection::open(dir.db()).expect("open db");
+    let mut stmt = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN \
+             SELECT id, embedding FROM semantic_cache \
+             WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
+               AND team_id = ?4 AND expires_at > ?5 \
+             ORDER BY id DESC LIMIT ?6",
+        )
+        .expect("prepare explain");
+    let plan: Vec<String> = stmt
+        .query_map(
+            rusqlite::params![
+                "text-embedding-3-small",
+                "openai",
+                "gpt-4.1",
+                "",
+                1_700_000_000i64,
+                512i64
+            ],
+            |r| r.get::<_, String>(3),
+        )
+        .expect("query explain")
+        .map(|r| r.expect("row"))
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|detail| detail.contains("idx_semantic_cache_scan")),
+        "expected scan to use idx_semantic_cache_scan, got: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|detail| detail.contains("TEMP B-TREE FOR ORDER BY")),
+        "expected scan to avoid TEMP B-TREE FOR ORDER BY, got: {plan:?}"
+    );
 }
 
 #[test]

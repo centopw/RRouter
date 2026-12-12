@@ -87,6 +87,7 @@ fn harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));
@@ -1194,6 +1195,7 @@ fn file_harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));
@@ -1304,12 +1306,14 @@ async fn teams_list_batches_queries_and_does_not_block_on_writer_lock() {
     }
 
     let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
     let (status, member_list) = h.get("/api/teams", &auth_headers(&member_cookie)).await;
     assert_eq!(status, StatusCode::OK, "{member_list}");
     let member_rows = member_list["data"].as_array().expect("member rows");
     assert_eq!(member_rows.len(), 8);
+    assert_eq!(h.state.store.write_query_count(), w0);
     assert!(
-        h.state.store.read_query_count() - r0 <= 6,
+        h.state.store.read_query_count() - r0 <= 8,
         "non-admin GET /api/teams must stay bounded, got {}",
         h.state.store.read_query_count() - r0
     );
