@@ -7,6 +7,10 @@ on:
   issues:
     types: [opened, edited]
 
+concurrency:
+  group: provider-request-${{ github.event.issue.number }}
+  cancel-in-progress: true
+
 permissions:
   contents: write
   pull-requests: write
@@ -15,6 +19,7 @@ jobs:
   manifest:
     if: contains(github.event.issue.labels.*.name, 'provider-api')
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
