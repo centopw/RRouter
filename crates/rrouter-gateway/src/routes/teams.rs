@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -38,10 +39,10 @@ async fn view(state: &AppState, team: &Team) -> Result<Value, Error> {
     Ok(team_json(team, members.len(), spend))
 }
 
-pub(crate) async fn reader_teams(
+async fn reader_team_rows(
     state: &AppState,
     headers: &HeaderMap,
-) -> Result<Option<Vec<Uuid>>, Box<Response>> {
+) -> Result<Option<Vec<Team>>, Box<Response>> {
     let Some(user) = current_user(state, headers).await else {
         return Ok(None);
     };
@@ -53,6 +54,16 @@ pub(crate) async fn reader_teams(
         .teams_for_user(user.id)
         .await
         .map_err(|e| Box::new(admin_error(&e)))?;
+    Ok(Some(teams))
+}
+
+pub(crate) async fn reader_teams(
+    state: &AppState,
+    headers: &HeaderMap,
+) -> Result<Option<Vec<Uuid>>, Box<Response>> {
+    let Some(teams) = reader_team_rows(state, headers).await? else {
+        return Ok(None);
+    };
     Ok(Some(teams.into_iter().map(|team| team.id).collect()))
 }
 
@@ -154,33 +165,51 @@ pub async fn keys(
 }
 
 pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let rows = match reader_teams(&state, &headers).await {
-        Ok(scope) => match scope {
-            None => state.store.teams().await,
-            Some(ids) => {
-                let mut out = Vec::with_capacity(ids.len());
-                for id in ids {
-                    match state.store.team(id).await {
-                        Ok(Some(team)) => out.push(team),
-                        Ok(None) => {}
-                        Err(e) => return admin_error(&e),
-                    }
-                }
-                Ok(out)
-            }
+    let teams = match reader_team_rows(&state, &headers).await {
+        Ok(Some(teams)) => teams,
+        Ok(None) => match state.store.teams().await {
+            Ok(teams) => teams,
+            Err(e) => return admin_error(&e),
         },
         Err(response) => return *response,
     };
-    let teams = match rows {
-        Ok(teams) => teams,
+    if teams.is_empty() {
+        return ok_json(json!({ "data": [] }));
+    }
+    let member_counts = match state.store.team_member_counts().await {
+        Ok(counts) => counts,
         Err(e) => return admin_error(&e),
     };
+    let now = crate::now_unix();
+    let mut windows: Vec<(BudgetWindow, Option<i64>)> = Vec::new();
+    for team in &teams {
+        let since = rrouter_store::window_start(team.budget_window, now);
+        if !windows
+            .iter()
+            .any(|(w, s)| *w == team.budget_window && *s == since)
+        {
+            windows.push((team.budget_window, since));
+        }
+    }
+    let mut team_spend: HashMap<(Option<i64>, Uuid), rrouter_store::TeamSpend> = HashMap::new();
+    for (_, since) in &windows {
+        let spend_by_team = match state.store.team_spend_all(*since).await {
+            Ok(map) => map,
+            Err(e) => return admin_error(&e),
+        };
+        for (id, spend) in spend_by_team {
+            team_spend.insert((*since, id), spend);
+        }
+    }
     let mut data = Vec::with_capacity(teams.len());
     for team in &teams {
-        match view(&state, team).await {
-            Ok(row) => data.push(row),
-            Err(e) => return admin_error(&e),
-        }
+        let members = member_counts.get(&team.id).copied().unwrap_or(0);
+        let since = rrouter_store::window_start(team.budget_window, now);
+        let spend = team_spend
+            .get(&(since, team.id))
+            .copied()
+            .unwrap_or_default();
+        data.push(team_json(team, members, spend));
     }
     ok_json(json!({ "data": data }))
 }

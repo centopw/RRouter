@@ -88,13 +88,17 @@ pub async fn list_suites(State(state): State<Arc<AppState>>) -> Response {
         Ok(suites) => suites,
         Err(e) => return admin_error(&e),
     };
-    let mut data = Vec::with_capacity(suites.len());
-    for suite in &suites {
-        match state.store.eval_case_count(suite.id).await {
-            Ok(count) => data.push(suite_json(suite, count)),
-            Err(e) => return admin_error(&e),
-        }
+    if suites.is_empty() {
+        return ok_json(json!({ "data": [] }));
     }
+    let case_counts = match state.store.eval_case_counts(None).await {
+        Ok(counts) => counts,
+        Err(e) => return admin_error(&e),
+    };
+    let data: Vec<Value> = suites
+        .iter()
+        .map(|suite| suite_json(suite, case_counts.get(&suite.id).copied().unwrap_or(0)))
+        .collect();
     ok_json(json!({ "data": data }))
 }
 
@@ -117,11 +121,19 @@ pub async fn get_suite(State(state): State<Arc<AppState>>, Path(id): Path<String
         Ok(runs) => runs,
         Err(e) => return admin_error(&e),
     };
-    let mut run_rows = Vec::with_capacity(runs.len());
-    for run in &runs {
-        let done = state.store.eval_result_count(run.id).await.unwrap_or(0);
-        run_rows.push(run_json(run, done, cases.len()));
-    }
+    let run_ids: Vec<Uuid> = runs.iter().map(|run| run.id).collect();
+    let result_counts = state
+        .store
+        .eval_result_counts(&run_ids)
+        .await
+        .unwrap_or_default();
+    let run_rows: Vec<Value> = runs
+        .iter()
+        .map(|run| {
+            let done = result_counts.get(&run.id).copied().unwrap_or(0);
+            run_json(run, done, cases.len())
+        })
+        .collect();
     ok_json(json!({
         "data": suite_json(&suite, cases.len()),
         "cases": cases.iter().map(case_json).collect::<Vec<_>>(),
@@ -341,12 +353,34 @@ pub async fn list_runs(
         Ok(runs) => runs,
         Err(e) => return admin_error(&e),
     };
-    let mut data = Vec::with_capacity(runs.len());
-    for run in &runs {
-        let done = state.store.eval_result_count(run.id).await.unwrap_or(0);
-        let total = state.store.eval_case_count(run.suite_id).await.unwrap_or(0);
-        data.push(run_json(run, done, total));
+    if runs.is_empty() {
+        return ok_json(json!({ "data": [] }));
     }
+    let run_ids: Vec<Uuid> = runs.iter().map(|run| run.id).collect();
+    let mut suite_ids: Vec<Uuid> = Vec::with_capacity(runs.len());
+    for run in &runs {
+        if !suite_ids.contains(&run.suite_id) {
+            suite_ids.push(run.suite_id);
+        }
+    }
+    let result_counts = state
+        .store
+        .eval_result_counts(&run_ids)
+        .await
+        .unwrap_or_default();
+    let case_counts = state
+        .store
+        .eval_case_counts(Some(&suite_ids))
+        .await
+        .unwrap_or_default();
+    let data: Vec<Value> = runs
+        .iter()
+        .map(|run| {
+            let done = result_counts.get(&run.id).copied().unwrap_or(0);
+            let total = case_counts.get(&run.suite_id).copied().unwrap_or(0);
+            run_json(run, done, total)
+        })
+        .collect();
     ok_json(json!({ "data": data }))
 }
 
