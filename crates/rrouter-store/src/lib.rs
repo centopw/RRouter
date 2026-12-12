@@ -1,8 +1,11 @@
 mod audit;
+pub mod backend;
 mod crypto;
 mod evals;
+pub mod export;
 mod migrations;
 mod names;
+mod pg_migrations;
 mod presets;
 mod probes;
 mod read_pool;
@@ -13,12 +16,14 @@ mod webhooks;
 mod writer;
 
 pub use audit::AuditEvent;
+pub use backend::StoreBackendKind;
 pub use crypto::KEY_FILE_NAME;
 pub use evals::{
     eval_passes, EvalCase, EvalResult, EvalRun, EvalRunStatus, EvalSuite, EvalSummary,
     EVAL_RUN_PAGE, MAX_EVAL_CASES, MAX_EVAL_MODEL, MAX_EVAL_NAME, MAX_EVAL_SYSTEM_PROMPT,
     MAX_EVAL_TEXT,
 };
+pub use export::{migrate_sqlite_to_postgres, MigrationReport};
 pub use migrations::SCHEMA_VERSION;
 pub use names::{canonical_name, canonical_ref, same_ref, MAX_CANONICAL_NAME};
 pub use presets::{

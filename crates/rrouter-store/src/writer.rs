@@ -2,19 +2,25 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use rrouter_core::{Error, Result};
-use rusqlite::{params, Connection as Sql};
+use rusqlite::Connection as Sql;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
+use crate::backend::{DbTx, PgPool};
 use crate::migrations;
 use crate::store::{
-    insert_attempt, insert_usage, upsert_connection_latency, AttemptRecord, UsageRecord,
+    insert_attempt_tx, insert_usage_tx, upsert_connection_latency_tx, AttemptRecord, UsageRecord,
 };
 
 pub(crate) const WRITER_QUEUE: usize = 4096;
 const BATCH_MAX: usize = 256;
 
 type Ack = oneshot::Sender<Result<()>>;
+
+enum WriterTarget {
+    Sqlite(Arc<Mutex<Sql>>),
+    Postgres(Arc<PgPool>),
+}
 
 enum Op {
     Usage(Box<UsageRecord>, Option<Ack>),
@@ -47,10 +53,18 @@ fn closed() -> Error {
 
 impl Writer {
     pub(crate) fn start(conn: Arc<Mutex<Sql>>, capacity: usize) -> Arc<Self> {
+        Self::start_target(WriterTarget::Sqlite(conn), capacity)
+    }
+
+    pub(crate) fn start_postgres(pool: Arc<PgPool>, capacity: usize) -> Arc<Self> {
+        Self::start_target(WriterTarget::Postgres(pool), capacity)
+    }
+
+    fn start_target(target: WriterTarget, capacity: usize) -> Arc<Self> {
         let (tx, rx) = mpsc::channel(capacity.max(1));
         let handle = std::thread::Builder::new()
             .name("rrouter-store-writer".into())
-            .spawn(move || run(&conn, rx))
+            .spawn(move || run(&target, rx))
             .expect("spawn store writer thread");
         Arc::new(Self {
             tx,
@@ -122,7 +136,7 @@ impl Writer {
     }
 }
 
-fn run(conn: &Mutex<Sql>, mut rx: mpsc::Receiver<Op>) {
+fn run(target: &WriterTarget, mut rx: mpsc::Receiver<Op>) {
     let mut batch = Vec::with_capacity(BATCH_MAX);
     while let Some(first) = rx.blocking_recv() {
         batch.push(first);
@@ -132,42 +146,39 @@ fn run(conn: &Mutex<Sql>, mut rx: mpsc::Receiver<Op>) {
                 Err(_) => break,
             }
         }
-        apply(conn, std::mem::take(&mut batch));
+        apply(target, std::mem::take(&mut batch));
     }
 }
 
-fn apply(conn: &Mutex<Sql>, batch: Vec<Op>) {
+fn apply(target: &WriterTarget, batch: Vec<Op>) {
     let mut acks: Vec<(Ack, Result<()>)> = Vec::new();
-    let committed = {
-        let mut guard = conn.lock().unwrap_or_else(|p| p.into_inner());
-        let began = guard.transaction();
-        match began {
-            Err(e) => Err(migrations::db_err(e)),
-            Ok(tx) => {
-                for op in batch {
-                    match op {
-                        Op::Usage(r, ack) => settle(&mut acks, ack, insert_usage(&tx, &r)),
-                        Op::Attempt(a, ack) => settle(&mut acks, ack, insert_attempt(&tx, &a)),
-                        Op::ConnectionLatency(id, latency_ms, ts, ack) => settle(
-                            &mut acks,
-                            ack,
-                            upsert_connection_latency(&tx, id, latency_ms, ts),
-                        ),
-                        Op::CacheHit(key, created_at) => best_effort(tx.execute(
-                            "UPDATE response_cache SET hits = hits + 1 \
-                             WHERE key = ?1 AND created_at = ?2",
-                            params![key, created_at],
-                        )),
-                        Op::CacheExpire(key, now) => best_effort(tx.execute(
-                            "DELETE FROM response_cache WHERE key = ?1 AND expires_at <= ?2",
-                            params![key, now],
-                        )),
-                        Op::Flush(ack) => acks.push((ack, Ok(()))),
-                    }
+    let committed = match target {
+        WriterTarget::Sqlite(conn) => {
+            let mut guard = conn.lock().unwrap_or_else(|p| p.into_inner());
+            let res = match guard.transaction() {
+                Err(e) => Err(migrations::db_err(e)),
+                Ok(tx) => {
+                    let mut db_tx = DbTx::Sqlite(tx);
+                    apply_ops(&mut db_tx, batch, &mut acks);
+                    db_tx.commit()
                 }
-                tx.commit().map_err(migrations::db_err)
-            }
+            };
+            res
         }
+        WriterTarget::Postgres(pool) => match pool.lease() {
+            Err(e) => Err(e),
+            Ok(mut client) => {
+                let res = match client.transaction() {
+                    Err(e) => Err(e),
+                    Ok(tx) => {
+                        let mut db_tx = DbTx::Postgres(tx);
+                        apply_ops(&mut db_tx, batch, &mut acks);
+                        db_tx.commit()
+                    }
+                };
+                res
+            }
+        },
     };
     for (ack, result) in acks {
         let result = match (&committed, result) {
@@ -175,6 +186,30 @@ fn apply(conn: &Mutex<Sql>, batch: Vec<Op>) {
             (_, result) => result,
         };
         let _ = ack.send(result);
+    }
+}
+
+fn apply_ops(tx: &mut DbTx<'_>, batch: Vec<Op>, acks: &mut Vec<(Ack, Result<()>)>) {
+    for op in batch {
+        match op {
+            Op::Usage(r, ack) => settle(acks, ack, insert_usage_tx(tx, &r)),
+            Op::Attempt(a, ack) => settle(acks, ack, insert_attempt_tx(tx, &a)),
+            Op::ConnectionLatency(id, latency_ms, ts, ack) => settle(
+                acks,
+                ack,
+                upsert_connection_latency_tx(tx, id, latency_ms, ts),
+            ),
+            Op::CacheHit(key, created_at) => best_effort(tx.execute(
+                "UPDATE response_cache SET hits = hits + 1 \
+                 WHERE key = ?1 AND created_at = ?2",
+                crate::db_params![key, created_at],
+            )),
+            Op::CacheExpire(key, now) => best_effort(tx.execute(
+                "DELETE FROM response_cache WHERE key = ?1 AND expires_at <= ?2",
+                crate::db_params![key, now],
+            )),
+            Op::Flush(ack) => acks.push((ack, Ok(()))),
+        }
     }
 }
 
@@ -189,7 +224,7 @@ fn settle(acks: &mut Vec<(Ack, Result<()>)>, ack: Option<Ack>, result: Result<()
     }
 }
 
-fn best_effort(result: rusqlite::Result<usize>) {
+fn best_effort(result: Result<usize>) {
     if let Err(e) = result {
         tracing::warn!(error = %e, "queued cache write failed");
     }

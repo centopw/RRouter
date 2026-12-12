@@ -19,7 +19,6 @@ use rrouter_router::{Candidate, Plan, PlanRequest, ProviderPolicy};
 use rrouter_store::{AttemptRecord, Guardrails, UsageRecord};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use tokio::sync::OwnedSemaphorePermit;
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -576,10 +575,10 @@ async fn read_body(state: &Arc<AppState>, body: axum::body::Body, limit: usize) 
 
 async fn take_slot(
     state: &Arc<AppState>,
-) -> std::result::Result<Option<OwnedSemaphorePermit>, Slot> {
-    match state.try_slot() {
-        Slot::Granted(permit) => Ok(permit),
-        Slot::Full => Err(Slot::Full),
+) -> std::result::Result<Option<crate::state::SlotGuard>, Slot> {
+    match state.acquire_slot().await {
+        Ok(Some(guard)) => Ok(Some(guard)),
+        Ok(None) | Err(_) => Err(Slot::Full),
     }
 }
 
@@ -1019,7 +1018,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
     }
 }
 
-fn hold_slot(resp: Response, permit: Option<OwnedSemaphorePermit>) -> Response {
+fn hold_slot(resp: Response, permit: Option<crate::state::SlotGuard>) -> Response {
     let Some(permit) = permit else {
         return resp;
     };
@@ -1033,7 +1032,7 @@ fn hold_slot(resp: Response, permit: Option<OwnedSemaphorePermit>) -> Response {
 
 struct Held {
     inner: axum::body::BodyDataStream,
-    _permit: OwnedSemaphorePermit,
+    _permit: crate::state::SlotGuard,
 }
 
 impl Stream for Held {
@@ -1657,11 +1656,12 @@ async fn try_free_fallback(
     caller: &Caller,
     body: &Value,
     canonical: &ChatRequest,
+    affinity: u64,
     original_model: &str,
     policy: Option<&ProviderPolicy>,
     trace: &RequestTrace,
     started: Instant,
-    permit: Option<OwnedSemaphorePermit>,
+    permit: Option<crate::state::SlotGuard>,
     redact_pii: bool,
     paid_err: Error,
 ) -> Result<Response> {
@@ -1688,7 +1688,6 @@ async fn try_free_fallback(
     };
 
     let config = state.config.load();
-    let affinity = affinity_of(canonical);
     let capacity = crate::provider_usage::cached_hints();
     let policy_owned = policy.cloned();
     let Ok(plan) = state
@@ -1737,6 +1736,7 @@ async fn try_free_fallback(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -1873,7 +1873,7 @@ async fn handle(
     headers: &axum::http::HeaderMap,
     raw: &[u8],
     trace: &RequestTrace,
-    permit: Option<OwnedSemaphorePermit>,
+    permit: Option<crate::state::SlotGuard>,
     caller: Caller,
 ) -> Result<Response> {
     let started = Instant::now();
@@ -1941,7 +1941,10 @@ async fn handle(
     )?;
     divert_on_budget(state, &routing, caller.key_id(), &mut model).await?;
     trace.set_model(&model);
+    let key_id = caller.key_id();
     if let Err(err) = admit_model_or_explain(state, &caller, &model, trace).await {
+        let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+            .unwrap_or_else(|| affinity_of(&canonical));
         return try_free_fallback(
             state,
             inbound,
@@ -1949,6 +1952,7 @@ async fn handle(
             &caller,
             &body,
             &canonical,
+            affinity,
             &model,
             policy.as_ref(),
             trace,
@@ -1977,6 +1981,8 @@ async fn handle(
             rtk_stats = Some(stats);
         }
     }
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+        .unwrap_or_else(|| affinity_of(&canonical));
     let mut caveman_injected = false;
     if caveman_enabled(headers) {
         let level = crate::settings::caveman_level();
@@ -1991,7 +1997,7 @@ async fn handle(
         record_compression(
             state,
             trace.request_id,
-            caller.key_id(),
+            key_id,
             rtk_stats.as_ref(),
             caveman_injected,
         );
@@ -2038,6 +2044,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2057,6 +2064,7 @@ async fn handle(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: &body,
         upstream_stream,
         trace,
@@ -2075,7 +2083,7 @@ async fn handle(
             .is_some_and(|candidate| !cache_exempt(&candidate.provider));
     let scope_key = cache_scope(&caller);
     let cache_key = if primary_cacheable
-        && (config.cache == CacheMode::Sqlite || config.semantic_cache == CacheMode::Sqlite)
+        && (config.cache != CacheMode::Off || config.semantic_cache != CacheMode::Off)
     {
         match attempt.cache_key(&plan.candidates[0], &scope_key) {
             Ok(key) => Some(key),
@@ -2087,19 +2095,27 @@ async fn handle(
     } else {
         None
     };
-    let constraint_hash = if primary_cacheable && config.semantic_cache == CacheMode::Sqlite {
+    let constraint_hash = if primary_cacheable && config.semantic_cache != CacheMode::Off {
         Some(crate::semantic::constraint_hash(&attempt.canonical))
     } else {
         None
     };
-    let cache = if config.cache == CacheMode::Sqlite {
+    let cache = if config.cache != CacheMode::Off {
         cache_key.clone()
     } else {
         None
     };
 
     if let Some(key) = &cache {
-        match state.store.cache_get(&key.hash, crate::now_unix()).await {
+        let hit = match config.cache {
+            CacheMode::Sqlite => state.store.cache_get(&key.hash, crate::now_unix()).await,
+            CacheMode::Redis => match state.redis() {
+                Some(redis) => redis.cache_get(&key.hash).await,
+                None => Ok(None),
+            },
+            CacheMode::Off => Ok(None),
+        };
+        match hit {
             Ok(Some(body)) => {
                 if let Some(cached) = decode_cached_response(&body) {
                     return serve_cache_hit(
@@ -2123,6 +2139,13 @@ async fn handle(
             }
             Ok(None) => crate::metrics::cache_miss(),
             Err(e) => {
+                if config.cache == CacheMode::Redis
+                    && state.redis().is_some_and(|r| {
+                        r.failure_policy() == crate::config::RedisFailurePolicy::FailClosed
+                    })
+                {
+                    return Err(e);
+                }
                 tracing::warn!(error = %e, "response cache read failed");
                 crate::metrics::cache_miss();
             }
@@ -2130,111 +2153,202 @@ async fn handle(
     }
 
     let mut semantic_lookup = SemanticLookup::Skipped;
-    if let (Some(key), Some(embedding_model), CacheMode::Sqlite, Some(constraint_hash)) = (
+    if let (Some(key), Some(embedding_model), Some(constraint_hash)) = (
         &cache_key,
         config.semantic_embedding_model.as_deref(),
-        config.semantic_cache,
         constraint_hash.as_deref(),
     ) {
-        let scope = rrouter_store::SemanticCacheScope {
-            embedding_model,
-            provider: &key.provider,
-            model: &key.model,
-            scope_key: &scope_key,
-            constraint_hash,
-        };
-        let now = crate::now_unix();
-        match state.store.semantic_cache_has_live(&scope, now).await {
-            Ok(false) => {}
-            Err(e) => {
-                tracing::warn!(error = %e, "semantic cache live check failed");
-                semantic_lookup = SemanticLookup::Failed;
-            }
-            Ok(true) => {
-                let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
-                match embed_text_with_timeout(
-                    state,
-                    caller.team_id(),
-                    embedding_model,
-                    &prompt,
-                    config.semantic_embedding_timeout_ms,
-                )
-                .await
-                {
-                    Ok(vector) => {
-                        match state
-                            .store
-                            .semantic_cache_scan(&scope, now, SEMANTIC_SCAN_LIMIT)
-                            .await
-                        {
-                            Ok(candidates) => {
-                                let mut best: Option<(f32, i64)> = None;
-                                for candidate in candidates {
-                                    let score = crate::semantic::cosine_le_bytes(
-                                        &vector,
-                                        &candidate.embedding,
-                                    );
-                                    if score >= config.semantic_cache_threshold as f32
-                                        && best.is_none_or(|(seen, _)| score > seen)
+        if config.semantic_cache != CacheMode::Off {
+            let scope = rrouter_store::SemanticCacheScope {
+                embedding_model,
+                provider: &key.provider,
+                model: &key.model,
+                scope_key: &scope_key,
+                constraint_hash,
+            };
+            let now = crate::now_unix();
+            let has_live = match config.semantic_cache {
+                CacheMode::Sqlite => state.store.semantic_cache_has_live(&scope, now).await,
+                CacheMode::Redis => match state.redis() {
+                    Some(redis) => redis.semantic_cache_has_live(&scope).await,
+                    None => Ok(false),
+                },
+                CacheMode::Off => Ok(false),
+            };
+            match has_live {
+                Ok(false) => {}
+                Err(e) => {
+                    if config.semantic_cache == CacheMode::Redis
+                        && state.redis().is_some_and(|r| {
+                            r.failure_policy() == crate::config::RedisFailurePolicy::FailClosed
+                        })
+                    {
+                        return Err(e);
+                    }
+                    tracing::warn!(error = %e, "semantic cache live check failed");
+                    semantic_lookup = SemanticLookup::Failed;
+                }
+                Ok(true) => {
+                    let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
+                    match embed_text_with_timeout(
+                        state,
+                        caller.team_id(),
+                        embedding_model,
+                        &prompt,
+                        config.semantic_embedding_timeout_ms,
+                    )
+                    .await
+                    {
+                        Ok(vector) => {
+                            match config.semantic_cache {
+                                CacheMode::Sqlite => {
+                                    match state
+                                        .store
+                                        .semantic_cache_scan(&scope, now, SEMANTIC_SCAN_LIMIT)
+                                        .await
                                     {
-                                        best = Some((score, candidate.id));
-                                    }
-                                }
-                                if let Some((_score, id)) = best {
-                                    match state.store.semantic_cache_claim_hit(id, now).await {
-                                        Ok(Some(hit))
-                                            if hit.body_format
-                                                == rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL =>
-                                        {
-                                            match serde_json::from_str::<ChatResponse>(&hit.body) {
-                                                Ok(canonical_resp) => {
-                                                    return serve_cache_hit(
-                                                        state,
-                                                        &caller,
-                                                        &plan.candidates[0],
-                                                        &plan.model,
-                                                        inbound,
-                                                        client_stream,
-                                                        key_id,
-                                                        trace,
-                                                        started,
-                                                        canonical_resp,
-                                                        "semantic-hit",
-                                                        redact_pii,
-                                                    )
-                                                    .await;
+                                        Ok(candidates) => {
+                                            let mut best: Option<(f32, i64)> = None;
+                                            for candidate in candidates {
+                                                let score = crate::semantic::cosine_le_bytes(
+                                                    &vector,
+                                                    &candidate.embedding,
+                                                );
+                                                if score >= config.semantic_cache_threshold as f32
+                                                    && best.is_none_or(|(seen, _)| score > seen)
+                                                {
+                                                    best = Some((score, candidate.id));
                                                 }
-                                                Err(e) => {
-                                                    tracing::warn!(
-                                                        error = %e,
-                                                        "semantic cache entry failed canonical decode; serving upstream"
-                                                    );
+                                            }
+                                            if let Some((_score, id)) = best {
+                                                match state
+                                                    .store
+                                                    .semantic_cache_claim_hit(id, now)
+                                                    .await
+                                                {
+                                                    Ok(Some(hit))
+                                                        if hit.body_format
+                                                            == rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL =>
+                                                    {
+                                                        match serde_json::from_str::<ChatResponse>(
+                                                            &hit.body,
+                                                        ) {
+                                                            Ok(canonical_resp) => {
+                                                                return serve_cache_hit(
+                                                                    state,
+                                                                    &caller,
+                                                                    &plan.candidates[0],
+                                                                    &plan.model,
+                                                                    inbound,
+                                                                    client_stream,
+                                                                    key_id,
+                                                                    trace,
+                                                                    started,
+                                                                    canonical_resp,
+                                                                    "semantic-hit",
+                                                                    redact_pii,
+                                                                )
+                                                                .await;
+                                                            }
+                                                            Err(e) => {
+                                                                tracing::warn!(
+                                                                    error = %e,
+                                                                    "semantic cache entry failed canonical decode; serving upstream"
+                                                                );
+                                                            }
+                                                        }
+                                                    }
+                                                    Ok(Some(_)) | Ok(None) => {}
+                                                    Err(e) => {
+                                                        tracing::warn!(
+                                                            error = %e,
+                                                            "semantic cache claim hit failed"
+                                                        );
+                                                    }
                                                 }
                                             }
                                         }
-                                        Ok(Some(_)) | Ok(None) => {}
                                         Err(e) => {
-                                            tracing::warn!(
-                                                error = %e,
-                                                "semantic cache claim hit failed"
-                                            );
+                                            tracing::warn!(error = %e, "semantic cache read failed");
                                         }
                                     }
                                 }
+                                CacheMode::Redis => {
+                                    if let Some(redis) = state.redis() {
+                                        match redis
+                                            .semantic_cache_scan(&scope, now, SEMANTIC_SCAN_LIMIT)
+                                            .await
+                                        {
+                                            Ok(candidates) => {
+                                                let mut best: Option<(f32, String)> = None;
+                                                for (_hash, stored, body) in candidates {
+                                                    let score =
+                                                        crate::semantic::cosine(&vector, &stored);
+                                                    if score
+                                                        >= config.semantic_cache_threshold as f32
+                                                        && best
+                                                            .as_ref()
+                                                            .is_none_or(|(seen, _)| score > *seen)
+                                                    {
+                                                        best = Some((score, body));
+                                                    }
+                                                }
+                                                if let Some((_score, body)) = best {
+                                                    match serde_json::from_str::<ChatResponse>(
+                                                        &body,
+                                                    ) {
+                                                        Ok(canonical_resp) => {
+                                                            return serve_cache_hit(
+                                                                state,
+                                                                &caller,
+                                                                &plan.candidates[0],
+                                                                &plan.model,
+                                                                inbound,
+                                                                client_stream,
+                                                                key_id,
+                                                                trace,
+                                                                started,
+                                                                canonical_resp,
+                                                                "semantic-hit",
+                                                                redact_pii,
+                                                            )
+                                                            .await;
+                                                        }
+                                                        Err(e) => {
+                                                            tracing::warn!(
+                                                                error = %e,
+                                                                "redis semantic cache entry failed canonical decode; serving upstream"
+                                                            );
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                            Err(e) => {
+                                                if redis.failure_policy()
+                                                    == crate::config::RedisFailurePolicy::FailClosed
+                                                {
+                                                    return Err(e);
+                                                }
+                                                tracing::warn!(
+                                                    error = %e,
+                                                    "redis semantic cache read failed"
+                                                );
+                                            }
+                                        }
+                                    }
+                                }
+                                CacheMode::Off => {}
                             }
-                            Err(e) => {
-                                tracing::warn!(error = %e, "semantic cache read failed");
-                            }
+                            semantic_lookup = SemanticLookup::Embedded(vector);
                         }
-                        semantic_lookup = SemanticLookup::Embedded(vector);
-                    }
-                    Err(e) => {
-                        tracing::warn!(
-                            status = e.status(),
-                            error = %e,
-                            "semantic cache embedding failed; serving without it"
-                        );
-                        semantic_lookup = SemanticLookup::Failed;
+                        Err(e) => {
+                            tracing::warn!(
+                                status = e.status(),
+                                error = %e,
+                                "semantic cache embedding failed; serving without it"
+                            );
+                            semantic_lookup = SemanticLookup::Failed;
+                        }
                     }
                 }
             }
@@ -2257,6 +2371,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2343,6 +2458,7 @@ async fn handle(
                 caller.allowed_models(),
                 caller.team_id(),
                 combo_start,
+                affinity,
                 trace,
                 redact_pii,
             )
@@ -2357,6 +2473,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2384,7 +2501,7 @@ async fn handle(
 
         let text = out.to_string();
         if !bypassed && !cache_exempt(&served.provider) {
-            if config.cache == CacheMode::Sqlite {
+            if config.cache != CacheMode::Off {
                 if let Some(hash) =
                     resolve_exact_cache_hash(&attempt, &served, cache.as_ref(), &scope_key)
                 {
@@ -2392,17 +2509,30 @@ async fn handle(
                         Ok(envelope) => {
                             let now = crate::now_unix();
                             let expires_at = now.saturating_add(config.cache_ttl_secs as i64);
-                            if let Err(e) = state
-                                .store
-                                .cache_put(
-                                    &hash,
-                                    &envelope,
-                                    now,
-                                    expires_at,
-                                    config.cache_max_entries,
-                                )
-                                .await
-                            {
+                            let write_res = match config.cache {
+                                CacheMode::Sqlite => {
+                                    state
+                                        .store
+                                        .cache_put(
+                                            &hash,
+                                            &envelope,
+                                            now,
+                                            expires_at,
+                                            config.cache_max_entries,
+                                        )
+                                        .await
+                                }
+                                CacheMode::Redis => match state.redis() {
+                                    Some(redis) => {
+                                        redis
+                                            .cache_put(&hash, &envelope, config.cache_ttl_secs)
+                                            .await
+                                    }
+                                    None => Ok(()),
+                                },
+                                CacheMode::Off => Ok(()),
+                            };
+                            if let Err(e) = write_res {
                                 tracing::warn!(error = %e, "response cache write failed");
                             }
                         }
@@ -2417,7 +2547,7 @@ async fn handle(
                 config.semantic_embedding_model.as_deref(),
                 constraint_hash.as_deref(),
             ) {
-                if config.semantic_cache == CacheMode::Sqlite
+                if config.semantic_cache != CacheMode::Off
                     && served.provider == key.provider
                     && served.model == key.model
                     && attempt.route_dialect(&served) == key.dialect
@@ -2465,11 +2595,31 @@ async fn handle(
                                     expires_at: now
                                         .saturating_add(config.semantic_cache_ttl_secs as i64),
                                 };
-                                if let Err(e) = state
-                                    .store
-                                    .semantic_cache_put(&entry, config.semantic_cache_max_entries)
-                                    .await
-                                {
+                                let write_res = match config.semantic_cache {
+                                    CacheMode::Sqlite => {
+                                        state
+                                            .store
+                                            .semantic_cache_put(
+                                                &entry,
+                                                config.semantic_cache_max_entries,
+                                            )
+                                            .await
+                                    }
+                                    CacheMode::Redis => match state.redis() {
+                                        Some(redis) => {
+                                            redis
+                                                .semantic_cache_put(
+                                                    &entry,
+                                                    config.semantic_cache_ttl_secs,
+                                                    config.semantic_cache_max_entries,
+                                                )
+                                                .await
+                                        }
+                                        None => Ok(()),
+                                    },
+                                    CacheMode::Off => Ok(()),
+                                };
+                                if let Err(e) = write_res {
                                     tracing::warn!(error = %e, "semantic cache write failed");
                                 }
                             }
@@ -2505,6 +2655,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2521,9 +2672,10 @@ async fn handle(
         client_model: candidate.model.clone(),
     };
     let cache_write = if !bypassed && !cache_exempt(&candidate.provider) {
-        let exact = if config.cache == CacheMode::Sqlite {
+        let exact = if config.cache != CacheMode::Off {
             resolve_exact_cache_hash(&attempt, &candidate, cache.as_ref(), &scope_key).map(|hash| {
                 PendingExactCacheWrite {
+                    mode: config.cache,
                     hash,
                     ttl_secs: config.cache_ttl_secs,
                     max_entries: config.cache_max_entries,
@@ -2532,7 +2684,7 @@ async fn handle(
         } else {
             None
         };
-        let semantic = if config.semantic_cache == CacheMode::Sqlite {
+        let semantic = if config.semantic_cache != CacheMode::Off {
             match (
                 cache_key.as_ref(),
                 config.semantic_embedding_model.as_deref(),
@@ -2556,6 +2708,7 @@ async fn handle(
                         SemanticLookup::Failed => None,
                     };
                     embedding.map(|embedding| PendingSemanticCacheWrite {
+                        mode: config.semantic_cache,
                         prompt_hash: crate::semantic::prompt_hash(&prompt),
                         embedding_model: embedding_model.to_string(),
                         provider: candidate.provider.clone(),
@@ -2661,6 +2814,7 @@ pub async fn complete_for(
         None,
         team_id,
         combo_start,
+        affinity,
         &trace,
         false,
     )
@@ -2681,6 +2835,7 @@ async fn complete_traced(
     allowed_models: Option<&[String]>,
     team_id: Option<Uuid>,
     combo_start: Option<usize>,
+    affinity: u64,
     trace: &RequestTrace,
     redact_pii: bool,
 ) -> Result<(Candidate, rrouter_core::ChatResponse, Option<PostStop>)> {
@@ -2706,9 +2861,6 @@ async fn complete_traced(
     )?;
     divert_on_budget(state, &routing, key, &mut model).await?;
     trace.set_model(&model);
-    let affinity = client
-        .and_then(|headers| session_affinity(headers, routing.session_header.as_deref(), key))
-        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(body)?;
@@ -2747,6 +2899,7 @@ async fn complete_traced(
         state,
         inbound,
         canonical,
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -4005,6 +4158,7 @@ struct Attempt<'a> {
     state: &'a Arc<AppState>,
     inbound: Dialect,
     canonical: ChatRequest,
+    affinity: u64,
     raw: &'a Value,
     upstream_stream: bool,
     trace: &'a RequestTrace,
@@ -4290,7 +4444,7 @@ impl Attempt<'_> {
                 HeaderValue::from_static("rrouter-free-mode/1.0"),
             );
             if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-                let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+                let session = opencode_session(self.client_headers, self.affinity);
                 if let Ok(value) = HeaderValue::from_str(&session) {
                     headers.insert("x-opencode-session", value);
                 }
@@ -4489,7 +4643,7 @@ impl Attempt<'_> {
         }
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
         if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-            let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+            let session = opencode_session(self.client_headers, self.affinity);
             if let Ok(value) = HeaderValue::from_str(&session) {
                 headers.insert("x-opencode-session", value);
             }
@@ -6079,6 +6233,7 @@ impl Stream for Wire {
 }
 
 struct PendingExactCacheWrite {
+    mode: CacheMode,
     hash: String,
     ttl_secs: u64,
     max_entries: usize,
@@ -6094,6 +6249,7 @@ enum PendingSemanticEmbedding {
 }
 
 struct PendingSemanticCacheWrite {
+    mode: CacheMode,
     prompt_hash: String,
     embedding_model: String,
     provider: String,
@@ -6124,7 +6280,7 @@ struct PendingRecord {
     request_id: Uuid,
     trace_id: String,
     meta: RequestMeta,
-    _permit: Option<OwnedSemaphorePermit>,
+    _permit: Option<crate::state::SlotGuard>,
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
     cache_write: Option<PendingCacheWrite>,
 }
@@ -6194,17 +6350,34 @@ impl ResponseStream {
                                 match encode_cached_response(&response) {
                                     Ok(envelope) => {
                                         let expires_at = now.saturating_add(exact.ttl_secs as i64);
-                                        if let Err(e) = state
-                                            .store
-                                            .cache_put(
-                                                &exact.hash,
-                                                &envelope,
-                                                now,
-                                                expires_at,
-                                                exact.max_entries,
-                                            )
-                                            .await
-                                        {
+                                        let write_res = match exact.mode {
+                                            CacheMode::Sqlite => {
+                                                state
+                                                    .store
+                                                    .cache_put(
+                                                        &exact.hash,
+                                                        &envelope,
+                                                        now,
+                                                        expires_at,
+                                                        exact.max_entries,
+                                                    )
+                                                    .await
+                                            }
+                                            CacheMode::Redis => match state.redis() {
+                                                Some(redis) => {
+                                                    redis
+                                                        .cache_put(
+                                                            &exact.hash,
+                                                            &envelope,
+                                                            exact.ttl_secs,
+                                                        )
+                                                        .await
+                                                }
+                                                None => Ok(()),
+                                            },
+                                            CacheMode::Off => Ok(()),
+                                        };
+                                        if let Err(e) = write_res {
                                             tracing::warn!(
                                                 error = %e,
                                                 "response cache write failed"
@@ -6268,11 +6441,31 @@ impl ResponseStream {
                                                 expires_at: now
                                                     .saturating_add(semantic.ttl_secs as i64),
                                             };
-                                            if let Err(e) = state
-                                                .store
-                                                .semantic_cache_put(&entry, semantic.max_entries)
-                                                .await
-                                            {
+                                            let write_res = match semantic.mode {
+                                                CacheMode::Sqlite => {
+                                                    state
+                                                        .store
+                                                        .semantic_cache_put(
+                                                            &entry,
+                                                            semantic.max_entries,
+                                                        )
+                                                        .await
+                                                }
+                                                CacheMode::Redis => match state.redis() {
+                                                    Some(redis) => {
+                                                        redis
+                                                            .semantic_cache_put(
+                                                                &entry,
+                                                                semantic.ttl_secs,
+                                                                semantic.max_entries,
+                                                            )
+                                                            .await
+                                                    }
+                                                    None => Ok(()),
+                                                },
+                                                CacheMode::Off => Ok(()),
+                                            };
+                                            if let Err(e) = write_res {
                                                 tracing::warn!(
                                                     error = %e,
                                                     "semantic cache write failed"
@@ -7899,10 +8092,12 @@ mod egress_refusal_tests {
             priority: 0,
             dialect: Dialect::OpenAiChat,
         };
+        let affinity = affinity_of(&canonical);
         let attempt = Attempt {
             state: &state,
             inbound: Dialect::OpenAiChat,
             canonical,
+            affinity,
             raw: &wire,
             upstream_stream: false,
             trace: &trace,
