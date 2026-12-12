@@ -1,8 +1,9 @@
+use std::collections::HashMap;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rusqlite::types::Value as SqlValue;
@@ -26,6 +27,7 @@ const API_KEY_SECRET_HEX_LEN: usize = 32;
 pub const MAX_API_KEY_NAME: usize = 100;
 pub const MAX_CONNECTION_NAME: usize = 80;
 pub const MAX_COMBO_ROUTER_MODEL: usize = 200;
+pub const CREDENTIAL_CACHE_MAX: usize = 2048;
 const PRUNE_CHUNK: i64 = 5000;
 const PRUNE_PAUSE: Duration = Duration::from_millis(2);
 
@@ -982,6 +984,71 @@ pub struct UsageBucket {
     pub avg_latency_ms: u32,
 }
 
+#[derive(Default)]
+struct CredentialCacheEntries {
+    generation: u64,
+    by_id: HashMap<Uuid, Credentials>,
+}
+
+#[derive(Default)]
+struct CredentialCache {
+    entries: RwLock<CredentialCacheEntries>,
+    hits: AtomicU64,
+    loads: AtomicU64,
+}
+
+impl CredentialCache {
+    fn get(&self, id: Uuid, generation: u64) -> Option<Credentials> {
+        let guard = self
+            .entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if guard.generation != generation {
+            return None;
+        }
+        guard.by_id.get(&id).cloned()
+    }
+
+    fn insert(&self, id: Uuid, generation: u64, creds: Credentials) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if guard.generation != generation {
+            guard.by_id.clear();
+            guard.generation = generation;
+        }
+        if guard.by_id.len() >= CREDENTIAL_CACHE_MAX && !guard.by_id.contains_key(&id) {
+            return;
+        }
+        guard.by_id.insert(id, creds);
+    }
+
+    fn remove(&self, id: Uuid) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.by_id.remove(&id);
+    }
+
+    fn clear(&self) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.by_id.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .by_id
+            .len()
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     conn: Arc<Mutex<Sql>>,
@@ -989,6 +1056,7 @@ pub struct Store {
     writer: Arc<Writer>,
     readers: Option<Arc<ReadPool>>,
     config_generation: Arc<AtomicU64>,
+    credentials: Arc<CredentialCache>,
 }
 
 impl std::fmt::Debug for Store {
@@ -1037,6 +1105,7 @@ impl Store {
             writer,
             readers,
             config_generation: Arc::new(AtomicU64::new(0)),
+            credentials: Arc::new(CredentialCache::default()),
         }
     }
 
@@ -1071,11 +1140,49 @@ impl Store {
     }
 
     pub fn config_generation(&self) -> u64 {
-        self.config_generation.load(Ordering::Relaxed)
+        self.config_generation.load(Ordering::Acquire)
     }
 
     pub(crate) fn bump_config(&self) {
-        self.config_generation.fetch_add(1, Ordering::Relaxed);
+        self.config_generation.fetch_add(1, Ordering::Release);
+    }
+
+    pub fn credential_cache_hits(&self) -> u64 {
+        self.credentials.hits.load(Ordering::Relaxed)
+    }
+
+    pub fn credential_cache_loads(&self) -> u64 {
+        self.credentials.loads.load(Ordering::Relaxed)
+    }
+
+    pub fn credential_cache_len(&self) -> usize {
+        self.credentials.len()
+    }
+
+    pub(crate) fn invalidate_credential(&self, id: Uuid) {
+        self.credentials.remove(id);
+    }
+
+    pub(crate) fn clear_credential_cache(&self) {
+        self.credentials.clear();
+    }
+
+    pub async fn load_credentials(&self, id: Uuid) -> Result<Credentials> {
+        let generation = self.config_generation();
+        if let Some(cached) = self.credentials.get(id, generation) {
+            self.credentials.hits.fetch_add(1, Ordering::Relaxed);
+            return Ok(cached);
+        }
+        self.credentials.loads.fetch_add(1, Ordering::Relaxed);
+        let creds = self
+            .get_connection(id)
+            .await?
+            .map(|c| c.credentials)
+            .ok_or_else(|| Error::NotFound(format!("connection {id}")))?;
+        if self.config_generation() == generation {
+            self.credentials.insert(id, generation, creds.clone());
+        }
+        Ok(creds)
     }
 
     fn configure(conn: &Sql) -> Result<()> {
@@ -1220,8 +1327,18 @@ impl Store {
     }
 
     pub async fn account_quota_states(&self) -> Result<Vec<AccountQuotaState>> {
-        let now = now();
         let quotas = self.account_quotas().await?;
+        self.account_quota_states_for(&quotas).await
+    }
+
+    pub async fn account_quota_states_for(
+        &self,
+        quotas: &[AccountQuota],
+    ) -> Result<Vec<AccountQuotaState>> {
+        if quotas.is_empty() {
+            return Ok(Vec::new());
+        }
+        let now = now();
         let mut spent: std::collections::HashMap<
             Option<i64>,
             std::collections::HashMap<Uuid, AccountUsage>,
@@ -1245,7 +1362,7 @@ impl Store {
                 || (quota.max_cost_micros > 0 && usage.cost_micros >= quota.max_cost_micros);
             let resets_at = since.and_then(|start| window_reset(quota.window, start));
             states.push(AccountQuotaState {
-                quota,
+                quota: quota.clone(),
                 usage,
                 exhausted,
                 resets_at,
@@ -1330,6 +1447,7 @@ impl Store {
                 .map_err(migrations::db_err)?;
             }
             s.bump_config();
+            s.invalidate_credential(id);
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::Store("connection vanished after insert".to_string()))
@@ -1366,6 +1484,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1476,6 +1595,7 @@ impl Store {
                 tx.commit().map_err(migrations::db_err)?;
             }
             s.bump_config();
+            s.invalidate_credential(id);
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::NotFound(format!("connection {id}")))
@@ -1515,6 +1635,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1549,6 +1670,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1582,6 +1704,7 @@ impl Store {
             )
             .map_err(migrations::db_err)?;
             if n > 0 {
+                s.invalidate_credential(id);
                 return Ok(());
             }
             let exists = conn
@@ -1597,6 +1720,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1615,6 +1739,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1644,6 +1769,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1682,6 +1808,7 @@ impl Store {
                 tx.commit().map_err(migrations::db_err)?;
             }
             s.bump_config();
+            s.invalidate_credential(id);
             s.get_connection(id)
                 .await?
                 .ok_or_else(|| Error::NotFound(format!("connection {id}")))
@@ -1702,6 +1829,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         })
         .await
@@ -1763,6 +1891,7 @@ impl Store {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(())
         }).await
     }
@@ -1796,6 +1925,7 @@ impl Store {
             }
             tx.commit().map_err(migrations::db_err)?;
             s.bump_config();
+            s.invalidate_credential(id);
             Ok(true)
         })
         .await
@@ -3679,6 +3809,7 @@ impl Store {
             }
             tx.commit().map_err(migrations::db_err)?;
             s.bump_config();
+            s.invalidate_credential(connection_id);
             Ok(true)
         })
         .await
@@ -5568,12 +5699,7 @@ impl CredentialStore for Store {
         &'a self,
         id: Uuid,
     ) -> Pin<Box<dyn Future<Output = Result<Credentials>> + Send + 'a>> {
-        Box::pin(async move {
-            self.get_connection(id)
-                .await?
-                .map(|c| c.credentials)
-                .ok_or_else(|| Error::NotFound(format!("connection {id}")))
-        })
+        Box::pin(async move { self.load_credentials(id).await })
     }
 
     fn merge<'a>(

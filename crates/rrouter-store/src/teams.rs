@@ -324,6 +324,7 @@ impl Store {
             .map_err(migrations::db_err)?;
             tx.commit().map_err(migrations::db_err)?;
             s.bump_config();
+            s.clear_credential_cache();
             Ok(true)
         })
         .await

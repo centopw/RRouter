@@ -475,3 +475,62 @@ async fn an_attempt_is_logged_at_info_only_with_the_access_log_on() {
         "access_log off: the attempt line drops to debug"
     );
 }
+
+#[tokio::test]
+async fn a_non_streaming_chat_plans_once_skips_empty_quotas_and_caches_credentials() {
+    let _gate = GATE.lock().await;
+    let h = harness(false);
+    let chaos = mock("gpt-4.1").await;
+    h.connect("openai", &chaos, 0).await;
+    let (key, _) = h.key().await;
+
+    let (status, body) = h.chat(&key, "gpt-4.1").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        h.state.planner.plan_calls(),
+        1,
+        "a non-streaming chat request must invoke plan_fitted exactly once"
+    );
+    assert_eq!(
+        h.state.planner.quota_loads(),
+        0,
+        "empty account_quotas must skip quota SQLite reads"
+    );
+    assert_eq!(
+        h.state.store.credential_cache_loads(),
+        1,
+        "first request loads credentials once"
+    );
+    let cold_loads = h.state.planner.config_loads();
+
+    for _ in 0..3 {
+        let (status, body) = h.chat(&key, "gpt-4.1").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
+    assert_eq!(
+        h.state.planner.plan_calls(),
+        4,
+        "each non-streaming chat request must invoke plan_fitted once"
+    );
+    assert_eq!(
+        h.state.planner.config_loads(),
+        cold_loads,
+        "warm requests must reuse the config snapshot"
+    );
+    assert_eq!(
+        h.state.planner.quota_loads(),
+        0,
+        "warm requests with no quotas must not read account_quotas"
+    );
+    assert_eq!(
+        h.state.store.credential_cache_loads(),
+        1,
+        "warm requests must not reload credentials from SQLite"
+    );
+    assert_eq!(
+        h.state.store.credential_cache_hits(),
+        3,
+        "warm requests must serve credentials from cache"
+    );
+}

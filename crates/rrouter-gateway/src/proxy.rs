@@ -2257,20 +2257,14 @@ async fn handle(
                 rrouter_translate::build_response(inbound, &assembled)?,
             )
         } else {
-            let (candidate, mut resp, stop) = match complete_traced(
-                state,
-                inbound,
-                &body,
+            let (candidate, mut resp, stop) = match complete_planned(
+                &plan,
+                &attempt,
+                started,
                 key_id,
                 caller.output_guardrails(),
                 post_guard.as_deref(),
-                Some(headers),
-                policy.as_ref(),
-                caller.allowed_models(),
                 caller.team_id(),
-                combo_start,
-                trace,
-                redact_pii,
             )
             .await
             {
@@ -2550,11 +2544,29 @@ async fn complete_traced(
         resolved_dialects: Mutex::new(std::collections::HashMap::new()),
     };
 
+    complete_planned(
+        &plan, &attempt, started, key, guardrails, post_guard, team_id,
+    )
+    .await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn complete_planned(
+    plan: &Plan,
+    attempt: &Attempt<'_>,
+    started: Instant,
+    key: Option<Uuid>,
+    guardrails: Option<&Guardrails>,
+    post_guard: Option<&crate::guardrail::Config>,
+    team_id: Option<Uuid>,
+) -> Result<(Candidate, rrouter_core::ChatResponse, Option<PostStop>)> {
+    let state = attempt.state;
+    let inbound = attempt.inbound;
+    let trace = attempt.trace;
+    let upstream_stream = attempt.upstream_stream;
+
     if !upstream_stream {
-        let outcome = state
-            .dispatcher
-            .run(&plan, |c| attempt.send_once(c))
-            .await?;
+        let outcome = state.dispatcher.run(plan, |c| attempt.send_once(c)).await?;
         let candidate = outcome.candidate.clone();
         let mut resp = outcome.result?;
         let recorded = Recorded {
@@ -2607,7 +2619,7 @@ async fn complete_traced(
 
     let (candidate, mut bytes, verdict) = state
         .dispatcher
-        .run_streaming(&plan, |c| attempt.open_stream(c))
+        .run_streaming(plan, |c| attempt.open_stream(c))
         .await?;
     let open = StreamRoute {
         upstream: attempt.route_dialect(&candidate),
