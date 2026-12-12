@@ -836,10 +836,11 @@ fn usage_from(usage: Option<&Value>) -> Usage {
             .and_then(|value| u32::try_from(value).ok())
             .unwrap_or(0)
     };
+    let cache_read_tokens = count("cachedContentTokenCount");
     Usage {
-        input_tokens: count("promptTokenCount"),
+        input_tokens: count("promptTokenCount").saturating_sub(cache_read_tokens),
         output_tokens: count("candidatesTokenCount").saturating_add(count("thoughtsTokenCount")),
-        cache_read_tokens: count("cachedContentTokenCount"),
+        cache_read_tokens,
         cache_write_tokens: 0,
         reasoning_tokens: count("thoughtsTokenCount"),
     }
@@ -1224,9 +1225,10 @@ mod tests {
         assert_eq!(response.id, "resp-fixture-1");
         assert_eq!(response.model, "gemini-3-pro");
         assert_eq!(response.finish_reason, FinishReason::ToolCalls);
-        assert_eq!(response.usage.input_tokens, 10);
+        assert_eq!(response.usage.input_tokens, 7);
         assert_eq!(response.usage.output_tokens, 25);
         assert_eq!(response.usage.cache_read_tokens, 3);
+        assert_eq!(response.usage.total(), 35);
         assert!(matches!(&response.parts[0], Part::Reasoning { text, .. } if text == "think"));
         assert!(matches!(&response.parts[1], Part::Text(text) if text == "18C"));
         assert!(matches!(
