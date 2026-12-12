@@ -10613,3 +10613,208 @@ async fn a_streamed_attempt_is_retried_before_its_first_frame() {
     assert_eq!(bearer(&mock, 1), "Bearer at-rt-401-stream");
     assert_eq!(refresh_calls("rt-401-stream"), 1);
 }
+
+#[tokio::test]
+async fn native_anthropic_messages_receive_automatic_cache_breakpoints_and_preserve_identity() {
+    let mock = Mock::start(vec![anthropic_reply(), anthropic_reply()]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let large_system = "You are a helpful coding assistant. ".repeat(160);
+    let body = json!({
+        "model": "claude/claude-sonnet-4-5",
+        "max_tokens": 64,
+        "system": large_system,
+        "tools": [
+            {"name": "read_file", "input_schema": {"type": "object"}},
+            {"name": "write_file", "input_schema": {"type": "object"}}
+        ],
+        "messages": [
+            {"role": "user", "content": "plain first turn"},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": "newest turn"}
+        ],
+        "context_management": {
+            "edits": [{"type": "compact_20260112"}]
+        }
+    });
+    let (status, out) = h.post("/v1/messages", body).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+
+    let sent = &mock.seen()[0];
+    let system = sent["system"].as_array().expect("system array");
+    assert_eq!(system[0]["text"], rrouter_gateway::claude_code::IDENTITY);
+    assert!(system[0].get("cache_control").is_none());
+    assert_eq!(
+        system.last().expect("last system")["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    assert!(sent["tools"][0].get("cache_control").is_none());
+    assert_eq!(
+        sent["tools"][1]["cache_control"],
+        json!({"type": "ephemeral"})
+    );
+    assert_eq!(
+        sent["messages"][0]["content"],
+        json!([{
+            "type": "text",
+            "text": "plain first turn",
+            "cache_control": {"type": "ephemeral"}
+        }])
+    );
+    assert_eq!(sent["messages"][2]["content"], json!("newest turn"));
+    assert_eq!(
+        sent["context_management"]["edits"][0]["type"], "compact_20260112",
+        "same-dialect raw payload fields must survive"
+    );
+
+    let headers = mock.headers(0).expect("headers");
+    assert!(
+        !header_value(&headers, "anthropic-beta")
+            .contains(rrouter_translate::cache::EXTENDED_CACHE_TTL_BETA),
+        "5m default must not emit extended-cache-ttl beta header"
+    );
+
+    let mut routing = (*h.state.routing()).clone();
+    routing.cache_breakpoints = false;
+    let cfg = (*h.state.config.load()).clone();
+    h.state.apply_reload_with(&cfg, &routing);
+
+    let disabled_body = json!({
+        "model": "claude/claude-sonnet-4-5",
+        "max_tokens": 64,
+        "system": large_system,
+        "messages": [
+            {"role": "user", "content": "plain first turn"},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": "newest turn"}
+        ]
+    });
+    let (status, out) = h.post("/v1/messages", disabled_body).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let sent_disabled = &mock.seen()[1];
+    assert!(sent_disabled["system"][0].get("cache_control").is_none());
+    assert!(sent_disabled["system"][1].get("cache_control").is_none());
+    assert_eq!(
+        sent_disabled["messages"][0]["content"],
+        json!("plain first turn")
+    );
+}
+
+#[tokio::test]
+async fn disabled_cache_breakpoints_applies_to_cross_dialect_anthropic_requests() {
+    let mock = Mock::start(vec![anthropic_reply()]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let mut routing = (*h.state.routing()).clone();
+    routing.cache_breakpoints = false;
+    let cfg = (*h.state.config.load()).clone();
+    h.state.apply_reload_with(&cfg, &routing);
+
+    let large_system = "You are a helpful coding assistant. ".repeat(160);
+    let body = json!({
+        "model": "claude/claude-sonnet-4-5",
+        "messages": [
+            {"role": "system", "content": large_system},
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": "ok"},
+            {"role": "user", "content": "second"}
+        ]
+    });
+    let (status, out) = h.post("/v1/chat/completions", body).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+
+    let sent = &mock.seen()[0];
+    let serialized = sent.to_string();
+    assert!(
+        !serialized.contains("cache_control"),
+        "cross-dialect Anthropic request must not carry cache_control when disabled: {serialized}"
+    );
+}
+
+#[tokio::test]
+async fn one_hour_cache_ttl_emits_ttl_and_merges_beta_header_without_duplication() {
+    let mock = Mock::start(vec![
+        anthropic_reply(),
+        anthropic_reply(),
+        anthropic_reply(),
+    ])
+    .await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let mut routing = (*h.state.routing()).clone();
+    routing.cache_breakpoint_ttl = rrouter_translate::cache::CacheTtl::OneHour;
+    let cfg = (*h.state.config.load()).clone();
+    h.state.apply_reload_with(&cfg, &routing);
+
+    let large_system = "You are a helpful coding assistant. ".repeat(160);
+    let body = json!({
+        "model": "claude/claude-sonnet-4-5",
+        "max_tokens": 64,
+        "system": large_system,
+        "messages": [
+            {"role": "user", "content": "first"},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": "second"}
+        ]
+    });
+
+    let (status, out) = h.post("/v1/messages", body.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let sent = &mock.seen()[0];
+    assert_eq!(
+        sent["system"][1]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
+    );
+    assert_eq!(
+        sent["messages"][0]["content"][0]["cache_control"],
+        json!({"type": "ephemeral", "ttl": "1h"})
+    );
+    let headers = mock.headers(0).expect("headers");
+    let beta = header_value(&headers, "anthropic-beta");
+    assert!(beta.contains("oauth-2025-04-20"), "{beta}");
+    assert!(
+        beta.contains(rrouter_translate::cache::EXTENDED_CACHE_TTL_BETA),
+        "{beta}"
+    );
+
+    let (status, out) = h
+        .post_with(
+            "/v1/messages",
+            body,
+            &[(
+                "anthropic-beta",
+                rrouter_translate::cache::EXTENDED_CACHE_TTL_BETA,
+            )],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let headers_dedup = mock.headers(1).expect("headers");
+    let beta_dedup = header_value(&headers_dedup, "anthropic-beta");
+    assert_eq!(
+        beta_dedup
+            .matches(rrouter_translate::cache::EXTENDED_CACHE_TTL_BETA)
+            .count(),
+        1,
+        "beta token must not be duplicated: {beta_dedup}"
+    );
+
+    let small_haiku = json!({
+        "model": "claude/claude-haiku-4-5",
+        "max_tokens": 64,
+        "system": "a".repeat(6000),
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let (status, out) = h.post("/v1/messages", small_haiku).await;
+    assert_eq!(status, StatusCode::OK, "{out}");
+    let sent_small = &mock.seen()[2];
+    assert!(!sent_small.to_string().contains("cache_control"));
+    let headers_small = mock.headers(2).expect("headers");
+    assert!(
+        !header_value(&headers_small, "anthropic-beta")
+            .contains(rrouter_translate::cache::EXTENDED_CACHE_TTL_BETA),
+        "no beta token when zero automatic breakpoints were added"
+    );
+}

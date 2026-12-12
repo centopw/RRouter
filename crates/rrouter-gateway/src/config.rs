@@ -199,6 +199,7 @@ pub struct RoutingSettings {
     pub failure_policy: rrouter_router::FailurePolicy,
     pub health: rrouter_router::health::HealthConfig,
     pub cache_breakpoints: bool,
+    pub cache_breakpoint_ttl: rrouter_translate::cache::CacheTtl,
     pub health_probe_interval_secs: u64,
     pub session_header: Option<String>,
     pub budget_diversion_percent: u8,
@@ -212,6 +213,7 @@ impl Default for RoutingSettings {
             failure_policy: rrouter_router::FailurePolicy::default(),
             health: rrouter_router::health::HealthConfig::default().sanitized(),
             cache_breakpoints: true,
+            cache_breakpoint_ttl: rrouter_translate::cache::CacheTtl::FiveMinutes,
             health_probe_interval_secs: DEFAULT_HEALTH_PROBE_INTERVAL_SECS,
             session_header: Some(DEFAULT_SESSION_HEADER.to_string()),
             budget_diversion_percent: 0,
@@ -242,6 +244,14 @@ impl RoutingSettings {
                 "cache_breakpoints",
                 self.cache_breakpoints.to_string(),
                 candidate.cache_breakpoints.to_string(),
+            );
+        }
+        if self.cache_breakpoint_ttl != candidate.cache_breakpoint_ttl {
+            push_changed(
+                &mut plan,
+                "cache_breakpoint_ttl",
+                self.cache_breakpoint_ttl.as_str().to_string(),
+                candidate.cache_breakpoint_ttl.as_str().to_string(),
             );
         }
         if self.health_probe_interval_secs != candidate.health_probe_interval_secs {
@@ -1286,6 +1296,17 @@ impl Config {
             true,
             &mut problems,
         );
+        let cache_breakpoint_ttl =
+            match source.raw("cache_breakpoint_ttl", "RROUTER_CACHE_BREAKPOINT_TTL") {
+                None => rrouter_translate::cache::CacheTtl::FiveMinutes,
+                Some(raw) => match rrouter_translate::cache::CacheTtl::parse(&raw.value) {
+                    Some(ttl) => ttl,
+                    None => {
+                        problems.push(format!("{} must be \"5m\" or \"1h\"", raw.describe()));
+                        rrouter_translate::cache::CacheTtl::FiveMinutes
+                    }
+                },
+            };
         let health_probe_interval_secs = clamped_var(
             source.raw(
                 "health_probe_interval_secs",
@@ -1309,6 +1330,7 @@ impl Config {
                 .unwrap_or_default()
                 .sanitized(),
             cache_breakpoints,
+            cache_breakpoint_ttl,
             health_probe_interval_secs,
             session_header: session_header_setting(file.as_ref(), &mut problems),
             budget_diversion_percent: budget_diversion_percent_setting(
@@ -1713,6 +1735,10 @@ impl Serialize for Redacted<'_> {
             st.serialize_field("failure_policy", &routing.failure_policy)?;
             st.serialize_field("health", &routing.health)?;
             st.serialize_field("cache_breakpoints", &routing.cache_breakpoints)?;
+            st.serialize_field(
+                "cache_breakpoint_ttl",
+                routing.cache_breakpoint_ttl.as_str(),
+            )?;
             st.serialize_field(
                 "health_probe_interval_secs",
                 &routing.health_probe_interval_secs,
@@ -2372,7 +2398,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 39));
+        assert_eq!(loaded.sources.counts(), (0, 0, 40));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2550,7 +2576,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 36));
+        assert_eq!(sources.counts(), (1, 2, 37));
     }
 
     #[test]
@@ -2563,8 +2589,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 36));
-        assert_eq!(env + file + defaults, 39);
+        assert_eq!((env, file, defaults), (1, 2, 37));
+        assert_eq!(env + file + defaults, 40);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {

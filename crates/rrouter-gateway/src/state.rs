@@ -490,6 +490,10 @@ impl AppState {
         self.config.routing().cache_breakpoints
     }
 
+    pub fn cache_breakpoint_ttl(&self) -> rrouter_translate::cache::CacheTtl {
+        self.config.routing().cache_breakpoint_ttl
+    }
+
     pub fn health_probe_interval(&self) -> Option<std::time::Duration> {
         let secs = self.config.routing().health_probe_interval_secs;
         (secs > 0).then(|| std::time::Duration::from_secs(secs))
