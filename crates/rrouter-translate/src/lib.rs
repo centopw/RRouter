@@ -340,6 +340,11 @@ pub fn dropped_fields(req: &ChatRequest, target: Dialect) -> Vec<String> {
             out.push("provider_tools".to_string());
         }
     }
+    if let Some((src, _)) = &req.raw_input {
+        if *src != target {
+            out.push("provider_input".to_string());
+        }
+    }
     if target == Dialect::OpenAiResponses {
         if !req.stop.is_empty() {
             out.push("stop".to_string());

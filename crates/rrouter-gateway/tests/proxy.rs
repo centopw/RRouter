@@ -983,6 +983,48 @@ async fn chat_client_to_a_stream_only_responses_provider_is_translated_and_reass
 }
 
 #[tokio::test]
+async fn additional_tools_reach_a_responses_provider_verbatim() {
+    let wire = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.3-astra\"}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n",
+    );
+    let mock = Mock::start(vec![MockReply::Sse(vec![SseStep {
+        wire: wire.to_string(),
+        await_gate: None,
+    }])])
+    .await;
+    let h = harness(false);
+    h.connect("codex", &mock).await;
+
+    let tools = json!([{
+        "type": "namespace",
+        "name": "functions",
+        "tools": [{"type": "custom", "name": "exec"}],
+    }]);
+    let request = json!({
+        "model": "codex/gpt-6.3-astra",
+        "stream": true,
+        "input": [
+            {"type": "additional_tools", "id": "at_1", "role": "developer", "tools": tools},
+            {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+        ],
+    });
+    let (status, body) = h.post("/v1/responses", request).await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    assert_eq!(mock.hits(), 1);
+    let sent = &mock.seen()[0];
+    let input = sent["input"].as_array().expect("input");
+    assert_eq!(input[0]["type"], "additional_tools", "sent: {sent}");
+    assert_eq!(
+        input[0]["tools"], tools,
+        "native tools must survive: {sent}"
+    );
+    assert_eq!(input[1]["role"], "user");
+}
+
+#[tokio::test]
 async fn anthropic_cache_markers_survive_the_gateway() {
     let reply = MockReply::Json(
         200,

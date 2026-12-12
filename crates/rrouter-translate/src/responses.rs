@@ -37,7 +37,9 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     req.temperature = opt_f64(body, "temperature");
     req.top_p = opt_f64(body, "top_p");
     req.system = req_str(body, "instructions").map(str::to_owned);
-    req.messages = parse_input(body)?;
+    let (messages, native) = parse_input(body)?;
+    req.messages = messages;
+    req.raw_input = (!native.is_empty()).then_some((D, native));
     let (tools, raw_tools) = parse_tools(body);
     req.tools = tools;
     req.raw_tools = raw_tools.map(|t| (D, t));
@@ -56,13 +58,14 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     Ok(req)
 }
 
-fn parse_input(body: &Value) -> Result<Vec<Message>> {
+fn parse_input(body: &Value) -> Result<(Vec<Message>, Vec<Value>)> {
     match body.get("input") {
-        None | Some(Value::Null) => Ok(Vec::new()),
-        Some(Value::String(s)) => Ok(vec![Message::text(Role::User, s)]),
+        None | Some(Value::Null) => Ok((Vec::new(), Vec::new())),
+        Some(Value::String(s)) => Ok((vec![Message::text(Role::User, s)], Vec::new())),
         Some(Value::Array(items)) => {
             let mut out: Vec<Message> = Vec::with_capacity(items.len());
-            for (i, item) in items.iter().enumerate() {
+            let mut native: Vec<Value> = Vec::new();
+            for item in items.iter() {
                 let kind = req_str(item, "type").unwrap_or("message");
                 match kind {
                     "function_call" => {
@@ -154,15 +157,10 @@ fn parse_input(body: &Value) -> Result<Vec<Message>> {
                         }
                     }
                     "compaction_trigger" => {}
-                    other => {
-                        return Err(parse_err(
-                            D,
-                            &format!("input[{i}] has unsupported type `{other}`"),
-                        ))
-                    }
+                    _ => native.push(item.clone()),
                 }
             }
-            Ok(out)
+            Ok((out, native))
         }
         Some(_) => Err(parse_err(D, "`input` must be a string or array")),
     }
@@ -312,6 +310,15 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
                 })),
                 _ => {}
             }
+        }
+    }
+
+    if let Some((src, native)) = &req.raw_input {
+        if *src == D {
+            let mut merged: Vec<Value> = Vec::with_capacity(native.len() + input.len());
+            merged.extend(native.iter().cloned());
+            merged.append(&mut input);
+            input = merged;
         }
     }
 
@@ -1165,6 +1172,43 @@ mod tests {
 
         let chat = build_request(Dialect::OpenAiChat, &req, false).unwrap();
         assert_eq!(chat["tools"].as_array().expect("tools").len(), 1);
+    }
+
+    #[test]
+    fn native_input_items_survive_only_the_responses_dialect() {
+        let tools = json!([{
+            "type": "namespace",
+            "name": "functions",
+            "tools": [{"type": "custom", "name": "exec"}],
+        }]);
+        let body = json!({
+            "model": "m",
+            "input": [
+                {
+                    "type": "additional_tools",
+                    "id": "at_1",
+                    "role": "developer",
+                    "tools": tools,
+                },
+                {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": "hi"}],
+                },
+            ],
+        });
+        let req = parse_request(Dialect::OpenAiResponses, &body).unwrap();
+        assert_eq!(req.messages.len(), 1, "only the message is canonical");
+
+        let same = build_request(Dialect::OpenAiResponses, &req, false).unwrap();
+        let input = same["input"].as_array().expect("input");
+        assert_eq!(input.len(), 2);
+        assert_eq!(input[0]["type"], "additional_tools");
+        assert_eq!(input[0]["tools"], tools);
+        assert_eq!(input[1]["role"], "user");
+
+        let chat = build_request(Dialect::OpenAiChat, &req, false).unwrap();
+        assert!(!chat.to_string().contains("additional_tools"));
     }
 
     #[test]
