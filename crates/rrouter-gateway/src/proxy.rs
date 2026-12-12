@@ -3092,6 +3092,27 @@ fn outbound_headers(
     Ok(headers)
 }
 
+fn merge_anthropic_beta(headers: &mut axum::http::HeaderMap, token: &str) {
+    let mut merged: Vec<String> = Vec::new();
+    for value in headers.get_all("anthropic-beta").iter() {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for part in text.split(',') {
+            let part = part.trim();
+            if !part.is_empty() && !merged.iter().any(|t| t.eq_ignore_ascii_case(part)) {
+                merged.push(part.to_string());
+            }
+        }
+    }
+    if !merged.iter().any(|t| t.eq_ignore_ascii_case(token)) {
+        merged.push(token.to_string());
+    }
+    if let Ok(value) = HeaderValue::from_str(&merged.join(",")) {
+        headers.insert("anthropic-beta", value);
+    }
+}
+
 pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> String {
     if let Some(value) = client
         .and_then(|headers| headers.get("x-opencode-session"))
@@ -3648,7 +3669,7 @@ impl Attempt<'_> {
         prepared: &Prepared,
         extra: &[&'static str],
         efforts: Option<&crate::models_registry::PublishedEfforts>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<&'static str>)> {
         self.body_for(
             candidate,
             prepared.dialect,
@@ -3667,21 +3688,22 @@ impl Attempt<'_> {
         qoder: Option<&QoderPrepared>,
         extra: &[&'static str],
         efforts: Option<&crate::models_registry::PublishedEfforts>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<&'static str>)> {
         if dialect == Dialect::QoderAgent {
             let qoder = qoder.ok_or_else(|| {
                 Error::Translation("qoder needs the account's fetched model_config".into())
             })?;
             let mut request = self.canonical.clone();
             request.model = candidate.model.clone();
-            return rrouter_translate::qoder::build_request(
+            let body = rrouter_translate::qoder::build_request(
                 &request,
                 &rrouter_translate::qoder::Envelope {
                     model: &qoder.model,
                     model_config: &qoder.model_config,
                     session_id: &qoder.session_id,
                 },
-            );
+            )?;
+            return Ok((body, None));
         }
         if dialect == Dialect::GoogleCodeAssist {
             let project = project.ok_or_else(|| {
@@ -3703,8 +3725,9 @@ impl Attempt<'_> {
                 &candidate.model,
                 project,
             )?;
-            return Ok(rrouter_translate::google_cca::without_fields(
-                envelope, &dropped,
+            return Ok((
+                rrouter_translate::google_cca::without_fields(envelope, &dropped),
+                None,
             ));
         }
         let mut body = if dialect == self.inbound {
@@ -3721,18 +3744,27 @@ impl Attempt<'_> {
             let wire = self
                 .provider(candidate)?
                 .wire_profile()
-                .with_auto_cache(self.state.cache_breakpoints());
+                .with_auto_cache(false);
             rrouter_translate::build_request_with(dialect, &request, self.upstream_stream, &wire)?
         };
         drop_unsupported_sampling(&candidate.provider, &mut body);
+        let mut extra_beta = None;
         if dialect == Dialect::AnthropicMessages {
             crate::claude_code::inject_identity(self.provider(candidate)?, &mut body);
+            if self.state.cache_breakpoints() {
+                let policy =
+                    rrouter_translate::cache::CachePolicy::new(self.state.cache_breakpoint_ttl());
+                let added = rrouter_translate::cache::anthropic_breakpoints_with(&mut body, policy);
+                if added > 0 {
+                    extra_beta = policy.ttl.beta_token();
+                }
+            }
         }
         if let (Some(efforts), Some(reasoning)) = (efforts, &self.canonical.reasoning) {
             apply_published_effort(dialect, &mut body, reasoning, efforts);
         }
         self.trace.fill_reasoning_effort(&body);
-        Ok(body)
+        Ok((body, extra_beta))
     }
 
     fn cache_key(&self, candidate: &Candidate, scope: &str) -> Result<CacheKey> {
@@ -3742,7 +3774,7 @@ impl Attempt<'_> {
                 "{dialect} envelopes are request-scoped and not cacheable"
             )));
         }
-        let body = self.body_for(candidate, dialect, None, None, &[], None)?;
+        let (body, _) = self.body_for(candidate, dialect, None, None, &[], None)?;
         let mut canonical = String::with_capacity(1024);
         canonical.push_str(scope);
         canonical.push('\n');
@@ -4128,18 +4160,22 @@ impl Attempt<'_> {
         candidate: &Candidate,
         prepared: &Prepared,
         wire: &Value,
+        extra_anthropic_beta: Option<&'static str>,
     ) -> std::result::Result<reqwest::Response, Box<Failure>> {
         let mut transport: Option<Error> = None;
         let mut last_server_error: Option<(u16, Bytes, Option<u64>)> = None;
         for url in &prepared.urls {
             let sent = Instant::now();
-            let (headers, body) = match &prepared.qoder {
+            let (mut headers, body) = match &prepared.qoder {
                 Some(qoder) => match signed_qoder_body(prepared, qoder, url, wire) {
                     Ok((headers, body)) => (headers, Some(body)),
                     Err(error) => return Err(Box::new(Failure::transport(error))),
                 },
                 None => (prepared.headers.clone(), None),
             };
+            if let Some(token) = extra_anthropic_beta {
+                merge_anthropic_beta(&mut headers, token);
+            }
             let mut request = prepared.http.post(url).headers(headers);
             if !self.upstream_stream {
                 request = request.timeout(self.state.request_timeout());
@@ -4186,9 +4222,12 @@ impl Attempt<'_> {
                                     egress: None,
                                     direct: None,
                                 };
-                                return Box::pin(
-                                    self.post_with_fallback(candidate, &fallback, wire),
-                                )
+                                return Box::pin(self.post_with_fallback(
+                                    candidate,
+                                    &fallback,
+                                    wire,
+                                    extra_anthropic_beta,
+                                ))
                                 .await;
                             }
                         } else {
@@ -4294,10 +4333,13 @@ impl Attempt<'_> {
         )
         .await;
         loop {
-            let wire = self
+            let (wire, extra_beta) = self
                 .outbound_dropping(candidate, prepared, &repair, efforts.as_ref())
                 .map_err(|error| Box::new(Failure::transport(error)))?;
-            let failure = match self.post_with_fallback(candidate, prepared, &wire).await {
+            let failure = match self
+                .post_with_fallback(candidate, prepared, &wire, extra_beta)
+                .await
+            {
                 Ok(resp) => {
                     self.state.envelope_drops.record(
                         &candidate.provider,
@@ -7281,7 +7323,7 @@ mod egress_refusal_tests {
         );
 
         let resp = match attempt
-            .post_with_fallback(&candidate, &prepared, &wire)
+            .post_with_fallback(&candidate, &prepared, &wire, None)
             .await
         {
             Ok(resp) => resp,
