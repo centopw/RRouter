@@ -5248,15 +5248,15 @@ fn classify_unrouted(err: &Error) -> &'static str {
 }
 
 fn spawn_latency(state: &AppState, connection: Uuid, latency_ms: u32) {
-    let store = Arc::clone(&state.store);
-    tokio::spawn(async move {
-        if let Err(e) = store
-            .record_connection_latency(connection, latency_ms)
-            .await
-        {
-            tracing::warn!(error = %e, "latency sample failed");
-        }
-    });
+    if !state
+        .store
+        .try_queue_connection_latency(connection, latency_ms)
+    {
+        tracing::warn!(
+            connection_id = %connection,
+            "latency sample rejected: the writer queue is full"
+        );
+    }
 }
 
 fn record_account_refusal(state: &AppState, connection: Uuid, refusal: Refusal, detail: &str) {

@@ -4,9 +4,12 @@ use std::sync::{Arc, Mutex};
 use rrouter_core::{Error, Result};
 use rusqlite::{params, Connection as Sql};
 use tokio::sync::{mpsc, oneshot};
+use uuid::Uuid;
 
 use crate::migrations;
-use crate::store::{insert_attempt, insert_usage, AttemptRecord, UsageRecord};
+use crate::store::{
+    insert_attempt, insert_usage, upsert_connection_latency, AttemptRecord, UsageRecord,
+};
 
 pub(crate) const WRITER_QUEUE: usize = 4096;
 const BATCH_MAX: usize = 256;
@@ -16,6 +19,7 @@ type Ack = oneshot::Sender<Result<()>>;
 enum Op {
     Usage(Box<UsageRecord>, Option<Ack>),
     Attempt(Box<AttemptRecord>, Option<Ack>),
+    ConnectionLatency(Uuid, u32, i64, Option<Ack>),
     CacheHit(String, i64),
     CacheExpire(String, i64),
     Flush(Ack),
@@ -71,6 +75,16 @@ impl Writer {
         self.roundtrip(|ack| Op::Attempt(a, Some(ack))).await
     }
 
+    pub(crate) async fn connection_latency(
+        &self,
+        id: Uuid,
+        latency_ms: u32,
+        ts: i64,
+    ) -> Result<()> {
+        self.roundtrip(|ack| Op::ConnectionLatency(id, latency_ms, ts, Some(ack)))
+            .await
+    }
+
     pub(crate) async fn drain(&self) -> Result<()> {
         self.roundtrip(Op::Flush).await
     }
@@ -89,6 +103,10 @@ impl Writer {
 
     pub(crate) fn try_attempt(&self, a: &AttemptRecord) -> bool {
         self.offer(Op::Attempt(Box::new(a.clone()), None))
+    }
+
+    pub(crate) fn try_connection_latency(&self, id: Uuid, latency_ms: u32, ts: i64) -> bool {
+        self.offer(Op::ConnectionLatency(id, latency_ms, ts, None))
     }
 
     pub(crate) fn cache_hit(&self, key: &str, created_at: i64) {
@@ -130,6 +148,11 @@ fn apply(conn: &Mutex<Sql>, batch: Vec<Op>) {
                     match op {
                         Op::Usage(r, ack) => settle(&mut acks, ack, insert_usage(&tx, &r)),
                         Op::Attempt(a, ack) => settle(&mut acks, ack, insert_attempt(&tx, &a)),
+                        Op::ConnectionLatency(id, latency_ms, ts, ack) => settle(
+                            &mut acks,
+                            ack,
+                            upsert_connection_latency(&tx, id, latency_ms, ts),
+                        ),
                         Op::CacheHit(key, created_at) => best_effort(tx.execute(
                             "UPDATE response_cache SET hits = hits + 1 \
                              WHERE key = ?1 AND created_at = ?2",
@@ -366,5 +389,89 @@ mod tests {
             "the runtime kept only {ticks} ticks while the mutex was held"
         );
         assert!(blocked.await.unwrap().unwrap().is_none());
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn connection_latency_batches_through_writer_and_counts_rejections() {
+        let unblocked = Store::open_in_memory().unwrap();
+        let batched_id = Uuid::new_v4();
+        let mut expected_batched: Option<f64> = None;
+        for i in 0u32..300 {
+            let sample = 50 + (i % 40);
+            assert!(unblocked.try_queue_connection_latency(batched_id, sample));
+            expected_batched = Some(match expected_batched {
+                None => f64::from(sample),
+                Some(prev) => prev * 0.8 + f64::from(sample) * 0.2,
+            });
+        }
+        unblocked.drain().await.unwrap();
+        assert_eq!(unblocked.writer_rejected(), 0);
+        let latencies = unblocked.connection_latencies().await.unwrap();
+        let actual_batched = latencies.get(&batched_id).copied().unwrap();
+        assert!(
+            (actual_batched - expected_batched.unwrap()).abs() < 1e-9,
+            "batched ewma {actual_batched} != {}",
+            expected_batched.unwrap()
+        );
+
+        let store = Store::open_in_memory_with_queue(4).unwrap();
+        let conn_id = Uuid::new_v4();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (release, is_released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn({
+            let store = store.clone();
+            move || {
+                let _guard = store.conn();
+                ready.send(()).unwrap();
+                let _ = is_released.recv();
+            }
+        });
+        is_ready.recv().unwrap();
+
+        let mut accepted = 0u64;
+        let mut rejected = 0u64;
+        let mut expected: Option<f64> = None;
+        for i in 0u32..50 {
+            let sample = 100 + i * 5;
+            if store.try_queue_connection_latency(conn_id, sample) {
+                accepted += 1;
+                expected = Some(match expected {
+                    None => f64::from(sample),
+                    Some(prev) => prev * 0.8 + f64::from(sample) * 0.2,
+                });
+            } else {
+                rejected += 1;
+            }
+        }
+        assert!((4..50).contains(&accepted), "accepted {accepted}");
+        assert_eq!(store.writer_rejected(), rejected);
+
+        let blocked = {
+            let store = store.clone();
+            tokio::spawn(async move { store.record_connection_latency(conn_id, 500).await })
+        };
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        assert!(
+            !blocked.is_finished(),
+            "record_connection_latency must wait for writer room"
+        );
+
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        blocked.await.unwrap().unwrap();
+        store.drain().await.unwrap();
+
+        let expected_final = expected.unwrap() * 0.8 + 500.0 * 0.2;
+        let actual_final = store
+            .connection_latencies()
+            .await
+            .unwrap()
+            .get(&conn_id)
+            .copied()
+            .unwrap();
+        assert!(
+            (actual_final - expected_final).abs() < 1e-9,
+            "final ewma {actual_final} != {expected_final}"
+        );
     }
 }
