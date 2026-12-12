@@ -845,6 +845,7 @@ fn reported_usage(value: &Value) -> Option<Usage> {
         .unwrap_or(0);
     let cache_read = usage
         .pointer("/input_tokens_details/cached_tokens")
+        .or_else(|| usage.pointer("/prompt_tokens_details/cached_tokens"))
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
@@ -855,7 +856,7 @@ fn reported_usage(value: &Value) -> Option<Usage> {
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
     Some(Usage {
-        input_tokens: input,
+        input_tokens: input.saturating_sub(cache_read),
         output_tokens: output,
         cache_read_tokens: cache_read,
         cache_write_tokens: 0,
@@ -7784,6 +7785,46 @@ mod egress_refusal_tests {
                 .breaker()
                 .is_available(candidate.connection),
             "the account was never charged with the relay's refusal"
+        );
+    }
+
+    #[test]
+    fn reported_usage_subtracts_cached_tokens_from_prompt_and_input_counts() {
+        let chat = json!({
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 25,
+                "prompt_tokens_details": {"cached_tokens": 40},
+                "completion_tokens_details": {"reasoning_tokens": 10}
+            }
+        });
+        assert_eq!(
+            reported_usage(&chat),
+            Some(Usage {
+                input_tokens: 60,
+                output_tokens: 25,
+                cache_read_tokens: 40,
+                cache_write_tokens: 0,
+                reasoning_tokens: 10,
+            })
+        );
+
+        let responses = json!({
+            "usage": {
+                "input_tokens": 15,
+                "output_tokens": 5,
+                "input_tokens_details": {"cached_tokens": 20}
+            }
+        });
+        assert_eq!(
+            reported_usage(&responses),
+            Some(Usage {
+                input_tokens: 0,
+                output_tokens: 5,
+                cache_read_tokens: 20,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+            })
         );
     }
 }
