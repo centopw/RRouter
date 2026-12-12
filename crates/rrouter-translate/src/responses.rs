@@ -15,6 +15,8 @@ use crate::{
 const D: Dialect = Dialect::OpenAiResponses;
 const PROVIDER: &str = "openai";
 
+type NativeInputs = Vec<(usize, Value)>;
+
 const KNOWN_KEYS: &[&str] = &[
     "model",
     "instructions",
@@ -58,13 +60,13 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     Ok(req)
 }
 
-fn parse_input(body: &Value) -> Result<(Vec<Message>, Vec<(usize, Value)>)> {
+fn parse_input(body: &Value) -> Result<(Vec<Message>, NativeInputs)> {
     match body.get("input") {
         None | Some(Value::Null) => Ok((Vec::new(), Vec::new())),
         Some(Value::String(s)) => Ok((vec![Message::text(Role::User, s)], Vec::new())),
         Some(Value::Array(items)) => {
             let mut out: Vec<Message> = Vec::with_capacity(items.len());
-            let mut native: Vec<(usize, Value)> = Vec::new();
+            let mut native: NativeInputs = Vec::new();
             for item in items.iter() {
                 let kind = req_str(item, "type").unwrap_or("message");
                 match kind {
@@ -328,7 +330,7 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     }
 
     if let Some(pending) = native.as_mut() {
-        for (_at, rest) in pending.iter() {
+        for rest in pending.values() {
             input.extend(rest.iter().cloned());
         }
     }
@@ -751,8 +753,8 @@ impl ResponsesDecoder {
     }
 
     fn item_added(&mut self, item: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
-        match req_str(item, "type") {
-            Some("function_call") => {
+        if req_str(item, "type") == Some("function_call") {
+            {
                 if self.items.len() >= MAX_STREAM_SLOTS {
                     return Err(slot_limit(PROVIDER, "tool call count"));
                 }
@@ -772,7 +774,6 @@ impl ResponsesDecoder {
                 let slot = self.items.len() - 1;
                 self.ensure_started(slot, out);
             }
-            _ => {}
         }
         Ok(())
     }
