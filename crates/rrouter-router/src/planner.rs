@@ -1501,7 +1501,20 @@ impl Planner {
                 }
             }
         }
-        let leased = affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team));
+        let leased = match &free {
+            Some(plan) if plan.knobs.prefer == FreePrefer::Spread => None,
+            Some(plan) => affinity
+                .and_then(|aff| self.lookup_lease(aff, &dispatched, team))
+                .filter(|id| {
+                    let rpm = connections
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .and_then(|c| c.credentials.free_rpm)
+                        .or(plan.knobs.per_account_rpm);
+                    self.free.admit(*id, rpm)
+                }),
+            None => affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team)),
+        };
         if let Some(leased_id) = leased {
             promote_leased(&mut candidates, leased_id);
         }
@@ -3665,17 +3678,49 @@ mod tests {
             .expect("free model");
         let free_planner = Planner::new();
         let leased_free = free_ids[1];
+        let other_free = free_ids[0];
         free_planner.free_rotation().note(leased_free);
         free_planner.record_lease(affinity, "free", None, leased_free);
-        let mut req = PlanRequest::new("free");
-        req.affinity = Some(affinity);
-        let plan = free_planner
-            .plan(&catalog(), &free_store, req)
+        let mut spread_req = PlanRequest::new("free");
+        spread_req.affinity = Some(affinity);
+        let spread_plan = free_planner
+            .plan(&catalog(), &free_store, spread_req)
             .await
-            .expect("free plan");
+            .expect("free spread plan");
         assert_eq!(
-            plan.candidates[0].connection, leased_free,
-            "FreeMode must keep leased account first"
+            spread_plan.candidates[0].connection, other_free,
+            "FreeMode prefer=spread must rotate instead of pinning to the leased account"
+        );
+
+        free_store
+            .save_free_mode_config(
+                &serde_json::json!({ "version": 1 }),
+                &serde_json::json!({ "enabled": true, "prefer": "cheapest", "per_account_rpm": 2 }),
+            )
+            .await
+            .expect("free cheapest config");
+        let cheapest_planner = Planner::new();
+        cheapest_planner.free_rotation().note(leased_free);
+        cheapest_planner.record_lease(affinity, "free", None, leased_free);
+        let mut cheapest_req = PlanRequest::new("free");
+        cheapest_req.affinity = Some(affinity);
+        let cheapest_plan = cheapest_planner
+            .plan(&catalog(), &free_store, cheapest_req)
+            .await
+            .expect("free cheapest plan");
+        assert_eq!(
+            cheapest_plan.candidates[0].connection, leased_free,
+            "FreeMode prefer=cheapest must keep leased account first when under RPM cap"
+        );
+        let mut capped_req = PlanRequest::new("free");
+        capped_req.affinity = Some(affinity);
+        let capped_plan = cheapest_planner
+            .plan(&catalog(), &free_store, capped_req)
+            .await
+            .expect("free capped plan");
+        assert_eq!(
+            capped_plan.candidates[0].connection, other_free,
+            "FreeMode prefer=cheapest must yield when leased account hits RPM cap"
         );
     }
 
