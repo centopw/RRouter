@@ -1387,7 +1387,7 @@ mod tests {
         assert_eq!(
             resp.usage,
             Usage {
-                input_tokens: 20,
+                input_tokens: 12,
                 output_tokens: 5,
                 cache_read_tokens: 8,
                 cache_write_tokens: 0,
@@ -1399,6 +1399,10 @@ mod tests {
         let out = build_response(&resp).unwrap();
         assert_eq!(out["output"][0]["encrypted_content"], "enc-9");
         assert_eq!(out["output"][1]["content"][0]["type"], "output_text");
+        assert_eq!(out["usage"]["input_tokens"], 20);
+        assert_eq!(out["usage"]["output_tokens"], 5);
+        assert_eq!(out["usage"]["total_tokens"], 25);
+        assert_eq!(out["usage"]["input_tokens_details"]["cached_tokens"], 8);
     }
 
     #[test]
@@ -1472,7 +1476,7 @@ mod tests {
             StreamEvent::Done {
                 reason: FinishReason::ToolCalls,
                 usage: Some(Usage {
-                    input_tokens: 4,
+                    input_tokens: 3,
                     output_tokens: 9,
                     cache_read_tokens: 1,
                     cache_write_tokens: 0,

@@ -966,7 +966,7 @@ mod tests {
         assert_eq!(
             resp.usage,
             Usage {
-                input_tokens: 11,
+                input_tokens: 8,
                 output_tokens: 7,
                 cache_read_tokens: 3,
                 cache_write_tokens: 0,
@@ -976,7 +976,19 @@ mod tests {
         let back = build_response(&resp).unwrap();
         assert_eq!(back["usage"]["prompt_tokens"], 11);
         assert_eq!(back["usage"]["completion_tokens"], 7);
+        assert_eq!(back["usage"]["total_tokens"], 18);
+        assert_eq!(back["usage"]["prompt_tokens_details"]["cached_tokens"], 3);
         assert_eq!(back["choices"][0]["finish_reason"], "length");
+
+        let clamped_body = json!({
+            "id": "c2",
+            "model": "gpt-4o",
+            "choices": [{"index": 0, "message": {"role": "assistant", "content": "ok"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 2, "completion_tokens": 5, "prompt_tokens_details": {"cached_tokens": 9}}
+        });
+        let clamped = parse_response(&clamped_body).unwrap();
+        assert_eq!(clamped.usage.input_tokens, 0);
+        assert_eq!(clamped.usage.cache_read_tokens, 9);
     }
 
     #[test]

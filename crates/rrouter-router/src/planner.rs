@@ -1880,7 +1880,7 @@ async fn policy_reason(
         return Some(format!("{provider} does not honour sampling parameters"));
     }
     if let Some(max) = policy.max_price_per_million {
-        return match target_price(store, config, provider, model).await {
+        return match target_uncached_price(store, config, provider, model).await {
             Some(price) if price <= max => None,
             Some(price) => Some(format!(
                 "{provider}/{model} costs {price:.4} per million, above the request's {max:.4}"
@@ -2190,6 +2190,25 @@ async fn target_price(
     provider: &str,
     model: &str,
 ) -> Option<f64> {
+    target_price_with(store, config, provider, model, published_price).await
+}
+
+async fn target_uncached_price(
+    store: &Store,
+    config: &ConfigSnapshot,
+    provider: &str,
+    model: &str,
+) -> Option<f64> {
+    target_price_with(store, config, provider, model, uncached_published_price).await
+}
+
+async fn target_price_with(
+    store: &Store,
+    config: &ConfigSnapshot,
+    provider: &str,
+    model: &str,
+    extract: fn(&serde_json::Value) -> Option<f64>,
+) -> Option<f64> {
     let vendor = crate::catalog::models_dev_provider(provider);
     let bare = model
         .strip_prefix(provider)
@@ -2209,7 +2228,7 @@ async fn target_price(
     };
     let mut best: Option<((u8, u8), f64)> = None;
     for row in &rows {
-        let Some(price) = published_price(&row.cost) else {
+        let Some(price) = extract(&row.cost) else {
             continue;
         };
         let key = (u8::from(row.provider == provider), source_rank(&row.source));
@@ -2224,7 +2243,7 @@ async fn target_price(
     best.map(|(_, price)| price)
 }
 
-fn published_price(value: &serde_json::Value) -> Option<f64> {
+fn uncached_published_price(value: &serde_json::Value) -> Option<f64> {
     if !value.is_object() {
         return None;
     }
@@ -2238,6 +2257,29 @@ fn published_price(value: &serde_json::Value) -> Option<f64> {
         return None;
     }
     Some(input.unwrap_or(0.0) + output.unwrap_or(0.0))
+}
+
+fn published_price(value: &serde_json::Value) -> Option<f64> {
+    if !value.is_object() {
+        return None;
+    }
+    let rate = |key: &str| value.get(key).and_then(serde_json::Value::as_f64);
+    let input = rate("input");
+    let output = rate("output");
+    let cache_read = rate("cache_read");
+    let cache_write = rate("cache_write");
+    if input.is_none() && output.is_none() && cache_read.is_none() && cache_write.is_none() {
+        return None;
+    }
+    let base_input = input.or(cache_read).or(cache_write).unwrap_or(0.0);
+    let effective_input = if cache_read.is_none() && cache_write.is_none() {
+        base_input
+    } else {
+        0.5 * base_input
+            + 0.4 * cache_read.unwrap_or(base_input)
+            + 0.1 * cache_write.unwrap_or(base_input)
+    };
+    Some(effective_input + output.unwrap_or(0.0))
 }
 
 fn source_rank(source: &str) -> u8 {
