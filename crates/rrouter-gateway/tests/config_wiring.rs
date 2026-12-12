@@ -252,3 +252,54 @@ fn apply_reload_keeps_restart_only_routing_and_applies_the_live_flag() {
     assert!(!state.cache_breakpoints());
     assert_eq!(state.health_config().allowed_fails, 3);
 }
+
+#[test]
+fn lease_settings_parse_and_hot_reload_without_restart() {
+    let dir = support::TempDir::new("wiring-leases");
+    let path = file(&dir);
+    let first = {
+        std::fs::write(&path, r#"{"data_dir":"/tmp/rrouter-wiring-leases"}"#).expect("write");
+        Config::load_reloadable(&path, &no_env).expect("config")
+    };
+    assert_eq!(first.routing.session_lease_ttl_secs, 300);
+    assert_eq!(
+        first.routing.session_lease_max_entries,
+        rrouter_router::DEFAULT_LEASE_MAX_ENTRIES
+    );
+    assert_eq!(
+        first.routing.headroom_hysteresis_delta,
+        rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA
+    );
+
+    let state = state(first.config, first.routing);
+    let candidate = {
+        std::fs::write(
+            &path,
+            r#"{
+                "data_dir": "/tmp/rrouter-wiring-leases",
+                "session_lease_ttl_secs": 0,
+                "session_lease_max_entries": 256,
+                "headroom_hysteresis_delta": 0.25
+            }"#,
+        )
+        .expect("write");
+        Config::load_reloadable(&path, &no_env).expect("config")
+    };
+    let outcome = state.apply_reload_with(&candidate.config, &candidate.routing);
+    assert!(outcome.applied);
+    assert!(outcome.plan.restart_required.is_empty());
+    let changed: Vec<&str> = outcome.plan.changed_fields().collect();
+    assert!(changed.contains(&"session_lease_ttl_secs"), "{changed:?}");
+    assert!(
+        changed.contains(&"session_lease_max_entries"),
+        "{changed:?}"
+    );
+    assert!(
+        changed.contains(&"headroom_hysteresis_delta"),
+        "{changed:?}"
+    );
+    let applied = state.planner.lease_config();
+    assert_eq!(applied.ttl_secs, 0);
+    assert_eq!(applied.max_entries, 256);
+    assert_eq!(applied.headroom_hysteresis_delta, 0.25);
+}

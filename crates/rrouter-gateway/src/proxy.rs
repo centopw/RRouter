@@ -389,9 +389,20 @@ async fn combo_rotation(
             0 => Some(0),
             count => Some((affinity % count as u64) as usize),
         }),
-        rrouter_store::ComboStrategy::Smart => Ok(Some(
-            smart_start(state, &name, &combo, canonical, key, trace).await?,
-        )),
+        rrouter_store::ComboStrategy::Smart => {
+            if let Some(index) = state.planner.lookup_combo_lease(affinity, &name) {
+                if index < combo.models.len() {
+                    return Ok(Some(index));
+                }
+            }
+            let start = smart_start(state, &name, &combo, canonical, key, trace).await?;
+            if let Some(index) = start {
+                state.planner.record_combo_lease(affinity, &name, index);
+                Ok(Some(index))
+            } else {
+                Ok(Some(0))
+            }
+        }
     }
 }
 
@@ -402,7 +413,7 @@ async fn smart_start(
     canonical: &ChatRequest,
     key: Option<Uuid>,
     trace: &RequestTrace,
-) -> Result<usize> {
+) -> Result<Option<usize>> {
     let Some(router) = combo
         .router_model
         .as_deref()
@@ -410,11 +421,11 @@ async fn smart_start(
         .filter(|r| !r.is_empty())
     else {
         tracing::warn!(request_id = %trace.request_id, combo = %name, "smart combo has no router_model; using the first candidate");
-        return Ok(0);
+        return Ok(None);
     };
     if router == name || resolve_combo(state, router).await?.is_some() {
         tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo router_model resolves to a combo; using the first candidate");
-        return Ok(0);
+        return Ok(None);
     }
     let prompt = smart_prompt(canonical, &combo.models);
     let body = serde_json::json!({
@@ -428,19 +439,19 @@ async fn smart_start(
     let decision = tokio::time::timeout(SMART_DECISION_TIMEOUT, call).await;
     let start = match decision {
         Ok(Ok(response)) => match smart_choice(&response, &combo.models) {
-            Some(index) => index,
+            Some(index) => Some(index),
             None => {
                 tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo returned no listed choice; using the first candidate");
-                0
+                None
             }
         },
         Ok(Err(error)) => {
             tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, error = %error, "smart combo decision failed; using the first candidate");
-            0
+            None
         }
         Err(_) => {
             tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo decision timed out; using the first candidate");
-            0
+            None
         }
     };
     Ok(start)
@@ -1682,7 +1693,10 @@ async fn try_free_fallback(
     };
 
     let config = state.config.load();
-    let affinity = affinity_of(canonical);
+    let routing = state.config.routing();
+    state.sync_lease_config(&routing);
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), caller.key_id())
+        .unwrap_or_else(|| affinity_of(canonical));
     let capacity = crate::provider_usage::cached_hints();
     let policy_owned = policy.cloned();
     let Ok(plan) = state
@@ -1774,6 +1788,12 @@ async fn try_free_fallback(
                 return Err(paid_err);
             }
         };
+        state.planner.record_lease(
+            affinity,
+            &plan.model,
+            caller.team_id(),
+            candidate.connection,
+        );
         let served_model = format!("{}/{}", candidate.provider, candidate.model);
         let recorded = Recorded {
             candidate: &candidate,
@@ -1823,6 +1843,12 @@ async fn try_free_fallback(
             return Err(paid_err);
         }
     };
+    state.planner.record_lease(
+        affinity,
+        &plan.model,
+        caller.team_id(),
+        candidate.connection,
+    );
     let open = StreamRoute {
         upstream: attempt.route_dialect(&candidate),
         client_model: candidate.model.clone(),
@@ -1977,6 +2003,7 @@ async fn handle(
         );
     }
     let key_id = caller.key_id();
+    state.sync_lease_config(&routing);
     let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
         .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
@@ -2198,6 +2225,12 @@ async fn handle(
                 client_model: candidate.model.clone(),
             };
             let mut assembled = reassemble(&open, &mut bytes, &verdict).await?;
+            state.planner.record_lease(
+                affinity,
+                &plan.model,
+                caller.team_id(),
+                candidate.connection,
+            );
             let recorded = Recorded {
                 candidate: &candidate,
                 model: &plan.model,
@@ -2388,6 +2421,12 @@ async fn handle(
             .await;
         }
     };
+    state.planner.record_lease(
+        affinity,
+        &plan.model,
+        caller.team_id(),
+        candidate.connection,
+    );
     let open = StreamRoute {
         upstream: attempt.route_dialect(&candidate),
         client_model: candidate.model.clone(),
@@ -2486,6 +2525,7 @@ async fn complete_traced(
     trace.set_reasoning_effort(body);
     let config = state.config.load();
     let routing = state.config.routing();
+    state.sync_lease_config(&routing);
     let mut model = model;
     let mut policy_owned = policy.cloned();
     apply_rules(
@@ -2557,6 +2597,9 @@ async fn complete_traced(
             .await?;
         let candidate = outcome.candidate.clone();
         let mut resp = outcome.result?;
+        state
+            .planner
+            .record_lease(affinity, &plan.model, team_id, candidate.connection);
         let recorded = Recorded {
             candidate: &candidate,
             model: &plan.model,
@@ -2614,6 +2657,9 @@ async fn complete_traced(
         client_model: candidate.model.clone(),
     };
     let mut assembled = reassemble(&open, &mut bytes, &verdict).await?;
+    state
+        .planner
+        .record_lease(affinity, &plan.model, team_id, candidate.connection);
     let recorded = Recorded {
         candidate: &candidate,
         model: &plan.model,
@@ -2927,13 +2973,18 @@ fn affinity_of(req: &ChatRequest) -> u64 {
 
     let mut hasher = DefaultHasher::new();
     req.model.hash(&mut hasher);
-    req.system.hash(&mut hasher);
-    if let Some(first) = req.messages.first() {
-        first.joined_text().hash(&mut hasher);
-    }
-    if let Some((_, extra)) = &req.extra {
-        if let Some(key) = extra.get("prompt_cache_key").and_then(Value::as_str) {
-            key.hash(&mut hasher);
+    let cache_key = req
+        .extra
+        .as_ref()
+        .and_then(|(_, extra)| extra.get("prompt_cache_key"))
+        .and_then(Value::as_str)
+        .filter(|key| !key.trim().is_empty());
+    if let Some(key) = cache_key {
+        key.hash(&mut hasher);
+    } else {
+        req.system.hash(&mut hasher);
+        if let Some(first) = req.messages.first() {
+            first.joined_text().hash(&mut hasher);
         }
     }
     hasher.finish()
@@ -7324,6 +7375,42 @@ mod egress_refusal_tests {
                 .breaker()
                 .is_available(candidate.connection),
             "the account was never charged with the relay's refusal"
+        );
+    }
+
+    #[test]
+    fn affinity_of_uses_only_model_and_prompt_cache_key_when_present() {
+        let with_key = |system: Option<&str>, user: &str, cache_key: &str| {
+            let mut req = ChatRequest::new("gpt-4.1");
+            req.system = system.map(str::to_string);
+            req.messages = vec![rrouter_core::Message::text(rrouter_core::Role::User, user)];
+            req.extra = Some((
+                Dialect::OpenAiChat,
+                serde_json::json!({"prompt_cache_key": cache_key}),
+            ));
+            req
+        };
+
+        let a = with_key(Some("timestamp=1"), "first turn", "cache-key-42");
+        let b = with_key(Some("timestamp=2"), "edited first turn", "cache-key-42");
+        let c = with_key(Some("timestamp=1"), "first turn", "cache-key-99");
+        assert_eq!(
+            affinity_of(&a),
+            affinity_of(&b),
+            "same prompt_cache_key must hash identically despite system or message edits"
+        );
+        assert_ne!(
+            affinity_of(&a),
+            affinity_of(&c),
+            "different prompt_cache_key must produce a different affinity"
+        );
+
+        let fallback_a = with_key(Some("sys-a"), "hello", "   ");
+        let fallback_b = with_key(Some("sys-b"), "hello", "");
+        assert_ne!(
+            affinity_of(&fallback_a),
+            affinity_of(&fallback_b),
+            "empty prompt_cache_key falls back to system and first message"
         );
     }
 }
