@@ -96,6 +96,31 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
+      # Populate an OS-independent crates-only cache on main so tag builds in release.yml
+      # (macOS and Linux fallback) can restore downloaded crates without ever restoring `target/`.
+      - name: Check shared crates cache
+        id: crates-cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          lookup-only: true
+      - name: Fetch all locked crates for shared cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        run: cargo fetch --locked
+      - name: Save shared crates cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
 
   # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`
   # (and to `release.yml` when a tag lands on this commit).
