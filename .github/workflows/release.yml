@@ -98,32 +98,29 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
       - name: Download dashboard bundle from CI run
         id: ci-ui
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          rm -rf ui/dist
-          run_id="${{ needs.gate.outputs.ci_run_id }}"
-          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name ui-dist --dir ui/dist 2>/dev/null; then
-            echo "Reused ui/dist from CI run $run_id"
-            echo "downloaded=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "CI ui-dist artifact unavailable (likely expired); building from source"
-            echo "downloaded=false" >> "$GITHUB_OUTPUT"
-          fi
+        if: needs.gate.outputs.ci_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
+          run-id: ${{ needs.gate.outputs.ci_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
       - uses: actions/setup-node@v7
-        if: steps.ci-ui.outputs.downloaded != 'true'
+        if: steps.ci-ui.outcome != 'success'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
-        if: steps.ci-ui.outputs.downloaded != 'true'
+        if: steps.ci-ui.outcome != 'success'
         working-directory: ui
       - run: npm run build
-        if: steps.ci-ui.outputs.downloaded != 'true'
+        if: steps.ci-ui.outcome != 'success'
         working-directory: ui
       - uses: actions/upload-artifact@v7
         with:
@@ -170,29 +167,22 @@ jobs:
 
       - name: Download Linux binary from CI run
         id: ci-bin
-        if: matrix.os == 'linux'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -eu
-          run_id="${{ needs.gate.outputs.ci_run_id }}"
-          mkdir -p bin
-          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "rrouter-${{ matrix.asset }}" --dir bin 2>/dev/null && [ -f bin/rrouter ]; then
-            chmod 0755 bin/rrouter
-            echo "Reused rrouter-${{ matrix.asset }} from CI run $run_id"
-            echo "downloaded=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "CI binary artifact rrouter-${{ matrix.asset }} unavailable (likely expired); building from source"
-            echo "downloaded=false" >> "$GITHUB_OUTPUT"
-          fi
+        if: matrix.os == 'linux' && needs.gate.outputs.ci_run_id != ''
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: rrouter-${{ matrix.asset }}
+          path: bin
+          run-id: ${{ needs.gate.outputs.ci_run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
       # Replaces the committed bundle with this tag's own build when compiling from source.
       - name: Clean committed dashboard bundle
-        if: steps.ci-bin.outputs.downloaded != 'true'
+        if: steps.ci-bin.outcome != 'success'
         run: rm -rf ui/dist
 
       - uses: actions/download-artifact@v8
-        if: steps.ci-bin.outputs.downloaded != 'true'
+        if: steps.ci-bin.outcome != 'success'
         with:
           name: ui-dist
           path: ui/dist
@@ -200,7 +190,7 @@ jobs:
       # Fallback for workflow_dispatch re-runs after CI artifacts expire: compile inside
       # Bookworm (glibc 2.36) with no `target/` cache to match `ci.yml` `build-linux`.
       - name: Build Linux binary from source (fallback)
-        if: matrix.os == 'linux' && steps.ci-bin.outputs.downloaded != 'true'
+        if: matrix.os == 'linux' && steps.ci-bin.outcome != 'success'
         run: |
           set -eu
           mkdir -p bin
