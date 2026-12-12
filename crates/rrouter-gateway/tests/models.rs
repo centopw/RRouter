@@ -360,9 +360,16 @@ async fn catalog_rows_have_nine_capabilities_and_are_sorted_newest_first() {
         })
         .collect();
     let newest: Vec<(String, String)> = vec![
+        ("codex".into(), "gpt-6.3-astra".into()),
+        ("codex".into(), "gpt-6.2-astra".into()),
+        ("codex".into(), "gpt-6.2-sol".into()),
+        ("codex".into(), "gpt-6.1-sol".into()),
+        ("codex".into(), "gpt-6.1-terra".into()),
+        ("codex".into(), "gpt-6-astra".into()),
         ("codex".into(), "gpt-6-luna".into()),
         ("codex".into(), "gpt-6-sol".into()),
         ("codex".into(), "gpt-5.6-luna".into()),
+        ("codex".into(), "gpt-5.6-sol".into()),
         ("codex".into(), "gpt-5.6-terra".into()),
         ("codex".into(), "gpt-reserve".into()),
     ];
