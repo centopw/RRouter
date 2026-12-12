@@ -147,6 +147,7 @@ async fn harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     state
@@ -329,6 +330,7 @@ async fn smart_combo_calls_router_model_once_and_reuses_pinned_member_until_leas
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     state
