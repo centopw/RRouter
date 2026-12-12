@@ -185,6 +185,7 @@ fn build_state(config: Config) -> AppState {
         providers: Default::default(),
         concurrency: RwLock::new(concurrency),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     }
 }

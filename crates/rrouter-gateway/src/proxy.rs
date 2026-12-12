@@ -1144,6 +1144,7 @@ fn record_rtk(stats: &rrouter_rtk::Stats) {
         saved = stats.saved(),
         before = stats.before,
         percent = stats.percent(),
+        dedup_hits = stats.dedup_hits,
         filters = ?stats.filters,
         "token saver compressed tool output"
     );
@@ -1958,9 +1959,19 @@ async fn handle(
         )
         .await;
     }
+    let key_id = caller.key_id();
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+        .unwrap_or_else(|| affinity_of(&canonical));
     let mut rtk_stats: Option<rrouter_rtk::Stats> = None;
-    if rtk_enabled(headers) {
-        if let Some(stats) = rrouter_rtk::compress_source(&mut body, inbound) {
+    let rtk_on = rtk_enabled(headers);
+    let (prefix_segments, tail_rtk) = state
+        .rtk_watermarks
+        .resolve_and_update(affinity, &body, rtk_on);
+    let rtk_active = tail_rtk || prefix_segments.iter().any(|seg| seg.rtk_enabled);
+    if rtk_active {
+        if let Some(stats) =
+            rrouter_rtk::compress_source_with_policy(&mut body, inbound, &prefix_segments, tail_rtk)
+        {
             record_rtk(&stats);
             canonical = rrouter_translate::parse_request(inbound, &body)?;
             rtk_stats = Some(stats);
@@ -1985,9 +1996,6 @@ async fn handle(
             caveman_injected,
         );
     }
-    let key_id = caller.key_id();
-    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
-        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let combo_start = combo_rotation(state, &model, &canonical, affinity, key_id, trace).await?;
     let capacity = crate::provider_usage::cached_hints();
@@ -7629,6 +7637,7 @@ mod egress_refusal_tests {
             providers: std::sync::RwLock::new(Default::default()),
             concurrency: std::sync::RwLock::new(None),
             proxy_clients: Default::default(),
+            rtk_watermarks: Default::default(),
             auth: crate::auth::Auth::load(&dir, false),
         });
 

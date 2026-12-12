@@ -57,6 +57,153 @@ pub struct ProxyClients {
 
 const PROXY_CLIENTS_MAX: usize = 64;
 
+const RTK_WATERMARKS_MAX: usize = 4_096;
+
+const RTK_WATERMARK_TTL: Duration = Duration::from_secs(3600);
+
+const RTK_MAX_SEGMENTS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct RtkWatermarkEntry {
+    prefix_len: usize,
+    prefix_digest: [u8; 32],
+    segments: Vec<rrouter_rtk::PolicySegment>,
+    last_seen: Instant,
+}
+
+#[derive(Debug)]
+pub struct RtkWatermarks {
+    entries: RwLock<HashMap<u64, RtkWatermarkEntry>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+impl Default for RtkWatermarks {
+    fn default() -> Self {
+        Self::with_limits(RTK_WATERMARKS_MAX, RTK_WATERMARK_TTL)
+    }
+}
+
+impl RtkWatermarks {
+    pub fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            entries: RwLock::new(HashMap::new()),
+            max_entries: max_entries.max(1),
+            ttl,
+        }
+    }
+
+    pub fn resolve_and_update(
+        &self,
+        affinity: u64,
+        body: &serde_json::Value,
+        current_rtk: bool,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
+        self.resolve_and_update_at(affinity, body, current_rtk, Instant::now())
+    }
+
+    fn resolve_and_update_at(
+        &self,
+        affinity: u64,
+        body: &serde_json::Value,
+        current_rtk: bool,
+        now: Instant,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
+        let raw_len = rrouter_rtk::history_len(body);
+        if raw_len == 0 {
+            return (Vec::new(), current_rtk);
+        }
+        let full_digest = rrouter_rtk::prefix_digest(body, raw_len);
+        let mut entries = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+
+        if let Some(entry) = entries.get_mut(&affinity) {
+            let alive = now.saturating_duration_since(entry.last_seen) < self.ttl;
+            if alive {
+                if raw_len > entry.prefix_len
+                    && rrouter_rtk::prefix_digest(body, entry.prefix_len) == entry.prefix_digest
+                {
+                    let prefix_segments = entry.segments.clone();
+                    let extend_same = entry
+                        .segments
+                        .last()
+                        .is_some_and(|seg| seg.rtk_enabled == current_rtk);
+                    if extend_same {
+                        if let Some(last) = entry.segments.last_mut() {
+                            last.end = raw_len;
+                        }
+                    } else if entry.segments.len() < RTK_MAX_SEGMENTS {
+                        entry.segments.push(rrouter_rtk::PolicySegment {
+                            end: raw_len,
+                            rtk_enabled: current_rtk,
+                        });
+                    } else {
+                        entry.segments = vec![rrouter_rtk::PolicySegment {
+                            end: raw_len,
+                            rtk_enabled: current_rtk,
+                        }];
+                        entry.prefix_len = raw_len;
+                        entry.prefix_digest = full_digest;
+                        entry.last_seen = now;
+                        return (Vec::new(), current_rtk);
+                    }
+                    entry.prefix_len = raw_len;
+                    entry.prefix_digest = full_digest;
+                    entry.last_seen = now;
+                    return (prefix_segments, current_rtk);
+                }
+                if raw_len == entry.prefix_len && full_digest == entry.prefix_digest {
+                    let last_enabled = entry
+                        .segments
+                        .last()
+                        .map_or(current_rtk, |seg| seg.rtk_enabled);
+                    if current_rtk == last_enabled {
+                        entry.last_seen = now;
+                        return (entry.segments.clone(), current_rtk);
+                    }
+                }
+            }
+        }
+
+        if !entries.contains_key(&affinity) && entries.len() >= self.max_entries {
+            entries.retain(|_, e| now.saturating_duration_since(e.last_seen) < self.ttl);
+            if entries.len() >= self.max_entries {
+                let oldest = entries
+                    .iter()
+                    .min_by_key(|(_, e)| e.last_seen)
+                    .map(|(k, _)| *k);
+                if let Some(oldest) = oldest {
+                    entries.remove(&oldest);
+                }
+            }
+        }
+
+        entries.insert(
+            affinity,
+            RtkWatermarkEntry {
+                prefix_len: raw_len,
+                prefix_digest: full_digest,
+                segments: vec![rrouter_rtk::PolicySegment {
+                    end: raw_len,
+                    rtk_enabled: current_rtk,
+                }],
+                last_seen: now,
+            },
+        );
+        (Vec::new(), current_rtk)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .len()
+    }
+}
+
 impl ProxyClients {
     fn get(&self, url: &str) -> Option<reqwest::Client> {
         let clients = self
@@ -92,6 +239,7 @@ pub struct AppState {
     pub dispatcher: Arc<rrouter_router::Dispatcher>,
     pub http: reqwest::Client,
     pub proxy_clients: ProxyClients,
+    pub rtk_watermarks: RtkWatermarks,
     pub config: ConfigSnapshot,
     pub started: Instant,
     pub oauth: rrouter_auth::OAuthFlows,
@@ -1468,6 +1616,79 @@ mod tests {
     }
 
     #[test]
+    fn rtk_watermarks_freeze_prefix_across_toggles_and_reset_on_edit() {
+        let table = RtkWatermarks::with_limits(8, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let turn1 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "read"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"}
+            ]
+        });
+        let (segs, tail) = table.resolve_and_update_at(42, &turn1, false, t0);
+        assert!(segs.is_empty());
+        assert!(!tail);
+
+        let turn2 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "read"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "tool", "tool_call_id": "t2", "content": "payload"}
+            ]
+        });
+        let (segs, tail) =
+            table.resolve_and_update_at(42, &turn2, true, t0 + Duration::from_secs(5));
+        assert_eq!(
+            segs,
+            vec![rrouter_rtk::PolicySegment {
+                end: 2,
+                rtk_enabled: false
+            }]
+        );
+        assert!(tail);
+
+        let turn3_edited = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "edited"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "tool", "tool_call_id": "t2", "content": "payload"},
+                {"role": "user", "content": "next"}
+            ]
+        });
+        let (segs, tail) =
+            table.resolve_and_update_at(42, &turn3_edited, true, t0 + Duration::from_secs(10));
+        assert!(segs.is_empty());
+        assert!(tail);
+    }
+
+    #[test]
+    fn rtk_watermarks_enforce_entry_cap_and_ttl_eviction() {
+        let table = RtkWatermarks::with_limits(2, Duration::from_secs(30));
+        let t0 = Instant::now();
+        let body = serde_json::json!({
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+
+        table.resolve_and_update_at(1, &body, true, t0);
+        table.resolve_and_update_at(2, &body, true, t0 + Duration::from_secs(1));
+        assert_eq!(table.len(), 2);
+
+        table.resolve_and_update_at(3, &body, true, t0 + Duration::from_secs(2));
+        assert_eq!(table.len(), 2);
+
+        let turn2 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"}
+            ]
+        });
+        let (segs, _) = table.resolve_and_update_at(2, &turn2, false, t0 + Duration::from_secs(60));
+        assert!(segs.is_empty(), "expired watermark must reset");
+    }
+
+    #[test]
     fn tokens_total_tracks_inserts_pruning_and_forget() {
         let counters = KeyCounters::default();
         let id = Uuid::new_v4();
@@ -1536,6 +1757,7 @@ mod tests {
             providers: RwLock::default(),
             concurrency: RwLock::new(None),
             proxy_clients: ProxyClients::default(),
+            rtk_watermarks: RtkWatermarks::default(),
             auth: crate::auth::Auth::load(&data_dir, false),
         };
         let (_, key) = state
