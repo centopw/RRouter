@@ -421,3 +421,176 @@ fn a_restart_fails_the_runs_it_left_active() {
         );
     });
 }
+
+#[test]
+fn eval_batch_counts_handle_subsets_duplicates_empty_and_read_pool() {
+    let dir = std::env::temp_dir().join(format!(
+        "rrouter-eval-batch-counts-{}-{}",
+        std::process::id(),
+        Uuid::new_v4()
+    ));
+    let db = dir.join("rrouter.db");
+    let store = Store::open(&db, None).expect("file store");
+    let rt = rt();
+    rt.block_on(async {
+        assert!(store
+            .eval_case_counts(None)
+            .await
+            .expect("empty all")
+            .is_empty());
+        assert!(store
+            .eval_case_counts(Some(&[]))
+            .await
+            .expect("empty slice")
+            .is_empty());
+        assert!(store
+            .eval_result_counts(&[])
+            .await
+            .expect("empty runs")
+            .is_empty());
+
+        let suite_a = store
+            .create_eval_suite("alpha", None, None)
+            .await
+            .expect("suite a");
+        let suite_b = store
+            .create_eval_suite("beta", None, None)
+            .await
+            .expect("suite b");
+        let suite_empty = store
+            .create_eval_suite("gamma", None, None)
+            .await
+            .expect("suite empty");
+
+        let case_a1 = store
+            .create_eval_case(suite_a.id, Some("a1"), "in1", Some("out1"))
+            .await
+            .expect("a1");
+        let case_a2 = store
+            .create_eval_case(suite_a.id, Some("a2"), "in2", Some("out2"))
+            .await
+            .expect("a2");
+        let case_b1 = store
+            .create_eval_case(suite_b.id, Some("b1"), "in3", Some("out3"))
+            .await
+            .expect("b1");
+
+        let run_a = store
+            .create_eval_run(suite_a.id, "openai/gpt-4.1", None)
+            .await
+            .expect("run a");
+        let run_b = store
+            .create_eval_run(suite_b.id, "openai/gpt-4.1", None)
+            .await
+            .expect("run b");
+        let run_empty = store
+            .create_eval_run(suite_a.id, "openai/gpt-4.1", None)
+            .await
+            .expect("run empty");
+
+        store
+            .insert_eval_result(
+                run_a.id,
+                case_a1.id,
+                Some("out1"),
+                Some(1.0),
+                Some(10),
+                None,
+            )
+            .await
+            .expect("r1");
+        store
+            .insert_eval_result(
+                run_a.id,
+                case_a2.id,
+                Some("out2"),
+                Some(1.0),
+                Some(12),
+                None,
+            )
+            .await
+            .expect("r2");
+        store
+            .insert_eval_result(
+                run_b.id,
+                case_b1.id,
+                Some("out3"),
+                Some(0.0),
+                Some(15),
+                None,
+            )
+            .await
+            .expect("r3");
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let writer_store = store.clone();
+        let holder = std::thread::spawn(move || {
+            let _guard = writer_store.lock_writer_for_test();
+            locked_tx.send(()).expect("signal locked");
+            release_rx.recv().expect("wait release");
+        });
+        locked_rx.recv().expect("writer locked");
+
+        let w0 = store.write_query_count();
+        let all_cases = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.eval_case_counts(None),
+        )
+        .await
+        .expect("eval_case_counts(None) must not block")
+        .expect("all cases");
+        let subset_cases = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.eval_case_counts(Some(&[suite_a.id, suite_a.id, suite_empty.id])),
+        )
+        .await
+        .expect("eval_case_counts(Some) must not block")
+        .expect("subset cases");
+        let result_counts = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.eval_result_counts(&[run_a.id, run_a.id, run_empty.id]),
+        )
+        .await
+        .expect("eval_result_counts must not block")
+        .expect("result counts");
+        let suites = tokio::time::timeout(std::time::Duration::from_secs(5), store.eval_suites())
+            .await
+            .expect("eval_suites must not block")
+            .expect("suites");
+        assert_eq!(store.write_query_count(), w0);
+
+        release_tx.send(()).expect("release");
+        holder.join().expect("join");
+
+        assert_eq!(suites.len(), 3);
+        assert_eq!(all_cases.get(&suite_a.id), Some(&2));
+        assert_eq!(all_cases.get(&suite_b.id), Some(&1));
+        assert_eq!(all_cases.get(&suite_empty.id), None);
+
+        assert_eq!(subset_cases.len(), 1);
+        assert_eq!(subset_cases.get(&suite_a.id), Some(&2));
+        assert_eq!(subset_cases.get(&suite_b.id), None);
+        assert_eq!(subset_cases.get(&suite_empty.id), None);
+
+        assert_eq!(result_counts.len(), 1);
+        assert_eq!(result_counts.get(&run_a.id), Some(&2));
+        assert_eq!(result_counts.get(&run_b.id), None);
+        assert_eq!(result_counts.get(&run_empty.id), None);
+
+        let r0 = store.read_query_count();
+        assert!(store
+            .eval_case_counts(Some(&[]))
+            .await
+            .expect("empty")
+            .is_empty());
+        assert!(store
+            .eval_result_counts(&[])
+            .await
+            .expect("empty")
+            .is_empty());
+        assert_eq!(store.read_query_count(), r0);
+    });
+    drop(store);
+    std::fs::remove_dir_all(&dir).ok();
+}

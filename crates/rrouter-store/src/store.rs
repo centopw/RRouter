@@ -1057,6 +1057,8 @@ pub struct Store {
     readers: Option<Arc<ReadPool>>,
     config_generation: Arc<AtomicU64>,
     credentials: Arc<CredentialCache>,
+    read_queries: Arc<AtomicU64>,
+    write_queries: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for Store {
@@ -1106,6 +1108,8 @@ impl Store {
             readers,
             config_generation: Arc::new(AtomicU64::new(0)),
             credentials: Arc::new(CredentialCache::default()),
+            read_queries: Arc::new(AtomicU64::new(0)),
+            write_queries: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -1141,6 +1145,18 @@ impl Store {
 
     pub fn config_generation(&self) -> u64 {
         self.config_generation.load(Ordering::Acquire)
+    }
+
+    pub fn read_query_count(&self) -> u64 {
+        self.read_queries.load(Ordering::Relaxed)
+    }
+
+    pub fn write_query_count(&self) -> u64 {
+        self.write_queries.load(Ordering::Relaxed)
+    }
+
+    pub fn lock_writer_for_test(&self) -> impl Drop + '_ {
+        self.conn()
     }
 
     pub(crate) fn bump_config(&self) {
@@ -6262,6 +6278,7 @@ where
     T: Send + 'static,
     F: FnOnce(&Store) -> Result<T> + Send + 'static,
 {
+    store.write_queries.fetch_add(1, Ordering::Relaxed);
     let store = store.clone();
     finish(tokio::task::spawn_blocking(move || f(&store)).await)
 }
@@ -6271,6 +6288,7 @@ where
     T: Send + 'static,
     F: FnOnce(&Store, &Sql) -> Result<T> + Send + 'static,
 {
+    store.read_queries.fetch_add(1, Ordering::Relaxed);
     let store = store.clone();
     finish(
         tokio::task::spawn_blocking(move || match &store.readers {

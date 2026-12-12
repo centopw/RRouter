@@ -331,8 +331,7 @@ impl Store {
     }
 
     pub async fn team_members(&self, team_id: Uuid) -> Result<Vec<TeamMember>> {
-        crate::store::db(self, move |s| -> Result<Vec<TeamMember>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<TeamMember>> {
             let mut stmt = conn
                 .prepare(
                     "SELECT team_id, user_id, role, created_at FROM team_members \
@@ -344,6 +343,29 @@ impl Store {
                 .map_err(migrations::db_err)?;
             rows.map(|r| r.map_err(migrations::db_err)).collect()
         })
+        .await
+    }
+
+    pub async fn team_member_counts(&self) -> Result<std::collections::HashMap<Uuid, usize>> {
+        crate::store::db_read(
+            self,
+            move |_s, conn| -> Result<std::collections::HashMap<Uuid, usize>> {
+                let mut stmt = conn
+                    .prepare("SELECT team_id, count(*) FROM team_members GROUP BY team_id")
+                    .map_err(migrations::db_err)?;
+                let rows = stmt
+                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                    .map_err(migrations::db_err)?;
+                let mut out = std::collections::HashMap::new();
+                for row in rows {
+                    let (raw, count) = row.map_err(migrations::db_err)?;
+                    if let Ok(id) = Uuid::parse_str(&raw) {
+                        out.insert(id, usize::try_from(count).unwrap_or(0));
+                    }
+                }
+                Ok(out)
+            },
+        )
         .await
     }
 
