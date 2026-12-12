@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::hash::Hash;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use rrouter_core::{Dialect, Error, Result};
 use rrouter_store::{AccountQuotaState, Connection, ConnectionScope, Store};
@@ -704,12 +705,164 @@ impl ConfigSnapshot {
     }
 }
 
+pub const DEFAULT_LEASE_TTL_SECS: u64 = 300;
+
+pub const DEFAULT_LEASE_MAX_ENTRIES: usize = 4096;
+
+pub const DEFAULT_HEADROOM_HYSTERESIS_DELTA: f64 = 0.15;
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LeaseConfig {
+    pub ttl_secs: u64,
+    pub max_entries: usize,
+    pub headroom_hysteresis_delta: f64,
+}
+
+impl Default for LeaseConfig {
+    fn default() -> Self {
+        Self {
+            ttl_secs: DEFAULT_LEASE_TTL_SECS,
+            max_entries: DEFAULT_LEASE_MAX_ENTRIES,
+            headroom_hysteresis_delta: DEFAULT_HEADROOM_HYSTERESIS_DELTA,
+        }
+    }
+}
+
+impl LeaseConfig {
+    pub fn sanitized(self) -> Self {
+        let headroom_hysteresis_delta = if self.headroom_hysteresis_delta.is_finite() {
+            self.headroom_hysteresis_delta.clamp(0.0, 1.0)
+        } else {
+            DEFAULT_HEADROOM_HYSTERESIS_DELTA
+        };
+        Self {
+            ttl_secs: self.ttl_secs,
+            max_entries: self.max_entries.max(1),
+            headroom_hysteresis_delta,
+        }
+    }
+}
+
+struct AtomicLeaseConfig {
+    ttl_secs: AtomicU64,
+    max_entries: AtomicUsize,
+    headroom_hysteresis_bits: AtomicU64,
+}
+
+impl AtomicLeaseConfig {
+    fn new(config: LeaseConfig) -> Self {
+        let config = config.sanitized();
+        Self {
+            ttl_secs: AtomicU64::new(config.ttl_secs),
+            max_entries: AtomicUsize::new(config.max_entries),
+            headroom_hysteresis_bits: AtomicU64::new(config.headroom_hysteresis_delta.to_bits()),
+        }
+    }
+
+    fn load(&self) -> LeaseConfig {
+        LeaseConfig {
+            ttl_secs: self.ttl_secs.load(Ordering::Relaxed),
+            max_entries: self.max_entries.load(Ordering::Relaxed),
+            headroom_hysteresis_delta: f64::from_bits(
+                self.headroom_hysteresis_bits.load(Ordering::Relaxed),
+            ),
+        }
+    }
+
+    fn store(&self, config: LeaseConfig) {
+        let config = config.sanitized();
+        self.ttl_secs.store(config.ttl_secs, Ordering::Relaxed);
+        self.max_entries
+            .store(config.max_entries, Ordering::Relaxed);
+        self.headroom_hysteresis_bits.store(
+            config.headroom_hysteresis_delta.to_bits(),
+            Ordering::Relaxed,
+        );
+    }
+}
+
+struct LeaseEntry<V> {
+    value: V,
+    inserted_at: Instant,
+    expires_at: Instant,
+}
+
+struct LeaseTable<K, V> {
+    entries: RwLock<HashMap<K, LeaseEntry<V>>>,
+}
+
+impl<K, V> Default for LeaseTable<K, V> {
+    fn default() -> Self {
+        Self {
+            entries: RwLock::new(HashMap::new()),
+        }
+    }
+}
+
+impl<K: Eq + Hash + Clone, V: Copy> LeaseTable<K, V> {
+    fn get(&self, key: &K) -> Option<V> {
+        let now = Instant::now();
+        let entries = self.entries.read().unwrap_or_else(|p| p.into_inner());
+        entries
+            .get(key)
+            .filter(|entry| now < entry.expires_at)
+            .map(|entry| entry.value)
+    }
+
+    fn insert_with_ttl(&self, key: K, value: V, ttl: Duration, max_entries: usize) {
+        if ttl.is_zero() || max_entries == 0 {
+            return;
+        }
+        let now = Instant::now();
+        let expires_at = now.checked_add(ttl).unwrap_or(now);
+        let mut entries = self.entries.write().unwrap_or_else(|p| p.into_inner());
+        if entries.len() >= max_entries && !entries.contains_key(&key) {
+            entries.retain(|_, entry| now < entry.expires_at);
+            while entries.len() >= max_entries {
+                let oldest = entries
+                    .iter()
+                    .min_by_key(|(_, entry)| entry.inserted_at)
+                    .map(|(oldest_key, _)| oldest_key.clone());
+                match oldest {
+                    Some(oldest_key) => {
+                        entries.remove(&oldest_key);
+                    }
+                    None => break,
+                }
+            }
+        }
+        entries.insert(
+            key,
+            LeaseEntry {
+                value,
+                inserted_at: now,
+                expires_at,
+            },
+        );
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries.read().unwrap_or_else(|p| p.into_inner()).len()
+    }
+}
+
+fn lease_scope(model: &str, team_id: Option<Uuid>) -> String {
+    match team_id {
+        Some(team) => format!("{team}:{model}"),
+        None => model.to_string(),
+    }
+}
+
 pub struct Planner {
     cursor: AtomicU64,
     free: FreeRotation,
     busy: Arc<Busy>,
     windows: Arc<WindowsCache>,
     config: Arc<ConfigCache>,
+    lease_config: AtomicLeaseConfig,
+    leases: LeaseTable<(u64, String), Uuid>,
+    combo_leases: LeaseTable<(u64, String), usize>,
 }
 
 #[derive(Debug, Default)]
@@ -777,6 +930,9 @@ impl Planner {
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
             config: Arc::new(ConfigCache::default()),
+            lease_config: AtomicLeaseConfig::new(LeaseConfig::default()),
+            leases: LeaseTable::default(),
+            combo_leases: LeaseTable::default(),
         }
     }
 
@@ -787,7 +943,69 @@ impl Planner {
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
             config: Arc::new(ConfigCache::default()),
+            lease_config: AtomicLeaseConfig::new(LeaseConfig::default()),
+            leases: LeaseTable::default(),
+            combo_leases: LeaseTable::default(),
         }
+    }
+
+    pub fn set_lease_config(&self, config: LeaseConfig) {
+        self.lease_config.store(config);
+    }
+
+    pub fn lease_config(&self) -> LeaseConfig {
+        self.lease_config.load()
+    }
+
+    pub fn record_lease(
+        &self,
+        affinity: u64,
+        model: &str,
+        team_id: Option<Uuid>,
+        connection: Uuid,
+    ) {
+        if is_anonymous_connection(connection) {
+            return;
+        }
+        let cfg = self.lease_config.load();
+        if cfg.ttl_secs == 0 {
+            return;
+        }
+        self.leases.insert_with_ttl(
+            (affinity, lease_scope(model, team_id)),
+            connection,
+            Duration::from_secs(cfg.ttl_secs),
+            cfg.max_entries,
+        );
+    }
+
+    pub fn lookup_lease(&self, affinity: u64, model: &str, team_id: Option<Uuid>) -> Option<Uuid> {
+        let cfg = self.lease_config.load();
+        if cfg.ttl_secs == 0 {
+            return None;
+        }
+        self.leases.get(&(affinity, lease_scope(model, team_id)))
+    }
+
+    pub fn record_combo_lease(&self, affinity: u64, combo_name: &str, index: usize) {
+        let cfg = self.lease_config.load();
+        if cfg.ttl_secs == 0 {
+            return;
+        }
+        self.combo_leases.insert_with_ttl(
+            (affinity, combo_name.to_string()),
+            index,
+            Duration::from_secs(cfg.ttl_secs),
+            cfg.max_entries,
+        );
+    }
+
+    pub fn lookup_combo_lease(&self, affinity: u64, combo_name: &str) -> Option<usize> {
+        let cfg = self.lease_config.load();
+        if cfg.ttl_secs == 0 {
+            return None;
+        }
+        self.combo_leases.get(&(affinity, combo_name.to_string()))
     }
 
     pub fn enter_busy(&self, connection: Uuid) -> BusyGuard {
@@ -1140,8 +1358,14 @@ impl Planner {
                         free_order(group, &self.free, default_rpm);
                     } else {
                         match strategy {
-                            Strategy::Priority | Strategy::Cheapest => rotate(group, offset),
-                            Strategy::Weighted => weighted_order(group, offset),
+                            Strategy::Priority | Strategy::Cheapest => match affinity {
+                                Some(key) => rendezvous_order(group, key, false),
+                                None => rotate(group, offset),
+                            },
+                            Strategy::Weighted => match affinity {
+                                Some(key) => rendezvous_order(group, key, true),
+                                None => weighted_order(group, offset),
+                            },
                             Strategy::LeastLatency => latency_order(group, &latencies),
                             Strategy::LeastBusy => busy_order(group, &busy),
                             Strategy::UsageBased => usage_order(group, &usage),
@@ -1277,8 +1501,34 @@ impl Planner {
                 }
             }
         }
+        let leased = match &free {
+            Some(plan) if plan.knobs.prefer == FreePrefer::Spread => None,
+            Some(plan) => affinity
+                .and_then(|aff| self.lookup_lease(aff, &dispatched, team))
+                .filter(|id| {
+                    let rpm = connections
+                        .iter()
+                        .find(|c| c.id == *id)
+                        .and_then(|c| c.credentials.free_rpm)
+                        .or(plan.knobs.per_account_rpm);
+                    self.free.admit(*id, rpm)
+                }),
+            None => affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team)),
+        };
+        if let Some(leased_id) = leased {
+            promote_leased(&mut candidates, leased_id);
+        }
         if !utilization.is_empty() {
-            headroom_order(&mut candidates, &utilization);
+            let reserve_threshold =
+                (reserve_percent > 0.0).then(|| reserve_percent.clamp(0.0, 100.0) / 100.0);
+            let hysteresis = self.lease_config.load().headroom_hysteresis_delta;
+            headroom_order(
+                &mut candidates,
+                &utilization,
+                leased,
+                reserve_threshold,
+                hysteresis,
+            );
         }
 
         if let Some(rule) = req.canary {
@@ -1928,8 +2178,10 @@ fn usage_order(group: &mut [&Connection], usage: &HashMap<Uuid, u64>) {
     });
 }
 
-fn headroom_order(candidates: &mut [Candidate], headroom: &HashMap<Uuid, f64>) {
-    let utilization = |c: &Candidate| headroom.get(&c.connection).copied().unwrap_or(0.0);
+fn promote_leased(candidates: &mut [Candidate], leased: Uuid) {
+    let Some(min_priority) = candidates.iter().map(|c| c.priority).min() else {
+        return;
+    };
     let mut start = 0;
     while start < candidates.len() {
         let priority = candidates[start].priority;
@@ -1937,8 +2189,100 @@ fn headroom_order(candidates: &mut [Candidate], headroom: &HashMap<Uuid, f64>) {
         while end < candidates.len() && candidates[end].priority == priority {
             end += 1;
         }
-        candidates[start..end].sort_by(|a, b| utilization(a).total_cmp(&utilization(b)));
+        if priority == min_priority {
+            if let Some(pos) = candidates[start..end]
+                .iter()
+                .position(|c| c.connection == leased)
+            {
+                candidates[start..=start + pos].rotate_right(1);
+                return;
+            }
+        }
         start = end;
+    }
+}
+
+fn headroom_order(
+    candidates: &mut [Candidate],
+    headroom: &HashMap<Uuid, f64>,
+    leased: Option<Uuid>,
+    reserve_threshold: Option<f64>,
+    hysteresis: f64,
+) {
+    let utilization = |c: &Candidate| headroom.get(&c.connection).copied().unwrap_or(0.0);
+    let min_priority = candidates.iter().map(|c| c.priority).min();
+    let hysteresis = if hysteresis.is_finite() {
+        hysteresis.clamp(0.0, 1.0)
+    } else {
+        DEFAULT_HEADROOM_HYSTERESIS_DELTA
+    };
+    let mut start = 0;
+    while start < candidates.len() {
+        let priority = candidates[start].priority;
+        let mut end = start + 1;
+        while end < candidates.len() && candidates[end].priority == priority {
+            end += 1;
+        }
+        let group = &mut candidates[start..end];
+        let keep_leased = leased
+            .filter(|_| Some(priority) == min_priority)
+            .and_then(|leased_id| group.iter().position(|c| c.connection == leased_id))
+            .filter(|&pos| {
+                let leased_util = utilization(&group[pos]);
+                let min_util = group.iter().map(&utilization).fold(f64::INFINITY, f64::min);
+                let over_reserve =
+                    reserve_threshold.is_some_and(|threshold| leased_util >= threshold);
+                let over_hysteresis = (leased_util - min_util) > hysteresis;
+                !over_reserve && !over_hysteresis
+            });
+        if let Some(pos) = keep_leased {
+            if pos > 0 {
+                group[0..=pos].rotate_right(1);
+            }
+            group[1..].sort_by(|a, b| utilization(a).total_cmp(&utilization(b)));
+        } else {
+            group.sort_by(|a, b| utilization(a).total_cmp(&utilization(b)));
+        }
+        start = end;
+    }
+}
+
+fn splitmix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^ (x >> 31)
+}
+
+fn rendezvous_hash(offset: u64, id: Uuid) -> u64 {
+    let (hi, lo) = id.as_u64_pair();
+    let mixed = splitmix64(offset ^ splitmix64(hi)) ^ splitmix64(lo.wrapping_add(offset));
+    splitmix64(mixed)
+}
+
+fn rendezvous_weight_score(offset: u64, id: Uuid, weight: u32) -> f64 {
+    let h = rendezvous_hash(offset, id);
+    let unit = ((h >> 11) as f64 + 0.5) / ((1u64 << 53) as f64);
+    let weight = f64::from(weight.max(1));
+    unit.ln() / weight
+}
+
+fn rendezvous_order(group: &mut [&Connection], offset: u64, weighted: bool) {
+    if group.len() < 2 {
+        return;
+    }
+    if weighted {
+        group.sort_by(|a, b| {
+            let sa = rendezvous_weight_score(offset, a.id, a.weight);
+            let sb = rendezvous_weight_score(offset, b.id, b.weight);
+            sb.total_cmp(&sa).then_with(|| a.id.cmp(&b.id))
+        });
+    } else {
+        group.sort_by(|a, b| {
+            let ha = rendezvous_hash(offset, a.id);
+            let hb = rendezvous_hash(offset, b.id);
+            hb.cmp(&ha).then_with(|| a.id.cmp(&b.id))
+        });
     }
 }
 
@@ -3237,6 +3581,305 @@ mod tests {
         assert_eq!(
             Planner::new().expand_entry_with(&catalog(), "openai/gpt-4.1", &providers),
             vec![("openai".to_string(), "gpt-4.1".to_string(), true)]
+        );
+    }
+
+    #[tokio::test]
+    async fn lease_pins_account_across_all_strategies_when_metrics_shift() {
+        let store = store_with(&[("openai", 0, 100), ("openai", 0, 100)]).await;
+        let conns = store.list_connections(None).await.expect("connections");
+        let (first, second) = (conns[0].id, conns[1].id);
+        let planner = Planner::new();
+        let affinity = 0xdead_beef_u64;
+        planner.record_lease(affinity, "openai/gpt-4.1", None, first);
+
+        let _busy_a = planner.enter_busy(first);
+        let _busy_b = planner.enter_busy(first);
+
+        let ts = now_unix();
+        store
+            .record_usage(&rrouter_store::UsageRecord {
+                ts,
+                request_id: Some(Uuid::new_v4()),
+                provider: "openai".to_string(),
+                model: "gpt-4.1".to_string(),
+                connection_id: Some(first),
+                latency_ms: 9_000,
+                output_tokens: 50_000,
+                status: 200,
+                ..rrouter_store::UsageRecord::default()
+            })
+            .await
+            .expect("usage first");
+        store
+            .record_usage(&rrouter_store::UsageRecord {
+                ts,
+                request_id: Some(Uuid::new_v4()),
+                provider: "openai".to_string(),
+                model: "gpt-4.1".to_string(),
+                connection_id: Some(second),
+                latency_ms: 5,
+                output_tokens: 1,
+                status: 200,
+                ..rrouter_store::UsageRecord::default()
+            })
+            .await
+            .expect("usage second");
+        store.set_connection_weight(first, 1).await.expect("w1");
+        store.set_connection_weight(second, 99).await.expect("w2");
+
+        for strategy in [
+            Strategy::Priority,
+            Strategy::Weighted,
+            Strategy::LeastLatency,
+            Strategy::LeastBusy,
+            Strategy::UsageBased,
+            Strategy::Cheapest,
+        ] {
+            let mut req = PlanRequest::new("openai/gpt-4.1");
+            req.affinity = Some(affinity);
+            req.strategy = strategy;
+            let plan = planner.plan(&catalog(), &store, req).await.expect("plan");
+            assert_eq!(
+                plan.candidates[0].connection, first,
+                "{strategy:?} must keep leased account first"
+            );
+        }
+
+        let free_store = Store::open_in_memory().expect("free store");
+        let mut free_ids = Vec::new();
+        for idx in 0..2 {
+            let conn = free_store
+                .create_connection(
+                    "openai",
+                    "api_key",
+                    Credentials {
+                        api_key: Some(format!("free-{idx}")),
+                        free_mode: true,
+                        ..Credentials::default()
+                    },
+                    None,
+                )
+                .await
+                .expect("free conn");
+            free_ids.push(conn.id);
+        }
+        free_store
+            .upsert_free_model(&rrouter_store::FreeModel {
+                provider: "openai".to_string(),
+                model: "gpt-4.1-mini".to_string(),
+                free: true,
+                price: None,
+                source: "manual".to_string(),
+                connection_id: None,
+                discovered_at: now_unix(),
+            })
+            .await
+            .expect("free model");
+        let free_planner = Planner::new();
+        let leased_free = free_ids[1];
+        let other_free = free_ids[0];
+        free_planner.free_rotation().note(leased_free);
+        free_planner.record_lease(affinity, "free", None, leased_free);
+        let mut spread_req = PlanRequest::new("free");
+        spread_req.affinity = Some(affinity);
+        let spread_plan = free_planner
+            .plan(&catalog(), &free_store, spread_req)
+            .await
+            .expect("free spread plan");
+        assert_eq!(
+            spread_plan.candidates[0].connection, other_free,
+            "FreeMode prefer=spread must rotate instead of pinning to the leased account"
+        );
+
+        free_store
+            .save_free_mode_config(
+                &serde_json::json!({ "version": 1 }),
+                &serde_json::json!({ "enabled": true, "prefer": "cheapest", "per_account_rpm": 2 }),
+            )
+            .await
+            .expect("free cheapest config");
+        let cheapest_planner = Planner::new();
+        cheapest_planner.free_rotation().note(leased_free);
+        cheapest_planner.record_lease(affinity, "free", None, leased_free);
+        let mut cheapest_req = PlanRequest::new("free");
+        cheapest_req.affinity = Some(affinity);
+        let cheapest_plan = cheapest_planner
+            .plan(&catalog(), &free_store, cheapest_req)
+            .await
+            .expect("free cheapest plan");
+        assert_eq!(
+            cheapest_plan.candidates[0].connection, leased_free,
+            "FreeMode prefer=cheapest must keep leased account first when under RPM cap"
+        );
+        let mut capped_req = PlanRequest::new("free");
+        capped_req.affinity = Some(affinity);
+        let capped_plan = cheapest_planner
+            .plan(&catalog(), &free_store, capped_req)
+            .await
+            .expect("free capped plan");
+        assert_eq!(
+            capped_plan.candidates[0].connection, other_free,
+            "FreeMode prefer=cheapest must yield when leased account hits RPM cap"
+        );
+    }
+
+    #[tokio::test]
+    async fn headroom_order_keeps_leased_within_hysteresis_and_yields_past_hysteresis_or_reserve() {
+        let store = store_with(&[("claude", 0, 100), ("claude", 0, 100)]).await;
+        let conns = store.list_connections(None).await.expect("connections");
+        let (leased_id, peer_id) = (conns[0].id, conns[1].id);
+        let planner = Planner::new();
+        planner.set_lease_config(LeaseConfig {
+            ttl_secs: 300,
+            max_entries: 64,
+            headroom_hysteresis_delta: 0.15,
+        });
+        let affinity = 777u64;
+        planner.record_lease(affinity, "claude/claude-sonnet-4-5", None, leased_id);
+
+        let mut req = PlanRequest::new("claude/claude-sonnet-4-5");
+        req.affinity = Some(affinity);
+
+        let mut within = CapacityHints::new();
+        within.insert(leased_id, hint(30.0));
+        within.insert(peer_id, hint(20.0));
+        let plan = planner
+            .plan_with_capacity(&catalog(), &store, req, Some(&within), 90.0)
+            .await
+            .expect("plan within hysteresis");
+        assert_eq!(
+            plan.candidates[0].connection, leased_id,
+            "10% gap is within 15% hysteresis"
+        );
+
+        let mut beyond = CapacityHints::new();
+        beyond.insert(leased_id, hint(50.0));
+        beyond.insert(peer_id, hint(20.0));
+        let plan = planner
+            .plan_with_capacity(&catalog(), &store, req, Some(&beyond), 90.0)
+            .await
+            .expect("plan beyond hysteresis");
+        assert_eq!(
+            plan.candidates[0].connection, peer_id,
+            "30% gap exceeds 15% hysteresis so leased yields"
+        );
+
+        let mut over_reserve = CapacityHints::new();
+        over_reserve.insert(leased_id, hint(95.0));
+        over_reserve.insert(peer_id, hint(92.0));
+        let plan = planner
+            .plan_with_capacity(&catalog(), &store, req, Some(&over_reserve), 90.0)
+            .await
+            .expect("plan over reserve");
+        assert_eq!(
+            plan.candidates[0].connection, peer_id,
+            "crossing reserve forces leased account to yield"
+        );
+    }
+
+    #[tokio::test]
+    async fn weighted_rendezvous_hashing_preserves_unleased_sessions_when_account_removed() {
+        let store = store_with(&[("openai", 0, 1), ("openai", 0, 2), ("openai", 0, 3)]).await;
+        let conns = store.list_connections(None).await.expect("connections");
+        let (a, b, removed) = (conns[0].id, conns[1].id, conns[2].id);
+        let planner = Planner::new();
+
+        let mut before: HashMap<u64, Uuid> = HashMap::new();
+        for key in 0..200u64 {
+            let mut req = PlanRequest::new("openai/gpt-4.1");
+            req.affinity = Some(key);
+            req.strategy = Strategy::Weighted;
+            let plan = planner.plan(&catalog(), &store, req).await.expect("plan");
+            before.insert(key, plan.candidates[0].connection);
+        }
+        assert!(before.values().any(|&id| id == a));
+        assert!(before.values().any(|&id| id == b));
+        assert!(before.values().any(|&id| id == removed));
+
+        store
+            .set_connection_active(removed, false)
+            .await
+            .expect("disable");
+
+        for (&key, &prev) in &before {
+            let mut req = PlanRequest::new("openai/gpt-4.1");
+            req.affinity = Some(key);
+            req.strategy = Strategy::Weighted;
+            let plan = planner.plan(&catalog(), &store, req).await.expect("plan");
+            let now = plan.candidates[0].connection;
+            assert_ne!(now, removed);
+            if prev != removed {
+                assert_eq!(
+                    now, prev,
+                    "unleased session {key} on surviving account must not remap"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn lease_table_evicts_oldest_when_full_and_disables_when_ttl_zero() {
+        let table: LeaseTable<(u64, String), Uuid> = LeaseTable::default();
+        let ttl = Duration::from_secs(60);
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let third = Uuid::new_v4();
+
+        table.insert_with_ttl((1, "m".to_string()), first, ttl, 2);
+        std::thread::sleep(Duration::from_millis(2));
+        table.insert_with_ttl((2, "m".to_string()), second, ttl, 2);
+        std::thread::sleep(Duration::from_millis(2));
+        table.insert_with_ttl((3, "m".to_string()), third, ttl, 2);
+
+        assert_eq!(table.len(), 2);
+        assert_eq!(table.get(&(1, "m".to_string())), None);
+        assert_eq!(table.get(&(2, "m".to_string())), Some(second));
+        assert_eq!(table.get(&(3, "m".to_string())), Some(third));
+
+        let planner = Planner::new();
+        planner.set_lease_config(LeaseConfig {
+            ttl_secs: 0,
+            max_entries: 64,
+            headroom_hysteresis_delta: 0.15,
+        });
+        planner.record_lease(99, "openai/gpt-4.1", None, first);
+        assert_eq!(planner.lookup_lease(99, "openai/gpt-4.1", None), None);
+        planner.record_combo_lease(99, "smart", 1);
+        assert_eq!(planner.lookup_combo_lease(99, "smart"), None);
+    }
+
+    #[tokio::test]
+    async fn lease_never_bypasses_quota_canary_or_policy() {
+        let store = store_with(&[("openai", 0, 100), ("together", 0, 100)]).await;
+        let conns = store.list_connections(None).await.expect("connections");
+        let (openai_id, together_id) = (conns[0].id, conns[1].id);
+        let planner = Planner::new();
+        let affinity = 55u64;
+        planner.record_lease(affinity, "canary-model", None, openai_id);
+
+        let rule = canary_rule(100);
+        let mut req = PlanRequest::new("canary-model");
+        req.affinity = Some(affinity);
+        req.canary = Some(&rule);
+        req.canary_seed = 42;
+        let plan = planner.plan(&catalog(), &store, req).await.expect("plan");
+        assert_eq!(
+            plan.candidates[0].connection, together_id,
+            "canary retains precedence over lease"
+        );
+
+        let policy = ProviderPolicy {
+            order: vec!["together".to_string(), "openai".to_string()],
+            ..ProviderPolicy::default()
+        };
+        let mut req = PlanRequest::new("canary-model");
+        req.affinity = Some(affinity);
+        req.policy = Some(&policy);
+        let plan = planner.plan(&catalog(), &store, req).await.expect("plan");
+        assert_eq!(
+            plan.candidates[0].connection, together_id,
+            "provider policy order retains precedence over lease"
         );
     }
 }

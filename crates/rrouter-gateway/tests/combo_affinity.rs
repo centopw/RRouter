@@ -256,3 +256,145 @@ async fn a_failing_first_member_falls_over_in_a_stable_order() {
         );
     }
 }
+
+#[tokio::test]
+async fn smart_combo_calls_router_model_once_and_reuses_pinned_member_until_lease_expires() {
+    let served = Arc::new(Mutex::new(Vec::<String>::new()));
+    let router_calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let served_clone = Arc::clone(&served);
+    let router_calls_clone = Arc::clone(&router_calls);
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let url = format!("http://{}", listener.local_addr().expect("addr"));
+    let upstream = Router::new().route(
+        "/v1/chat/completions",
+        post(move |Json(body): Json<Value>| {
+            let served = Arc::clone(&served_clone);
+            let router_calls = Arc::clone(&router_calls_clone);
+            async move {
+                let model = body["model"].as_str().unwrap_or_default().to_string();
+                let content = if model == "gpt-4.1-mini" {
+                    router_calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    r#"{"choice":"openai/gpt-4.2"}"#.to_string()
+                } else {
+                    served.lock().expect("served").push(model.clone());
+                    "ok".to_string()
+                };
+                (
+                    StatusCode::OK,
+                    Json(json!({
+                        "id": "chatcmpl-smart",
+                        "object": "chat.completion",
+                        "created": 1,
+                        "model": model,
+                        "choices": [{"index": 0, "message": {"role": "assistant", "content": content}, "finish_reason": "stop"}],
+                        "usage": {"prompt_tokens": 5, "completion_tokens": 3}
+                    })),
+                )
+            }
+        }),
+    );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, upstream).await;
+    });
+
+    let config = config();
+    let data_dir = support::TempDir::adopt(config.data_dir.clone());
+    let routing = rrouter_gateway::config::RoutingSettings {
+        session_lease_ttl_secs: 1,
+        ..rrouter_gateway::config::RoutingSettings::default()
+    };
+    let state = Arc::new(AppState {
+        store: Arc::new(Store::open_in_memory().expect("store")),
+        catalog: Arc::new(Catalog::builtin()),
+        refresher: Arc::new(rrouter_auth::Refresher::new(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .expect("client"),
+        )),
+        planner: Arc::new(Planner::new()),
+        dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
+        http: reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("client"),
+        config: rrouter_gateway::config::ConfigSnapshot::new(config).with_routing(routing),
+        started: std::time::Instant::now(),
+        oauth: rrouter_auth::OAuthFlows::new(),
+        counters: Default::default(),
+        envelope_drops: Default::default(),
+        providers: Default::default(),
+        concurrency: std::sync::RwLock::new(None),
+        proxy_clients: Default::default(),
+        auth: Auth::load(&data_dir, false),
+    });
+    state
+        .store
+        .create_connection(
+            "openai",
+            "api_key",
+            Credentials {
+                api_key: Some("test-key".into()),
+                base_url_override: Some(url),
+                ..Credentials::default()
+            },
+            Some("mock"),
+        )
+        .await
+        .expect("connection");
+    let members: Vec<String> = MEMBERS.iter().map(|m| format!("openai/{m}")).collect();
+    state
+        .store
+        .upsert_combo_with(
+            "smart",
+            &members,
+            ComboStrategy::Smart,
+            Some("openai/gpt-4.1-mini"),
+        )
+        .await
+        .expect("smart combo");
+
+    let router = app(state);
+    let send = |router: Router, prompt: &'static str| async move {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/v1/chat/completions")
+            .header("content-type", "application/json")
+            .header("x-rrouter-session", "smart-session-1")
+            .body(Body::from(
+                json!({
+                    "model": "smart",
+                    "messages": [{"role": "user", "content": prompt}]
+                })
+                .to_string(),
+            ))
+            .expect("request");
+        let res = router.oneshot(req).await.expect("oneshot");
+        assert_eq!(res.status(), StatusCode::OK);
+    };
+
+    send(router.clone(), "turn one").await;
+    send(router.clone(), "turn two").await;
+    send(router.clone(), "turn three").await;
+
+    assert_eq!(
+        router_calls.load(std::sync::atomic::Ordering::SeqCst),
+        1,
+        "router_model must be called only once while lease is active"
+    );
+    assert_eq!(
+        *served.lock().expect("served"),
+        vec!["gpt-4.2", "gpt-4.2", "gpt-4.2"]
+    );
+
+    tokio::time::sleep(Duration::from_millis(1100)).await;
+    send(router.clone(), "turn four after expiry").await;
+    assert_eq!(
+        router_calls.load(std::sync::atomic::Ordering::SeqCst),
+        2,
+        "router_model must be called again after lease expires"
+    );
+}

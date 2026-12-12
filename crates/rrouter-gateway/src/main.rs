@@ -590,13 +590,15 @@ async fn serve(
     let providers = rrouter_gateway::provider_catalog::ProviderCatalog::load(&store)
         .await
         .map_err(|e| format!("load providers: {e}"))?;
+    let planner = Arc::new(rrouter_router::Planner::with_free_rotation(
+        rrouter_router::FreeRotation::new(),
+    ));
+    planner.set_lease_config(routing.lease_config());
     let state = Arc::new(AppState {
         store,
         catalog: Arc::new(Catalog::builtin()),
         refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: Arc::new(rrouter_router::Planner::with_free_rotation(
-            rrouter_router::FreeRotation::new(),
-        )),
+        planner,
         dispatcher: Arc::new(dispatcher_with(&config, &routing)),
         http,
         proxy_clients: Default::default(),

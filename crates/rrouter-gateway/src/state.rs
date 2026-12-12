@@ -408,6 +408,7 @@ impl AppState {
         if outcome.applied {
             crate::probe::nudge_liveness_probe();
             self.sync_subsystems(&outcome.config);
+            self.sync_lease_config(routing);
             tracing::info!(
                 changed = ?outcome.plan.changed_fields().collect::<Vec<_>>(),
                 restart_required = ?outcome
@@ -444,6 +445,10 @@ impl AppState {
             );
         }
         outcome
+    }
+
+    pub fn sync_lease_config(&self, routing: &RoutingSettings) {
+        self.planner.set_lease_config(routing.lease_config());
     }
 
     fn sync_subsystems(&self, config: &Config) {

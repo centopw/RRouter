@@ -201,6 +201,9 @@ pub struct RoutingSettings {
     pub cache_breakpoints: bool,
     pub health_probe_interval_secs: u64,
     pub session_header: Option<String>,
+    pub session_lease_ttl_secs: u64,
+    pub session_lease_max_entries: usize,
+    pub headroom_hysteresis_delta: f64,
     pub budget_diversion_percent: u8,
     pub budget_diversion_model: Option<String>,
     pub rules: rrouter_router::RuleSet,
@@ -214,6 +217,9 @@ impl Default for RoutingSettings {
             cache_breakpoints: true,
             health_probe_interval_secs: DEFAULT_HEALTH_PROBE_INTERVAL_SECS,
             session_header: Some(DEFAULT_SESSION_HEADER.to_string()),
+            session_lease_ttl_secs: rrouter_router::DEFAULT_LEASE_TTL_SECS,
+            session_lease_max_entries: rrouter_router::DEFAULT_LEASE_MAX_ENTRIES,
+            headroom_hysteresis_delta: rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA,
             budget_diversion_percent: 0,
             budget_diversion_model: None,
             rules: rrouter_router::RuleSet::empty(),
@@ -222,6 +228,15 @@ impl Default for RoutingSettings {
 }
 
 impl RoutingSettings {
+    pub fn lease_config(&self) -> rrouter_router::LeaseConfig {
+        rrouter_router::LeaseConfig {
+            ttl_secs: self.session_lease_ttl_secs,
+            max_entries: self.session_lease_max_entries,
+            headroom_hysteresis_delta: self.headroom_hysteresis_delta,
+        }
+        .sanitized()
+    }
+
     pub fn plan_against(&self, candidate: &RoutingSettings) -> ReloadPlan {
         let mut plan = ReloadPlan::default();
         if self.failure_policy != candidate.failure_policy {
@@ -258,6 +273,30 @@ impl RoutingSettings {
                 "session_header",
                 describe_session_header(&self.session_header),
                 describe_session_header(&candidate.session_header),
+            );
+        }
+        if self.session_lease_ttl_secs != candidate.session_lease_ttl_secs {
+            push_changed(
+                &mut plan,
+                "session_lease_ttl_secs",
+                self.session_lease_ttl_secs.to_string(),
+                candidate.session_lease_ttl_secs.to_string(),
+            );
+        }
+        if self.session_lease_max_entries != candidate.session_lease_max_entries {
+            push_changed(
+                &mut plan,
+                "session_lease_max_entries",
+                self.session_lease_max_entries.to_string(),
+                candidate.session_lease_max_entries.to_string(),
+            );
+        }
+        if self.headroom_hysteresis_delta != candidate.headroom_hysteresis_delta {
+            push_changed(
+                &mut plan,
+                "headroom_hysteresis_delta",
+                self.headroom_hysteresis_delta.to_string(),
+                candidate.headroom_hysteresis_delta.to_string(),
             );
         }
         if self.budget_diversion_percent != candidate.budget_diversion_percent {
@@ -1296,6 +1335,30 @@ impl Config {
             MAX_HEALTH_PROBE_INTERVAL_SECS,
             &mut problems,
         ) as u64;
+        let session_lease_ttl_secs = clamped_var(
+            source.raw("session_lease_ttl_secs", "RROUTER_SESSION_LEASE_TTL_SECS"),
+            rrouter_router::DEFAULT_LEASE_TTL_SECS as usize,
+            0,
+            MAX_CACHE_TTL_SECS,
+            &mut problems,
+        ) as u64;
+        let session_lease_max_entries = clamped_var(
+            source.raw(
+                "session_lease_max_entries",
+                "RROUTER_SESSION_LEASE_MAX_ENTRIES",
+            ),
+            rrouter_router::DEFAULT_LEASE_MAX_ENTRIES,
+            1,
+            MAX_CACHE_ENTRIES,
+            &mut problems,
+        );
+        let headroom_hysteresis_delta = headroom_hysteresis_setting(
+            source.raw(
+                "headroom_hysteresis_delta",
+                "RROUTER_HEADROOM_HYSTERESIS_DELTA",
+            ),
+            &mut problems,
+        );
         let routing = RoutingSettings {
             failure_policy: file
                 .as_ref()
@@ -1311,6 +1374,9 @@ impl Config {
             cache_breakpoints,
             health_probe_interval_secs,
             session_header: session_header_setting(file.as_ref(), &mut problems),
+            session_lease_ttl_secs,
+            session_lease_max_entries,
+            headroom_hysteresis_delta,
             budget_diversion_percent: budget_diversion_percent_setting(
                 file.as_ref(),
                 &mut problems,
@@ -1626,6 +1692,19 @@ fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
             _ => {
                 problems.push(format!("{} must be a number in 0..=1", raw.describe()));
                 DEFAULT_SEMANTIC_THRESHOLD
+            }
+        },
+    }
+}
+
+fn headroom_hysteresis_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
+    match raw {
+        None => rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA,
+        Some(raw) => match raw.value.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => value,
+            _ => {
+                problems.push(format!("{} must be a number in 0..=1", raw.describe()));
+                rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA
             }
         },
     }
@@ -2372,7 +2451,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 39));
+        assert_eq!(loaded.sources.counts(), (0, 0, 42));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2550,7 +2629,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 36));
+        assert_eq!(sources.counts(), (1, 2, 39));
     }
 
     #[test]
@@ -2563,8 +2642,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 36));
-        assert_eq!(env + file + defaults, 39);
+        assert_eq!((env, file, defaults), (1, 2, 39));
+        assert_eq!(env + file + defaults, 42);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {
