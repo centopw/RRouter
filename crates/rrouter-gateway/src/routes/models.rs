@@ -1721,6 +1721,7 @@ mod tests {
             )),
             http,
             proxy_clients: Default::default(),
+            rtk_watermarks: Default::default(),
             config: crate::config::ConfigSnapshot::from(config),
             started: std::time::Instant::now(),
             oauth: rrouter_auth::OAuthFlows::new(),

@@ -262,6 +262,7 @@ async fn harness_with_token(admin_token: Option<&str>) -> Harness {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));

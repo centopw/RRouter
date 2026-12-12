@@ -99,6 +99,47 @@ dialect is one of the three chat families is covered; embeddings, Google Code As
 Qoder frames are never rewritten. Model replies are not compressed: output trimming is
 Caveman's job.
 
+### Cross-turn deduplication (`cross-turn-dedup`)
+
+Multi-turn agents often re-send identical tool outputs on later turns (for example, re-reading
+an unchanged file or diff). RTK scans non-error tool outputs above 500 bytes in chronological
+order using collision-resistant SHA-256 digests:
+
+- The earliest occurrence is kept intact (or compressed by its normal single-turn filter) so
+  earlier prompt prefixes remain stable.
+- Later identical occurrences are replaced with a compact deterministic back-reference marker
+  naming the earlier tool call ID and original byte size
+  (`[rtk: identical to earlier tool result <id> (<bytes> bytes)]`).
+- Cross-turn deduplication hits are reported under the `cross-turn-dedup` filter label and
+  their saved bytes are counted in `compression_events` and `rrouter_rtk_saved_bytes_total`.
+
+### `cache_control` preservation
+
+When a `tool_result` block, tool item, or inner text part carries an explicit non-null
+`cache_control` marker (such as Anthropic prompt caching breakpoints), RTK never mutates that
+block. Its payload hash is still indexed read-only so later unmarked duplicate tool outputs
+can reference it without altering the pinned block.
+
+### Session-pinned prefix watermark
+
+Changing `compression.rtk` or flipping `x-rrouter-rtk` mid-session would normally rewrite
+earlier turns and invalidate upstream prompt caches. To keep cached prefixes intact, the
+gateway maintains an in-memory, bounded, TTL-evicted session watermark table keyed by session
+affinity:
+
+- Each entry stores only message counts, a SHA-256 prefix digest, per-range policy booleans,
+  and a timestamp — never raw tool payload text, matching the counter-only privacy rule.
+- On continuation turns whose prefix digest matches the stored watermark, messages before the
+  watermark remain frozen under their original RTK policy while newly appended turns follow
+  the updated setting. When a session switches from RTK off to RTK on, frozen prefix messages
+  stay byte-identical and their tool output hashes are indexed read-only for deduplicating
+  later turns.
+- When a client truncates or edits earlier history so the prefix digest no longer matches the
+  stored watermark, the gateway resets that session's watermark and applies the current policy
+  cleanly.
+- Watermark state is in-memory per gateway process (not persisted across restarts or
+  replicated across replicas).
+
 ## Effectiveness
 
 Every request whose body actually changed writes one row to `compression_events`, so a
