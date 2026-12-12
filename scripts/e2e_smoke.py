@@ -15,26 +15,20 @@ import os
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 import time
+import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 RR = os.environ.get("RR", "target/release/rrouter")
-DATA = "/tmp/rrouter-e2e"
-UP = 21110
-GW = 21111
 
 
-def free(p):
-    s = socket.socket()
-    try:
-        s.connect(("127.0.0.1", p))
-        return False
-    except OSError:
-        return True
-    finally:
-        s.close()
+def free_port():
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
 
 
 class Upstream(BaseHTTPRequestHandler):
@@ -122,9 +116,9 @@ class Upstream(BaseHTTPRequestHandler):
         self.wfile.flush()
 
 
-def http(method, path, body=None, headers=None):
+def http(gw_port, method, path, body=None, headers=None):
     req = urllib.request.Request(
-        f"http://127.0.0.1:{GW}{path}",
+        f"http://127.0.0.1:{gw_port}{path}",
         data=None if body is None else json.dumps(body).encode(),
         headers={"content-type": "application/json", **(headers or {})},
         method=method,
@@ -134,145 +128,187 @@ def http(method, path, body=None, headers=None):
 
 
 def main():
-    assert free(UP) and free(GW), "ports busy"
-    os.system(f"rm -rf {DATA} && mkdir -p {DATA}")
-    srv = ThreadingHTTPServer(("127.0.0.1", UP), Upstream)
+    gw_port = free_port()
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Upstream)
+    up_port = srv.server_port
     threading.Thread(target=srv.serve_forever, daemon=True).start()
 
-    gw = subprocess.Popen(
-        [RR], env={**os.environ, "RROUTER_PORT": str(GW), "RROUTER_DATA_DIR": DATA,
-                   "RUST_LOG": "rrouter=warn"},
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-    )
     try:
-        for _ in range(100):
-            if not free(GW):
-                break
-            time.sleep(0.05)
+        with tempfile.TemporaryDirectory(prefix="rrouter-e2e-") as data_dir:
+            log_path = os.path.join(data_dir, "gateway.log")
+            gw = None
+            with open(log_path, "w+b") as log_file:
+                try:
+                    gw = subprocess.Popen(
+                        [RR],
+                        env={
+                            **os.environ,
+                            "RROUTER_PORT": str(gw_port),
+                            "RROUTER_DATA_DIR": data_dir,
+                            "RUST_LOG": "rrouter=warn",
+                        },
+                        stdout=log_file,
+                        stderr=subprocess.STDOUT,
+                    )
+                    ready = False
+                    for _ in range(120):
+                        if gw.poll() is not None:
+                            break
+                        try:
+                            with urllib.request.urlopen(
+                                f"http://127.0.0.1:{gw_port}/health", timeout=1
+                            ) as resp:
+                                if resp.status == 200:
+                                    ready = True
+                                    break
+                        except (OSError, urllib.error.URLError):
+                            time.sleep(0.1)
 
-        ok = True
+                    if not ready:
+                        log_file.flush()
+                        log_file.seek(0)
+                        logs = log_file.read().decode(errors="replace")
+                        reason = (
+                            f"exited with code {gw.returncode}"
+                            if gw.poll() is not None
+                            else "timed out waiting for /health"
+                        )
+                        print(f"FAIL  gateway startup ({reason})", file=sys.stderr)
+                        if logs:
+                            print("--- gateway logs ---", file=sys.stderr)
+                            print(logs, file=sys.stderr)
+                        return 1
 
-        def check(name, cond, detail=""):
-            nonlocal ok
-            print(("PASS  " if cond else "FAIL  ") + name + (f"  [{detail}]" if detail else ""))
-            ok = ok and cond
+                    ok = True
 
-        # --- register a dead account first, then a live one -----------------------
-        _, dead = http("POST", "/api/connections", {
-            "provider": "openai", "auth_type": "api_key", "name": "dead", "priority": 0,
-            "credentials": {"api_key": "dead-key", "base_url_override": f"http://127.0.0.1:{UP}/v1/chat/completions"},
-        })
-        _, live = http("POST", "/api/connections", {
-            "provider": "openai", "auth_type": "api_key", "name": "live", "priority": 10,
-            "credentials": {"api_key": "SECRET-E2E-XYZ", "base_url_override": f"http://127.0.0.1:{UP}/v1/chat/completions"},
-        })
-        dead_id, live_id = json.loads(dead)["id"], json.loads(live)["id"]
-        check("connections registered", bool(dead_id and live_id))
+                    def check(name, cond, detail=""):
+                        nonlocal ok
+                        print(("PASS  " if cond else "FAIL  ") + name + (f"  [{detail}]" if detail else ""))
+                        ok = ok and cond
 
-        # --- fallback: 401 on priority 0 -> next account --------------------------
-        t0 = time.time()
-        st, body = http("POST", "/v1/chat/completions", {
-            "model": "gpt-4.1", "messages": [{"role": "user", "content": "ping"}],
-        })
-        dt = (time.time() - t0) * 1000
-        check("fallback after 401 returns 200", st == 200, f"{dt:.0f} ms")
-        check("fallback latency budget < 2000 ms", dt < 2000, f"{dt:.0f} ms")
-        check("content served by live account", "pong" in body)
+                    # --- register a dead account first, then a live one -----------------------
+                    _, dead = http(gw_port, "POST", "/api/connections", {
+                        "provider": "openai", "auth_type": "api_key", "name": "dead", "priority": 0,
+                        "credentials": {"api_key": "dead-key", "base_url_override": f"http://127.0.0.1:{up_port}/v1/chat/completions"},
+                    })
+                    _, live = http(gw_port, "POST", "/api/connections", {
+                        "provider": "openai", "auth_type": "api_key", "name": "live", "priority": 10,
+                        "credentials": {"api_key": "SECRET-E2E-XYZ", "base_url_override": f"http://127.0.0.1:{up_port}/v1/chat/completions"},
+                    })
+                    dead_id, live_id = json.loads(dead)["id"], json.loads(live)["id"]
+                    check("connections registered", bool(dead_id and live_id))
 
-        # --- non-streaming content -------------------------------------------------
-        check("non-streaming body shape", json.loads(body)["choices"][0]["message"]["content"] == "pong")
+                    # --- fallback: 401 on priority 0 -> next account --------------------------
+                    t0 = time.time()
+                    st, body = http(gw_port, "POST", "/v1/chat/completions", {
+                        "model": "gpt-4.1", "messages": [{"role": "user", "content": "ping"}],
+                    })
+                    dt = (time.time() - t0) * 1000
+                    check("fallback after 401 returns 200", st == 200, f"{dt:.0f} ms")
+                    check("fallback latency budget < 2000 ms", dt < 2000, f"{dt:.0f} ms")
+                    check("content served by live account", "pong" in body)
 
-        # --- governance: no token material leaks -----------------------------------
-        _, conns = http("GET", "/api/connections")
-        check("admin API never returns api_key", "SECRET-E2E-XYZ" not in conns and "dead-key" not in conns)
+                    # --- non-streaming content -------------------------------------------------
+                    check("non-streaming body shape", json.loads(body)["choices"][0]["message"]["content"] == "pong")
 
-        # --- streaming: first frame before upstream finishes -----------------------
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{GW}/v1/chat/completions",
-            data=json.dumps({"model": "gpt-4.1", "stream": True,
-                             "messages": [{"role": "user", "content": "ping"}]}).encode(),
-            headers={"content-type": "application/json"}, method="POST")
-        t0 = time.time()
-        with urllib.request.urlopen(req, timeout=30) as r:
-            first = r.readline()
-            first_at = time.time() - t0
-        check("SSE first byte is a data frame", first.startswith(b"data:"), first[:40].decode(errors="replace"))
-        check("first frame arrives before upstream tail (streaming, not buffered)", first_at < 1.2,
-              f"{first_at*1000:.0f} ms")
+                    # --- governance: no token material leaks -----------------------------------
+                    _, conns = http(gw_port, "GET", "/api/connections")
+                    check("admin API never returns api_key", "SECRET-E2E-XYZ" not in conns and "dead-key" not in conns)
 
-        # --- Anthropic client, [OI]-speaking provider ------------------------------
-        req = urllib.request.Request(
-            f"http://127.0.0.1:{GW}/v1/messages",
-            data=json.dumps({"model": "gpt-4.1", "max_tokens": 64,
-                             "messages": [{"role": "user", "content": "ping"}]}).encode(),
-            headers={"content-type": "application/json",
-                     "anthropic-version": "2023-06-01"}, method="POST")
-        with urllib.request.urlopen(req, timeout=30) as r:
-            anth = json.loads(r.read())
-        check("anthropic dialect response shape", anth.get("type") == "message"
-              and isinstance(anth.get("content"), list), str(anth)[:90])
+                    # --- streaming: first frame before upstream finishes -----------------------
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{gw_port}/v1/chat/completions",
+                        data=json.dumps({"model": "gpt-4.1", "stream": True,
+                                         "messages": [{"role": "user", "content": "ping"}]}).encode(),
+                        headers={"content-type": "application/json"}, method="POST")
+                    t0 = time.time()
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        first = r.readline()
+                        first_at = time.time() - t0
+                    check("SSE first byte is a data frame", first.startswith(b"data:"), first[:40].decode(errors="replace"))
+                    check("first frame arrives before upstream tail (streaming, not buffered)", first_at < 1.2,
+                          f"{first_at*1000:.0f} ms")
 
-        # --- provider-native web search -------------------------------------------
-        st, search = http("POST", "/v1/search", {
-            "model": "openai", "query": "ping", "max_results": 2,
-        })
-        found = json.loads(search)
-        check("search returns a cited answer", st == 200 and found.get("answer", {}).get("text") == "pong",
-              str(found)[:100])
-        check("search expands the provider default", found.get("model") == "gpt-5-mini", found.get("model", ""))
-        check("search keeps the citation", found.get("results", [{}])[0].get("url") == "https://example.com/pong",
-              str(found.get("results", []))[:100])
+                    # --- Anthropic client, [OI]-speaking provider ------------------------------
+                    req = urllib.request.Request(
+                        f"http://127.0.0.1:{gw_port}/v1/messages",
+                        data=json.dumps({"model": "gpt-4.1", "max_tokens": 64,
+                                         "messages": [{"role": "user", "content": "ping"}]}).encode(),
+                        headers={"content-type": "application/json",
+                                 "anthropic-version": "2023-06-01"}, method="POST")
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        anth = json.loads(r.read())
+                    check("anthropic dialect response shape", anth.get("type") == "message"
+                          and isinstance(anth.get("content"), list), str(anth)[:90])
 
-        # --- model groups in /v1/models -------------------------------------------
-        st, preset = http("POST", "/api/model-presets", {
-            "name": "group-smoke",
-            "layout": {
-                "schema_version": 1,
-                "auto_include_new": True,
-                "groups": [
-                    {"id": "g-fast", "name": "Fast"},
-                    {"id": "provider:openai", "name": "OpenAI Bucket",
-                     "provider": "openai"},
-                ],
-                "items": [{
-                    "provider": "openai", "id": "gpt-4.1", "group": "g-fast",
-                    "position": 0, "visible": True,
-                }],
-            },
-        })
-        preset_id = json.loads(preset).get("id") if st == 201 else None
-        check("custom preset with groups created", isinstance(preset_id, str), str(preset)[:100])
-        if preset_id:
-            st, promoted = http("POST", f"/api/model-presets/{preset_id}/default", {})
-            check("group preset is the default", st == 200 and json.loads(promoted).get("is_default") is True,
-                  str(promoted)[:100])
-            st, listed = http("GET", "/v1/models")
-            models = json.loads(listed)
-            groups = models.get("groups") or []
-            gpt = next((m for m in models.get("data", []) if m.get("id") == "fast/oai/gpt-4.1"), {})
-            check("v1/models groups use the preset name and order",
-                  st == 200 and groups and groups[0].get("name") == "fast" and groups[0].get("slug") == "fast",
-                  str(groups)[:100])
-            check("v1/models assigns a model to its custom group",
-                  gpt.get("group") == "g-fast", str(gpt)[:100])
+                    # --- provider-native web search -------------------------------------------
+                    st, search = http(gw_port, "POST", "/v1/search", {
+                        "model": "openai", "query": "ping", "max_results": 2,
+                    })
+                    found = json.loads(search)
+                    check("search returns a cited answer", st == 200 and found.get("answer", {}).get("text") == "pong",
+                          str(found)[:100])
+                    check("search expands the provider default", found.get("model") == "gpt-5-mini", found.get("model", ""))
+                    check("search keeps the citation", found.get("results", [{}])[0].get("url") == "https://example.com/pong",
+                          str(found.get("results", []))[:100])
 
-        # --- credentials encrypted at rest ----------------------------------------
-        db = open(f"{DATA}/rrouter.db", "rb").read()
-        check("plaintext credential absent from DB file", b"SECRET-E2E-XYZ" not in db)
-        key_file = os.path.join(DATA, "master.key")
-        mode = oct(os.stat(key_file).st_mode & 0o777) if os.path.exists(key_file) else "missing"
-        check("key file 0600", mode == "0o600", mode)
+                    # --- model groups in /v1/models -------------------------------------------
+                    st, preset = http(gw_port, "POST", "/api/model-presets", {
+                        "name": "group-smoke",
+                        "layout": {
+                            "schema_version": 1,
+                            "auto_include_new": True,
+                            "groups": [
+                                {"id": "g-fast", "name": "Fast"},
+                                {"id": "provider:openai", "name": "OpenAI Bucket",
+                                 "provider": "openai"},
+                            ],
+                            "items": [{
+                                "provider": "openai", "id": "gpt-4.1", "group": "g-fast",
+                                "position": 0, "visible": True,
+                            }],
+                        },
+                    })
+                    preset_id = json.loads(preset).get("id") if st == 201 else None
+                    check("custom preset with groups created", isinstance(preset_id, str), str(preset)[:100])
+                    if preset_id:
+                        st, promoted = http(gw_port, "POST", f"/api/model-presets/{preset_id}/default", {})
+                        check("group preset is the default", st == 200 and json.loads(promoted).get("is_default") is True,
+                              str(promoted)[:100])
+                        st, listed = http(gw_port, "GET", "/v1/models")
+                        models = json.loads(listed)
+                        groups = models.get("groups") or []
+                        gpt = next((m for m in models.get("data", []) if m.get("id") == "fast/oai/gpt-4.1"), {})
+                        check("v1/models groups use the preset name and order",
+                              st == 200 and groups and groups[0].get("name") == "fast" and groups[0].get("slug") == "fast",
+                              str(groups)[:100])
+                        check("v1/models assigns a model to its custom group",
+                              gpt.get("group") == "g-fast", str(gpt)[:100])
 
-        # --- gateway API key enforcement, off by default --------------------------
-        _, health = http("GET", "/health")
-        check("health ok", json.loads(health)["ok"] is True)
+                    # --- credentials encrypted at rest ----------------------------------------
+                    db = open(os.path.join(data_dir, "rrouter.db"), "rb").read()
+                    check("plaintext credential absent from DB file", b"SECRET-E2E-XYZ" not in db)
+                    key_file = os.path.join(data_dir, "master.key")
+                    mode = oct(os.stat(key_file).st_mode & 0o777) if os.path.exists(key_file) else "missing"
+                    check("key file 0600", mode == "0o600", mode)
 
-        print("\nRESULT:", "ALL PASS" if ok else "FAILURES PRESENT")
-        return 0 if ok else 1
+                    # --- gateway API key enforcement, off by default --------------------------
+                    _, health = http(gw_port, "GET", "/health")
+                    check("health ok", json.loads(health)["ok"] is True)
+
+                    print("\nRESULT:", "ALL PASS" if ok else "FAILURES PRESENT")
+                    return 0 if ok else 1
+                finally:
+                    if gw is not None and gw.poll() is None:
+                        gw.terminate()
+                        try:
+                            gw.wait(timeout=10)
+                        except subprocess.TimeoutExpired:
+                            gw.kill()
+                            gw.wait()
     finally:
-        gw.terminate()
-        gw.wait(timeout=10)
         srv.shutdown()
+        srv.server_close()
 
 
 if __name__ == "__main__":
