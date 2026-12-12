@@ -89,6 +89,8 @@ impl Mock {
             .route("/v1/audio/voices", get(handle))
             .route("/backend-api/codex/responses", post(handle))
             .route("/backend-api/codex/responses/compact", post(handle))
+            .route("/v1internal:generateContent", post(handle))
+            .route("/v1internal:streamGenerateContent", post(handle))
             .with_state(mock.clone());
         tokio::spawn(async move {
             let _ = axum::serve(listener, router).await;
@@ -6086,13 +6088,47 @@ async fn cache_key_covers_temperature_and_model() {
     assert_eq!(mock.hits(), 3);
 }
 
+async fn wait_for_cache_entries(h: &Harness, expected: usize) -> Vec<rrouter_store::CacheEntry> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let entries = h.state.store.cache_entries().await.expect("entries");
+        if entries.len() == expected {
+            return entries;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected {expected} cache entries, got {}",
+            entries.len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+fn decode_sse_events(
+    dialect: rrouter_core::Dialect,
+    model: &str,
+    raw: &str,
+) -> Vec<rrouter_core::StreamEvent> {
+    let mut decoder = rrouter_translate::StreamDecoder::new(dialect, model);
+    let mut events = decoder.push(raw.as_bytes()).expect("decode sse");
+    events.extend(decoder.finish().expect("finish sse"));
+    events
+}
+
 #[tokio::test]
-async fn streamed_requests_never_use_the_cache() {
+async fn streamed_requests_populate_and_hit_the_cache() {
     let sse = || {
         MockReply::Sse(vec![
             SseStep {
                 wire: rrouter_core::sse::render_openai(
-                    &json!({"id":"c1","model":"mock-model","choices":[{"index":0,"delta":{"content":"A"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}).to_string(),
+                    &json!({"id":"c1","model":"mock-model","choices":[{"index":0,"delta":{"content":"Hel"},"finish_reason":null}]}).to_string(),
+                    None,
+                ),
+                await_gate: None,
+            },
+            SseStep {
+                wire: rrouter_core::sse::render_openai(
+                    &json!({"id":"c1","model":"mock-model","choices":[{"index":0,"delta":{"content":"lo"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":1}}).to_string(),
                     None,
                 ),
                 await_gate: None,
@@ -6106,21 +6142,574 @@ async fn streamed_requests_never_use_the_cache() {
 
     let mut body = openai_chat_body("gpt-4.1");
     body["stream"] = json!(true);
-    for _ in 0..2 {
-        let (status, headers, _) = h
-            .post_headers("/v1/chat/completions", body.clone(), &[])
-            .await;
-        assert_eq!(status, StatusCode::OK);
-        assert!(
-            headers.get("x-rrouter-cache").is_none(),
-            "streams carry no cache marker"
-        );
-    }
-    assert_eq!(
-        mock.hits(),
-        2,
-        "both streamed requests reached the upstream"
+    let (status, first_headers, first_wire) =
+        post_raw(&h, "/v1/chat/completions", body.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK, "{first_wire}");
+    assert_eq!(first_headers["x-rrouter-cache"], "miss");
+    assert_eq!(first_headers["content-type"], "text/event-stream");
+    assert_eq!(mock.hits(), 1);
+    let entries = wait_for_cache_entries(&h, 1).await;
+    assert!(entries[0].body.contains("\"rrouter_cache_version\":1"));
+
+    let (status, second_headers, second_wire) =
+        post_raw(&h, "/v1/chat/completions", body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{second_wire}");
+    assert_eq!(second_headers["x-rrouter-cache"], "hit");
+    assert_eq!(second_headers["content-type"], "text/event-stream");
+    assert_eq!(mock.hits(), 1, "second streaming request hit the cache");
+
+    let events = decode_sse_events(rrouter_core::Dialect::OpenAiChat, "gpt-4.1", &second_wire);
+    let text: String = events
+        .iter()
+        .filter_map(|ev| match ev {
+            rrouter_core::StreamEvent::TextDelta(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "Hello");
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::Done {
+            reason: rrouter_core::FinishReason::Stop,
+            ..
+        }
+    )));
+
+    let hit_id = request_id_of(&second_headers);
+    let row = h.usage_for(hit_id).await;
+    assert_eq!(row.status, 200);
+    assert!(
+        row.streamed,
+        "streaming cache hit must record streamed: true"
     );
+    assert_eq!(row.input_tokens, 0);
+    assert_eq!(row.output_tokens, 0);
+}
+
+#[tokio::test]
+async fn streamed_anthropic_and_responses_populate_and_hit_the_cache() {
+    let anthropic_wire = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_s1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":5,\"output_tokens\":0}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"salut\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let responses_wire = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_s1\",\"model\":\"gpt-4.1\"}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"world\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_s1\",\"usage\":{\"input_tokens\":3,\"output_tokens\":1}}}\n\n",
+    );
+    let mock = Mock::start(vec![
+        MockReply::Sse(vec![SseStep {
+            wire: anthropic_wire.to_string(),
+            await_gate: None,
+        }]),
+        MockReply::Sse(vec![SseStep {
+            wire: responses_wire.to_string(),
+            await_gate: None,
+        }]),
+    ])
+    .await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("claude", &mock).await;
+    h.connect("openai", &mock).await;
+
+    let msg_body = json!({
+        "model": "claude/sonnet-4-5",
+        "max_tokens": 64,
+        "stream": true,
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let (status, h1, _) = post_raw(&h, "/v1/messages", msg_body.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h1["x-rrouter-cache"], "miss");
+    wait_for_cache_entries(&h, 1).await;
+
+    let (status, h2, msg_hit) = post_raw(&h, "/v1/messages", msg_body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{msg_hit}");
+    assert_eq!(h2["x-rrouter-cache"], "hit");
+    assert_eq!(h2["content-type"], "text/event-stream");
+    let msg_events = decode_sse_events(
+        rrouter_core::Dialect::AnthropicMessages,
+        "sonnet-4-5",
+        &msg_hit,
+    );
+    assert!(msg_events
+        .iter()
+        .any(|ev| matches!(ev, rrouter_core::StreamEvent::TextDelta(t) if t == "salut")));
+
+    let resp_body = json!({
+        "model": "gpt-4.1",
+        "stream": true,
+        "input": "hello"
+    });
+    let (status, h3, _) = post_raw(&h, "/v1/responses", resp_body.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h3["x-rrouter-cache"], "miss");
+    wait_for_cache_entries(&h, 2).await;
+
+    let (status, h4, resp_hit) = post_raw(&h, "/v1/responses", resp_body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{resp_hit}");
+    assert_eq!(h4["x-rrouter-cache"], "hit");
+    assert_eq!(h4["content-type"], "text/event-stream");
+    let resp_events =
+        decode_sse_events(rrouter_core::Dialect::OpenAiResponses, "gpt-4.1", &resp_hit);
+    assert!(resp_events
+        .iter()
+        .any(|ev| matches!(ev, rrouter_core::StreamEvent::TextDelta(t) if t == "world")));
+    assert_eq!(mock.hits(), 2);
+}
+
+#[tokio::test]
+async fn streaming_and_non_streaming_share_one_canonical_cache_entry() {
+    let sse = MockReply::Sse(vec![
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_shared","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"from stream"},"finish_reason":"stop"}],"usage":{"prompt_tokens":3,"completion_tokens":2}}).to_string(),
+                None,
+            ),
+            await_gate: None,
+        },
+        SseStep {
+            wire: "data: [DONE]\n\n".to_string(),
+            await_gate: None,
+        },
+    ]);
+    let mock = Mock::start(vec![sse, openai_reply("from json")]).await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("openai", &mock).await;
+
+    let mut stream_req = json!({
+        "model": "gpt-4.1",
+        "stream": true,
+        "messages": [{"role": "user", "content": "prompt one"}]
+    });
+    let (status, h1, _) = post_raw(&h, "/v1/chat/completions", stream_req.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h1["x-rrouter-cache"], "miss");
+    wait_for_cache_entries(&h, 1).await;
+
+    stream_req["stream"] = json!(false);
+    let (status, h2, json_hit) = h
+        .post_headers("/v1/chat/completions", stream_req, &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{json_hit}");
+    assert_eq!(h2["x-rrouter-cache"], "hit");
+    assert_eq!(json_hit["choices"][0]["message"]["content"], "from stream");
+    assert_eq!(mock.hits(), 1);
+
+    let json_req = json!({
+        "model": "gpt-4.1",
+        "messages": [{"role": "user", "content": "prompt two"}]
+    });
+    let (status, h3, first_json) = h
+        .post_headers("/v1/chat/completions", json_req.clone(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first_json}");
+    assert_eq!(h3["x-rrouter-cache"], "miss");
+    assert_eq!(mock.hits(), 2);
+
+    let mut stream_hit_req = json_req;
+    stream_hit_req["stream"] = json!(true);
+    let (status, h4, sse_hit) = post_raw(&h, "/v1/chat/completions", stream_hit_req, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{sse_hit}");
+    assert_eq!(h4["x-rrouter-cache"], "hit");
+    assert_eq!(h4["content-type"], "text/event-stream");
+    assert_eq!(mock.hits(), 2);
+    let events = decode_sse_events(rrouter_core::Dialect::OpenAiChat, "gpt-4.1", &sse_hit);
+    let text: String = events
+        .iter()
+        .filter_map(|ev| match ev {
+            rrouter_core::StreamEvent::TextDelta(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "from json");
+}
+
+#[tokio::test]
+async fn thinking_signatures_tool_calls_and_opaque_blocks_survive_stream_cache() {
+    let anthropic_wire = concat!(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_rich\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"sonnet-4-5\",\"content\":[],\"usage\":{\"input_tokens\":10,\"output_tokens\":0}}}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"thinking\",\"thinking\":\"\",\"signature\":\"\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"step 1\"}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"sig_abc123\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":1,\"content_block\":{\"type\":\"redacted_thinking\",\"data\":\"opaque_blob\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":1}\n\n",
+        "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":2,\"content_block\":{\"type\":\"tool_use\",\"id\":\"toolu_1\",\"name\":\"lookup\",\"input\":{}}}\n\n",
+        "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":2,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"city\\\":\\\"NYC\\\"}\"}}\n\n",
+        "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":2}\n\n",
+        "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"tool_use\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":7}}\n\n",
+        "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n",
+    );
+    let responses_wire = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_rich\",\"model\":\"gpt-4.1\"}}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"compaction\",\"id\":\"cmp_1\",\"encrypted_content\":\"enc_xyz\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"get_time\",\"arguments\":\"\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":1,\"delta\":\"{\\\"tz\\\":\\\"UTC\\\"}\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_rich\",\"usage\":{\"input_tokens\":4,\"output_tokens\":3}}}\n\n",
+    );
+    let mock = Mock::start(vec![
+        MockReply::Sse(vec![SseStep {
+            wire: anthropic_wire.to_string(),
+            await_gate: None,
+        }]),
+        MockReply::Sse(vec![SseStep {
+            wire: responses_wire.to_string(),
+            await_gate: None,
+        }]),
+    ])
+    .await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("claude", &mock).await;
+    h.connect("openai", &mock).await;
+
+    let msg_body = json!({
+        "model": "claude/sonnet-4-5",
+        "max_tokens": 128,
+        "stream": true,
+        "messages": [{"role": "user", "content": "think and call tool"}]
+    });
+    let (status, _, _) = post_raw(&h, "/v1/messages", msg_body.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    wait_for_cache_entries(&h, 1).await;
+
+    let (status, headers, hit_wire) = post_raw(&h, "/v1/messages", msg_body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{hit_wire}");
+    assert_eq!(headers["x-rrouter-cache"], "hit");
+    let events = decode_sse_events(
+        rrouter_core::Dialect::AnthropicMessages,
+        "sonnet-4-5",
+        &hit_wire,
+    );
+    assert!(events
+        .iter()
+        .any(|ev| matches!(ev, rrouter_core::StreamEvent::ReasoningDelta(t) if t == "step 1")));
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::OpaqueItem(v)
+            if v.get("op").and_then(Value::as_str) == Some("signature")
+                && v.get("signature").and_then(Value::as_str) == Some("sig_abc123")
+    )));
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::OpaqueItem(v)
+            if v.get("op").and_then(Value::as_str) == Some("start")
+                && v.pointer("/block/type").and_then(Value::as_str) == Some("redacted_thinking")
+                && v.pointer("/block/data").and_then(Value::as_str) == Some("opaque_blob")
+    )));
+    assert!(events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::ToolCallStart { id, name, .. }
+            if id == "toolu_1" && name == "lookup"
+    )));
+    let tool_args: String = events
+        .iter()
+        .filter_map(|ev| match ev {
+            rrouter_core::StreamEvent::ToolCallArgsDelta { partial_json, .. } => {
+                Some(partial_json.as_str())
+            }
+            _ => None,
+        })
+        .collect();
+    let parsed_args: Value = serde_json::from_str(&tool_args).expect("valid tool json");
+    assert_eq!(parsed_args, json!({"city": "NYC"}));
+
+    let resp_body = json!({
+        "model": "gpt-4.1",
+        "stream": true,
+        "input": "compact and call tool"
+    });
+    let (status, _, _) = post_raw(&h, "/v1/responses", resp_body.clone(), &[]).await;
+    assert_eq!(status, StatusCode::OK);
+    wait_for_cache_entries(&h, 2).await;
+
+    let (status, headers, resp_hit) = post_raw(&h, "/v1/responses", resp_body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{resp_hit}");
+    assert_eq!(headers["x-rrouter-cache"], "hit");
+    let resp_events =
+        decode_sse_events(rrouter_core::Dialect::OpenAiResponses, "gpt-4.1", &resp_hit);
+    assert!(resp_events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::OpaqueItem(v)
+            if v.get("type").and_then(Value::as_str) == Some("compaction")
+                && v.get("encrypted_content").and_then(Value::as_str) == Some("enc_xyz")
+    )));
+    assert!(resp_events.iter().any(|ev| matches!(
+        ev,
+        rrouter_core::StreamEvent::ToolCallStart { id, name, .. }
+            if id == "call_1" && name == "get_time"
+    )));
+    assert_eq!(mock.hits(), 2);
+}
+
+#[tokio::test]
+async fn exact_cache_key_strips_volatile_fields_without_modifying_upstream_body() {
+    let mock = Mock::start(vec![openai_reply("normalized answer")]).await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("openai", &mock).await;
+
+    let req_a = json!({
+        "model": "gpt-4.1",
+        "messages": [{"role": "user", "content": "same prompt"}],
+        "user": "user-a",
+        "metadata": {"trace": "aaa"},
+        "prompt_cache_key": "key-a"
+    });
+    let req_b = json!({
+        "model": "gpt-4.1",
+        "messages": [{"role": "user", "content": "same prompt"}],
+        "user": "user-b",
+        "metadata": {"trace": "bbb"},
+        "prompt_cache_key": "key-b"
+    });
+
+    let (status, h1, first) = h.post_headers("/v1/chat/completions", req_a, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(h1["x-rrouter-cache"], "miss");
+    assert_eq!(mock.hits(), 1);
+    let sent = &mock.seen()[0];
+    assert_eq!(sent["user"], "user-a");
+    assert_eq!(sent["metadata"], json!({"trace": "aaa"}));
+    assert_eq!(sent["prompt_cache_key"], "key-a");
+
+    let (status, h2, second) = h.post_headers("/v1/chat/completions", req_b, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(h2["x-rrouter-cache"], "hit");
+    assert_eq!(second, first);
+    assert_eq!(mock.hits(), 1, "volatile fields must not miss exact cache");
+}
+
+#[tokio::test]
+async fn cacheable_primary_uses_cache_with_exempt_fallback_and_skips_write_on_fallback() {
+    let cca_reply = MockReply::Json(
+        200,
+        json!({
+            "response": {
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": "from exempt fallback"}]
+                    },
+                    "finishReason": "STOP"
+                }],
+                "usageMetadata": {
+                    "promptTokenCount": 4,
+                    "candidatesTokenCount": 3
+                }
+            }
+        }),
+    );
+    let primary_mock = Mock::start(vec![
+        openai_reply("from cacheable primary"),
+        MockReply::Json(502, json!({"error": {"message": "primary down"}})),
+    ])
+    .await;
+    let fallback_mock = Mock::start(vec![cca_reply]).await;
+    let mut cfg = cached_config(300, 100);
+    cfg.retry_attempts = 0;
+    let h = harness_with(cfg);
+    h.connect("openai", &primary_mock).await;
+    let mut extra = serde_json::Map::new();
+    extra.insert("project_id".into(), Value::from("proj-1"));
+    h.state
+        .store
+        .create_connection(
+            "google-antigravity",
+            "oauth",
+            rrouter_auth::Credentials {
+                access_token: Some("tok-cca".into()),
+                base_url_override: Some(fallback_mock.url()),
+                extra,
+                ..rrouter_auth::Credentials::default()
+            },
+            Some(rrouter_translate::google_cca::user_agent()),
+        )
+        .await
+        .expect("insert cca");
+    let (status, combo_resp) = h
+        .post(
+            "/api/combos",
+            json!({
+                "name": "mixed-cache",
+                "models": ["openai/gpt-4.1", "google-antigravity/gemini-2.5-pro"]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{combo_resp}");
+
+    let body_a = json!({
+        "model": "mixed-cache",
+        "messages": [{"role": "user", "content": "primary prompt"}]
+    });
+    let (status, h1, first) = h
+        .post_headers("/v1/chat/completions", body_a.clone(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(h1["x-rrouter-cache"], "miss");
+    assert_eq!(
+        first["choices"][0]["message"]["content"],
+        "from cacheable primary"
+    );
+
+    let (status, h2, second) = h.post_headers("/v1/chat/completions", body_a, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(h2["x-rrouter-cache"], "hit");
+    assert_eq!(second, first);
+    assert_eq!(
+        primary_mock.hits(),
+        1,
+        "cacheable primary served from cache despite exempt fallback"
+    );
+    assert_eq!(fallback_mock.hits(), 0);
+
+    let body_b = json!({
+        "model": "mixed-cache",
+        "messages": [{"role": "user", "content": "fallback prompt"}]
+    });
+    let (status, _, fallback) = h.post_headers("/v1/chat/completions", body_b, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{fallback}");
+    assert_eq!(
+        fallback["choices"][0]["message"]["content"],
+        "from exempt fallback"
+    );
+    assert_eq!(primary_mock.hits(), 2);
+    assert_eq!(fallback_mock.hits(), 1);
+    let entries = h.state.store.cache_entries().await.expect("entries");
+    assert_eq!(
+        entries.len(),
+        1,
+        "exempt fallback response must not be written to cache"
+    );
+    assert!(!entries[0].body.contains("from exempt fallback"));
+}
+
+#[tokio::test]
+async fn aborted_errored_blocked_and_oversized_streams_never_populate_cache() {
+    let oversized_text = "x".repeat(256);
+    let oversized_stream = MockReply::Sse(vec![
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_big","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":oversized_text},"finish_reason":"stop"}]}).to_string(),
+                None,
+            ),
+            await_gate: None,
+        },
+        SseStep {
+            wire: "data: [DONE]\n\n".to_string(),
+            await_gate: None,
+        },
+    ]);
+    let gate = Arc::new(tokio::sync::Notify::new());
+    let aborted_stream = MockReply::Sse(vec![
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_abrt","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"first"},"finish_reason":null}]}).to_string(),
+                None,
+            ),
+            await_gate: None,
+        },
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_abrt","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"second"},"finish_reason":"stop"}]}).to_string(),
+                None,
+            ),
+            await_gate: Some(Arc::clone(&gate)),
+        },
+    ]);
+    let blocked_stream = MockReply::Sse(vec![
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_blk","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"secret forbidden token"},"finish_reason":"stop"}]}).to_string(),
+                None,
+            ),
+            await_gate: None,
+        },
+        SseStep {
+            wire: "data: [DONE]\n\n".to_string(),
+            await_gate: None,
+        },
+    ]);
+    let truncated = MockReply::Sse(vec![SseStep {
+        wire: rrouter_core::sse::render_openai(
+            &json!({"id":"c_err","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"partial"},"finish_reason":null}]}).to_string(),
+            None,
+        ),
+        await_gate: None,
+    }]);
+
+    let mock = Mock::start(vec![oversized_stream, aborted_stream, blocked_stream]).await;
+    let mut cfg = cached_config(300, 100);
+    cfg.max_response_bytes = 64;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let (status, _, big_wire) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "big"}]}),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        big_wire.contains(&oversized_text),
+        "oversized stream must still complete without interruption"
+    );
+
+    let req = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "abort"}]})
+                .to_string(),
+        ))
+        .expect("req");
+    let res = h.router.clone().oneshot(req).await.expect("oneshot");
+    assert_eq!(res.status(), StatusCode::OK);
+    let mut stream = res.into_body().into_data_stream();
+    let first_chunk = futures_util::StreamExt::next(&mut stream)
+        .await
+        .expect("first chunk")
+        .expect("bytes");
+    assert!(String::from_utf8_lossy(&first_chunk).contains("first"));
+    drop(stream);
+    gate.notify_one();
+
+    let (key, key_id) = h.create_key().await;
+    h.patch_key(
+        &key_id,
+        json!({"guardrails": {"blocked": ["forbidden"], "scan_output": true}}),
+    )
+    .await;
+    let auth = format!("Bearer {key}");
+    let (status, _, blocked_wire) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "blk"}]}),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(blocked_wire.contains("output_blocked"));
+
+    let mock_err = Mock::start(vec![truncated]).await;
+    let h_err = harness_with(cached_config(300, 100));
+    h_err.connect("openai", &mock_err).await;
+    let (status, _, _) = post_raw(
+        &h_err,
+        "/v1/chat/completions",
+        json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "err"}]}),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    tokio::time::sleep(Duration::from_millis(50)).await;
     assert!(
         h.state
             .store
@@ -6128,8 +6717,116 @@ async fn streamed_requests_never_use_the_cache() {
             .await
             .expect("entries")
             .is_empty(),
-        "a stream is never stored"
+        "blocked, oversized, and aborted streams must leave cache empty"
     );
+    assert!(
+        h_err
+            .state
+            .store
+            .cache_entries()
+            .await
+            .expect("entries")
+            .is_empty(),
+        "errored stream must leave cache empty"
+    );
+}
+
+#[tokio::test]
+async fn legacy_raw_cache_entry_is_invalidated_and_replaced_with_versioned_envelope() {
+    let mock = Mock::start(vec![openai_reply("first"), openai_reply("fresh")]).await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("openai", &mock).await;
+    let body = openai_chat_body("gpt-4.1");
+
+    let (status, _, first) = h
+        .post_headers("/v1/chat/completions", body.clone(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let entries = h.state.store.cache_entries().await.expect("entries");
+    assert_eq!(entries.len(), 1);
+    let key = entries[0].key.clone();
+
+    let now = rrouter_gateway::now_unix();
+    h.state
+        .store
+        .cache_put(&key, &first.to_string(), now, now + 300, 100)
+        .await
+        .expect("seed legacy raw entry");
+
+    let (status, h2, second) = h
+        .post_headers("/v1/chat/completions", body.clone(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(h2["x-rrouter-cache"], "miss");
+    assert_eq!(second["choices"][0]["message"]["content"], "fresh");
+    assert_eq!(mock.hits(), 2);
+
+    let (status, h3, third) = h.post_headers("/v1/chat/completions", body, &[]).await;
+    assert_eq!(status, StatusCode::OK, "{third}");
+    assert_eq!(h3["x-rrouter-cache"], "hit");
+    assert_eq!(third["choices"][0]["message"]["content"], "fresh");
+    assert_eq!(mock.hits(), 2);
+}
+
+#[tokio::test]
+async fn streaming_cache_hit_applies_output_guardrails_and_pii_redaction() {
+    let mock = Mock::start(vec![openai_reply(
+        "contact alice@example.com for forbidden info",
+    )])
+    .await;
+    let h = harness_with(cached_config(300, 100));
+    h.connect("openai", &mock).await;
+
+    let (key, key_id) = h.create_key().await;
+    let auth = format!("Bearer {key}");
+    let body = json!({
+        "model": "gpt-4.1",
+        "messages": [{"role": "user", "content": "share contact"}]
+    });
+    let (status, h1, _) = h
+        .post_headers(
+            "/v1/chat/completions",
+            body.clone(),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(h1["x-rrouter-cache"], "miss");
+
+    h.patch_key(&key_id, json!({"guardrails": {"redact_pii": true}}))
+        .await;
+    let mut stream_body = body.clone();
+    stream_body["stream"] = json!(true);
+    let (status, h2, redacted_wire) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        stream_body.clone(),
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{redacted_wire}");
+    assert_eq!(h2["x-rrouter-cache"], "hit");
+    assert!(
+        !redacted_wire.contains("alice@example.com"),
+        "pii must be redacted before SSE synthesis: {redacted_wire}"
+    );
+    assert_eq!(mock.hits(), 1);
+
+    h.patch_key(
+        &key_id,
+        json!({"guardrails": {"blocked": ["forbidden"], "scan_output": true}}),
+    )
+    .await;
+    let (status, _, blocked_body) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        stream_body,
+        &[("authorization", &auth)],
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{blocked_body}");
+    assert!(blocked_body.contains("output_blocked"));
+    assert_eq!(mock.hits(), 1);
 }
 
 #[tokio::test]
@@ -9068,8 +9765,27 @@ async fn semantic_cache_never_matches_another_embedding_model() {
 }
 
 #[tokio::test]
-async fn semantic_cache_bypass_and_streams_skip_the_embedding() {
-    let mock = Mock::start(vec![openai_reply("bypassed"), openai_reply("streamed")]).await;
+async fn semantic_cache_bypass_skips_embedding_and_streams_use_semantic_cache() {
+    let sse = MockReply::Sse(vec![
+        SseStep {
+            wire: rrouter_core::sse::render_openai(
+                &json!({"id":"c_sem","model":"gpt-4.1","choices":[{"index":0,"delta":{"content":"streamed semantic"},"finish_reason":"stop"}],"usage":{"prompt_tokens":2,"completion_tokens":2}}).to_string(),
+                None,
+            ),
+            await_gate: None,
+        },
+        SseStep {
+            wire: "data: [DONE]\n\n".to_string(),
+            await_gate: None,
+        },
+    ]);
+    let mock = Mock::start(vec![
+        openai_reply("bypassed"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        sse,
+        embedding_reply(&[0.995, 0.005, 0.0]),
+    ])
+    .await;
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
 
@@ -9081,19 +9797,119 @@ async fn semantic_cache_bypass_and_streams_skip_the_embedding() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        mock.paths(),
+        vec!["/v1/chat/completions"],
+        "bypass must skip embedding call"
+    );
+
+    let (status, first_headers, first_wire) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "hello"}]}),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{first_wire}");
+    assert!(first_headers.get("x-rrouter-cache").is_none());
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let scope = rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            team_id: None,
+        };
+        let rows = h
+            .state
+            .store
+            .semantic_cache_scan(&scope, rrouter_gateway::now_unix(), 10)
+            .await
+            .expect("scan");
+        if !rows.is_empty() {
+            break;
+        }
+        assert!(Instant::now() < deadline, "semantic cache row not written");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+
+    let (status, hit_headers, hit_wire) = post_raw(
+        &h,
+        "/v1/chat/completions",
+        json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "hello there"}]}),
+        &[],
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{hit_wire}");
+    assert_eq!(hit_headers["x-rrouter-cache"], "semantic-hit");
+    assert_eq!(hit_headers["content-type"], "text/event-stream");
+    let events = decode_sse_events(rrouter_core::Dialect::OpenAiChat, "gpt-4.1", &hit_wire);
+    let text: String = events
+        .iter()
+        .filter_map(|ev| match ev {
+            rrouter_core::StreamEvent::TextDelta(t) => Some(t.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text, "streamed semantic");
+    let hit_id = request_id_of(&hit_headers);
+    assert!(h.usage_for(hit_id).await.streamed);
+}
+
+#[tokio::test]
+async fn semantic_cache_exempt_primary_skips_embedding() {
+    let cca_reply = MockReply::Json(
+        200,
+        json!({
+            "response": {
+                "candidates": [{
+                    "content": {
+                        "role": "model",
+                        "parts": [{"text": "exempt answer"}]
+                    },
+                    "finishReason": "STOP"
+                }],
+                "usageMetadata": {
+                    "promptTokenCount": 3,
+                    "candidatesTokenCount": 2
+                }
+            }
+        }),
+    );
+    let mock = Mock::start(vec![cca_reply]).await;
+    let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
+    h.connect("openai", &mock).await;
+    let mut extra = serde_json::Map::new();
+    extra.insert("project_id".into(), Value::from("proj-1"));
+    h.state
+        .store
+        .create_connection(
+            "google-antigravity",
+            "oauth",
+            rrouter_auth::Credentials {
+                access_token: Some("tok-cca".into()),
+                base_url_override: Some(mock.url()),
+                extra,
+                ..rrouter_auth::Credentials::default()
+            },
+            Some(rrouter_translate::google_cca::user_agent()),
+        )
+        .await
+        .expect("insert cca");
 
     let (status, headers, body) = h
         .post_headers(
             "/v1/chat/completions",
-            json!({"model": "gpt-4.1", "stream": true, "messages": [{"role": "user", "content": "hello"}]}),
+            json!({"model": "google-antigravity/gemini-2.5-pro", "messages": [{"role": "user", "content": "hello"}]}),
             &[],
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert!(headers.get("x-rrouter-cache").is_none());
     assert!(
-        mock.paths().iter().all(|path| path != "/v1/embeddings"),
-        "no embedding call for a bypass or a stream: {:?}",
+        mock.paths().iter().all(|p| p != "/v1/embeddings"),
+        "cache_exempt primary must skip embedding call: {:?}",
         mock.paths()
     );
 }
