@@ -364,20 +364,28 @@ fn git_status(input: &str) -> String {
 }
 
 fn build_output(input: &str) -> String {
-    use std::collections::HashMap;
+    use std::collections::{hash_map::Entry, HashMap};
+    let mut seen: HashMap<&str, usize> = HashMap::new();
     let mut unique: Vec<(&str, usize)> = Vec::new();
-    let mut index: HashMap<&str, usize> = HashMap::new();
     for line in input.lines() {
-        if let Some(&pos) = index.get(line) {
-            unique[pos].1 += 1;
-        } else {
-            index.insert(line, unique.len());
-            unique.push((line, 1));
+        let next_idx = seen.len();
+        match seen.entry(line) {
+            Entry::Occupied(entry) => {
+                let idx = *entry.get();
+                if idx < 200 {
+                    unique[idx].1 += 1;
+                }
+            }
+            Entry::Vacant(entry) => {
+                entry.insert(next_idx);
+                if next_idx < 200 {
+                    unique.push((line, 1));
+                }
+            }
         }
     }
     let mut out: Vec<String> = unique
         .iter()
-        .take(200)
         .map(|(line, count)| {
             if *count > 1 {
                 format!("{line}  ×{count}")
@@ -386,8 +394,8 @@ fn build_output(input: &str) -> String {
             }
         })
         .collect();
-    if unique.len() > 200 {
-        out.push(format!("… +{} unique lines", unique.len() - 200));
+    if seen.len() > 200 {
+        out.push(format!("… +{} unique lines", seen.len() - 200));
     }
     out.join("\n")
 }
@@ -614,6 +622,65 @@ mod tests {
             _ => panic!("tool result"),
         };
         assert!(text.contains("×120"), "{text}");
+    }
+
+    #[test]
+    fn build_output_preserves_order_counts_and_truncation() {
+        let mut lines: Vec<String> = Vec::new();
+        lines.push("Compiling alpha v0.1.0".to_string());
+        lines.push("warning: first warning".to_string());
+        for i in 0..198 {
+            lines.push(format!("Compiling crate-{i:03} v0.1.0"));
+        }
+        lines.push("warning: first warning".to_string());
+        lines.push("Compiling alpha v0.1.0".to_string());
+        for i in 0..25 {
+            lines.push(format!("Compiling extra-{i:03} v0.1.0"));
+        }
+        lines.push("Compiling extra-000 v0.1.0".to_string());
+        lines.push("warning: first warning".to_string());
+
+        let input = lines.join("\n");
+        let output = build_output(&input);
+        let out_lines: Vec<&str> = output.lines().collect();
+
+        assert_eq!(out_lines.len(), 201);
+        assert_eq!(out_lines[0], "Compiling alpha v0.1.0  ×2");
+        assert_eq!(out_lines[1], "warning: first warning  ×3");
+        assert_eq!(out_lines[2], "Compiling crate-000 v0.1.0");
+        assert_eq!(out_lines[199], "Compiling crate-197 v0.1.0");
+        assert_eq!(out_lines[200], "… +25 unique lines");
+
+        assert_eq!(build_output(""), "");
+        assert_eq!(
+            build_output("Compiling solo v0.1.0"),
+            "Compiling solo v0.1.0"
+        );
+    }
+
+    #[test]
+    fn build_output_handles_large_unique_log_fast() {
+        let input = (0..50_000)
+            .map(|i| format!("Compiling crate-{i:05} v0.1.0"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut request = request_with(&input, false);
+        let start = std::time::Instant::now();
+        let stats = compress_request(&mut request).expect("compressed");
+        let elapsed = start.elapsed();
+        eprintln!("build_output 50k unique lines elapsed: {elapsed:?}");
+
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        assert!(text.starts_with("Compiling crate-00000 v0.1.0\n"));
+        assert!(text.ends_with("… +49800 unique lines"));
+        assert_eq!(stats.filters, vec!["build-output"]);
+        assert!(
+            elapsed < std::time::Duration::from_millis(500),
+            "expected build_output compression to finish under 500ms, took {elapsed:?}"
+        );
     }
 
     #[test]
