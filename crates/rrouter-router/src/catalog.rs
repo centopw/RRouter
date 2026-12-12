@@ -115,9 +115,16 @@ const BUILTIN: &[ProviderRow] = &[
     (
         "codex",
         &[
+            ("gpt-6.3-astra", Some(128_000)),
+            ("gpt-6.2-astra", Some(128_000)),
+            ("gpt-6.2-sol", Some(128_000)),
+            ("gpt-6.1-sol", Some(128_000)),
+            ("gpt-6.1-terra", Some(128_000)),
+            ("gpt-6-astra", Some(128_000)),
             ("gpt-6-luna", Some(128_000)),
             ("gpt-6-sol", Some(128_000)),
             ("gpt-5.6-luna", Some(128_000)),
+            ("gpt-5.6-sol", Some(128_000)),
             ("gpt-5.6-terra", Some(128_000)),
             ("gpt-reserve", None),
         ],
