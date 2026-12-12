@@ -205,6 +205,7 @@ fn harness() -> Harness {
             semantic_embedding_model: None,
             semantic_cache_ttl_secs: 3600,
             semantic_cache_max_entries: 1000,
+            semantic_embedding_timeout_ms: 1500,
         }),
         started: Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),

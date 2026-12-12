@@ -4857,11 +4857,13 @@ fn usage_trace_id_roundtrips_and_absent_stays_null() {
     assert_eq!(row.trace_id, None, "no trace context means NULL");
 }
 
+#[allow(clippy::too_many_arguments)]
 fn semantic_entry(
     embedding_model: &str,
     provider: &str,
     model: &str,
-    team: Option<Uuid>,
+    scope_key: &str,
+    constraint_hash: &str,
     prompt: &str,
     body: &str,
     now: i64,
@@ -4871,7 +4873,9 @@ fn semantic_entry(
         embedding_model: embedding_model.to_string(),
         provider: provider.to_string(),
         model: model.to_string(),
-        team_id: team,
+        scope_key: scope_key.to_string(),
+        constraint_hash: constraint_hash.to_string(),
+        body_format: rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL.to_string(),
         embedding: vec![0, 0, 128, 63],
         body: body.to_string(),
         created_at: now,
@@ -4884,15 +4888,31 @@ fn semantic_cache_scan_is_scoped_and_expires() {
     let dir = TempDir::new("semantic-scope");
     let store = dir.store();
     let now = 1_700_000_000i64;
-    let team = Uuid::new_v4();
+    let key_a = Uuid::new_v4().to_string();
+    let key_b = Uuid::new_v4().to_string();
     rt().block_on(async {
+        let empty_scope = rrouter_store::SemanticCacheScope {
+            embedding_model: "text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: "c1",
+        };
+        assert!(
+            !store
+                .semantic_cache_has_live(&empty_scope, now)
+                .await
+                .expect("live check"),
+            "empty partition has no live rows"
+        );
         store
             .semantic_cache_put(
                 &semantic_entry(
                     "text-embedding-3-small",
                     "openai",
                     "gpt-4.1",
-                    None,
+                    "",
+                    "c1",
                     "hello",
                     "shared body",
                     now,
@@ -4907,38 +4927,81 @@ fn semantic_cache_scan_is_scoped_and_expires() {
                     "text-embedding-3-small",
                     "openai",
                     "gpt-4.1",
-                    Some(team),
+                    &key_a,
+                    "c1",
                     "hello",
-                    "team body",
+                    "key a body",
                     now,
                 ),
                 100,
             )
             .await
-            .expect("team put");
+            .expect("key a put");
+        store
+            .semantic_cache_put(
+                &semantic_entry(
+                    "text-embedding-3-small",
+                    "openai",
+                    "gpt-4.1",
+                    &key_a,
+                    "c2",
+                    "hello",
+                    "key a constraint 2",
+                    now,
+                ),
+                100,
+            )
+            .await
+            .expect("key a c2 put");
     });
 
-    let scan = |embedding_model: &'static str,
-                provider: &'static str,
-                model: &'static str,
-                team_id: Option<Uuid>,
+    let scan = |embedding_model: &str,
+                provider: &str,
+                model: &str,
+                scope_key: &str,
+                constraint_hash: &str,
                 at: i64| {
         let scope = rrouter_store::SemanticCacheScope {
             embedding_model,
             provider,
             model,
-            team_id,
+            scope_key,
+            constraint_hash,
         };
         rt().block_on(store.semantic_cache_scan(&scope, at, 64))
             .expect("scan")
     };
 
-    let shared = scan("text-embedding-3-small", "openai", "gpt-4.1", None, now);
+    let has_live = |scope_key: &str, constraint_hash: &str, at: i64| {
+        let scope = rrouter_store::SemanticCacheScope {
+            embedding_model: "text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key,
+            constraint_hash,
+        };
+        rt().block_on(store.semantic_cache_has_live(&scope, at))
+            .expect("has_live")
+    };
+
+    assert!(has_live("", "c1", now));
+    assert!(has_live(&key_a, "c1", now));
+    assert!(has_live(&key_a, "c2", now));
+    assert!(!has_live(&key_b, "c1", now));
+    assert!(!has_live(&key_a, "c3", now));
+    assert!(!has_live("", "c1", now + 61));
+
+    let shared = scan("text-embedding-3-small", "openai", "gpt-4.1", "", "c1", now);
     assert_eq!(shared.len(), 1);
-    let shared_body = rt()
+    let shared_hit = rt()
         .block_on(store.semantic_cache_claim_hit(shared[0].id, now))
-        .expect("claim shared");
-    assert_eq!(shared_body.as_deref(), Some("shared body"));
+        .expect("claim shared")
+        .expect("hit");
+    assert_eq!(shared_hit.body, "shared body");
+    assert_eq!(
+        shared_hit.body_format,
+        rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL
+    );
     let expired_claim = rt()
         .block_on(store.semantic_cache_claim_hit(shared[0].id, now + 61))
         .expect("claim expired");
@@ -4948,30 +5011,69 @@ fn semantic_cache_scan_is_scoped_and_expires() {
         .expect("claim missing");
     assert_eq!(missing_claim, None, "missing row returns None");
 
-    let team_rows = scan(
+    let key_a_rows = scan(
         "text-embedding-3-small",
         "openai",
         "gpt-4.1",
-        Some(team),
+        &key_a,
+        "c1",
         now,
     );
-    assert_eq!(team_rows.len(), 1, "the team sees its own row");
-    let team_body = rt()
-        .block_on(store.semantic_cache_claim_hit(team_rows[0].id, now))
-        .expect("claim team");
-    assert_eq!(team_body.as_deref(), Some("team body"));
-    assert!(
-        scan("text-embedding-3-large", "openai", "gpt-4.1", None, now).is_empty(),
-        "a different embedding model is a different vector space"
+    assert_eq!(key_a_rows.len(), 1, "key a sees only its c1 row");
+    let key_a_hit = rt()
+        .block_on(store.semantic_cache_claim_hit(key_a_rows[0].id, now))
+        .expect("claim key a")
+        .expect("hit");
+    assert_eq!(key_a_hit.body, "key a body");
+
+    let key_a_c2 = scan(
+        "text-embedding-3-small",
+        "openai",
+        "gpt-4.1",
+        &key_a,
+        "c2",
+        now,
     );
-    assert!(scan("text-embedding-3-small", "together", "gpt-4.1", None, now).is_empty());
-    assert!(scan("text-embedding-3-small", "openai", "gpt-4o", None, now).is_empty());
+    assert_eq!(key_a_c2.len(), 1, "key a sees its c2 row separately");
+    let key_a_c2_hit = rt()
+        .block_on(store.semantic_cache_claim_hit(key_a_c2[0].id, now))
+        .expect("claim key a c2")
+        .expect("hit");
+    assert_eq!(key_a_c2_hit.body, "key a constraint 2");
+
     assert!(
         scan(
             "text-embedding-3-small",
             "openai",
             "gpt-4.1",
-            None,
+            &key_b,
+            "c1",
+            now
+        )
+        .is_empty(),
+        "key b never sees key a rows"
+    );
+    assert!(
+        scan("text-embedding-3-large", "openai", "gpt-4.1", "", "c1", now).is_empty(),
+        "a different embedding model is a different vector space"
+    );
+    assert!(scan(
+        "text-embedding-3-small",
+        "together",
+        "gpt-4.1",
+        "",
+        "c1",
+        now
+    )
+    .is_empty());
+    assert!(scan("text-embedding-3-small", "openai", "gpt-4o", "", "c1", now).is_empty());
+    assert!(
+        scan(
+            "text-embedding-3-small",
+            "openai",
+            "gpt-4.1",
+            "",
+            "c1",
             now + 61
         )
         .is_empty(),
@@ -4991,7 +5093,8 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
                     "text-embedding-3-small",
                     "openai",
                     "gpt-4.1",
-                    None,
+                    "",
+                    "c1",
                     "hello",
                     "first",
                     now,
@@ -5006,7 +5109,8 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
                     "text-embedding-3-small",
                     "openai",
                     "gpt-4.1",
-                    None,
+                    "",
+                    "c1",
                     "hello",
                     "second",
                     now,
@@ -5024,17 +5128,19 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
             embedding_model: "text-embedding-3-small",
             provider: "openai",
             model: "gpt-4.1",
-            team_id: None,
+            scope_key: "",
+            constraint_hash: "c1",
         };
         let row = store
             .semantic_cache_scan(&scope, now, 8)
             .await
             .expect("scan");
-        let body = store
+        let hit = store
             .semantic_cache_claim_hit(row[0].id, now)
             .await
-            .expect("claim");
-        assert_eq!(body.as_deref(), Some("second"), "the latest response wins");
+            .expect("claim")
+            .expect("hit");
+        assert_eq!(hit.body, "second", "the latest response wins");
 
         store.prune_expired_cache(now + 61).await.expect("prune");
         assert!(
@@ -5053,40 +5159,59 @@ fn semantic_cache_scan_uses_index_without_temp_btree() {
     let dir = TempDir::new("semantic-eqp");
     let _store = dir.store();
     let conn = rusqlite::Connection::open(dir.db()).expect("open db");
-    let mut stmt = conn
-        .prepare(
-            "EXPLAIN QUERY PLAN \
-             SELECT id, embedding FROM semantic_cache \
-             WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
-               AND team_id = ?4 AND expires_at > ?5 \
-             ORDER BY id DESC LIMIT ?6",
-        )
-        .expect("prepare explain");
-    let plan: Vec<String> = stmt
-        .query_map(
-            rusqlite::params![
-                "text-embedding-3-small",
-                "openai",
-                "gpt-4.1",
-                "",
-                1_700_000_000i64,
-                512i64
-            ],
-            |r| r.get::<_, String>(3),
-        )
-        .expect("query explain")
-        .map(|r| r.expect("row"))
-        .collect();
-    assert!(
-        plan.iter()
-            .any(|detail| detail.contains("idx_semantic_cache_scan")),
-        "expected scan to use idx_semantic_cache_scan, got: {plan:?}"
+    let explain = |sql: &str| -> Vec<String> {
+        let mut stmt = conn
+            .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+            .expect("prepare explain");
+        stmt.query_map([], |r| r.get::<_, String>(3))
+            .expect("query explain")
+            .map(|r| r.expect("row"))
+            .collect()
+    };
+
+    let scan_plan = explain(
+        "SELECT id, embedding FROM semantic_cache \
+         WHERE embedding_model = 'text-embedding-3-small' AND provider = 'openai' \
+           AND model = 'gpt-4.1' AND scope_key = '' AND constraint_hash = 'c1' \
+           AND expires_at > 1700000000 \
+         ORDER BY id DESC LIMIT 512",
     );
     assert!(
-        !plan
+        scan_plan
+            .iter()
+            .any(|detail| detail.contains("idx_semantic_cache_scan")),
+        "expected scan to use idx_semantic_cache_scan, got: {scan_plan:?}"
+    );
+    assert!(
+        !scan_plan
             .iter()
             .any(|detail| detail.contains("TEMP B-TREE FOR ORDER BY")),
-        "expected scan to avoid TEMP B-TREE FOR ORDER BY, got: {plan:?}"
+        "expected scan to avoid TEMP B-TREE FOR ORDER BY, got: {scan_plan:?}"
+    );
+
+    let expire_plan = explain("DELETE FROM semantic_cache WHERE expires_at <= 1700000000");
+    assert!(
+        expire_plan
+            .iter()
+            .any(|detail| detail.contains("idx_semantic_cache_expires")),
+        "expected expiry delete to use idx_semantic_cache_expires, got: {expire_plan:?}"
+    );
+
+    let fifo_plan = explain(
+        "DELETE FROM semantic_cache WHERE id IN ( \
+         SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC LIMIT 5)",
+    );
+    assert!(
+        fifo_plan
+            .iter()
+            .any(|detail| detail.contains("idx_semantic_cache_fifo")),
+        "expected fifo eviction to use idx_semantic_cache_fifo, got: {fifo_plan:?}"
+    );
+    assert!(
+        !fifo_plan
+            .iter()
+            .any(|detail| detail.contains("TEMP B-TREE FOR ORDER BY")),
+        "expected fifo eviction to avoid TEMP B-TREE FOR ORDER BY, got: {fifo_plan:?}"
     );
 }
 
@@ -5103,7 +5228,8 @@ fn semantic_cache_evicts_over_the_entry_cap() {
                         "text-embedding-3-small",
                         "openai",
                         "gpt-4.1",
-                        None,
+                        "",
+                        "c1",
                         prompt,
                         &format!("body {index}"),
                         now + index as i64,

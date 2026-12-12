@@ -39,6 +39,9 @@ const DEFAULT_CACHE_MAX_ENTRIES: usize = 1_000;
 const MAX_CACHE_ENTRIES: usize = 100_000;
 const DEFAULT_SEMANTIC_TTL_SECS: usize = 3_600;
 const DEFAULT_SEMANTIC_THRESHOLD: f64 = 0.92;
+const DEFAULT_SEMANTIC_EMBEDDING_TIMEOUT_MS: usize = 1_500;
+const MIN_SEMANTIC_EMBEDDING_TIMEOUT_MS: usize = 10;
+const MAX_SEMANTIC_EMBEDDING_TIMEOUT_MS: usize = 30_000;
 const DEFAULT_HEALTH_PROBE_INTERVAL_SECS: u64 = 30;
 const MAX_HEALTH_PROBE_INTERVAL_SECS: usize = 86_400;
 const DEFAULT_SUBSCRIPTION_RESERVE_PERCENT: u8 = 90;
@@ -134,6 +137,7 @@ pub struct Config {
     pub semantic_embedding_model: Option<String>,
     pub semantic_cache_ttl_secs: u64,
     pub semantic_cache_max_entries: usize,
+    pub semantic_embedding_timeout_ms: u64,
 }
 
 impl Config {
@@ -569,6 +573,9 @@ impl Config {
                 "semantic_cache_max_entries" => {
                     next.semantic_cache_max_entries = candidate.semantic_cache_max_entries;
                 }
+                "semantic_embedding_timeout_ms" => {
+                    next.semantic_embedding_timeout_ms = candidate.semantic_embedding_timeout_ms;
+                }
                 "cache" => next.cache = candidate.cache,
                 "cache_max_entries" => next.cache_max_entries = candidate.cache_max_entries,
                 "cache_ttl_secs" => next.cache_ttl_secs = candidate.cache_ttl_secs,
@@ -873,6 +880,14 @@ impl ReloadPlan {
                 "semantic_cache_max_entries",
                 old.semantic_cache_max_entries.to_string(),
                 new.semantic_cache_max_entries.to_string(),
+            );
+        }
+        if old.semantic_embedding_timeout_ms != new.semantic_embedding_timeout_ms {
+            push_changed(
+                &mut plan,
+                "semantic_embedding_timeout_ms",
+                old.semantic_embedding_timeout_ms.to_string(),
+                new.semantic_embedding_timeout_ms.to_string(),
             );
         }
         if old.canary != new.canary {
@@ -1258,6 +1273,16 @@ impl Config {
             MAX_CACHE_ENTRIES,
             &mut problems,
         ));
+        let semantic_embedding_timeout_ms = clamped_var(
+            source.raw(
+                "semantic_embedding_timeout_ms",
+                "RROUTER_SEMANTIC_EMBEDDING_TIMEOUT_MS",
+            ),
+            DEFAULT_SEMANTIC_EMBEDDING_TIMEOUT_MS,
+            MIN_SEMANTIC_EMBEDDING_TIMEOUT_MS,
+            MAX_SEMANTIC_EMBEDDING_TIMEOUT_MS,
+            &mut problems,
+        ) as u64;
         let subscription_reserve_percent = match source.raw(
             "subscription_reserve_percent",
             "RROUTER_SUBSCRIPTION_RESERVE_PERCENT",
@@ -1372,6 +1397,7 @@ impl Config {
                 semantic_embedding_model,
                 semantic_cache_ttl_secs,
                 semantic_cache_max_entries,
+                semantic_embedding_timeout_ms,
             },
             sources,
             config_file: file.map(|file| file.path),
@@ -1644,7 +1670,7 @@ impl Serialize for Redacted<'_> {
         let c = self.config;
         let extra =
             if self.sources.is_some() { 2 } else { 0 } + if self.routing.is_some() { 4 } else { 0 };
-        let mut st = s.serialize_struct("Config", 37 + extra)?;
+        let mut st = s.serialize_struct("Config", 38 + extra)?;
         st.serialize_field("host", &c.host.to_string())?;
         st.serialize_field("port", &c.port)?;
         st.serialize_field("data_dir", &c.data_dir.to_string_lossy())?;
@@ -1702,6 +1728,10 @@ impl Serialize for Redacted<'_> {
         st.serialize_field("semantic_embedding_model", &c.semantic_embedding_model)?;
         st.serialize_field("semantic_cache_ttl_secs", &c.semantic_cache_ttl_secs)?;
         st.serialize_field("semantic_cache_max_entries", &c.semantic_cache_max_entries)?;
+        st.serialize_field(
+            "semantic_embedding_timeout_ms",
+            &c.semantic_embedding_timeout_ms,
+        )?;
         if let Some(sources) = self.sources {
             st.serialize_field(
                 "config_file",
@@ -1772,6 +1802,7 @@ mod tests {
             semantic_embedding_model: None,
             semantic_cache_ttl_secs: 3600,
             semantic_cache_max_entries: 1000,
+            semantic_embedding_timeout_ms: DEFAULT_SEMANTIC_EMBEDDING_TIMEOUT_MS as u64,
         }
     }
 
@@ -2372,7 +2403,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 39));
+        assert_eq!(loaded.sources.counts(), (0, 0, 40));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2550,7 +2581,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 36));
+        assert_eq!(sources.counts(), (1, 2, 37));
     }
 
     #[test]
@@ -2563,8 +2594,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 36));
-        assert_eq!(env + file + defaults, 39);
+        assert_eq!((env, file, defaults), (1, 2, 37));
+        assert_eq!(env + file + defaults, 40);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {

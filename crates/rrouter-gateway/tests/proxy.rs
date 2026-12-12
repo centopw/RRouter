@@ -322,6 +322,7 @@ fn config(require_api_key: bool) -> Config {
         semantic_embedding_model: None,
         semantic_cache_ttl_secs: 3600,
         semantic_cache_max_entries: 1000,
+        semantic_embedding_timeout_ms: 1500,
     }
 }
 
@@ -8957,8 +8958,8 @@ fn chat_with(content: &str) -> Value {
 #[tokio::test]
 async fn semantic_cache_serves_a_near_duplicate_prompt() {
     let mock = Mock::start(vec![
-        embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("semantic answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
         embedding_reply(&[0.995, 0.005, 0.0]),
     ])
     .await;
@@ -8979,12 +8980,12 @@ async fn semantic_cache_serves_a_near_duplicate_prompt() {
     assert_eq!(
         mock.hits(),
         3,
-        "one embedding per miss, one chat completion"
+        "one chat completion, one population embedding, one lookup embedding"
     );
     assert_eq!(
         mock.paths(),
-        vec!["/v1/embeddings", "/v1/chat/completions", "/v1/embeddings"],
-        "exactly one embedding call per request"
+        vec!["/v1/chat/completions", "/v1/embeddings", "/v1/embeddings"],
+        "cold partition skips lookup embedding and populates after upstream"
     );
 
     let first_id = request_id_of(&first_headers);
@@ -9009,8 +9010,8 @@ async fn semantic_cache_serves_a_near_duplicate_prompt() {
 #[tokio::test]
 async fn semantic_cache_misses_below_the_threshold() {
     let mock = Mock::start(vec![
-        embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("first answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
         embedding_reply(&[0.0, 1.0, 0.0]),
         openai_reply("second answer"),
     ])
@@ -9038,10 +9039,10 @@ async fn semantic_cache_misses_below_the_threshold() {
 #[tokio::test]
 async fn semantic_cache_never_matches_another_embedding_model() {
     let mock = Mock::start(vec![
-        embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("first answer"),
         embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("second answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
     ])
     .await;
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
@@ -9105,8 +9106,8 @@ async fn an_exact_hit_never_reaches_the_semantic_lookup() {
     cfg.semantic_cache_threshold = 0.9;
     cfg.semantic_embedding_model = Some("openai/text-embedding-3-small".to_string());
     let mock = Mock::start(vec![
-        embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("cached answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
     ])
     .await;
     let h = harness_with(cfg);
@@ -9123,18 +9124,25 @@ async fn an_exact_hit_never_reaches_the_semantic_lookup() {
     assert_eq!(headers["x-rrouter-cache"], "hit");
     assert_eq!(second, first);
     assert_eq!(mock.hits(), 2, "no second embedding call");
-    assert_eq!(mock.paths(), vec!["/v1/embeddings", "/v1/chat/completions"]);
+    assert_eq!(mock.paths(), vec!["/v1/chat/completions", "/v1/embeddings"]);
 }
 
 #[tokio::test]
 async fn a_failed_embedding_falls_through_to_the_provider() {
     let mock = Mock::start(vec![
+        openai_reply("warm answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
         MockReply::Json(503, json!({"error": {"message": "embedding down"}})),
         openai_reply("served without cache"),
     ])
     .await;
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
+
+    let (status, _, _) = h
+        .post_headers("/v1/chat/completions", chat_with("warm up"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK);
 
     let (status, headers, body) = h
         .post_headers("/v1/chat/completions", chat_with("hello"), &[])
@@ -9145,7 +9153,16 @@ async fn a_failed_embedding_falls_through_to_the_provider() {
         "served without cache"
     );
     assert!(headers.get("x-rrouter-cache").is_none());
-    assert_eq!(mock.hits(), 2, "the embedding was attempted, then the chat");
+    assert_eq!(
+        mock.paths(),
+        vec![
+            "/v1/chat/completions",
+            "/v1/embeddings",
+            "/v1/embeddings",
+            "/v1/chat/completions",
+        ],
+        "failed lookup embedding falls through without retrying population"
+    );
 }
 
 #[tokio::test]
@@ -9165,10 +9182,10 @@ async fn the_semantic_cache_is_off_by_default() {
 #[tokio::test]
 async fn semantic_cache_rows_are_tenant_isolated() {
     let mock = Mock::start(vec![
-        embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("team a answer"),
         embedding_reply(&[1.0, 0.0, 0.0]),
         openai_reply("team b answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
     ])
     .await;
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
@@ -9221,6 +9238,398 @@ async fn semantic_cache_rows_are_tenant_isolated() {
         "the other team's entry was not served"
     );
     assert!(headers.get("x-rrouter-cache").is_none());
+}
+
+#[tokio::test]
+async fn semantic_cache_cross_dialect_serves_messages_and_responses() {
+    let mock = Mock::start(vec![
+        openai_reply("cross dialect answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        embedding_reply(&[0.995, 0.005, 0.0]),
+        embedding_reply(&[0.995, 0.005, 0.0]),
+    ])
+    .await;
+    let mut cfg = semantic_config(0.9, "openai/text-embedding-3-small");
+    cfg.require_api_key = true;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let (status, created) = h.post("/api/keys", json!({"name": "caller"})).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let auth = format!("Bearer {}", created["key"].as_str().expect("key"));
+
+    let (status, _, first) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("hello world"),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(
+        first["choices"][0]["message"]["content"],
+        "cross dialect answer"
+    );
+
+    let (status, msg_headers, msg_body) = h
+        .post_headers(
+            "/v1/messages",
+            json!({
+                "model": "gpt-4.1",
+                "messages": [{"role": "user", "content": "hello world!"}]
+            }),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{msg_body}");
+    assert_eq!(msg_headers["x-rrouter-cache"], "semantic-hit");
+    assert_eq!(msg_body["type"], "message");
+    assert_eq!(msg_body["role"], "assistant");
+    assert_eq!(msg_body["content"][0]["type"], "text");
+    assert_eq!(msg_body["content"][0]["text"], "cross dialect answer");
+
+    let (status, resp_headers, resp_body) = h
+        .post_headers(
+            "/v1/responses",
+            json!({
+                "model": "gpt-4.1",
+                "input": "hello world?"
+            }),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{resp_body}");
+    assert_eq!(resp_headers["x-rrouter-cache"], "semantic-hit");
+    assert_eq!(resp_body["object"], "response");
+    assert_eq!(resp_body["status"], "completed");
+    assert_eq!(
+        resp_body["output"][0]["content"][0]["text"],
+        "cross dialect answer"
+    );
+    assert_eq!(
+        mock.hits(),
+        4,
+        "only one upstream chat call across 3 dialects"
+    );
+}
+
+#[tokio::test]
+async fn semantic_cache_isolates_constraints_and_images() {
+    let mock = Mock::start(vec![
+        openai_reply("plain answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("temp answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("max_tokens answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("tool_choice auto answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("tool_choice required answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("json schema answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("image a answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("image b answer"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+    ])
+    .await;
+    let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
+    h.connect("openai", &mock).await;
+
+    let cases = vec![
+        (chat_with("describe"), "plain answer"),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "temperature": 0.2,
+                "messages": [{"role": "user", "content": "describe"}]
+            }),
+            "temp answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "max_tokens": 64,
+                "messages": [{"role": "user", "content": "describe"}]
+            }),
+            "max_tokens answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+                "tool_choice": "auto",
+                "messages": [{"role": "user", "content": "describe"}]
+            }),
+            "tool_choice auto answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "tools": [{"type": "function", "function": {"name": "lookup", "parameters": {"type": "object"}}}],
+                "tool_choice": "required",
+                "messages": [{"role": "user", "content": "describe"}]
+            }),
+            "tool_choice required answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "response_format": {"type": "json_object"},
+                "messages": [{"role": "user", "content": "describe"}]
+            }),
+            "json schema answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "describe"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,AAAA"}}
+                    ]
+                }]
+            }),
+            "image a answer",
+        ),
+        (
+            json!({
+                "model": "gpt-4.1",
+                "messages": [{
+                    "role": "user",
+                    "content": [
+                        {"type": "text", "text": "describe"},
+                        {"type": "image_url", "image_url": {"url": "data:image/png;base64,BBBB"}}
+                    ]
+                }]
+            }),
+            "image b answer",
+        ),
+    ];
+
+    for (payload, expected) in cases {
+        let (status, headers, body) = h.post_headers("/v1/chat/completions", payload, &[]).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            headers.get("x-rrouter-cache").is_none(),
+            "distinct constraints must miss for {expected}"
+        );
+        assert_eq!(body["choices"][0]["message"]["content"], expected);
+    }
+}
+
+#[tokio::test]
+async fn semantic_cache_isolates_distinct_keys_in_same_team_and_without_team() {
+    let mock = Mock::start(vec![
+        openai_reply("same team key a"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("same team key b"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("no team key c"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        openai_reply("no team key d"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+    ])
+    .await;
+    let mut cfg = semantic_config(0.9, "openai/text-embedding-3-small");
+    cfg.require_api_key = true;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let (status, team) = h.post("/api/teams", json!({"name": "SharedTeam"})).await;
+    assert_eq!(status, StatusCode::CREATED, "{team}");
+    let team_id = team["data"]["id"].as_str().expect("team id").to_string();
+    h.connect_for_team(
+        "openai",
+        &mock,
+        uuid::Uuid::parse_str(&team_id).expect("uuid"),
+    )
+    .await;
+
+    let (status, key_a) = h
+        .post("/api/keys", json!({"name": "a", "team_id": team_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{key_a}");
+    let auth_a = format!("Bearer {}", key_a["key"].as_str().expect("key"));
+
+    let (status, key_b) = h
+        .post("/api/keys", json!({"name": "b", "team_id": team_id}))
+        .await;
+    assert_eq!(status, StatusCode::OK, "{key_b}");
+    let auth_b = format!("Bearer {}", key_b["key"].as_str().expect("key"));
+
+    let (status, _, body_a) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("hello"),
+            &[("authorization", &auth_a)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body_a}");
+    assert_eq!(
+        body_a["choices"][0]["message"]["content"],
+        "same team key a"
+    );
+
+    let (status, headers_b, body_b) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("hello"),
+            &[("authorization", &auth_b)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body_b}");
+    assert!(headers_b.get("x-rrouter-cache").is_none());
+    assert_eq!(
+        body_b["choices"][0]["message"]["content"],
+        "same team key b"
+    );
+
+    let (status, key_c) = h.post("/api/keys", json!({"name": "c"})).await;
+    assert_eq!(status, StatusCode::OK, "{key_c}");
+    let auth_c = format!("Bearer {}", key_c["key"].as_str().expect("key"));
+
+    let (status, key_d) = h.post("/api/keys", json!({"name": "d"})).await;
+    assert_eq!(status, StatusCode::OK, "{key_d}");
+    let auth_d = format!("Bearer {}", key_d["key"].as_str().expect("key"));
+
+    let (status, _, body_c) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("hello"),
+            &[("authorization", &auth_c)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body_c}");
+    assert_eq!(body_c["choices"][0]["message"]["content"], "no team key c");
+
+    let (status, headers_d, body_d) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("hello"),
+            &[("authorization", &auth_d)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body_d}");
+    assert!(headers_d.get("x-rrouter-cache").is_none());
+    assert_eq!(body_d["choices"][0]["message"]["content"], "no team key d");
+}
+
+#[tokio::test]
+async fn semantic_cache_cold_partition_skips_lookup_and_timeout_falls_through() {
+    let stalled_embed = MockReply::Chunks(
+        200,
+        "application/json",
+        vec![(b"{}".to_vec(), Some(Arc::new(tokio::sync::Notify::new())))],
+    );
+    let mock = Mock::start(vec![
+        MockReply::Json(502, json!({"error": {"message": "upstream down"}})),
+        openai_reply("warmed"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        stalled_embed,
+        openai_reply("timeout fallback"),
+    ])
+    .await;
+    let mut cfg = semantic_config(0.9, "openai/text-embedding-3-small");
+    cfg.semantic_embedding_timeout_ms = 50;
+    cfg.retry_attempts = 0;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let (status, _, _) = h
+        .post_headers("/v1/chat/completions", chat_with("cold fail"), &[])
+        .await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY);
+    assert_eq!(
+        mock.paths(),
+        vec!["/v1/chat/completions"],
+        "empty partition must make zero lookup embedding calls"
+    );
+
+    let (status, _, warm) = h
+        .post_headers("/v1/chat/completions", chat_with("hello"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{warm}");
+    assert_eq!(warm["choices"][0]["message"]["content"], "warmed");
+
+    let (status, headers, fallback) = h
+        .post_headers("/v1/chat/completions", chat_with("hello there"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{fallback}");
+    assert!(headers.get("x-rrouter-cache").is_none());
+    assert_eq!(
+        fallback["choices"][0]["message"]["content"],
+        "timeout fallback"
+    );
+}
+
+#[tokio::test]
+async fn semantic_cache_hit_applies_output_guardrails_and_pii_redaction() {
+    let mock = Mock::start(vec![
+        openai_reply("Contact alice@example.com for secret-code details"),
+        embedding_reply(&[1.0, 0.0, 0.0]),
+        embedding_reply(&[0.995, 0.005, 0.0]),
+        embedding_reply(&[0.995, 0.005, 0.0]),
+    ])
+    .await;
+    let mut cfg = semantic_config(0.9, "openai/text-embedding-3-small");
+    cfg.require_api_key = true;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let (status, created) = h.post("/api/keys", json!({"name": "guarded"})).await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let key_id = created["id"].as_str().expect("key id").to_string();
+    let auth = format!("Bearer {}", created["key"].as_str().expect("key"));
+
+    let (status, _, first) = h
+        .post_headers(
+            "/v1/chat/completions",
+            chat_with("who to email"),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+
+    h.patch_key(&key_id, json!({"guardrails": {"redact_pii": true}}))
+        .await;
+
+    let (status, headers, redacted) = h
+        .post_headers(
+            "/v1/messages",
+            json!({
+                "model": "gpt-4.1",
+                "messages": [{"role": "user", "content": "who to email?"}]
+            }),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{redacted}");
+    assert_eq!(headers["x-rrouter-cache"], "semantic-hit");
+    assert_eq!(
+        redacted["content"][0]["text"],
+        "Contact [email] for secret-code details"
+    );
+
+    h.patch_key(
+        &key_id,
+        json!({"guardrails": {"scan_output": true, "blocked": ["secret-code"]}}),
+    )
+    .await;
+
+    let (status, _, blocked) = h
+        .post_headers(
+            "/v1/messages",
+            json!({
+                "model": "gpt-4.1",
+                "messages": [{"role": "user", "content": "who to email again?"}]
+            }),
+            &[("authorization", &auth)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}");
 }
 
 const STALE_ACCESS_TOKEN: &str = "at-rotated-away";
