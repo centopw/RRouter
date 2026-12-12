@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.3 — 2026-12-12
+
+### Bug Fixes
+
+- fix(auth): track the Codex client version that names the current catalog ([`62b4517`](https://github.com/centopw/RRouter/commit/62b4517f900dd528123401e3e2ccddc05fd967a4))
+
 ## 0.44.2 — 2026-12-12
 
 ### Bug Fixes
