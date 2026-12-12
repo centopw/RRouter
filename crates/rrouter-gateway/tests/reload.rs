@@ -42,6 +42,7 @@ fn state(config: Config) -> Arc<AppState> {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(concurrency),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     })
 }

@@ -212,6 +212,7 @@ fn harness() -> (Arc<AppState>, support::TempDir) {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     (state, data_dir)

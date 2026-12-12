@@ -384,6 +384,7 @@ fn build_state(config: Config) -> AppState {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(concurrency),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     }
 }
@@ -7009,6 +7010,271 @@ async fn token_saver_compresses_tool_results_and_can_be_bypassed() {
         tool.starts_with("src/main.rs:1:"),
         "bypass kept the raw dump"
     );
+}
+
+#[tokio::test]
+async fn rtk_mid_session_toggle_off_to_on_freezes_prefix_and_deduplicates() {
+    let mock = Mock::start(vec![openai_reply("ok"), openai_reply("ok")]).await;
+    let h = harness(false);
+    h.connect("openai", &mock).await;
+
+    let mut payload = String::new();
+    let line = "pub fn sample_function_body_line(arg: usize) -> usize { arg + 1 }\n";
+    while payload.len() + line.len() <= 17_483 {
+        payload.push_str(line);
+    }
+    while payload.len() < 17_483 {
+        payload.push('x');
+    }
+
+    let turn1 = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "read the file"},
+            {"role": "tool", "tool_call_id": "file_read_1", "content": payload}
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/chat/completions", turn1, &[("x-rrouter-rtk", "off")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let turn2 = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "read the file"},
+            {"role": "tool", "tool_call_id": "file_read_1", "content": payload},
+            {"role": "assistant", "content": "got it"},
+            {"role": "user", "content": "read it again"},
+            {"role": "tool", "tool_call_id": "file_read_2_dup", "content": payload}
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/chat/completions", turn2, &[("x-rrouter-rtk", "on")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    let turn1_prefix = serde_json::to_vec(&sent[0]["messages"]).expect("turn1 prefix");
+    let turn2_prefix = serde_json::to_vec(&sent[1]["messages"].as_array().expect("arr")[..2])
+        .expect("turn2 prefix");
+    assert_eq!(
+        turn1_prefix, turn2_prefix,
+        "turn 1 serialized bytes must remain identical after mid-session toggle"
+    );
+
+    let dup = sent[1]["messages"][4]["content"]
+        .as_str()
+        .expect("deduped content");
+    assert!(dup.len() < 200, "stub too large: {}", dup.len());
+    assert!(dup.contains("file_read_1"), "{dup}");
+    assert!(dup.contains("17483"), "{dup}");
+
+    for _ in 0..20 {
+        let (_, stats) = h.get("/api/compression/stats?hours=1").await;
+        if stats["rtk_saved"].as_u64().unwrap_or(0) > 17_000 {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    let (_, stats) = h.get("/api/compression/stats?hours=1").await;
+    assert!(
+        stats["rtk_saved"].as_u64().unwrap_or(0) > 17_000,
+        "expected cross-turn dedup savings in compression_events: {stats}"
+    );
+}
+
+#[tokio::test]
+async fn rtk_mid_session_toggle_on_to_off_freezes_compressed_prefix() {
+    let mock = Mock::start(vec![openai_reply("ok"), openai_reply("ok")]).await;
+    let h = harness(false);
+    h.connect("openai", &mock).await;
+
+    let dump1: String = (1..=40)
+        .map(|n| format!("src/main.rs:{n}:    let a = compute({n});"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let dump2: String = (1..=40)
+        .map(|n| format!("src/other.rs:{n}:    let b = compute({n});"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let turn1 = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "search"},
+            {"role": "tool", "tool_call_id": "t1", "content": dump1}
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/chat/completions", turn1, &[("x-rrouter-rtk", "on")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let turn2 = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "search"},
+            {"role": "tool", "tool_call_id": "t1", "content": dump1},
+            {"role": "assistant", "content": "found"},
+            {"role": "user", "content": "search other"},
+            {"role": "tool", "tool_call_id": "t2", "content": dump2}
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/chat/completions", turn2, &[("x-rrouter-rtk", "off")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    let turn1_prefix = serde_json::to_vec(&sent[0]["messages"]).expect("turn1 prefix");
+    let turn2_prefix = serde_json::to_vec(&sent[1]["messages"].as_array().expect("arr")[..2])
+        .expect("turn2 prefix");
+    assert_eq!(turn1_prefix, turn2_prefix);
+    assert_eq!(
+        sent[1]["messages"][4]["content"].as_str(),
+        Some(dump2.as_str()),
+        "newly appended turn should follow rtk=off"
+    );
+}
+
+#[tokio::test]
+async fn rtk_anthropic_cache_control_preserves_marked_tool_result_across_turns() {
+    let mock = Mock::start(vec![anthropic_reply(), anthropic_reply()]).await;
+    let h = harness(false);
+    h.connect("anthropic", &mock).await;
+
+    let dump: String = (1..=40)
+        .map(|n| format!("src/schema.rs:{n}:    pub field_{n}: String,"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let turn1 = json!({
+        "model": "anthropic/claude-sonnet-4-20250514",
+        "max_tokens": 128,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "schema_pinned",
+                        "cache_control": {"type": "ephemeral"},
+                        "content": dump
+                    }
+                ]
+            }
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/messages", turn1, &[("x-rrouter-rtk", "on")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let turn2 = json!({
+        "model": "anthropic/claude-sonnet-4-20250514",
+        "max_tokens": 128,
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "schema_pinned",
+                        "cache_control": {"type": "ephemeral"},
+                        "content": dump
+                    }
+                ]
+            },
+            {
+                "role": "assistant",
+                "content": [{"type": "text", "text": "cached"}]
+            },
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": "schema_repeat",
+                        "content": dump
+                    }
+                ]
+            }
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/messages", turn2, &[("x-rrouter-rtk", "on")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    assert_eq!(
+        sent[0]["messages"][0]["content"][0]["content"].as_str(),
+        Some(dump.as_str())
+    );
+    assert_eq!(
+        sent[1]["messages"][0]["content"][0]["content"].as_str(),
+        Some(dump.as_str())
+    );
+    let repeat = sent[1]["messages"][2]["content"][0]["content"]
+        .as_str()
+        .expect("repeat");
+    assert!(repeat.contains("schema_pinned"), "{repeat}");
+    assert!(repeat.len() < 200);
+}
+
+#[tokio::test]
+async fn rtk_watermark_resets_cleanly_on_prefix_edit() {
+    let mock = Mock::start(vec![openai_reply("ok"), openai_reply("ok")]).await;
+    let h = harness(false);
+    h.connect("openai", &mock).await;
+
+    let dump: String = (1..=40)
+        .map(|n| format!("src/main.rs:{n}:    let value = compute({n});"))
+        .collect::<Vec<_>>()
+        .join("\n");
+
+    let turn1 = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "session prompt"},
+            {"role": "tool", "tool_call_id": "t1", "content": dump}
+        ]
+    });
+    let (status, _) = h
+        .post_with("/v1/chat/completions", turn1, &[("x-rrouter-rtk", "off")])
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let turn2_edited = json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": "session prompt"},
+            {"role": "tool", "tool_call_id": "t1", "content": format!("{dump}\nextra line")},
+            {"role": "assistant", "content": "ok"},
+            {"role": "tool", "tool_call_id": "t2", "content": format!("{dump}\nextra line")}
+        ]
+    });
+    let (status, _) = h
+        .post_with(
+            "/v1/chat/completions",
+            turn2_edited,
+            &[("x-rrouter-rtk", "on")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    assert_eq!(sent[1]["messages"][1]["tool_call_id"], "t1");
+    assert_eq!(sent[1]["messages"][3]["tool_call_id"], "t2");
+    let first = sent[1]["messages"][1]["content"].as_str().expect("first");
+    assert!(
+        first.contains("40 matches in 1 files"),
+        "watermark reset should apply current rtk=on to edited prefix: {first}"
+    );
+    let second = sent[1]["messages"][3]["content"].as_str().expect("second");
+    assert!(second.contains("t1"), "{second}");
+    assert!(second.len() < 200);
 }
 
 #[tokio::test]
