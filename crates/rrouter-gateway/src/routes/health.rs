@@ -15,16 +15,40 @@ pub async fn health(State(state): State<Arc<AppState>>) -> Response {
 }
 
 pub async fn ready(State(state): State<Arc<AppState>>) -> Response {
-    match state.store.users_exist().await {
-        Ok(_) => (
-            axum::http::StatusCode::OK,
-            axum::Json(serde_json::json!({ "ready": true, "version": env!("CARGO_PKG_VERSION") })),
-        )
-            .into_response(),
-        Err(e) => (
+    if let Err(e) = state.store.users_exist().await {
+        return (
             axum::http::StatusCode::SERVICE_UNAVAILABLE,
             axum::Json(serde_json::json!({ "ready": false, "error": e.to_string() })),
         )
-            .into_response(),
+            .into_response();
     }
+    if let Some(redis) = state.redis() {
+        if let Err(e) = redis.ping().await {
+            if redis.failure_policy() == crate::config::RedisFailurePolicy::FailClosed {
+                return (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(serde_json::json!({
+                        "ready": false,
+                        "redis": "unavailable",
+                        "error": e,
+                    })),
+                )
+                    .into_response();
+            }
+            return (
+                axum::http::StatusCode::OK,
+                axum::Json(serde_json::json!({
+                    "ready": true,
+                    "redis": "degraded",
+                    "version": env!("CARGO_PKG_VERSION"),
+                })),
+            )
+                .into_response();
+        }
+    }
+    (
+        axum::http::StatusCode::OK,
+        axum::Json(serde_json::json!({ "ready": true, "version": env!("CARGO_PKG_VERSION") })),
+    )
+        .into_response()
 }

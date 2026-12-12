@@ -6,6 +6,12 @@ pub mod gateway;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
+static SETTINGS_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
+    SETTINGS_LOCK.lock().await
+}
+
 pub fn temp_path(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rrouter-{tag}-{}", uuid::Uuid::new_v4()))
 }
