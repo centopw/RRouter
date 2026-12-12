@@ -6,13 +6,14 @@ name: release
 #
 # A tag rebuilds nothing CI already built:
 #
-#   ui ─► binaries (4 legs, parallel) ─┐
-#   gate (waits for CI on the commit) ─┼─► publish (notes, attest, upload) ─► verify
-#                                  └─► image  (re-tag the CI image: version, major.minor)
+#   prepare ─► gate (waits for CI, outputs run ID) ─┬─► ui ─► binaries (reuse Linux, build macOS) ─┐
+#                                                    │                                              ├─► publish ─► verify
+#                                                    └─► image (re-tag CI image: version, major.minor)
 #
-# The binaries compile while CI runs, so the release is ready roughly when CI finishes. The
-# release body is written once from CHANGELOG.md by `publish`; the matrix legs only hand
-# files to it, so four legs cannot publish four bodies.
+# Linux legs download the verified Bookworm binaries from the passed CI run (falling back
+# to a clean Bookworm container build if CI artifacts have expired on an old tag re-run).
+# The release body is written once from CHANGELOG.md by `publish`; the matrix legs only
+# hand files to it, so four legs cannot publish four bodies.
 
 on:
   push:
@@ -64,26 +65,65 @@ jobs:
         id: sha
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # The release binaries embed `ui/dist`. The committed bundle is only a convenience for a
-  # plain `cargo build` (Vite's hashes differ between machines, so it cannot be checked for
-  # freshness), so the release builds the dashboard itself, once, and hands it to every leg.
-  ui:
+  # A tag publishes only a commit CI already passed. Outputs the passed CI run ID so
+  # downstream jobs can reuse its verified `ui-dist` and Linux binaries.
+  gate:
     needs: prepare
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
+    outputs:
+      ci_run_id: ${{ steps.wait.outputs.run_id }}
     steps:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.prepare.outputs.tag }}
+      - name: Wait for CI on the tagged commit
+        id: wait
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: sh scripts/wait_for_ci.sh "${{ needs.prepare.outputs.sha }}"
+
+  # The release binaries embed `ui/dist`. Reuse the bundle CI already built for this commit,
+  # falling back to building from source if the CI artifact has expired (e.g. a
+  # workflow_dispatch re-run for an older tag).
+  ui:
+    needs: [prepare, gate]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag }}
+      - name: Download dashboard bundle from CI run
+        id: ci-ui
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          rm -rf ui/dist
+          run_id="${{ needs.gate.outputs.ci_run_id }}"
+          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name ui-dist --dir ui/dist 2>/dev/null; then
+            echo "Reused ui/dist from CI run $run_id"
+            echo "downloaded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "CI ui-dist artifact unavailable (likely expired); building from source"
+            echo "downloaded=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-node@v7
+        if: steps.ci-ui.outputs.downloaded != 'true'
         with:
           node-version: 22
           cache: npm
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
+        if: steps.ci-ui.outputs.downloaded != 'true'
         working-directory: ui
       - run: npm run build
+        if: steps.ci-ui.outputs.downloaded != 'true'
         working-directory: ui
       - uses: actions/upload-artifact@v7
         with:
@@ -93,7 +133,7 @@ jobs:
           retention-days: 1
 
   binaries:
-    needs: [prepare, ui]
+    needs: [prepare, gate, ui]
     strategy:
       fail-fast: false
       matrix:
@@ -101,21 +141,26 @@ jobs:
           - runner: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             asset: linux-amd64
+            os: linux
           - runner: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             asset: linux-arm64
+            os: linux
           - runner: macos-15
             target: aarch64-apple-darwin
             asset: darwin-arm64
+            os: darwin
           # Cross-compiled on the arm64 runner: the Apple SDK ships both arches, and
           # macOS 13 (the last Intel image) is retired.
           - runner: macos-15
             target: x86_64-apple-darwin
             asset: darwin-amd64
+            os: darwin
     runs-on: ${{ matrix.runner }}
-    # A leg compiles and packages; it can write nothing to the release.
+    # A leg compiles or downloads and packages; it can write nothing to the release.
     permissions:
       contents: read
+      actions: read
     steps:
       - uses: actions/checkout@v7
         with:
@@ -123,25 +168,78 @@ jobs:
           # from — otherwise the provenance would name the wrong source.
           ref: ${{ needs.prepare.outputs.tag }}
 
-      # Replaces the committed bundle with this tag's own build.
+      - name: Download Linux binary from CI run
+        id: ci-bin
+        if: matrix.os == 'linux'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          run_id="${{ needs.gate.outputs.ci_run_id }}"
+          mkdir -p bin
+          if [ -n "$run_id" ] && gh run download "$run_id" --repo "$GITHUB_REPOSITORY" --name "rrouter-${{ matrix.asset }}" --dir bin 2>/dev/null && [ -f bin/rrouter ]; then
+            chmod 0755 bin/rrouter
+            echo "Reused rrouter-${{ matrix.asset }} from CI run $run_id"
+            echo "downloaded=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "CI binary artifact rrouter-${{ matrix.asset }} unavailable (likely expired); building from source"
+            echo "downloaded=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # Replaces the committed bundle with this tag's own build when compiling from source.
+      - name: Clean committed dashboard bundle
+        if: steps.ci-bin.outputs.downloaded != 'true'
+        run: rm -rf ui/dist
+
       - uses: actions/download-artifact@v8
+        if: steps.ci-bin.outputs.downloaded != 'true'
         with:
           name: ui-dist
           path: ui/dist
 
+      # Fallback for workflow_dispatch re-runs after CI artifacts expire: compile inside
+      # Bookworm (glibc 2.36) with no `target/` cache to match `ci.yml` `build-linux`.
+      - name: Build Linux binary from source (fallback)
+        if: matrix.os == 'linux' && steps.ci-bin.outputs.downloaded != 'true'
+        run: |
+          set -eu
+          mkdir -p bin
+          docker run --rm \
+            -e CARGO_INCREMENTAL=0 \
+            -e CARGO_TARGET_DIR=/tmp/target \
+            -v "$PWD:/src" \
+            -w /src \
+            rust:1-slim-bookworm \
+            sh -eu -c '
+              apt-get update
+              apt-get install -y --no-install-recommends pkg-config cmake make
+              rm -rf /var/lib/apt/lists/*
+              cargo build --release --locked --bin rrouter
+              cp /tmp/target/release/rrouter /src/bin/rrouter
+              chmod 0755 /src/bin/rrouter
+            '
+
       - uses: dtolnay/rust-toolchain@stable
+        if: matrix.os == 'darwin'
         with:
           targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
+        if: matrix.os == 'darwin'
         with:
           # Cache downloaded crates only. Restoring compiled `target/` output would let a
           # poisoned cache reach a signed release artifact.
           cache-targets: "false"
           save-if: "false"
 
-      - name: Build
-        run: cargo build --release --locked --target ${{ matrix.target }}
+      - name: Build macOS binary
+        if: matrix.os == 'darwin'
+        run: |
+          set -eu
+          cargo build --release --locked --bin rrouter --target ${{ matrix.target }}
+          mkdir -p bin
+          cp "target/${{ matrix.target }}/release/rrouter" bin/rrouter
+          chmod 0755 bin/rrouter
 
       - name: Package
         # Artifact names and `.sha256` layout are a contract with install.sh: do not
@@ -150,7 +248,8 @@ jobs:
           set -eu
           name="rrouter-${{ matrix.asset }}"
           mkdir -p "dist/$name"
-          cp "target/${{ matrix.target }}/release/rrouter" "dist/$name/"
+          cp bin/rrouter "dist/$name/rrouter"
+          chmod 0755 "dist/$name/rrouter"
           cp README.md LICENSE "dist/$name/" 2>/dev/null || true
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           cd dist
@@ -179,23 +278,6 @@ jobs:
             dist/rrouter-${{ matrix.asset }}.tar.gz.sbom.cdx.json
           if-no-files-found: error
           retention-days: 1
-
-  # A tag publishes only a commit CI already passed. It runs beside the builds, so it
-  # costs no extra wall time when CI is quick.
-  gate:
-    needs: prepare
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-      actions: read
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ needs.prepare.outputs.tag }}
-      - name: Wait for CI on the tagged commit
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: sh scripts/wait_for_ci.sh "${{ needs.prepare.outputs.sha }}"
 
   # CI already built, smoke-tested and pushed this commit's multi-arch image as
   # `sha-<short>`. Giving it the version tags is a manifest copy, not a rebuild.

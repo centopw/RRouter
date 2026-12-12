@@ -40,16 +40,11 @@ COPY crates ./crates
 COPY edge ./edge
 # crates/rrouter-ui/build.rs embeds ../../ui/dist at compile time.
 COPY --from=ui /ui/dist ./ui/dist
-RUN cargo build --release --locked \
+RUN cargo build --release --locked --bin rrouter \
  && cp target/release/rrouter /rrouter \
  && strip /rrouter
 
-FROM gcr.io/distroless/cc-debian12:nonroot
-COPY --from=build /rrouter /usr/local/bin/rrouter
-# Credentials DB, key file, and any operator-supplied /ext assets live here. Creating the
-# directory with the runtime user's ownership makes a fresh named volume writable: Docker
-# seeds a new volume from the image path, including its owner.
-COPY --chown=nonroot:nonroot --from=ui /ui/package.json /data/.keep
+FROM gcr.io/distroless/cc-debian12:nonroot AS runtime-base
 VOLUME ["/data"]
 ENV RROUTER_DATA_DIR=/data \
     RROUTER_HOST=0.0.0.0 \
@@ -60,3 +55,17 @@ USER nonroot:nonroot
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD ["/usr/local/bin/rrouter", "--healthcheck"]
 ENTRYPOINT ["/usr/local/bin/rrouter"]
+
+# Thin packaging target used by CI after `build-linux` compiles the Bookworm binary once.
+FROM runtime-base AS prebuilt
+ARG RROUTER_BIN=rrouter
+COPY --chmod=0755 ${RROUTER_BIN} /usr/local/bin/rrouter
+# Credentials DB, key file, and any operator-supplied /ext assets live here. Creating the
+# directory with the runtime user's ownership makes a fresh named volume writable: Docker
+# seeds a new volume from the image path, including its owner.
+COPY --chown=nonroot:nonroot LICENSE /data/.keep
+
+# Default target for local `docker build .` with zero extra flags.
+FROM runtime-base AS runtime
+COPY --from=build /rrouter /usr/local/bin/rrouter
+COPY --chown=nonroot:nonroot LICENSE /data/.keep
