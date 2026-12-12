@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.4 — 2026-12-12
+
+### Bug Fixes
+
+- fix(translate): keep the Codex CLI additional_tools items verbatim ([`493b06f`](https://github.com/centopw/RRouter/commit/493b06f37a7249b9604f4c72a03025058cd63f09))
+
 ## 0.44.3 — 2026-12-12
 
 ### Bug Fixes
