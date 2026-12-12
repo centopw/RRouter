@@ -253,3 +253,51 @@ fn apply_reload_keeps_restart_only_routing_and_applies_the_live_flag() {
     assert!(!state.cache_breakpoints());
     assert_eq!(state.health_config().allowed_fails, 3);
 }
+
+#[test]
+fn cache_breakpoint_ttl_defaults_loads_validates_and_reloads() {
+    use rrouter_translate::cache::CacheTtl;
+
+    let dir = support::TempDir::new("wiring-ttl");
+    let path = file(&dir);
+
+    std::fs::write(&path, r#"{"data_dir":"/tmp/rrouter-wiring-ttl"}"#).expect("write");
+    let first = Config::load_reloadable(&path, &no_env).expect("default config");
+    assert_eq!(first.routing.cache_breakpoint_ttl, CacheTtl::FiveMinutes);
+    let state = state(first.config, first.routing);
+    assert_eq!(state.cache_breakpoint_ttl(), CacheTtl::FiveMinutes);
+
+    let env_1h = |key: &str| {
+        if key == "RROUTER_CACHE_BREAKPOINT_TTL" {
+            Some("1h".to_string())
+        } else {
+            None
+        }
+    };
+    let from_env = Config::load_reloadable(&path, &env_1h).expect("env config");
+    assert_eq!(from_env.routing.cache_breakpoint_ttl, CacheTtl::OneHour);
+
+    std::fs::write(
+        &path,
+        r#"{"data_dir":"/tmp/rrouter-wiring-ttl","cache_breakpoint_ttl":"1h"}"#,
+    )
+    .expect("write");
+    let candidate = Config::load_reloadable(&path, &no_env).expect("1h file config");
+    assert_eq!(candidate.routing.cache_breakpoint_ttl, CacheTtl::OneHour);
+    let outcome = state.apply_reload_with(&candidate.config, &candidate.routing);
+    assert!(outcome.plan.restart_required.is_empty());
+    assert!(outcome
+        .plan
+        .changed_fields()
+        .any(|f| f == "cache_breakpoint_ttl"));
+    assert_eq!(state.cache_breakpoint_ttl(), CacheTtl::OneHour);
+
+    std::fs::write(
+        &path,
+        r#"{"data_dir":"/tmp/rrouter-wiring-ttl","cache_breakpoint_ttl":"invalid"}"#,
+    )
+    .expect("write");
+    let err = Config::load_reloadable(&path, &no_env).expect_err("invalid ttl must fail");
+    assert!(err.contains("cache_breakpoint_ttl"), "{err}");
+    assert!(err.contains("5m") && err.contains("1h"), "{err}");
+}

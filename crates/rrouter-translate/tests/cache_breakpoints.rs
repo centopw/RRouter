@@ -351,3 +351,43 @@ fn the_cap_holds_across_random_client_marker_placements() {
         );
     }
 }
+
+#[test]
+fn openai_dialects_preserve_prompt_cache_retention_and_anthropic_drops_it() {
+    let chat_body = json!({
+        "model": "gpt-5",
+        "messages": [{"role": "user", "content": "hi"}],
+        "prompt_cache_retention": "24h"
+    });
+    let chat_req = parse_request(Dialect::OpenAiChat, &chat_body).expect("parse chat");
+    let responses = build_request_with(Dialect::OpenAiResponses, &chat_req, false, &profile(true))
+        .expect("chat -> responses");
+    assert_eq!(responses["prompt_cache_retention"], json!("24h"));
+    assert!(
+        !rrouter_translate::dropped_fields(&chat_req, Dialect::OpenAiResponses)
+            .contains(&"prompt_cache_retention".to_string())
+    );
+
+    let responses_body = json!({
+        "model": "gpt-5",
+        "input": "hi",
+        "prompt_cache_retention": "in-memory"
+    });
+    let resp_req = parse_request(Dialect::OpenAiResponses, &responses_body).expect("parse resp");
+    let chat = build_request_with(Dialect::OpenAiChat, &resp_req, false, &profile(true))
+        .expect("responses -> chat");
+    assert_eq!(chat["prompt_cache_retention"], json!("in-memory"));
+    assert!(
+        !rrouter_translate::dropped_fields(&resp_req, Dialect::OpenAiChat)
+            .contains(&"prompt_cache_retention".to_string())
+    );
+
+    let anthropic =
+        build_request_with(Dialect::AnthropicMessages, &chat_req, false, &profile(true))
+            .expect("chat -> anthropic");
+    assert!(anthropic.get("prompt_cache_retention").is_none());
+    assert!(
+        rrouter_translate::dropped_fields(&chat_req, Dialect::AnthropicMessages)
+            .contains(&"prompt_cache_retention".to_string())
+    );
+}
