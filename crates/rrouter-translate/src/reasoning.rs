@@ -7,6 +7,12 @@ fn parse_err(dialect: Dialect, msg: &str) -> Error {
     Error::Translation(format!("{dialect}: {msg}"))
 }
 
+fn off(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "disabled" | "off"))
+}
+
 fn effort(value: &Value, dialect: Dialect) -> Result<Option<String>> {
     let Some(raw) = value.as_str() else {
         return Err(parse_err(dialect, "reasoning effort must be a string"));
@@ -42,6 +48,7 @@ pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Rea
     };
     let effort = match object.get("effort") {
         None | Some(Value::Null) => None,
+        Some(raw) if off(raw) => return Ok(None),
         Some(raw) => effort(raw, dialect)?,
     };
     let max_tokens = match object.get("max_tokens") {
@@ -74,7 +81,7 @@ pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Rea
 }
 
 pub(crate) fn parse_effort_field(value: &Value, dialect: Dialect) -> Result<Option<Reasoning>> {
-    if value.is_null() {
+    if value.is_null() || off(value) {
         return Ok(None);
     }
     Ok(effort(value, dialect)?.map(|effort| Reasoning {
