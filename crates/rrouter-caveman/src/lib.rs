@@ -70,7 +70,10 @@ fn chat(body: &mut Value, text: &str) -> bool {
     };
     let mut first_system = None;
     for (index, message) in messages.iter().enumerate() {
-        if message.get("role").and_then(Value::as_str) != Some("system") {
+        if !matches!(
+            message.get("role").and_then(Value::as_str),
+            Some("system" | "developer")
+        ) {
             continue;
         }
         if has_marker(message.get("content")) {
@@ -327,5 +330,163 @@ mod tests {
 
         let mut null_content = json!({"messages": [{"role": "system", "content": null}]});
         assert!(!inject(&mut null_content, Dialect::OpenAiChat, Level::Full));
+    }
+
+    #[test]
+    fn chat_appends_to_a_string_developer_prompt() {
+        let mut body = json!({
+            "model": "gpt-4.1",
+            "messages": [
+                {"role": "developer", "content": "be terse"},
+                {"role": "user", "content": "hello"}
+            ]
+        });
+        assert!(inject(&mut body, Dialect::OpenAiChat, Level::Full));
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0]["role"], "developer");
+        assert_eq!(
+            messages[0]["content"],
+            format!("be terse\n\n{}", prompt(Level::Full))
+        );
+        assert_eq!(messages[1]["content"], "hello");
+    }
+
+    #[test]
+    fn chat_appends_a_text_part_to_an_array_developer_prompt() {
+        let mut body = json!({
+            "messages": [{
+                "role": "developer",
+                "content": [{"type": "text", "text": "be terse"}]
+            }]
+        });
+        assert!(inject(&mut body, Dialect::OpenAiChat, Level::Ultra));
+        let messages = body["messages"].as_array().expect("messages");
+        assert_eq!(messages.len(), 1);
+        assert_eq!(messages[0]["role"], "developer");
+        let parts = messages[0]["content"].as_array().expect("parts");
+        assert_eq!(parts.len(), 2);
+        assert_eq!(parts[1]["type"], "text");
+        assert_eq!(parts[1]["text"], prompt(Level::Ultra));
+    }
+
+    #[test]
+    fn a_second_injection_is_refused_on_developer_messages() {
+        let mut body = json!({"messages": [{"role": "developer", "content": "be terse"}]});
+        assert!(inject(&mut body, Dialect::OpenAiChat, Level::Full));
+        assert!(!inject(&mut body, Dialect::OpenAiChat, Level::Full));
+        assert!(!inject(&mut body, Dialect::OpenAiChat, Level::Ultra));
+        assert_eq!(body["messages"][0]["role"], "developer");
+        let content = system_content(&body);
+        assert_eq!(content.matches(MARKER).count(), 1);
+
+        let mut array_body = json!({
+            "messages": [{
+                "role": "developer",
+                "content": [{"type": "text", "text": "be terse"}]
+            }]
+        });
+        assert!(inject(&mut array_body, Dialect::OpenAiChat, Level::Lite));
+        assert!(!inject(&mut array_body, Dialect::OpenAiChat, Level::Full));
+        assert_eq!(
+            array_body["messages"][0]["content"]
+                .as_array()
+                .expect("parts")
+                .len(),
+            2
+        );
+    }
+
+    #[test]
+    fn chat_handles_mixed_system_and_developer_messages() {
+        let mut system_first = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "developer", "content": "dev"},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        assert!(inject(&mut system_first, Dialect::OpenAiChat, Level::Lite));
+        assert_eq!(
+            system_first["messages"].as_array().expect("messages").len(),
+            3
+        );
+        assert_eq!(system_first["messages"][0]["role"], "system");
+        assert_eq!(
+            system_first["messages"][0]["content"],
+            format!("sys\n\n{}", prompt(Level::Lite))
+        );
+        assert_eq!(system_first["messages"][1]["content"], "dev");
+
+        let mut dev_first = json!({
+            "messages": [
+                {"role": "developer", "content": "dev"},
+                {"role": "system", "content": "sys"},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        assert!(inject(&mut dev_first, Dialect::OpenAiChat, Level::Lite));
+        assert_eq!(dev_first["messages"].as_array().expect("messages").len(), 3);
+        assert_eq!(dev_first["messages"][0]["role"], "developer");
+        assert_eq!(
+            dev_first["messages"][0]["content"],
+            format!("dev\n\n{}", prompt(Level::Lite))
+        );
+        assert_eq!(dev_first["messages"][1]["content"], "sys");
+
+        let mut marker_in_developer = json!({
+            "messages": [
+                {"role": "system", "content": "sys"},
+                {"role": "developer", "content": prompt(Level::Full)},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        assert!(!inject(
+            &mut marker_in_developer,
+            Dialect::OpenAiChat,
+            Level::Lite
+        ));
+        assert_eq!(marker_in_developer["messages"][0]["content"], "sys");
+
+        let mut marker_in_system = json!({
+            "messages": [
+                {"role": "developer", "content": "dev"},
+                {"role": "system", "content": prompt(Level::Full)},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        assert!(!inject(
+            &mut marker_in_system,
+            Dialect::OpenAiChat,
+            Level::Lite
+        ));
+        assert_eq!(marker_in_system["messages"][0]["content"], "dev");
+    }
+
+    #[test]
+    fn developer_non_text_content_fails_open() {
+        let mut null_content = json!({
+            "messages": [
+                {"role": "developer", "content": null},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        let original = null_content.clone();
+        assert!(!inject(&mut null_content, Dialect::OpenAiChat, Level::Full));
+        assert_eq!(null_content, original);
+
+        let mut numeric_content = json!({
+            "messages": [
+                {"role": "developer", "content": 42},
+                {"role": "user", "content": "hi"}
+            ]
+        });
+        let original = numeric_content.clone();
+        assert!(!inject(
+            &mut numeric_content,
+            Dialect::OpenAiChat,
+            Level::Full
+        ));
+        assert_eq!(numeric_content, original);
     }
 }
