@@ -92,7 +92,7 @@ spec = importlib.util.spec_from_file_location("surface_map", "scripts/surface-ma
 sm = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(sm)
 
-TEST = "crates/rrouter-gateway/tests/capture.rs"
+TEST = "crates/rrouter-gateway/tests/integration/capture.rs"
 with open(TEST, encoding="utf-8") as handle:
     source = handle.read()
 

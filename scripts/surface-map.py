@@ -43,7 +43,7 @@ JSON = "docs/surfaces.json"
 
 # A test is anything the repo runs on its own: Node's runner, Rust integration and unit
 # tests, and the smoke scripts.
-TEST_GLOBS = ("ui/tests/**/*.test.ts", "ui/tests/browser/**/*.spec.ts", f"{UI}/**/*.test.ts", "crates/*/tests/*.rs",
+TEST_GLOBS = ("ui/tests/**/*.test.ts", "ui/tests/browser/**/*.spec.ts", f"{UI}/**/*.test.ts", "crates/*/tests/**/*.rs",
               "scripts/*_smoke.py", "scripts/test-*.sh")
 
 # Endpoint parameters, in either spelling the two sides use: axum `{id}` / `{*path}` and a
@@ -454,7 +454,10 @@ def test_sources() -> list[str]:
     files: set[str] = set()
     for pattern in TEST_GLOBS:
         files.update(repo_files(pattern))
-    return sorted(files)
+    return sorted(
+        f for f in files
+        if "/tests/support/" not in f and not f.endswith("/tests/integration/main.rs")
+    )
 
 
 def reference(path: str, needles: list[str]) -> bool:

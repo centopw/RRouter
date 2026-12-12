@@ -78,6 +78,9 @@ tracing-opentelemetry = "0.34"
 argon2 = "0.5"
 jiff = "0.2"
 
+[profile.dev.package.argon2]
+opt-level = 3
+
 [profile.release]
 lto = "thin"
 codegen-units = 1
