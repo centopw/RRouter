@@ -90,6 +90,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/usage/{request_id}", get(routes::usage::detail))
         .route("/compression/stats", get(routes::compression::stats))
         .route("/models", get(routes::models::registry_list))
+        .route("/models/count", get(routes::models::registry_count))
         .route("/model-presets", get(routes::model_presets::list))
         .route("/model-presets/active", get(routes::model_presets::active))
         .route("/model-presets/{id}", get(routes::model_presets::get))
