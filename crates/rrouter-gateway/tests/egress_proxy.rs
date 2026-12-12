@@ -297,6 +297,7 @@ fn harness() -> Harness {
         ),
         http,
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         config: rrouter_gateway::config::ConfigSnapshot::from(config),
         started: std::time::Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),

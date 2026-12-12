@@ -878,10 +878,7 @@ pub type SemanticCacheRow = (i64, String, String, String, i64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCacheCandidate {
     pub id: i64,
-    pub prompt_hash: String,
     pub embedding: Vec<u8>,
-    pub body: String,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4306,16 +4303,15 @@ impl Store {
 
     pub async fn cache_get(&self, key: &str, now: i64) -> Result<Option<String>> {
         let key_owned = key.to_string();
-        let row: Option<(String, i64, i64)> = crate::store::db(self, move |s| {
+        let row: Option<(String, i64, i64)> = crate::store::db_read(self, move |_s, conn| {
             let key = key_owned.as_str();
-            s.conn()
-                .query_row(
-                    "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
-                    params![key],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)
+            conn.query_row(
+                "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
+                params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await?;
         let Some((body, expires_at, created_at)) = row else {
@@ -4465,50 +4461,49 @@ impl Store {
             scope.model.to_string(),
             scope.team_id,
         );
-        crate::store::db(self, move |s| -> Result<Vec<SemanticCacheCandidate>> {
-            let scope = &SemanticCacheScope {
-                embedding_model: &scope_owned.0,
-                provider: &scope_owned.1,
-                model: &scope_owned.2,
-                team_id: scope_owned.3,
-            };
+        crate::store::db_read(
+            self,
+            move |_s, conn| -> Result<Vec<SemanticCacheCandidate>> {
+                let scope = &SemanticCacheScope {
+                    embedding_model: &scope_owned.0,
+                    provider: &scope_owned.1,
+                    model: &scope_owned.2,
+                    team_id: scope_owned.3,
+                };
 
-            let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, prompt_hash, embedding, body, created_at FROM semantic_cache \
+                let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
+                let mut stmt = conn
+                    .prepare(
+                        "SELECT id, embedding FROM semantic_cache \
                  WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
                    AND team_id = ?4 AND expires_at > ?5 \
                  ORDER BY id DESC LIMIT ?6",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(
-                    params![
-                        scope.embedding_model,
-                        scope.provider,
-                        scope.model,
-                        scope
-                            .team_id
-                            .map(|team| team.to_string())
-                            .unwrap_or_default(),
-                        now,
-                        limit
-                    ],
-                    |r| {
-                        Ok(SemanticCacheCandidate {
-                            id: r.get(0)?,
-                            prompt_hash: r.get(1)?,
-                            embedding: r.get(2)?,
-                            body: r.get(3)?,
-                            created_at: r.get(4)?,
-                        })
-                    },
-                )
-                .map_err(migrations::db_err)?;
-            rows.map(|row| row.map_err(migrations::db_err)).collect()
-        })
+                    )
+                    .map_err(migrations::db_err)?;
+                let rows = stmt
+                    .query_map(
+                        params![
+                            scope.embedding_model,
+                            scope.provider,
+                            scope.model,
+                            scope
+                                .team_id
+                                .map(|team| team.to_string())
+                                .unwrap_or_default(),
+                            now,
+                            limit
+                        ],
+                        |r| {
+                            Ok(SemanticCacheCandidate {
+                                id: r.get(0)?,
+                                embedding: r.get(1)?,
+                            })
+                        },
+                    )
+                    .map_err(migrations::db_err)?;
+                rows.map(|row| row.map_err(migrations::db_err)).collect()
+            },
+        )
         .await
     }
 
@@ -4521,6 +4516,21 @@ impl Store {
                 )
                 .map_err(migrations::db_err)?;
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn semantic_cache_claim_hit(&self, id: i64, now: i64) -> Result<Option<String>> {
+        crate::store::db(self, move |s| -> Result<Option<String>> {
+            s.conn()
+                .query_row(
+                    "UPDATE semantic_cache SET hits = hits + 1 \
+                     WHERE id = ?1 AND expires_at > ?2 RETURNING body",
+                    params![id, now],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(migrations::db_err)
         })
         .await
     }
@@ -4778,13 +4788,12 @@ impl Store {
 
     pub async fn recent_usage(&self, query: &UsageQuery) -> Result<Vec<UsageRecord>> {
         let query_owned = query.clone();
-        crate::store::db(self, move |s| -> Result<Vec<UsageRecord>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageRecord>> {
             let query = &query_owned;
 
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
             let key_id = query.key_id.map(|k| k.to_string());
             let status = query.status.map(StatusFilter::as_sql);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
@@ -4832,8 +4841,7 @@ impl Store {
     }
 
     pub async fn usage_summary(&self, since: Option<i64>) -> Result<Vec<UsageSummary>> {
-        crate::store::db(self, move |s| -> Result<Vec<UsageSummary>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageSummary>> {
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT provider, model, count(*), \
@@ -4881,25 +4889,26 @@ impl Store {
     ) -> Result<Vec<UsageAttributionSummary>> {
         let query_owned = query.clone();
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageAttributionSummary>> {
-            let query = &query_owned;
-            let teams = teams_owned.as_deref();
-            let limit = i64::try_from(query.limit.clamp(1, MAX_ATTRIBUTION_ROWS)).unwrap_or(1);
-            let group = query.group_by.column();
-            let (team_sql, team_args) = team_filter(teams, 7);
-            let mut args: Vec<SqlValue> = vec![
-                query.since.into(),
-                query.until.into(),
-                query.session_id.clone().into(),
-                query.end_user.clone().into(),
-                query.tag.clone().into(),
-            ];
-            args.push(limit.into());
-            args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
-                    "SELECT {group}, count(*), \
+        crate::store::db_read(
+            self,
+            move |_s, conn| -> Result<Vec<UsageAttributionSummary>> {
+                let query = &query_owned;
+                let teams = teams_owned.as_deref();
+                let limit = i64::try_from(query.limit.clamp(1, MAX_ATTRIBUTION_ROWS)).unwrap_or(1);
+                let group = query.group_by.column();
+                let (team_sql, team_args) = team_filter(teams, 7);
+                let mut args: Vec<SqlValue> = vec![
+                    query.since.into(),
+                    query.until.into(),
+                    query.session_id.clone().into(),
+                    query.end_user.clone().into(),
+                    query.tag.clone().into(),
+                ];
+                args.push(limit.into());
+                args.extend(team_args);
+                let mut stmt = conn
+                    .prepare(&format!(
+                        "SELECT {group}, count(*), \
                             sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
                             sum(input_tokens), sum(output_tokens), \
                             sum(cache_read_tokens), sum(cache_write_tokens), \
@@ -4910,27 +4919,28 @@ impl Store {
                      AND (?4 IS NULL OR end_user = ?4) \
                      AND (?5 IS NULL OR tag = ?5) {team_sql} \
                      GROUP BY {group} ORDER BY sum(cost_micros) DESC, count(*) DESC LIMIT ?6"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
-                    let avg: Option<f64> = r.get(8)?;
-                    Ok(UsageAttributionSummary {
-                        value: r.get(0)?,
-                        requests: r.get_u64(1)?,
-                        errors: r.get_u64(2)?,
-                        input_tokens: r.get_u64(3)?,
-                        output_tokens: r.get_u64(4)?,
-                        cache_read_tokens: r.get_u64(5)?,
-                        cache_write_tokens: r.get_u64(6)?,
-                        cost_micros: r.get_u64(7)?,
-                        avg_latency_ms: avg.unwrap_or(0.0).round().clamp(0.0, u32::MAX as f64)
-                            as u32,
+                    ))
+                    .map_err(migrations::db_err)?;
+                let rows = stmt
+                    .query_map(params_from_iter(args), |r| {
+                        let avg: Option<f64> = r.get(8)?;
+                        Ok(UsageAttributionSummary {
+                            value: r.get(0)?,
+                            requests: r.get_u64(1)?,
+                            errors: r.get_u64(2)?,
+                            input_tokens: r.get_u64(3)?,
+                            output_tokens: r.get_u64(4)?,
+                            cache_read_tokens: r.get_u64(5)?,
+                            cache_write_tokens: r.get_u64(6)?,
+                            cost_micros: r.get_u64(7)?,
+                            avg_latency_ms: avg.unwrap_or(0.0).round().clamp(0.0, u32::MAX as f64)
+                                as u32,
+                        })
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
-        })
+                    .map_err(migrations::db_err)?;
+                rows.map(|r| r.map_err(migrations::db_err)).collect()
+            },
+        )
         .await
     }
 
@@ -5032,9 +5042,8 @@ impl Store {
 
 impl Store {
     pub async fn usage_series(&self, since: i64, bucket_secs: i64) -> Result<Vec<UsageBucket>> {
-        crate::store::db(self, move |s| -> Result<Vec<UsageBucket>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageBucket>> {
             let bucket_secs = bucket_secs.max(60);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(
                     "SELECT (ts / ?2) * ?2 AS bucket, count(*), \
@@ -5075,9 +5084,8 @@ impl Store {
         since: i64,
         bucket_secs: i64,
     ) -> Result<Vec<UsageModelBucket>> {
-        crate::store::db(self, move |s| -> Result<Vec<UsageModelBucket>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageModelBucket>> {
             let bucket_secs = bucket_secs.max(60);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(
                     "SELECT (ts / ?2) * ?2 AS bucket, provider, model, count(*), \
@@ -5123,7 +5131,7 @@ impl Store {
     ) -> Result<Vec<UsageRecord>> {
         let query_owned = query.clone();
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageRecord>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageRecord>> {
             let query = &query_owned;
             let teams = teams_owned.as_deref();
 
@@ -5148,7 +5156,6 @@ impl Store {
                 query.tag.clone().into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
@@ -5182,13 +5189,12 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UsageSummary>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageSummary>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageSummary>> {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
             let mut args: Vec<SqlValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT provider, model, count(*), \
@@ -5229,13 +5235,12 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UnroutedReason>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UnroutedReason>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UnroutedReason>> {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
             let mut args: Vec<SqlValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT coalesce(unrouted_reason, 'other'), count(*), max(ts), \
@@ -5268,16 +5273,17 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UsageSummaryByConnection>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageSummaryByConnection>> {
-            let teams = teams_owned.as_deref();
+        crate::store::db_read(
+            self,
+            move |_s, conn| -> Result<Vec<UsageSummaryByConnection>> {
+                let teams = teams_owned.as_deref();
 
-            let (team_sql, team_args) = team_filter(teams, 2);
-            let mut args: Vec<SqlValue> = vec![since.into()];
-            args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
-                    "SELECT connection_id, provider, model, count(*), \
+                let (team_sql, team_args) = team_filter(teams, 2);
+                let mut args: Vec<SqlValue> = vec![since.into()];
+                args.extend(team_args);
+                let mut stmt = conn
+                    .prepare(&format!(
+                        "SELECT connection_id, provider, model, count(*), \
                         sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
                         sum(input_tokens), sum(output_tokens), \
                         sum(cache_read_tokens), sum(cache_write_tokens), \
@@ -5285,29 +5291,30 @@ impl Store {
                  FROM usage WHERE {} {team_sql} \
                  GROUP BY connection_id, provider, model \
                  ORDER BY provider ASC, model ASC, connection_id ASC",
-                    since_filter(1)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
-                    let avg: f64 = r.get(10)?;
-                    Ok(UsageSummaryByConnection {
-                        connection_id: opt_uuid_col(r.get(0)?)?,
-                        provider: r.get(1)?,
-                        model: r.get(2)?,
-                        requests: r.get_u64(3)?,
-                        errors: r.get_u64(4)?,
-                        input_tokens: r.get_u64(5)?,
-                        output_tokens: r.get_u64(6)?,
-                        cache_read_tokens: r.get_u64(7)?,
-                        cache_write_tokens: r.get_u64(8)?,
-                        cost_micros: r.get_u64(9)?,
-                        avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
+                        since_filter(1)
+                    ))
+                    .map_err(migrations::db_err)?;
+                let rows = stmt
+                    .query_map(params_from_iter(args), |r| {
+                        let avg: f64 = r.get(10)?;
+                        Ok(UsageSummaryByConnection {
+                            connection_id: opt_uuid_col(r.get(0)?)?,
+                            provider: r.get(1)?,
+                            model: r.get(2)?,
+                            requests: r.get_u64(3)?,
+                            errors: r.get_u64(4)?,
+                            input_tokens: r.get_u64(5)?,
+                            output_tokens: r.get_u64(6)?,
+                            cache_read_tokens: r.get_u64(7)?,
+                            cache_write_tokens: r.get_u64(8)?,
+                            cost_micros: r.get_u64(9)?,
+                            avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
+                        })
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
-        })
+                    .map_err(migrations::db_err)?;
+                rows.map(|r| r.map_err(migrations::db_err)).collect()
+            },
+        )
         .await
     }
 
@@ -5319,7 +5326,7 @@ impl Store {
         connection_id: Option<Uuid>,
     ) -> Result<Vec<UsageBucket>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageBucket>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageBucket>> {
             let teams = teams_owned.as_deref();
 
             let bucket_secs = bucket_secs.max(60);
@@ -5330,7 +5337,6 @@ impl Store {
                 connection_id.map(|id| id.to_string()).into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT (ts / ?1) * ?1 AS bucket, count(*), \
@@ -5371,7 +5377,7 @@ impl Store {
         connection_id: Option<Uuid>,
     ) -> Result<Vec<UsageModelBucket>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<Vec<UsageModelBucket>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<UsageModelBucket>> {
             let teams = teams_owned.as_deref();
 
             let bucket_secs = bucket_secs.max(60);
@@ -5382,7 +5388,6 @@ impl Store {
                 connection_id.map(|id| id.to_string()).into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT (ts / ?1) * ?1 AS bucket, provider, model, count(*), \

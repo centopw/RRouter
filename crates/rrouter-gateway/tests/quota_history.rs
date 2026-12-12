@@ -85,6 +85,7 @@ fn harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(data_dir.path(), false),
     });
     let router = app(Arc::clone(&state));

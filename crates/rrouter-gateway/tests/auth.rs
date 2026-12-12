@@ -87,6 +87,7 @@ fn harness() -> H {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));
@@ -643,6 +644,7 @@ async fn viewer_reads_usage_but_not_admin_surface() {
         "/api/usage/summary",
         "/api/usage/series?hours=24&bucket=hour",
         "/api/models",
+        "/api/models/count",
         "/api/models/providers",
         "/api/templates",
         "/api/usage/export.csv",

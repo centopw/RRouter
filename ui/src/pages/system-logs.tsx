@@ -18,20 +18,19 @@ import {
   useCopy,
 } from "../components/ui";
 import { ApiError, api } from "../lib/api";
-
-type Entry = {
-  id: number;
-  ts: number;
-  level: string;
-  target: string;
-  message: string;
-};
-
-type Snapshot = {
-  enabled: boolean;
-  entries: Entry[];
-  capacity: number;
-};
+import { usePageVisible } from "../lib/use-page-visible";
+import {
+  beginPause,
+  createCursorState,
+  drainStaged,
+  pollAction,
+  resetCursors,
+  runPausedPoll,
+  stageSnapshot,
+  syncCursor,
+  type SystemLogEntry as Entry,
+  type SystemLogSnapshot as Snapshot,
+} from "./system-logs-state";
 
 const POLL_MS = 1_500;
 const PAUSED_POLL_MS = 5_000;
@@ -95,8 +94,8 @@ export function SystemLogs() {
   const [pendingStop, setPendingStop] = useState(false);
   const toast = useToast();
   const [copied, copy] = useCopy();
-  const lastId = useRef(0);
-  const staged = useRef(new Map<number, Entry>());
+  const cursor = useRef(createCursorState());
+  const pausedPollInFlight = useRef(false);
   const failing = useRef(false);
   const tableHost = useRef<HTMLDivElement>(null);
   const anchor = useRef<{ row: Element | null; top: number; lastId: number }>({
@@ -105,6 +104,8 @@ export function SystemLogs() {
     lastId: 0,
   });
   const pausedRef = useRef(false);
+  const pageVisible = usePageVisible();
+  const wasHidden = useRef(false);
 
   const setPausedState = (next: boolean) => {
     pausedRef.current = next;
@@ -119,19 +120,21 @@ export function SystemLogs() {
     if (!snapshot.enabled) {
       setEntries([]);
       setPausedState(false);
-      staged.current.clear();
+      resetCursors(cursor.current);
       setPendingCount(0);
-      lastId.current = 0;
       return;
     }
     if (!append) {
       setEntries(snapshot.entries);
-      lastId.current = snapshot.entries.at(-1)?.id ?? 0;
+      syncCursor(cursor.current, snapshot.entries.at(-1)?.id ?? 0);
       return;
     }
     const page = snapshot.entries;
     if (page.length === 0) return;
-    lastId.current = Math.max(lastId.current, page.at(-1)?.id ?? lastId.current);
+    syncCursor(
+      cursor.current,
+      Math.max(cursor.current.lastId, page.at(-1)?.id ?? cursor.current.lastId),
+    );
     setEntries((prev) => {
       const known = new Set(prev.map((e) => e.id));
       const fresh = page.filter((e) => !known.has(e.id));
@@ -141,15 +144,19 @@ export function SystemLogs() {
   };
 
   const stage = (snapshot: Snapshot) => {
-    const buffer = staged.current;
-    for (const entry of snapshot.entries) buffer.set(entry.id, entry);
-    setPendingCount(buffer.size);
+    setPendingCount(stageSnapshot(cursor.current, snapshot.entries));
   };
 
   const load = async (append: boolean) => {
-    const query = append ? `after=${lastId.current}` : WHOLE_BUFFER;
+    const query = append ? `after=${cursor.current.lastId}` : WHOLE_BUFFER;
     const snapshot = await api.get<Snapshot>(`/api/system/logs?${query}`);
     if (append && pausedRef.current) {
+      if (!snapshot.enabled) {
+        failing.current = false;
+        apply(snapshot, true);
+        return;
+      }
+      failing.current = false;
       setReadError(null);
       stage(snapshot);
       return;
@@ -163,11 +170,22 @@ export function SystemLogs() {
   };
 
   const readWhilePaused = async () => {
-    const snapshot = await api.get<Snapshot>(
-      `/api/system/logs?after=${lastId.current}&limit=${capacity}`,
-    );
-    setReadError(null);
-    stage(snapshot);
+    await runPausedPoll({
+      inFlight: pausedPollInFlight,
+      cursor: cursor.current,
+      capacity,
+      isPaused: () => pausedRef.current,
+      fetchSnapshot: (query) => api.get<Snapshot>(`/api/system/logs?${query}`),
+      onDisabled: (snapshot) => {
+        failing.current = false;
+        apply(snapshot, true);
+      },
+      onStaged: (count) => {
+        failing.current = false;
+        setReadError(null);
+        setPendingCount(count);
+      },
+    });
   };
 
   const retry = () => {
@@ -184,9 +202,16 @@ export function SystemLogs() {
   }, []);
 
   useEffect(() => {
-    if (!enabled) return;
-    const timer = window.setInterval(() => {
-      if (paused) {
+    const decision = pollAction({
+      enabled,
+      paused,
+      pageVisible,
+      wasHidden: wasHidden.current,
+    });
+    wasHidden.current = decision.nextWasHidden;
+    if (!decision.schedule) return;
+    const poll = (mode: "live" | "paused") => {
+      if (mode === "paused") {
         void readWhilePaused().catch((e) => {
           failing.current = true;
           setReadError(e);
@@ -197,10 +222,17 @@ export function SystemLogs() {
         failing.current = true;
         setReadError(e);
       });
-    }, paused ? PAUSED_POLL_MS : POLL_MS);
+    };
+    if (decision.immediate !== null) {
+      poll(decision.immediate);
+    }
+    const timer = window.setInterval(
+      () => poll(paused ? "paused" : "live"),
+      paused ? PAUSED_POLL_MS : POLL_MS,
+    );
     return () => window.clearInterval(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, paused, capacity]);
+  }, [enabled, paused, capacity, pageVisible]);
 
   useLayoutEffect(() => {
     const host = tableHost.current;
@@ -231,21 +263,20 @@ export function SystemLogs() {
   }, [entries]);
 
   const pause = () => {
-    staged.current.clear();
+    beginPause(cursor.current);
     setPendingCount(0);
     setPausedState(true);
   };
 
   const resume = async () => {
-    const cursor = lastId.current;
-    const buffered = [...staged.current.values()].sort((a, b) => a.id - b.id);
-    staged.current.clear();
+    const lastRenderedId = cursor.current.lastId;
+    const buffered = drainStaged(cursor.current);
     setPendingCount(0);
     setPausedState(false);
-    if (cursor > 0) {
+    if (lastRenderedId > 0) {
       try {
         const probe = await api.get<Snapshot>(`/api/system/logs?after=0&limit=1`);
-        if ((probe.entries.at(-1)?.id ?? 0) < cursor) {
+        if ((probe.entries.at(-1)?.id ?? 0) < lastRenderedId) {
           await load(false).catch(setReadError);
           return;
         }
@@ -253,7 +284,10 @@ export function SystemLogs() {
       }
     }
     if (buffered.length === 0) return;
-    lastId.current = Math.max(lastId.current, buffered.at(-1)?.id ?? lastId.current);
+    syncCursor(
+      cursor.current,
+      Math.max(cursor.current.lastId, buffered.at(-1)?.id ?? cursor.current.lastId),
+    );
     setEntries((prev) => {
       const known = new Set(prev.map((e) => e.id));
       const fresh = buffered.filter((e) => !known.has(e.id));
@@ -283,9 +317,8 @@ export function SystemLogs() {
     setClearError(null);
     try {
       await api.del(`/api/system/logs`);
-      lastId.current = 0;
+      resetCursors(cursor.current);
       setEntries([]);
-      staged.current.clear();
       setPendingCount(0);
       setPendingClear(false);
     } catch (e) {

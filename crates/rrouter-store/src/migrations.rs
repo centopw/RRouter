@@ -4,13 +4,19 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 54;
+pub const SCHEMA_VERSION: i64 = 55;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55,
 ];
+
+const V55: &str = r#"
+DROP INDEX IF EXISTS idx_semantic_cache_scan;
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_scan
+  ON semantic_cache(embedding_model, provider, model, team_id, id DESC, expires_at);
+"#;
 
 const V54: &str = r#"
 ALTER TABLE combos ADD COLUMN tier TEXT;
@@ -2134,5 +2140,54 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM probe_runs", [], |r| r.get(0))
             .expect("row survives");
         assert_eq!(count, 1);
+    }
+
+    #[test]
+    fn upgrades_from_v54_landing_v55_semantic_cache_scan_index() {
+        let mut c = Connection::open_in_memory().expect("open");
+        at_version(&mut c, 54);
+        assert_eq!(user_version(&c), 54);
+        assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_scan"));
+
+        migrate(&mut c).expect("upgrade to v55");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+        assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_scan"));
+
+        let plan: Vec<String> = {
+            let mut stmt = c
+                .prepare(
+                    "EXPLAIN QUERY PLAN \
+                     SELECT id, embedding FROM semantic_cache \
+                     WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
+                       AND team_id = ?4 AND expires_at > ?5 \
+                     ORDER BY id DESC LIMIT ?6",
+                )
+                .expect("prepare");
+            stmt.query_map(
+                rusqlite::params![
+                    "text-embedding-3-small",
+                    "openai",
+                    "gpt-4.1",
+                    "",
+                    100i64,
+                    512i64
+                ],
+                |r| r.get::<_, String>(3),
+            )
+            .expect("query")
+            .map(|r| r.expect("row"))
+            .collect()
+        };
+        assert!(
+            plan.iter().any(|p| p.contains("idx_semantic_cache_scan")),
+            "expected idx_semantic_cache_scan in plan: {plan:?}"
+        );
+        assert!(
+            !plan.iter().any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in plan: {plan:?}"
+        );
+
+        migrate(&mut c).expect("idempotent re-migrate");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
     }
 }

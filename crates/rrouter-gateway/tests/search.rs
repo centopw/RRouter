@@ -182,6 +182,7 @@ fn build_state(config: Config) -> AppState {
         providers: Default::default(),
         concurrency: RwLock::new(concurrency),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     }
 }
@@ -513,7 +514,7 @@ async fn openai_search_uses_responses_and_dedupes_citations() {
     assert_eq!(body["provider"], json!("openai"));
     assert_eq!(body["model"], json!("gpt-5-mini"));
     assert_eq!(body["results"].as_array().expect("results").len(), 2);
-    assert_eq!(body["usage"]["input_tokens"], json!(80));
+    assert_eq!(body["usage"]["input_tokens"], json!(75));
     assert_eq!(body["usage"]["output_tokens"], json!(20));
 
     let seen = mock.seen();
@@ -541,7 +542,7 @@ async fn gemini_search_uses_google_grounding_and_native_api_key_auth() {
     assert_eq!(body["provider"], json!("gemini"));
     assert_eq!(body["model"], json!("gemini-2.5-flash"));
     assert_eq!(body["results"].as_array().expect("results").len(), 2);
-    assert_eq!(body["usage"]["input_tokens"], json!(55));
+    assert_eq!(body["usage"]["input_tokens"], json!(51));
 
     let seen = mock.seen();
     assert_eq!(seen.len(), 1);

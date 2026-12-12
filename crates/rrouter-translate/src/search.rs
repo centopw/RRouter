@@ -427,18 +427,23 @@ fn parse_openai(object: &Map<String, Value>) -> Result<SearchResponse> {
         }
     }
 
+    let cache_read_tokens = pointer_count(object, "/usage/input_tokens_details/cached_tokens")
+        .or_else(|| pointer_count(object, "/usage/prompt_tokens_details/cached_tokens"))
+        .unwrap_or(0);
+    let input_tokens = pointer_count(object, "/usage/input_tokens")
+        .or_else(|| pointer_count(object, "/usage/prompt_tokens"))
+        .unwrap_or(0)
+        .saturating_sub(cache_read_tokens);
+
     Ok(SearchResponse {
         answer,
         results,
         usage: SearchUsage {
-            input_tokens: pointer_count(object, "/usage/input_tokens")
-                .or_else(|| pointer_count(object, "/usage/prompt_tokens"))
-                .unwrap_or(0),
+            input_tokens,
             output_tokens: pointer_count(object, "/usage/output_tokens")
                 .or_else(|| pointer_count(object, "/usage/completion_tokens"))
                 .unwrap_or(0),
-            cache_read_tokens: pointer_count(object, "/usage/input_tokens_details/cached_tokens")
-                .unwrap_or(0),
+            cache_read_tokens,
         },
     })
 }
@@ -529,15 +534,20 @@ fn parse_gemini(object: &Map<String, Value>) -> Result<SearchResponse> {
         );
     }
 
+    let cache_read_tokens =
+        pointer_count(object, "/usageMetadata/cachedContentTokenCount").unwrap_or(0);
+    let input_tokens = pointer_count(object, "/usageMetadata/promptTokenCount")
+        .unwrap_or(0)
+        .saturating_sub(cache_read_tokens);
+
     Ok(SearchResponse {
         answer,
         results,
         usage: SearchUsage {
-            input_tokens: pointer_count(object, "/usageMetadata/promptTokenCount").unwrap_or(0),
+            input_tokens,
             output_tokens: pointer_count(object, "/usageMetadata/candidatesTokenCount")
                 .unwrap_or(0),
-            cache_read_tokens: pointer_count(object, "/usageMetadata/cachedContentTokenCount")
-                .unwrap_or(0),
+            cache_read_tokens,
         },
     })
 }
@@ -838,7 +848,7 @@ mod tests {
         assert_eq!(
             parsed.usage,
             SearchUsage {
-                input_tokens: 80,
+                input_tokens: 75,
                 output_tokens: 20,
                 cache_read_tokens: 5
             }
@@ -874,7 +884,7 @@ mod tests {
         assert_eq!(
             parsed.usage,
             SearchUsage {
-                input_tokens: 55,
+                input_tokens: 51,
                 output_tokens: 11,
                 cache_read_tokens: 4
             }

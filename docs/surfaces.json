@@ -697,6 +697,16 @@
         "GET"
       ]
     },
+    "/api/models/count": {
+      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/models.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET"
+      ]
+    },
     "/api/models/custom": {
       "handler": "crates/rrouter-gateway/src/routes/models.rs",
       "handlers": [
@@ -1471,6 +1481,9 @@
     "useModels": [
       "/api/models"
     ],
+    "useModelsCount": [
+      "/api/models/count"
+    ],
     "useOAuthFlow": [],
     "useOAuthProviders": [
       "/api/oauth/providers"
@@ -1478,6 +1491,7 @@
     "useOAuthStatus": [
       "/api/oauth/*/status/*"
     ],
+    "usePageVisible": [],
     "usePatchPreset": [
       "/api/model-presets/*"
     ],
@@ -2312,6 +2326,7 @@
         "ui/src/lib/model-ref.ts": 1,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 3,
+        "ui/src/lib/use-page-visible.ts": 2,
         "ui/src/pages/activity/onboarding.tsx": 1,
         "ui/src/pages/activity/quota-total.tsx": 1,
         "ui/src/pages/activity/request-log.tsx": 1,
@@ -2368,6 +2383,9 @@
         ],
         "useModels": [
           "ui/src/pages/activity/index.tsx"
+        ],
+        "usePageVisible": [
+          "ui/src/components/live-routing.tsx"
         ],
         "useReducedMotion": [
           "ui/src/components/live-routing.tsx"
@@ -2459,6 +2477,7 @@
         "ui/src/lib/model-ref.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
+        "ui/src/lib/use-page-visible.ts",
         "ui/src/pages/activity/onboarding.tsx",
         "ui/src/pages/activity/quota-total.tsx",
         "ui/src/pages/activity/request-log.tsx",
@@ -5523,6 +5542,7 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 1,
         "ui/src/lib/queries.ts": 1,
+        "ui/src/lib/use-page-visible.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/provider-labels.ts": 4
       },
@@ -5542,6 +5562,9 @@
           "ui/src/components/live-routing.tsx"
         ],
         "useLiveUsage": [
+          "ui/src/components/live-routing.tsx"
+        ],
+        "usePageVisible": [
           "ui/src/components/live-routing.tsx"
         ],
         "useReducedMotion": [
@@ -5606,6 +5629,7 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/queries.ts",
+        "ui/src/lib/use-page-visible.ts",
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/provider-labels.ts"
       ],
@@ -7194,14 +7218,20 @@
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/api.ts": 1,
         "ui/src/lib/cx.ts": 2,
-        "ui/src/lib/http.ts": 2
+        "ui/src/lib/http.ts": 2,
+        "ui/src/lib/use-page-visible.ts": 1,
+        "ui/src/pages/system-logs-state.ts": 1
       },
       "docs": [],
       "endpoints": [
         "/api/system/logs",
         "/api/system/logs/*"
       ],
-      "hooks": {},
+      "hooks": {
+        "usePageVisible": [
+          "ui/src/pages/system-logs.tsx"
+        ]
+      },
       "nav": "Logs",
       "page": "ui/src/pages/system-logs.tsx",
       "route": "system/logs",
@@ -7252,11 +7282,14 @@
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/cx.ts",
-        "ui/src/lib/http.ts"
+        "ui/src/lib/http.ts",
+        "ui/src/lib/use-page-visible.ts",
+        "ui/src/pages/system-logs-state.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/capture.rs",
-        "ui/tests/navigation.test.ts"
+        "ui/tests/navigation.test.ts",
+        "ui/tests/system-logs.test.ts"
       ]
     },
     "system/webhooks": {
@@ -7946,6 +7979,7 @@
     "ui/tests/refusal.test.ts",
     "ui/tests/replay.test.ts",
     "ui/tests/request-inspector.test.ts",
+    "ui/tests/system-logs.test.ts",
     "ui/tests/usage-attribution.test.ts",
     "ui/tests/usage-board.test.ts"
   ],
@@ -7975,6 +8009,7 @@
     "/api/free-mode/probe",
     "/api/model-groups/*/access",
     "/api/model-presets/active",
+    "/api/models/count",
     "/api/oauth/*/*",
     "/api/oauth/*/complete",
     "/api/oauth/*/start",

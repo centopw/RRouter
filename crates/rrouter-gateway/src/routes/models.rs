@@ -718,14 +718,87 @@ async fn set_disabled(state: &AppState, model: &str, disabled: bool) -> Response
     }
 }
 
+struct LayoutGroupIndex<'a> {
+    groups_by_id: HashMap<&'a str, &'a rrouter_store::LayoutGroup>,
+    provider_groups: HashMap<&'a str, &'a rrouter_store::LayoutGroup>,
+    item_groups: HashMap<(&'a str, &'a str), Option<&'a rrouter_store::LayoutGroup>>,
+    has_provider_prefixed_free_group: bool,
+}
+
+impl<'a> LayoutGroupIndex<'a> {
+    fn new(layout: &'a rrouter_store::LayoutDocument) -> Self {
+        let mut groups_by_id: HashMap<&'a str, &'a rrouter_store::LayoutGroup> =
+            HashMap::with_capacity(layout.groups.len());
+        let mut provider_groups: HashMap<&'a str, &'a rrouter_store::LayoutGroup> = HashMap::new();
+        let mut has_provider_prefixed_free_group = false;
+
+        for group in &layout.groups {
+            groups_by_id.entry(group.id.as_str()).or_insert(group);
+            if let Some(provider) = group.provider.as_deref() {
+                provider_groups.entry(provider).or_insert(group);
+            } else if group.id.starts_with("provider:") {
+                has_provider_prefixed_free_group = true;
+            }
+        }
+
+        let mut item_groups: HashMap<(&'a str, &'a str), Option<&'a rrouter_store::LayoutGroup>> =
+            HashMap::with_capacity(layout.items.len());
+        for item in &layout.items {
+            item_groups
+                .entry((item.provider.as_str(), item.id.as_str()))
+                .or_insert_with(|| {
+                    item.group
+                        .as_deref()
+                        .and_then(|gid| groups_by_id.get(gid).copied())
+                });
+        }
+
+        Self {
+            groups_by_id,
+            provider_groups,
+            item_groups,
+            has_provider_prefixed_free_group,
+        }
+    }
+
+    fn free_group_for(&self, provider: &str, id: &str) -> Option<&'a rrouter_store::LayoutGroup> {
+        let group = self
+            .item_groups
+            .get(&(provider, id))
+            .copied()
+            .flatten()
+            .or_else(|| self.provider_groups.get(provider).copied())
+            .or_else(|| {
+                if self.has_provider_prefixed_free_group {
+                    self.groups_by_id
+                        .get(format!("provider:{provider}").as_str())
+                        .copied()
+                } else {
+                    None
+                }
+            });
+        group.filter(|g| g.provider.is_none())
+    }
+}
+
+#[derive(Serialize)]
+struct RegistryListItem<'a> {
+    #[serde(flatten)]
+    item: &'a models_registry::ModelItem,
+    reference: String,
+    also_matches: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct RegistryListResponse<'a> {
+    data: Vec<RegistryListItem<'a>>,
+}
+
 fn canonical_refs_for(
     item: &models_registry::ModelItem,
-    layout: Option<&rrouter_store::LayoutDocument>,
+    layout: Option<&LayoutGroupIndex<'_>>,
 ) -> (String, Vec<String>) {
-    let free_group = layout.and_then(|doc| {
-        let gid = doc.group_id_for(&item.provider, &item.id);
-        doc.group_by_id(&gid).filter(|g| g.provider.is_none())
-    });
+    let free_group = layout.and_then(|index| index.free_group_for(&item.provider, &item.id));
 
     let mut candidates: Vec<String> = Vec::new();
     let canonical = if let Some(group) = free_group {
@@ -764,6 +837,13 @@ fn canonical_refs_for(
     (canonical, also_matches)
 }
 
+pub async fn registry_count(State(state): State<Arc<AppState>>) -> Response {
+    match models_registry::count(&state).await {
+        Ok(count) => ok_json(json!({ "count": count })),
+        Err(e) => admin_error(&e),
+    }
+}
+
 pub async fn registry_list(State(state): State<Arc<AppState>>) -> Response {
     let layout = state
         .store
@@ -772,21 +852,21 @@ pub async fn registry_list(State(state): State<Arc<AppState>>) -> Response {
         .ok()
         .flatten()
         .map(|preset| preset.layout);
+    let layout_index = layout.as_ref().map(LayoutGroupIndex::new);
     match models_registry::list(&state).await {
         Ok(items) => {
-            let data: Vec<Value> = items
+            let data: Vec<RegistryListItem<'_>> = items
                 .iter()
-                .filter_map(|item| {
-                    let mut value = serde_json::to_value(item).ok()?;
-                    if let Value::Object(ref mut map) = value {
-                        let (reference, also_matches) = canonical_refs_for(item, layout.as_ref());
-                        map.insert("reference".into(), Value::String(reference));
-                        map.insert("also_matches".into(), json!(also_matches));
+                .map(|item| {
+                    let (reference, also_matches) = canonical_refs_for(item, layout_index.as_ref());
+                    RegistryListItem {
+                        item,
+                        reference,
+                        also_matches,
                     }
-                    Some(value)
                 })
                 .collect();
-            ok_json(json!({ "data": data }))
+            ok_json(RegistryListResponse { data })
         }
         Err(e) => admin_error(&e),
     }
@@ -1641,6 +1721,7 @@ mod tests {
             )),
             http,
             proxy_clients: Default::default(),
+            rtk_watermarks: Default::default(),
             config: crate::config::ConfigSnapshot::from(config),
             started: std::time::Instant::now(),
             oauth: rrouter_auth::OAuthFlows::new(),
@@ -1819,5 +1900,166 @@ mod tests {
             "codex exposes no plain model list"
         );
         assert!(summary.errors.is_empty());
+    }
+
+    #[test]
+    fn canonical_refs_index_matches_layout_document_edge_cases() {
+        let layout = rrouter_store::LayoutDocument {
+            schema_version: rrouter_store::LAYOUT_SCHEMA_VERSION,
+            auto_include_new: true,
+            groups: vec![
+                rrouter_store::LayoutGroup {
+                    id: "g-free-1".into(),
+                    name: "Fast Tier".into(),
+                    slug: Some("fast".into()),
+                    provider: None,
+                    visible: true,
+                    access: None,
+                },
+                rrouter_store::LayoutGroup {
+                    id: "g-free-1".into(),
+                    name: "Shadow Duplicate".into(),
+                    slug: Some("shadow".into()),
+                    provider: None,
+                    visible: true,
+                    access: None,
+                },
+                rrouter_store::LayoutGroup {
+                    id: "g-free-2".into(),
+                    name: "Pro Tier".into(),
+                    slug: Some("pro".into()),
+                    provider: None,
+                    visible: true,
+                    access: None,
+                },
+                rrouter_store::LayoutGroup {
+                    id: "provider:openai".into(),
+                    name: "OpenAI".into(),
+                    slug: None,
+                    provider: Some("openai".into()),
+                    visible: true,
+                    access: None,
+                },
+            ],
+            items: vec![
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-valid".into(),
+                    group: Some("g-free-1".into()),
+                    position: 0,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-valid".into(),
+                    group: Some("g-free-2".into()),
+                    position: 1,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-missing-first".into(),
+                    group: Some("does-not-exist".into()),
+                    position: 2,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-missing-first".into(),
+                    group: Some("g-free-2".into()),
+                    position: 3,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-none-first".into(),
+                    group: None,
+                    position: 4,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "dup-none-first".into(),
+                    group: Some("g-free-2".into()),
+                    position: 5,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+                rrouter_store::LayoutItem {
+                    provider: "openai".into(),
+                    id: "provider-bound".into(),
+                    group: Some("provider:openai".into()),
+                    position: 6,
+                    visible: true,
+                    last_visible_position: None,
+                    hidden_at: None,
+                },
+            ],
+        };
+
+        let index = LayoutGroupIndex::new(&layout);
+        let make_item = |provider: &str, code: &str, id: &str| models_registry::ModelItem {
+            reference: format!("{provider}/{id}"),
+            provider: provider.into(),
+            code: code.into(),
+            id: id.into(),
+            display: None,
+            context: None,
+            max_output: None,
+            capabilities: models_registry::Capabilities::default(),
+            capabilities_extra: None,
+            effort: None,
+            api_capabilities: None,
+            reasoning: None,
+            cost: None,
+            source: models_registry::SOURCE_CATALOG.into(),
+            enabled: true,
+            available: true,
+            deprecated: false,
+        };
+
+        let cases = vec![
+            make_item("openai", "oai", "dup-valid"),
+            make_item("openai", "oai", "dup-missing-first"),
+            make_item("openai", "oai", "dup-none-first"),
+            make_item("openai", "oai", "provider-bound"),
+            make_item("openai", "oai", "unlisted-model"),
+            make_item("anthropic", "ant", "claude-sonnet-4"),
+        ];
+
+        for item in &cases {
+            let expected_group = {
+                let gid = layout.group_id_for(&item.provider, &item.id);
+                layout.group_by_id(&gid).filter(|g| g.provider.is_none())
+            };
+            let indexed_group = index.free_group_for(&item.provider, &item.id);
+            assert_eq!(
+                indexed_group.map(|g| (&g.id, &g.name, &g.slug)),
+                expected_group.map(|g| (&g.id, &g.name, &g.slug)),
+                "group mismatch for {}/{}",
+                item.provider,
+                item.id
+            );
+
+            let (reference, also_matches) = canonical_refs_for(item, Some(&index));
+            if item.id == "dup-valid" {
+                assert_eq!(reference, "fast/oai/dup-valid");
+                assert!(also_matches.contains(&"fast/openai/dup-valid".to_string()));
+                assert!(also_matches.contains(&"Fast Tier/oai/dup-valid".to_string()));
+            } else {
+                assert_eq!(reference, format!("{}/{}", item.provider, item.id));
+            }
+        }
     }
 }
