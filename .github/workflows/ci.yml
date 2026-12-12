@@ -208,6 +208,13 @@ jobs:
       RR: /tmp/rrouter-bin/rrouter
     steps:
       - uses: actions/checkout@v7
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
       - name: Download linux-amd64 binary
         uses: actions/download-artifact@v8
         with:
