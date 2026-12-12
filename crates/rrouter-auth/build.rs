@@ -7,6 +7,8 @@ include!("src/manifest.rs");
 fn main() {
     let manifest_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
     let dir = manifest_dir.join("../../providers/community");
+    println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=src/manifest.rs");
     println!("cargo:rerun-if-changed={}", dir.display());
 
     let mut entries = Vec::new();
@@ -14,51 +16,69 @@ fn main() {
     let mut files: Vec<String> = Vec::new();
     let mut batches: Vec<String> = Vec::new();
     let mut ids: Vec<String> = Vec::new();
-    if let Ok(read) = std::fs::read_dir(&dir) {
-        let mut paths: Vec<_> = read
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
-            .collect();
-        paths.sort();
-        for path in paths {
-            println!("cargo:rerun-if-changed={}", path.display());
-            let raw = std::fs::read_to_string(&path)
-                .unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let value: Value =
-                serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            let manifest = parse(&value).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            if ids.iter().any(|seen| seen == &manifest.id) {
-                panic!(
-                    "{}: duplicate provider id `{}`",
-                    path.display(),
-                    manifest.id
-                );
-            }
-            ids.push(manifest.id.clone());
-            if let Some(url) = &manifest.rerank_url {
-                rerank.push(format!(
-                    "    ({}, {}),",
-                    serde_json::to_string(&manifest.id).unwrap(),
-                    serde_json::to_string(url).unwrap()
-                ));
-            }
-            if let Some(url) = &manifest.files_url {
-                files.push(format!(
-                    "    ({}, {}),",
-                    serde_json::to_string(&manifest.id).unwrap(),
-                    serde_json::to_string(url).unwrap()
-                ));
-            }
-            if let Some(url) = &manifest.batches_url {
-                batches.push(format!(
-                    "    ({}, {}),",
-                    serde_json::to_string(&manifest.id).unwrap(),
-                    serde_json::to_string(url).unwrap()
-                ));
-            }
-            entries.push(spec(&manifest));
+    let read = std::fs::read_dir(&dir).unwrap_or_else(|e| {
+        panic!(
+            "failed to read community provider manifests directory `{}`: {e}",
+            dir.display()
+        )
+    });
+    let mut paths: Vec<_> = read
+        .map(|entry| {
+            entry
+                .unwrap_or_else(|e| {
+                    panic!(
+                        "failed to read entry in community provider manifests directory `{}`: {e}",
+                        dir.display()
+                    )
+                })
+                .path()
+        })
+        .filter(|p| p.extension().and_then(|s| s.to_str()) == Some("json"))
+        .collect();
+    if paths.is_empty() {
+        panic!(
+            "no community provider `.json` manifests found in `{}`",
+            dir.display()
+        );
+    }
+    paths.sort();
+    for path in paths {
+        println!("cargo:rerun-if-changed={}", path.display());
+        let raw =
+            std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let value: Value =
+            serde_json::from_str(&raw).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        let manifest = parse(&value).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+        if ids.iter().any(|seen| seen == &manifest.id) {
+            panic!(
+                "{}: duplicate provider id `{}`",
+                path.display(),
+                manifest.id
+            );
         }
+        ids.push(manifest.id.clone());
+        if let Some(url) = &manifest.rerank_url {
+            rerank.push(format!(
+                "    ({}, {}),",
+                serde_json::to_string(&manifest.id).unwrap(),
+                serde_json::to_string(url).unwrap()
+            ));
+        }
+        if let Some(url) = &manifest.files_url {
+            files.push(format!(
+                "    ({}, {}),",
+                serde_json::to_string(&manifest.id).unwrap(),
+                serde_json::to_string(url).unwrap()
+            ));
+        }
+        if let Some(url) = &manifest.batches_url {
+            batches.push(format!(
+                "    ({}, {}),",
+                serde_json::to_string(&manifest.id).unwrap(),
+                serde_json::to_string(url).unwrap()
+            ));
+        }
+        entries.push(spec(&manifest));
     }
 
     let out = format!(
