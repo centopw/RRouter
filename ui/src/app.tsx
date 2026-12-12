@@ -14,7 +14,7 @@ import { TopBar } from "./app/top-bar";
 import { CommandPalette } from "./components/command-palette";
 import { ADMIN_REQUIRED_EVENT, api } from "./lib/api";
 import { useAppearance } from "./lib/appearance";
-import { useHealth, useIsAdmin, useModels, useSystem } from "./lib/queries";
+import { useHealth, useIsAdmin, useModelsCount, useSystem } from "./lib/queries";
 import { GATEWAY_SETTINGS_KEY, type Brand } from "./pages/settings/gateway-settings";
 
 const SIDEBAR_COLLAPSED = "rrouter:sidebar-collapsed";
@@ -80,7 +80,7 @@ export function Shell() {
   const { palette } = useAppearance();
   const health = useHealth();
   const system = useSystem(isAdmin);
-  const models = useModels(true);
+  const modelCount = useModelsCount(true);
   const settings = useQuery({
     queryKey: GATEWAY_SETTINGS_KEY,
     queryFn: () => api.get<Brand>("/api/settings"),
@@ -107,11 +107,11 @@ export function Shell() {
   const status = health.isError ? "Offline" : health.isSuccess ? "Online" : "Connecting";
   const notice = isAdminRequiredState(location.state) || bounced;
   const counts = useMemo<NavCounts>(() => ({
-    models: models.data?.length,
+    models: modelCount.data?.count,
     apiKeys: system.data?.counts.api_keys,
     up: system.data?.counts.active_connections,
     total: system.data?.counts.connections,
-  }), [models.data, system.data]);
+  }), [modelCount.data, system.data]);
 
   useEffect(() => {
     document.title = page ? page + " · " + name : name;
