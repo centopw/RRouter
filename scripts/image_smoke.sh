@@ -11,12 +11,23 @@ name="rrouter-smoke-$$"
 token="$name-smoke-token"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true; docker volume rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
-docker run -d --name "$name" -p 20128:20128 -v "$name:/data" \
+docker run -d --name "$name" -p 127.0.0.1::20128 -v "$name:/data" \
   -e RROUTER_ALLOW_REMOTE_ADMIN=true -e RROUTER_ADMIN_TOKEN="$token" "$ref" >/dev/null
+
+mapping="$(docker port "$name" 20128/tcp | head -n 1)"
+port="${mapping##*:}"
+case "$port" in
+  ''|*[!0-9]*)
+    echo "failed to determine mapped host port for $name (docker port output: ${mapping:-empty})" >&2
+    docker logs "$name" >&2 || true
+    exit 1
+    ;;
+esac
+base_url="http://127.0.0.1:${port}"
 
 ok=0
 for _ in $(seq 1 30); do
-  if curl -fsS http://127.0.0.1:20128/health >/dev/null 2>&1; then ok=1; break; fi
+  if curl -fsS "${base_url}/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
 if [ "$ok" -ne 1 ]; then
@@ -24,10 +35,10 @@ if [ "$ok" -ne 1 ]; then
   docker logs "$name" >&2 || true
   exit 1
 fi
-curl -fsS http://127.0.0.1:20128/health
+curl -fsS "${base_url}/health"
 echo
 
-providers_json=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20128/api/models/providers)
+providers_json=$(curl -fsS -H "Authorization: Bearer $token" "${base_url}/api/models/providers")
 for id in azure cohere fireworks jina; do
   if ! printf '%s' "$providers_json" | grep -Eq "\"id\"[[:space:]]*:[[:space:]]*\"$id\""; then
     echo "missing community provider in /api/models/providers: $id" >&2
@@ -35,7 +46,7 @@ for id in azure cohere fireworks jina; do
   fi
 done
 
-caps_json=$(curl -fsS -H "Authorization: Bearer $token" http://127.0.0.1:20128/api/capabilities)
+caps_json=$(curl -fsS -H "Authorization: Bearer $token" "${base_url}/api/capabilities")
 rerank_json=$(printf '%s' "$caps_json" | tr -d '\n' | sed -n 's/.*"rerank"[[:space:]]*:[[:space:]]*\[\([^]]*\)\].*/\1/p')
 for id in cohere jina; do
   if ! printf '%s' "$rerank_json" | grep -Eq "\"provider\"[[:space:]]*:[[:space:]]*\"$id\""; then
