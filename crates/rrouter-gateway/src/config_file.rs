@@ -105,6 +105,7 @@ struct FileConfig {
     semantic_cache_max_entries: Option<usize>,
     semantic_embedding_timeout_ms: Option<u64>,
     cache_breakpoints: Option<bool>,
+    cache_breakpoint_ttl: Option<String>,
     health_probe_interval_secs: Option<u64>,
     session_header: Option<String>,
     budget_diversion_percent: Option<u8>,
@@ -249,6 +250,11 @@ impl FileLayer {
             file.usage_retention_days,
         );
         insert_num(&mut values, "cache_breakpoints", file.cache_breakpoints);
+        insert(
+            &mut values,
+            "cache_breakpoint_ttl",
+            file.cache_breakpoint_ttl,
+        );
         insert_num(
             &mut values,
             "health_probe_interval_secs",

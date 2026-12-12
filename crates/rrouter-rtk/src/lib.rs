@@ -1,8 +1,12 @@
+use std::collections::HashMap;
+
 use rrouter_core::{ChatRequest, Dialect, Message, Part, Role};
 use serde_json::Value;
+use sha2::{Digest, Sha256};
 
 pub const MIN_COMPRESS_SIZE: usize = 500;
 pub const RAW_CAP: usize = 10 * 1024 * 1024;
+pub const CROSS_TURN_DEDUP_FILTER: &str = "cross-turn-dedup";
 const DETECT_WINDOW: usize = 1024;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -10,6 +14,7 @@ pub struct Stats {
     pub before: usize,
     pub after: usize,
     pub hits: u32,
+    pub dedup_hits: u32,
     pub filters: Vec<&'static str>,
 }
 
@@ -27,34 +32,148 @@ impl Stats {
     }
 }
 
-pub fn compress_source(body: &mut Value, _dialect: Dialect) -> Option<Stats> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PolicySegment {
+    pub end: usize,
+    pub rtk_enabled: bool,
+}
+
+#[derive(Default)]
+struct DedupIndex {
+    seen: HashMap<[u8; 32], (String, usize)>,
+    ordinal: usize,
+}
+
+impl DedupIndex {
+    fn next_fallback_id(&mut self) -> String {
+        self.ordinal += 1;
+        format!("#{}", self.ordinal)
+    }
+
+    fn resolve_id(&mut self, explicit: Option<&str>) -> String {
+        match explicit.map(str::trim).filter(|id| !id.is_empty()) {
+            Some(id) => id.to_string(),
+            None => self.next_fallback_id(),
+        }
+    }
+}
+
+pub fn history_len(body: &Value) -> usize {
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        return messages.len();
+    }
+    if let Some(items) = body.get("input").and_then(Value::as_array) {
+        return items.len();
+    }
+    0
+}
+
+pub fn prefix_digest(body: &Value, len: usize) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+        hasher.update(b"messages\0");
+        hash_items(&mut hasher, &messages[..len.min(messages.len())]);
+    } else if let Some(items) = body.get("input").and_then(Value::as_array) {
+        hasher.update(b"input\0");
+        hash_items(&mut hasher, &items[..len.min(items.len())]);
+    } else {
+        hasher.update(b"empty\0");
+    }
+    hasher.finalize().into()
+}
+
+fn hash_items(hasher: &mut Sha256, items: &[Value]) {
+    hasher.update((items.len() as u64).to_le_bytes());
+    for item in items {
+        let bytes = serde_json::to_vec(item).unwrap_or_default();
+        hasher.update((bytes.len() as u64).to_le_bytes());
+        hasher.update(&bytes);
+    }
+}
+
+fn sha256_bytes(text: &str) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(text.as_bytes());
+    hasher.finalize().into()
+}
+
+fn has_cache_control(value: &Value) -> bool {
+    value.get("cache_control").is_some_and(|v| !v.is_null())
+}
+
+fn enabled_for_index(
+    index: usize,
+    prefix_segments: &[PolicySegment],
+    tail_rtk_enabled: bool,
+) -> bool {
+    for segment in prefix_segments {
+        if index < segment.end {
+            return segment.rtk_enabled;
+        }
+    }
+    tail_rtk_enabled
+}
+
+pub fn compress_source(body: &mut Value, dialect: Dialect) -> Option<Stats> {
+    compress_source_with_policy(body, dialect, &[], true)
+}
+
+pub fn compress_source_with_policy(
+    body: &mut Value,
+    _dialect: Dialect,
+    prefix_segments: &[PolicySegment],
+    tail_rtk_enabled: bool,
+) -> Option<Stats> {
     let mut stats = Stats::default();
+    let mut dedup = DedupIndex::default();
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
-        for message in messages {
-            compress_wire_message(message, &mut stats);
+        for (idx, message) in messages.iter_mut().enumerate() {
+            let enabled = enabled_for_index(idx, prefix_segments, tail_rtk_enabled);
+            compress_wire_message(message, enabled, &mut dedup, &mut stats);
         }
     }
     if let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) {
-        for item in items {
+        for (idx, item) in items.iter_mut().enumerate() {
             if item.get("type").and_then(Value::as_str) != Some("function_call_output") {
                 continue;
             }
+            if item.get("is_error").and_then(Value::as_bool) == Some(true) {
+                continue;
+            }
+            let enabled = enabled_for_index(idx, prefix_segments, tail_rtk_enabled);
+            let read_only = !enabled || has_cache_control(item);
+            let tool_id = dedup.resolve_id(
+                item.get("call_id")
+                    .and_then(Value::as_str)
+                    .or_else(|| item.get("id").and_then(Value::as_str)),
+            );
             if let Some(output) = item.get_mut("output") {
-                compress_output_value(output, &mut stats);
+                compress_output_value(output, &tool_id, read_only, &mut dedup, &mut stats);
             }
         }
     }
     (stats.hits > 0).then_some(stats)
 }
 
-fn compress_wire_message(message: &mut Value, stats: &mut Stats) {
+fn compress_wire_message(
+    message: &mut Value,
+    enabled: bool,
+    dedup: &mut DedupIndex,
+    stats: &mut Stats,
+) {
     let role = message.get("role").and_then(Value::as_str).unwrap_or("");
     if role == "tool" {
+        if message.get("is_error").and_then(Value::as_bool) == Some(true) {
+            return;
+        }
+        let read_only = !enabled || has_cache_control(message);
+        let tool_id = dedup.resolve_id(message.get("tool_call_id").and_then(Value::as_str));
         if let Some(content) = message.get_mut("content") {
-            compress_output_value(content, stats);
+            compress_output_value(content, &tool_id, read_only, dedup, stats);
         }
         return;
     }
+    let msg_cache_control = has_cache_control(message);
     let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
         return;
     };
@@ -65,16 +184,26 @@ fn compress_wire_message(message: &mut Value, stats: &mut Stats) {
         if part.get("is_error").and_then(Value::as_bool) == Some(true) {
             continue;
         }
+        let read_only = !enabled || msg_cache_control || has_cache_control(part);
+        let tool_id = dedup.resolve_id(part.get("tool_use_id").and_then(Value::as_str));
         if let Some(content) = part.get_mut("content") {
-            compress_output_value(content, stats);
+            compress_output_value(content, &tool_id, read_only, dedup, stats);
         }
     }
 }
 
-fn compress_output_value(value: &mut Value, stats: &mut Stats) {
+fn compress_output_value(
+    value: &mut Value,
+    tool_id: &str,
+    read_only: bool,
+    dedup: &mut DedupIndex,
+    stats: &mut Stats,
+) {
     if let Some(text) = value.as_str() {
-        let compressed = compress_text(text, stats, "wire");
-        *value = Value::String(compressed);
+        if let Some(compressed) = process_tool_text(text, tool_id, read_only, dedup, stats, "wire")
+        {
+            *value = Value::String(compressed);
+        }
         return;
     }
     if let Some(parts) = value.as_array_mut() {
@@ -83,8 +212,11 @@ fn compress_output_value(value: &mut Value, stats: &mut Stats) {
             if !matches!(kind, Some("text") | Some("input_text")) {
                 continue;
             }
-            if let Some(text) = part.get("text").and_then(Value::as_str) {
-                let compressed = compress_text(text, stats, "wire-array");
+            let part_read_only = read_only || has_cache_control(part);
+            let replacement = part.get("text").and_then(Value::as_str).and_then(|text| {
+                process_tool_text(text, tool_id, part_read_only, dedup, stats, "wire-array")
+            });
+            if let Some(compressed) = replacement {
                 if let Some(object) = part.as_object_mut() {
                     object.insert("text".into(), Value::String(compressed));
                 }
@@ -93,24 +225,83 @@ fn compress_output_value(value: &mut Value, stats: &mut Stats) {
     }
 }
 
+fn process_tool_text(
+    text: &str,
+    tool_id: &str,
+    read_only: bool,
+    dedup: &mut DedupIndex,
+    stats: &mut Stats,
+    shape: &str,
+) -> Option<String> {
+    let before = text.len();
+    if read_only {
+        if (MIN_COMPRESS_SIZE..=RAW_CAP).contains(&before) {
+            let hash = sha256_bytes(text);
+            dedup
+                .seen
+                .entry(hash)
+                .or_insert_with(|| (tool_id.to_string(), before));
+        }
+        return None;
+    }
+    if !(MIN_COMPRESS_SIZE..=RAW_CAP).contains(&before) {
+        stats.before += before;
+        stats.after += before;
+        return None;
+    }
+    let hash = sha256_bytes(text);
+    if let Some((earlier_id, orig_bytes)) = dedup.seen.get(&hash) {
+        let marker =
+            format!("[rtk: identical to earlier tool result {earlier_id} ({orig_bytes} bytes)]");
+        stats.before += before;
+        if marker.len() < before {
+            stats.after += marker.len();
+            stats.hits += 1;
+            stats.dedup_hits += 1;
+            if !stats.filters.contains(&CROSS_TURN_DEDUP_FILTER) {
+                stats.filters.push(CROSS_TURN_DEDUP_FILTER);
+            }
+            return Some(marker);
+        }
+        stats.after += before;
+        return None;
+    }
+    dedup.seen.insert(hash, (tool_id.to_string(), before));
+    let compressed = compress_text(text, stats, shape);
+    (compressed != text).then_some(compressed)
+}
+
 pub fn compress_request(request: &mut ChatRequest) -> Option<Stats> {
     let mut stats = Stats::default();
+    let mut dedup = DedupIndex::default();
     for message in &mut request.messages {
-        compress_message(message, &mut stats);
+        compress_message(message, &mut dedup, &mut stats);
     }
     (stats.hits > 0).then_some(stats)
 }
 
-fn compress_message(message: &mut Message, stats: &mut Stats) {
+fn compress_message(message: &mut Message, dedup: &mut DedupIndex, stats: &mut Stats) {
     for part in &mut message.parts {
         match part {
             Part::ToolResult {
-                content, is_error, ..
+                tool_use_id,
+                content,
+                is_error,
             } if !*is_error => {
-                *content = compress_text(content, stats, "tool_result");
+                let id = dedup.resolve_id(Some(tool_use_id.as_str()));
+                if let Some(compressed) =
+                    process_tool_text(content, &id, false, dedup, stats, "tool_result")
+                {
+                    *content = compressed;
+                }
             }
             Part::Text(text) if message.role == Role::Tool => {
-                *text = compress_text(text, stats, "tool_message");
+                let id = dedup.resolve_id(None);
+                if let Some(compressed) =
+                    process_tool_text(text, &id, false, dedup, stats, "tool_message")
+                {
+                    *text = compressed;
+                }
             }
             _ => {}
         }
@@ -626,5 +817,230 @@ mod tests {
             elapsed < std::time::Duration::from_millis(500),
             "expected build_output compression to finish under 500ms, took {elapsed:?}"
         );
+    }
+
+    #[test]
+    fn openai_tool_dedup_replaces_later_duplicate_with_compact_stub() {
+        let mut payload = String::new();
+        let line = "pub fn sample_function_body_line(arg: usize) -> usize { arg + 1 }\n";
+        while payload.len() + line.len() <= 17_483 {
+            payload.push_str(line);
+        }
+        while payload.len() < 17_483 {
+            payload.push('x');
+        }
+        assert_eq!(payload.len(), 17_483);
+
+        let mut body = serde_json::json!({
+            "model": "gpt-4.1",
+            "messages": [
+                {"role": "user", "content": "read file"},
+                {"role": "tool", "tool_call_id": "file_read_1", "content": payload},
+                {"role": "assistant", "content": "ok"},
+                {"role": "user", "content": "read again"},
+                {"role": "tool", "tool_call_id": "file_read_2_dup", "content": payload}
+            ]
+        });
+
+        let stats = compress_source(&mut body, Dialect::OpenAiChat).expect("compressed");
+        let first = body["messages"][1]["content"].as_str().expect("first");
+        let second = body["messages"][4]["content"].as_str().expect("second");
+
+        assert!(first.contains("pub fn sample_function_body_line"));
+        assert!(second.len() < 200, "stub too large: {}", second.len());
+        assert!(second.contains("file_read_1"), "{second}");
+        assert!(second.contains("17483"), "{second}");
+        assert_eq!(stats.dedup_hits, 1);
+        assert!(stats.filters.contains(&CROSS_TURN_DEDUP_FILTER));
+        assert!(stats.saved() > 17_000);
+    }
+
+    #[test]
+    fn responses_function_call_output_deduplicates_chronologically() {
+        let payload = "alpha beta gamma delta epsilon\n".repeat(40);
+        let mut body = serde_json::json!({
+            "model": "gpt-4.1",
+            "input": [
+                {"type": "message", "role": "user", "content": "run"},
+                {"type": "function_call_output", "call_id": "call_1", "output": payload},
+                {"type": "function_call_output", "call_id": "call_2", "output": payload}
+            ]
+        });
+
+        let stats = compress_source(&mut body, Dialect::OpenAiResponses).expect("compressed");
+        let second = body["input"][2]["output"].as_str().expect("second output");
+        assert!(second.len() < 200);
+        assert!(second.contains("call_1"), "{second}");
+        assert!(second.contains(&payload.len().to_string()), "{second}");
+        assert_eq!(stats.dedup_hits, 1);
+        assert!(stats.filters.contains(&CROSS_TURN_DEDUP_FILTER));
+    }
+
+    #[test]
+    fn anthropic_tool_result_dedup_and_cache_control_preservation() {
+        let payload = (0..40)
+            .map(|n| format!("src/lib.rs:{n}:    let item = value({n});"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut body = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "tu_pinned",
+                            "cache_control": {"type": "ephemeral"},
+                            "content": payload
+                        }
+                    ]
+                },
+                {
+                    "role": "assistant",
+                    "content": [{"type": "text", "text": "noted"}]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "tu_repeat_unmarked",
+                            "content": payload
+                        },
+                        {
+                            "type": "tool_result",
+                            "tool_use_id": "tu_repeat_marked",
+                            "content": [
+                                {
+                                    "type": "text",
+                                    "text": payload,
+                                    "cache_control": {"type": "ephemeral"}
+                                }
+                            ]
+                        }
+                    ]
+                }
+            ]
+        });
+
+        let stats = compress_source(&mut body, Dialect::AnthropicMessages).expect("compressed");
+        assert_eq!(
+            body["messages"][0]["content"][0]["content"].as_str(),
+            Some(payload.as_str()),
+            "cache_control tool_result must remain byte-identical"
+        );
+        let unmarked = body["messages"][2]["content"][0]["content"]
+            .as_str()
+            .expect("unmarked");
+        assert!(unmarked.contains("tu_pinned"), "{unmarked}");
+        assert!(unmarked.len() < 200);
+        assert_eq!(
+            body["messages"][2]["content"][1]["content"][0]["text"].as_str(),
+            Some(payload.as_str()),
+            "cache_control inner text part must remain byte-identical"
+        );
+        assert_eq!(stats.dedup_hits, 1);
+        assert!(stats.filters.contains(&CROSS_TURN_DEDUP_FILTER));
+    }
+
+    #[test]
+    fn error_and_small_tool_outputs_are_never_deduped() {
+        let big_err = "error line detail\n".repeat(60);
+        let small = "short ok output";
+        let mut body = serde_json::json!({
+            "model": "claude-sonnet-4",
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "e1", "is_error": true, "content": big_err},
+                        {"type": "tool_result", "tool_use_id": "s1", "content": small}
+                    ]
+                },
+                {
+                    "role": "user",
+                    "content": [
+                        {"type": "tool_result", "tool_use_id": "e2", "is_error": true, "content": big_err},
+                        {"type": "tool_result", "tool_use_id": "s2", "content": small}
+                    ]
+                }
+            ]
+        });
+
+        assert!(compress_source(&mut body, Dialect::AnthropicMessages).is_none());
+        assert_eq!(
+            body["messages"][0]["content"][0]["content"].as_str(),
+            Some(big_err.as_str())
+        );
+        assert_eq!(
+            body["messages"][1]["content"][0]["content"].as_str(),
+            Some(big_err.as_str())
+        );
+        assert_eq!(
+            body["messages"][1]["content"][1]["content"].as_str(),
+            Some(small)
+        );
+    }
+
+    #[test]
+    fn disabled_prefix_is_frozen_and_indexed_for_later_enabled_turns() {
+        let payload = (0..40)
+            .map(|n| format!("src/main.rs:{n}:    let v = {n};"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let mut body = serde_json::json!({
+            "model": "gpt-4.1",
+            "messages": [
+                {"role": "user", "content": "search"},
+                {"role": "tool", "tool_call_id": "t1", "content": payload},
+                {"role": "assistant", "content": "done"},
+                {"role": "tool", "tool_call_id": "t2", "content": payload}
+            ]
+        });
+
+        let segments = [PolicySegment {
+            end: 2,
+            rtk_enabled: false,
+        }];
+        let stats = compress_source_with_policy(&mut body, Dialect::OpenAiChat, &segments, true)
+            .expect("compressed");
+        assert_eq!(
+            body["messages"][1]["content"].as_str(),
+            Some(payload.as_str()),
+            "prefix message before watermark must stay untouched"
+        );
+        let later = body["messages"][3]["content"].as_str().expect("later");
+        assert!(later.contains("t1"), "{later}");
+        assert!(later.len() < 200);
+        assert_eq!(stats.dedup_hits, 1);
+        assert_eq!(stats.filters, vec![CROSS_TURN_DEDUP_FILTER]);
+    }
+
+    #[test]
+    fn prefix_digest_is_stable_across_appends_and_sensitive_to_edits() {
+        let turn1 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "tool", "tool_call_id": "t1", "content": "raw"}
+            ]
+        });
+        let turn2 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "hello"},
+                {"role": "tool", "tool_call_id": "t1", "content": "raw"},
+                {"role": "assistant", "content": "hi"}
+            ]
+        });
+        let edited = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "hello edited"},
+                {"role": "tool", "tool_call_id": "t1", "content": "raw"},
+                {"role": "assistant", "content": "hi"}
+            ]
+        });
+        assert_eq!(history_len(&turn1), 2);
+        assert_eq!(prefix_digest(&turn1, 2), prefix_digest(&turn2, 2));
+        assert_ne!(prefix_digest(&turn1, 2), prefix_digest(&edited, 2));
     }
 }
