@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
 
 use rrouter_core::{Dialect, Error, Result};
-use rrouter_store::{AccountQuotaState, Connection, ConnectionScope, Store};
+use rrouter_store::{AccountQuota, AccountQuotaState, Connection, ConnectionScope, Store};
 use uuid::Uuid;
 
 use crate::candidate::{Candidate, CapacityHints, Plan, RouteStep};
@@ -539,11 +539,13 @@ pub struct ConfigSnapshot {
     generation: u64,
     aliases: Vec<rrouter_store::ModelAlias>,
     disabled: Vec<String>,
+    account_quotas: Vec<AccountQuota>,
     providers: RuntimeProviders,
     connections: RwLock<HashMap<Option<Uuid>, Arc<Vec<Connection>>>>,
     combos: RwLock<HashMap<String, Option<Arc<rrouter_store::Combo>>>>,
     costs: RwLock<Costs>,
     caps: RwLock<Caps>,
+    quota_states: Mutex<Option<(Instant, Arc<Vec<AccountQuotaState>>)>>,
 }
 
 fn cost_key(model: &str, providers: &[&str]) -> (String, String) {
@@ -562,17 +564,20 @@ impl ConfigSnapshot {
         generation: u64,
         aliases: Vec<rrouter_store::ModelAlias>,
         disabled: Vec<String>,
+        account_quotas: Vec<AccountQuota>,
         profiles: &[rrouter_store::ProviderProfile],
     ) -> Self {
         Self {
             generation,
             aliases,
             disabled,
+            account_quotas,
             providers: RuntimeProviders::from_profiles(profiles),
             connections: RwLock::new(HashMap::new()),
             combos: RwLock::new(HashMap::new()),
             costs: RwLock::new(HashMap::new()),
             caps: RwLock::new(HashMap::new()),
+            quota_states: Mutex::new(None),
         }
     }
 
@@ -593,6 +598,39 @@ impl ConfigSnapshot {
 
     pub fn disabled(&self) -> &[String] {
         &self.disabled
+    }
+
+    pub fn account_quotas(&self) -> &[AccountQuota] {
+        &self.account_quotas
+    }
+
+    async fn quota_states(
+        &self,
+        store: &Store,
+        loads: &AtomicU64,
+    ) -> Result<Arc<Vec<AccountQuotaState>>> {
+        if self.account_quotas.is_empty() {
+            return Ok(Arc::new(Vec::new()));
+        }
+        {
+            let guard = self
+                .quota_states
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if let Some((loaded_at, states)) = guard.as_ref() {
+                if loaded_at.elapsed() < QUOTA_USAGE_MAX_AGE {
+                    return Ok(Arc::clone(states));
+                }
+            }
+        }
+        let loaded = Arc::new(store.account_quota_states_for(&self.account_quotas).await?);
+        loads.fetch_add(1, Ordering::Relaxed);
+        *self
+            .quota_states
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner()) =
+            Some((Instant::now(), Arc::clone(&loaded)));
+        Ok(loaded)
     }
 
     pub async fn connections(
@@ -710,6 +748,8 @@ pub struct Planner {
     busy: Arc<Busy>,
     windows: Arc<WindowsCache>,
     config: Arc<ConfigCache>,
+    plan_calls: AtomicU64,
+    quota_loads: AtomicU64,
 }
 
 #[derive(Debug, Default)]
@@ -777,6 +817,8 @@ impl Planner {
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
             config: Arc::new(ConfigCache::default()),
+            plan_calls: AtomicU64::new(0),
+            quota_loads: AtomicU64::new(0),
         }
     }
 
@@ -787,6 +829,8 @@ impl Planner {
             busy: Arc::new(Busy::default()),
             windows: Arc::new(WindowsCache::default()),
             config: Arc::new(ConfigCache::default()),
+            plan_calls: AtomicU64::new(0),
+            quota_loads: AtomicU64::new(0),
         }
     }
 
@@ -845,6 +889,14 @@ impl Planner {
         self.config.hits.load(Ordering::Relaxed)
     }
 
+    pub fn plan_calls(&self) -> u64 {
+        self.plan_calls.load(Ordering::Relaxed)
+    }
+
+    pub fn quota_loads(&self) -> u64 {
+        self.quota_loads.load(Ordering::Relaxed)
+    }
+
     pub async fn config(&self, store: &Store) -> Result<Arc<ConfigSnapshot>> {
         let generation = store.config_generation();
         if let Some(current) = self.config.current() {
@@ -857,6 +909,7 @@ impl Planner {
             generation,
             store.list_aliases().await?,
             store.disabled_models().await?,
+            store.account_quotas().await?,
             &store.list_provider_profiles().await?,
         ));
         self.config.store(Arc::clone(&loaded));
@@ -882,6 +935,7 @@ impl Planner {
         capacity: Option<&CapacityHints>,
         reserve_percent: f64,
     ) -> Result<Plan> {
+        self.plan_calls.fetch_add(1, Ordering::Relaxed);
         let model = req.model;
         let stream = req.stream;
         let affinity = req.affinity;
@@ -1220,13 +1274,13 @@ impl Planner {
             });
         }
 
-        let quotas = store.account_quota_states().await?;
         let mut utilization: HashMap<Uuid, f64> = HashMap::new();
-        if !quotas.is_empty() {
+        if !config.account_quotas().is_empty() {
+            let quotas = config.quota_states(store, &self.quota_loads).await?;
             let now = now_unix();
             let mut exhausted: Vec<Uuid> = Vec::new();
             let mut wait: Option<u64> = None;
-            for state in &quotas {
+            for state in quotas.iter() {
                 utilization.insert(state.quota.connection_id, quota_utilization(state));
                 if !state.exhausted {
                     continue;
@@ -1909,6 +1963,7 @@ fn quota_utilization(state: &AccountQuotaState) -> f64 {
 const USAGE_WINDOW_SECS: i64 = 3_600;
 
 const WINDOWS_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(60);
+const QUOTA_USAGE_MAX_AGE: std::time::Duration = std::time::Duration::from_secs(1);
 
 fn busy_order(group: &mut [&Connection], busy: &HashMap<Uuid, u32>) {
     group.sort_by_key(|connection| {

@@ -211,3 +211,69 @@ fn cached_reads_see_writes_that_land_after_the_statement_is_cached() {
         handle.join().expect("reader thread");
     }
 }
+
+#[test]
+fn credential_cache_serves_repeated_loads_and_invalidates_on_merge_or_delete() {
+    use rrouter_auth::{CredentialStore, Credentials};
+
+    let store = Store::open_in_memory().expect("store");
+    let conn = rt()
+        .block_on(store.create_connection(
+            "openai",
+            "api_key",
+            Credentials {
+                api_key: Some("secret-v1".into()),
+                ..Credentials::default()
+            },
+            Some("cred-cache"),
+        ))
+        .expect("create");
+
+    let first = rt()
+        .block_on(CredentialStore::load(&store, conn.id))
+        .expect("load 1");
+    assert_eq!(first.api_key.as_deref(), Some("secret-v1"));
+    assert_eq!(store.credential_cache_loads(), 1);
+    assert_eq!(store.credential_cache_hits(), 0);
+    assert_eq!(store.credential_cache_len(), 1);
+
+    for _ in 0..3 {
+        let cached = rt()
+            .block_on(CredentialStore::load(&store, conn.id))
+            .expect("cached load");
+        assert_eq!(cached.api_key.as_deref(), Some("secret-v1"));
+    }
+    assert_eq!(store.credential_cache_loads(), 1);
+    assert_eq!(store.credential_cache_hits(), 3);
+
+    rt().block_on(store.merge_credentials(
+        conn.id,
+        Credentials {
+            api_key: Some("secret-v2".into()),
+            ..Credentials::default()
+        },
+    ))
+    .expect("merge");
+
+    let updated = rt()
+        .block_on(CredentialStore::load(&store, conn.id))
+        .expect("load after merge");
+    assert_eq!(updated.api_key.as_deref(), Some("secret-v2"));
+    assert_eq!(store.credential_cache_loads(), 2);
+
+    assert!(rt()
+        .block_on(store.delete_connection(conn.id))
+        .expect("delete"));
+    assert_eq!(
+        store.credential_cache_len(),
+        0,
+        "deleting a connection must evict its cached credentials"
+    );
+    let err = rt()
+        .block_on(CredentialStore::load(&store, conn.id))
+        .expect_err("deleted connection must not be served from cache");
+    assert!(
+        matches!(err, rrouter_core::Error::NotFound(_)),
+        "expected NotFound, got {err:?}"
+    );
+}
