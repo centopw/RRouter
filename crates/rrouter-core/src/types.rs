@@ -88,7 +88,7 @@ pub struct ChatRequest {
     pub messages: Vec<Message>,
     pub tools: Vec<ToolDef>,
     pub raw_tools: Option<(crate::Dialect, Vec<Value>)>,
-    pub raw_input: Option<(crate::Dialect, Vec<Value>)>,
+    pub raw_input: Option<(crate::Dialect, Vec<(usize, Value)>)>,
     pub tool_choice: Option<ToolChoice>,
     pub max_tokens: Option<u32>,
     pub temperature: Option<f64>,
@@ -186,7 +186,10 @@ pub struct Usage {
 
 impl Usage {
     pub fn total(&self) -> u32 {
-        self.input_tokens + self.output_tokens
+        self.input_tokens
+            .saturating_add(self.output_tokens)
+            .saturating_add(self.cache_read_tokens)
+            .saturating_add(self.cache_write_tokens)
     }
 }
 

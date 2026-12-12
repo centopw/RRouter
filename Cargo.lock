@@ -2416,7 +2416,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-auth"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "aes",
  "async-trait",
@@ -2441,7 +2441,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-caveman"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "rrouter-core",
  "serde_json",
@@ -2449,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-core"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2461,7 +2461,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-gateway"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -2508,7 +2508,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-router"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "bytes",
  "futures-util",
@@ -2525,7 +2525,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-rtk"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "rrouter-core",
  "serde_json",
@@ -2533,7 +2533,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-store"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -2554,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-translate"
-version = "0.44.4"
+version = "0.44.5"
 dependencies = [
  "bytes",
  "criterion",
@@ -2568,7 +2568,7 @@ dependencies = [
 
 [[package]]
 name = "rrouter-ui"
-version = "0.44.4"
+version = "0.44.5"
 
 [[package]]
 name = "rsa"

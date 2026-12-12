@@ -365,3 +365,77 @@ async fn a_stalled_request_head_is_cut_at_the_connection() {
 
     stop.notify_waiters();
 }
+
+#[tokio::test]
+async fn a_chunked_stream_flushes_without_nagle_delay() {
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+    use tokio::net::TcpStream;
+
+    let router = axum::Router::new().route(
+        "/stream",
+        axum::routing::get(|| async {
+            let body = Body::from_stream(futures_util::stream::unfold(0u8, |step| async move {
+                if step >= 8 {
+                    return None;
+                }
+                tokio::task::yield_now().await;
+                let frame = if step == 7 {
+                    bytes::Bytes::from_static(b"data: [DONE]\n\n")
+                } else {
+                    bytes::Bytes::from(format!("data: chunk-{step}\n\n"))
+                };
+                Some((Ok::<_, std::io::Error>(frame), step + 1))
+            }));
+            axum::response::Response::builder()
+                .status(StatusCode::OK)
+                .header("content-type", "text/event-stream")
+                .body(body)
+                .expect("response")
+        }),
+    );
+
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let stop = Arc::new(tokio::sync::Notify::new());
+    tokio::spawn(rrouter_gateway::edge::serve_connections(
+        listener,
+        router,
+        Some(Duration::from_secs(5)),
+        Arc::clone(&stop),
+    ));
+
+    let mut stream = TcpStream::connect(("127.0.0.1", port))
+        .await
+        .expect("connect");
+
+    for attempt in 0..3 {
+        let req = b"GET /stream HTTP/1.1\r\nhost: localhost\r\nconnection: keep-alive\r\n\r\n";
+        let started = std::time::Instant::now();
+        stream.write_all(req).await.expect("request");
+
+        let mut buf = Vec::new();
+        let mut scratch = [0u8; 4096];
+        loop {
+            let n = stream.read(&mut scratch).await.expect("response");
+            if n == 0 {
+                break;
+            }
+            buf.extend_from_slice(&scratch[..n]);
+            if buf.windows(5).any(|w| w == b"0\r\n\r\n") {
+                break;
+            }
+        }
+        let elapsed = started.elapsed();
+        let text = String::from_utf8(buf).expect("utf8");
+        assert!(text.contains("data: chunk-0\n\n"), "{text}");
+        assert!(text.contains("data: [DONE]\n\n"), "{text}");
+        assert!(
+            elapsed < Duration::from_millis(20),
+            "attempt {attempt} stalled for {elapsed:?}; TCP_NODELAY may be disabled"
+        );
+    }
+
+    stop.notify_waiters();
+}

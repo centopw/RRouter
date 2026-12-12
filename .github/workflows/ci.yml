@@ -1,15 +1,19 @@
 name: CI
 
-# One pipeline per commit. Everything below runs in parallel; nothing is built twice.
+# One pipeline per commit. Static checks run in parallel; Linux release binaries are built
+# once per architecture in Debian 12 Bookworm and reused by Docker packaging and
+# release.yml, while `e2e` runs in parallel with the fast non-LTO `ci-e2e` profile.
 #
-#   lint ─┐
-#   clippy ┤
-#   test ──┤
-#   e2e ───┼──► publish   (push to main only: moves sha-/main/latest to the new image)
-#   image ─┘    (native amd64 + arm64, pushed by digest; no tag moves until the rest is green)
+#   lint ────────────────────────────────────────┐
+#   changes ─┬─► clippy ─────────────────────────┤
+#            ├─► test ───────────────────────────┤
+#            ├─► ui ─┬─► build-linux ─► image ───┼──► publish  (push to main only: moves sha-/main/latest)
+#            │       └─► e2e ────────────────────┘    (native amd64 + arm64, pushed by digest)
+#            └─► audit
 #
-# A `v*` tag does not rebuild anything: release.yml waits for this workflow on the tagged
-# commit, then re-tags the image this workflow already built (see docs/RELEASES.md).
+# A `v*` tag does not rebuild Linux binaries or the image: release.yml waits for this
+# workflow on the tagged commit, downloads the verified Linux binaries and ui/dist, compiles
+# only macOS, and re-tags the image this workflow already built (see docs/RELEASES.md).
 
 on:
   push:
@@ -33,9 +37,89 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Fast path-filter gate: docs-only commits run `changes` + `lint` and skip heavy build,
+  # test, audit, and container jobs. Fails open (`code=true`) whenever the diff base is
+  # unavailable or on `workflow_dispatch`.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+      - name: Detect non-documentation changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+        run: |
+          set -euo pipefail
+
+          fail_open() {
+            echo "changes: $1 -> running full CI (code=true)"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            fail_open "workflow_dispatch"
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
+              fail_open "missing pull_request base or head SHA"
+            fi
+            if ! git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null || ! git cat-file -e "${PR_HEAD}^{commit}" 2>/dev/null; then
+              fail_open "pull_request base or head commit unavailable"
+            fi
+            changed="$(git -c core.quotepath=false diff --name-only "${PR_BASE}...${PR_HEAD}")" || fail_open "git diff failed"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ "$PUSH_FORCED" = "true" ]; then
+              fail_open "force-push"
+            fi
+            if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              fail_open "initial push without base commit"
+            fi
+            if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null || ! git cat-file -e "${PUSH_SHA}^{commit}" 2>/dev/null; then
+              fail_open "push base or head commit unavailable"
+            fi
+            changed="$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE" "$PUSH_SHA")" || fail_open "git diff failed"
+          else
+            fail_open "unhandled event ${EVENT_NAME}"
+          fi
+
+          if [ -z "$changed" ]; then
+            fail_open "empty diff"
+          fi
+
+          code=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/*|design/*|README.md|CHANGELOG.md|SECURITY.md|LICENSE|LICENSE.*|logo-light.png|.github/ISSUE_TEMPLATE/*)
+                ;;
+              *)
+                echo "changes: non-doc file changed: $file"
+                code=true
+                break
+                ;;
+            esac
+          done <<< "$changed"
+
+          echo "changes: code=${code}"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+
   # Seconds-long static gates share one runner instead of paying startup three times.
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -69,7 +153,10 @@ jobs:
   # clippy and the tests compile different profiles, so they cannot share work; running
   # them on separate runners makes the wall time the slower of the two, not the sum.
   clippy:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -84,7 +171,10 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -93,19 +183,41 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
+      # Populate an OS-independent crates-only cache on main so tag builds in release.yml
+      # (macOS and Linux fallback) can restore downloaded crates without ever restoring `target/`.
+      - name: Check shared crates cache
+        id: crates-cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          lookup-only: true
+      - name: Fetch all locked crates for shared cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        run: cargo fetch --locked
+      - name: Save shared crates cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
 
-  # The real release binary against a mock upstream, a mock identity provider and a
-  # backup/restore drill. This used to run inside the docker workflow after the unit
-  # tests; it needs only a release build, so it runs alongside everything else.
-  e2e:
+  # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`,
+  # `e2e`, and `release.yml` (when a tag lands on this commit).
+  ui:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -117,12 +229,112 @@ jobs:
         working-directory: ui
       - run: npm test
         working-directory: ui
-      - run: npm run build
+      - run: npm run build:vite
         working-directory: ui
-      - name: Install Chromium for dashboard workflows
+      - name: Upload dashboard bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-dist
+          path: ui/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # Compile `rrouter` once per Linux architecture inside Debian 12 Bookworm (glibc 2.36) so
+  # the binary runs identically in `gcr.io/distroless/cc-debian12:nonroot` and
+  # GitHub Releases. Pull requests build amd64 only; pushes to main build both amd64 and
+  # arm64 natively.
+  build-linux:
+    needs: [ui]
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: rust:1-slim-bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends pkg-config cmake make
+          rm -rf /var/lib/apt/lists/*
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-linux-${{ matrix.arch }}
+          # Cache downloaded crates only. Restoring compiled `target/` output would let a
+          # poisoned cache reach a signed release artifact.
+          cache-targets: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build rrouter
+        run: cargo build --release --locked --bin rrouter
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: rrouter-${{ matrix.asset }}
+          path: target/release/rrouter
+          if-no-files-found: error
+          retention-days: 7
+
+  # End-to-end smoke suites and dashboard browser workflows against the embedded build.
+  # Runs in parallel with `build-linux` using the fast non-LTO `ci-e2e` Cargo profile and
+  # a cached Playwright Chromium binary.
+  e2e:
+    needs: [ui]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      RR: ${{ github.workspace }}/target/ci-e2e/rrouter
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
+      - name: Read Playwright version
+        id: playwright-version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./ui/package-lock.json').packages['node_modules/@playwright/test'].version")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright system dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+        working-directory: ui
+      - name: Install Chromium for dashboard workflows (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: cargo build --release --locked
+      - name: Build rrouter (ci-e2e)
+        run: cargo build --profile ci-e2e --locked
       - name: Live end-to-end smoke (mock upstream + real binary)
         run: python3 scripts/e2e_smoke.py
       - name: Dashboard browser workflows against the embedded build
@@ -133,6 +345,16 @@ jobs:
         run: python3 scripts/oauth_smoke.py
       - name: Backup/restore drill
         run: python3 scripts/backup_restore_smoke.py
+      - name: Upload Playwright failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-diagnostics
+          path: |
+            ui/test-results/
+            ui/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Dependency advisories. A newly published advisory turns this check red and is fixed by
   # bumping the crate, or — only when no fixed version exists — by an `audit.toml`
@@ -140,7 +362,10 @@ jobs:
   # `publish`: an advisory is news about a dependency, not about the commit, so it does
   # not hold back an image. Watch the red check; it is not hidden.
   audit:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -149,19 +374,32 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
-  # One native builder per architecture (no QEMU). Pull requests build amd64 only and
-  # never push; main builds both and pushes each by digest. Pushing a digest moves no tag,
-  # so an image from a commit that later fails a gate is unreachable by name.
+  # One native packager per architecture (no QEMU, no second compile). Downloads the
+  # matching binary from `build-linux` and packages the thin `prebuilt` Dockerfile target.
+  # Pull requests build amd64 only and never push; main builds both and pushes each by
+  # digest. Pushing a digest moves no tag, so an image from a commit that later fails a
+  # gate is unreachable by name.
   image:
+    needs: [build-linux]
+    timeout-minutes: 45
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64"}]}' || '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64"}]}') }}
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download prebuilt binary
+        uses: actions/download-artifact@v8
+        with:
+          name: rrouter-${{ matrix.asset }}
+          path: prebuilt
+
+      - name: Make binary executable
+        run: chmod +x prebuilt/rrouter
 
       # GHCR paths are lowercase; the repository name keeps its original case.
       - name: Lowercase image name
@@ -184,17 +422,17 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
 
       # `provenance: false` keeps buildx from minting a second attestation per digest.
-      # Only main writes the layer cache, so PR builds cannot evict it.
       - name: Build (pull request, load only, no push)
         if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: prebuilt
+          build-args: RROUTER_BIN=prebuilt/rrouter
           platforms: ${{ matrix.platform }}
           load: true
           tags: rrouter:pr
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
           provenance: false
 
       - name: Build and push by digest
@@ -203,12 +441,12 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: prebuilt
+          build-args: RROUTER_BIN=prebuilt/rrouter
           platforms: ${{ matrix.platform }}
           outputs: >-
             type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
           provenance: false
 
       # The runnable-image check (entrypoint, writable /data, built-in healthcheck) uses
@@ -249,9 +487,10 @@ jobs:
   # partially built or untested commit can never become `latest`. release.yml re-tags
   # `sha-<short>` to the version when a tag lands on this commit.
   publish:
-    needs: [lint, clippy, test, e2e, image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [changes, lint, clippy, test, e2e, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write

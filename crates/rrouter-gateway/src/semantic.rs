@@ -90,6 +90,26 @@ pub fn cosine(a: &[f32], b: &[f32]) -> f32 {
     (dot / (norm_a.sqrt() * norm_b.sqrt())) as f32
 }
 
+pub fn cosine_le_bytes(query: &[f32], stored_bytes: &[u8]) -> f32 {
+    let (chunks, _) = stored_bytes.as_chunks::<4>();
+    if query.len() != chunks.len() || query.is_empty() {
+        return 0.0;
+    }
+    let mut dot = 0.0f64;
+    let mut norm_a = 0.0f64;
+    let mut norm_b = 0.0f64;
+    for (x, chunk) in query.iter().zip(chunks) {
+        let (x, y) = (f64::from(*x), f64::from(f32::from_le_bytes(*chunk)));
+        dot += x * y;
+        norm_a += x * x;
+        norm_b += y * y;
+    }
+    if norm_a == 0.0 || norm_b == 0.0 {
+        return 0.0;
+    }
+    (dot / (norm_a.sqrt() * norm_b.sqrt())) as f32
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -145,6 +165,37 @@ mod tests {
         assert_eq!(cosine(&values, &[1.0, 1.0]).abs(), 0.0, "length mismatch");
         assert_eq!(cosine(&[0.0, 0.0], &[1.0, 1.0]), 0.0, "zero norm");
         assert!(cosine(&values, &[-0.5, 0.25, -1.0]) < -0.99);
+    }
+
+    #[test]
+    fn cosine_le_bytes_matches_cosine() {
+        let a = vec![0.5f32, -0.25, 1.0, 0.125];
+        let b = vec![0.4f32, -0.2, 0.9, -0.1];
+        let b_bytes = encode_embedding(&b);
+        assert_eq!(cosine_le_bytes(&a, &b_bytes), cosine(&a, &b));
+
+        let mut with_trailing = b_bytes.clone();
+        with_trailing.extend_from_slice(&[0xde, 0xad]);
+        assert_eq!(
+            cosine_le_bytes(&a, &with_trailing),
+            cosine(&a, &decode_embedding(&with_trailing)),
+            "trailing bytes ignored like decode_embedding"
+        );
+
+        assert_eq!(cosine_le_bytes(&[], &[]), cosine(&[], &[]));
+        assert_eq!(cosine_le_bytes(&a, &[]), cosine(&a, &[]));
+        assert_eq!(
+            cosine_le_bytes(&a, &encode_embedding(&[1.0, 2.0])),
+            cosine(&a, &[1.0, 2.0])
+        );
+        assert_eq!(
+            cosine_le_bytes(&[0.0, 0.0], &encode_embedding(&[1.0, 1.0])),
+            cosine(&[0.0, 0.0], &[1.0, 1.0])
+        );
+        assert_eq!(
+            cosine_le_bytes(&[1.0, 1.0], &encode_embedding(&[0.0, 0.0])),
+            cosine(&[1.0, 1.0], &[0.0, 0.0])
+        );
     }
 
     #[test]

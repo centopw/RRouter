@@ -13,7 +13,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.44.4"
+version = "0.44.5"
 edition = "2021"
 license = "MIT"
 repository = "https://github.com/centopw/RRouter"
@@ -86,3 +86,9 @@ codegen-units = 1
 opt-level = 3
 debug = false
 strip = "symbols"
+
+[profile.ci-e2e]
+inherits = "release"
+lto = false
+codegen-units = 16
+opt-level = 1

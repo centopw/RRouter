@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -5,7 +6,7 @@ use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-use crate::backend::DbRow;
+use crate::backend::{DbRow, DbValue};
 use crate::db_params;
 use crate::store::Store;
 
@@ -488,7 +489,49 @@ impl Store {
                 db_params![suite_id.to_string()],
                 |r| r.get(0),
             )?;
-            Ok(n as usize)
+            Ok(usize::try_from(n).unwrap_or(0))
+        })
+        .await
+    }
+
+    pub async fn eval_case_counts(
+        &self,
+        suite_ids: Option<&[Uuid]>,
+    ) -> Result<HashMap<Uuid, usize>> {
+        let filter = match suite_ids {
+            None => None,
+            Some(ids) => {
+                let unique = dedup_uuids(ids);
+                if unique.is_empty() {
+                    return Ok(HashMap::new());
+                }
+                Some(unique)
+            }
+        };
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+            let rows = match filter {
+                None => conn.query_all(
+                    "SELECT suite_id, count(*) FROM eval_cases GROUP BY suite_id",
+                    db_params![],
+                    |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+                )?,
+                Some(ids) => {
+                    let holes = in_placeholders(ids.len());
+                    let sql = format!(
+                        "SELECT suite_id, count(*) FROM eval_cases \
+                         WHERE suite_id IN ({holes}) GROUP BY suite_id"
+                    );
+                    let args: Vec<DbValue> = ids.iter().map(|id| id.to_string().into()).collect();
+                    conn.query_all(&sql, &args, |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)))?
+                }
+            };
+            let mut out = HashMap::new();
+            for (raw, count) in rows {
+                if let Ok(id) = Uuid::parse_str(&raw) {
+                    out.insert(id, usize::try_from(count).unwrap_or(0));
+                }
+            }
+            Ok(out)
         })
         .await
     }
@@ -752,8 +795,51 @@ impl Store {
                 db_params![run_id.to_string()],
                 |r| r.get(0),
             )?;
-            Ok(n as usize)
+            Ok(usize::try_from(n).unwrap_or(0))
         })
         .await
     }
+
+    pub async fn eval_result_counts(&self, run_ids: &[Uuid]) -> Result<HashMap<Uuid, usize>> {
+        let ids = dedup_uuids(run_ids);
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+            let holes = in_placeholders(ids.len());
+            let sql = format!(
+                "SELECT run_id, count(*) FROM eval_results \
+                 WHERE run_id IN ({holes}) GROUP BY run_id"
+            );
+            let args: Vec<DbValue> = ids.iter().map(|id| id.to_string().into()).collect();
+            let rows =
+                conn.query_all(&sql, &args, |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)))?;
+            let mut out = HashMap::new();
+            for (raw, count) in rows {
+                if let Ok(id) = Uuid::parse_str(&raw) {
+                    out.insert(id, usize::try_from(count).unwrap_or(0));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+}
+
+fn dedup_uuids(ids: &[Uuid]) -> Vec<Uuid> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+fn in_placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

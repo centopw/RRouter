@@ -311,8 +311,7 @@ impl Store {
     }
 
     pub async fn team_members(&self, team_id: Uuid) -> Result<Vec<TeamMember>> {
-        crate::store::db(self, move |s| -> Result<Vec<TeamMember>> {
-            let mut conn = s.read_conn()?;
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<TeamMember>> {
             conn.query_all(
                 "SELECT team_id, user_id, role, created_at FROM team_members \
                  WHERE team_id = ?1 ORDER BY created_at ASC, user_id ASC",
@@ -320,6 +319,27 @@ impl Store {
                 row_to_member_db,
             )
         })
+        .await
+    }
+
+    pub async fn team_member_counts(&self) -> Result<std::collections::HashMap<Uuid, usize>> {
+        crate::store::db_read_conn(
+            self,
+            move |_s, conn| -> Result<std::collections::HashMap<Uuid, usize>> {
+                let rows = conn.query_all(
+                    "SELECT team_id, count(*) FROM team_members GROUP BY team_id",
+                    crate::db_params![],
+                    |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+                )?;
+                let mut out = std::collections::HashMap::new();
+                for (raw, count) in rows {
+                    if let Ok(id) = Uuid::parse_str(&raw) {
+                        out.insert(id, usize::try_from(count).unwrap_or(0));
+                    }
+                }
+                Ok(out)
+            },
+        )
         .await
     }
 

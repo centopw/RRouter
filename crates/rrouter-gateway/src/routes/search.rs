@@ -31,6 +31,7 @@ const GEMINI_SEARCH_URL: &str =
 struct Context {
     request_id: Uuid,
     key_id: Option<Uuid>,
+    track_tpm: bool,
     model: String,
     query: String,
     max_results: u32,
@@ -148,6 +149,7 @@ async fn run(
     let ctx = Context {
         request_id,
         key_id: caller.key_id(),
+        track_tpm: caller.tracks_tpm(),
         model: plan.model.clone(),
         query: request.query,
         max_results: request.max_results,
@@ -573,7 +575,7 @@ async fn record_usage(
     let spent = u64::from(usage.input_tokens)
         .saturating_add(u64::from(usage.output_tokens))
         .saturating_add(u64::from(usage.cache_read_tokens));
-    if spent > 0 {
+    if ctx.track_tpm && spent > 0 {
         state.record_tokens(ctx.key_id, spent);
     }
     let (provider, connection_id) = match candidate {
