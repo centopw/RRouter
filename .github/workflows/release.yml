@@ -12,6 +12,8 @@ name: release
 #
 # Linux legs download the verified Bookworm binaries from the passed CI run (falling back
 # to a clean Bookworm container build if CI artifacts have expired on an old tag re-run).
+# Any leg that compiles from source restores the `main`-populated crates-only cache
+# (`cargo-crates-v1-*`) and never restores `target/`.
 # The release body is written once from CHANGELOG.md by `publish`; the matrix legs only
 # hand files to it, so four legs cannot publish four bodies.
 
@@ -24,6 +26,10 @@ on:
         description: "Existing v* tag to publish (required for a re-run)"
         required: false
 
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
 permissions:
   contents: write
 
@@ -34,6 +40,7 @@ jobs:
   # One place decides which tag this run publishes; every later job reads its outputs.
   prepare:
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
     outputs:
@@ -70,6 +77,7 @@ jobs:
   gate:
     needs: prepare
     runs-on: ubuntu-24.04
+    timeout-minutes: 35
     permissions:
       contents: read
       actions: read
@@ -91,6 +99,7 @@ jobs:
   ui:
     needs: [prepare, gate]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       actions: read
@@ -131,6 +140,7 @@ jobs:
 
   binaries:
     needs: [prepare, gate, ui]
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -187,16 +197,33 @@ jobs:
           name: ui-dist
           path: ui/dist
 
+      # Restore downloaded crates only (populated on `main` by `ci.yml`). Never restore
+      # compiled `target/` output into a signed release job; `--locked` verifies every
+      # cached `.crate` tarball checksum against `Cargo.lock` before compiling.
+      - name: Restore crates cache
+        if: steps.ci-bin.outcome != 'success'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-crates-v1-
+
       # Fallback for workflow_dispatch re-runs after CI artifacts expire: compile inside
       # Bookworm (glibc 2.36) with no `target/` cache to match `ci.yml` `build-linux`.
       - name: Build Linux binary from source (fallback)
         if: matrix.os == 'linux' && steps.ci-bin.outcome != 'success'
         run: |
           set -eu
-          mkdir -p bin
+          mkdir -p bin "$HOME/.cargo"
           docker run --rm \
+            -e CARGO_HOME=/cargo \
             -e CARGO_INCREMENTAL=0 \
             -e CARGO_TARGET_DIR=/tmp/target \
+            -v "$HOME/.cargo:/cargo" \
             -v "$PWD:/src" \
             -w /src \
             rust:1-slim-bookworm \
@@ -213,14 +240,6 @@ jobs:
         if: matrix.os == 'darwin'
         with:
           targets: ${{ matrix.target }}
-
-      - uses: Swatinem/rust-cache@v2
-        if: matrix.os == 'darwin'
-        with:
-          # Cache downloaded crates only. Restoring compiled `target/` output would let a
-          # poisoned cache reach a signed release artifact.
-          cache-targets: "false"
-          save-if: "false"
 
       - name: Build macOS binary
         if: matrix.os == 'darwin'
@@ -274,6 +293,7 @@ jobs:
   image:
     needs: [prepare, gate]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
@@ -308,6 +328,7 @@ jobs:
   publish:
     needs: [prepare, binaries, gate]
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: write
       id-token: write
@@ -370,6 +391,7 @@ jobs:
   verify:
     needs: [prepare, publish, image]
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       # Read-only: download the release assets and read the attestation store.
       contents: read

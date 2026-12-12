@@ -795,3 +795,183 @@ async fn judge_parse_failure_is_a_case_error_not_a_score() {
     assert!(error.contains("judge"), "{error}");
     assert_eq!(finished["data"]["summary"]["errors"], 1, "{finished}");
 }
+
+fn file_harness() -> H {
+    let config = config();
+    let data_dir = support::TempDir::adopt(config.data_dir.clone());
+    let db_path = config.data_dir.join("rrouter.db");
+    let state = Arc::new(AppState {
+        store: Arc::new(Store::open(&db_path, None).expect("file store")),
+        catalog: Arc::new(Catalog::builtin()),
+        refresher: Arc::new(rrouter_auth::Refresher::new(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .expect("client"),
+        )),
+        planner: Arc::new(Planner::new()),
+        dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
+        http: reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("client"),
+        config: rrouter_gateway::config::ConfigSnapshot::from(config),
+        started: std::time::Instant::now(),
+        oauth: rrouter_auth::OAuthFlows::new(),
+        counters: Default::default(),
+        envelope_drops: Default::default(),
+        providers: Default::default(),
+        concurrency: std::sync::RwLock::new(None),
+        proxy_clients: Default::default(),
+        auth: Auth::load(&data_dir, false),
+    });
+    let router = app(Arc::clone(&state));
+    H {
+        state,
+        router,
+        _data_dir: data_dir,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eval_endpoints_batch_counts_and_do_not_block_on_writer_lock() {
+    let h = file_harness();
+    let admin_headers = [("x-admin-token", "adm-test")];
+
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, empty_suites) = h.get("/api/evals/suites", &admin_headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_suites["data"], json!([]));
+    let (status, empty_runs) = h.get("/api/evals/runs", &admin_headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_runs["data"], json!([]));
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert_eq!(h.state.store.read_query_count() - r0, 2);
+
+    let mut suite_ids = Vec::new();
+    let mut suite_cases = Vec::new();
+    for i in 0..10usize {
+        let suite = h
+            .state
+            .store
+            .create_eval_suite(&format!("suite-{i:02}"), None, None)
+            .await
+            .expect("suite");
+        let mut cases = Vec::new();
+        let case_count = if i == 0 { 0 } else { (i % 3) + 1 };
+        for c in 0..case_count {
+            let case = h
+                .state
+                .store
+                .create_eval_case(suite.id, Some(&format!("c-{c}")), "hello", Some("world"))
+                .await
+                .expect("case");
+            cases.push(case.id);
+        }
+        suite_ids.push(suite.id);
+        suite_cases.push(cases);
+    }
+
+    let mut run_expected: std::collections::HashMap<String, (usize, usize)> =
+        std::collections::HashMap::new();
+    for i in 0..12usize {
+        let suite_idx = if i < 6 { 1 } else { (i % 9) + 1 };
+        let run = h
+            .state
+            .store
+            .create_eval_run(suite_ids[suite_idx], "openai/gpt-4.1", None)
+            .await
+            .expect("run");
+        let done = if i % 3 == 0 {
+            0
+        } else {
+            suite_cases[suite_idx].len()
+        };
+        for &case_id in suite_cases[suite_idx].iter().take(done) {
+            h.state
+                .store
+                .insert_eval_result(run.id, case_id, Some("world"), Some(1.0), Some(4), None)
+                .await
+                .expect("result");
+        }
+        run_expected.insert(run.id.to_string(), (done, suite_cases[suite_idx].len()));
+    }
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let writer_store = Arc::clone(&h.state.store);
+    let holder = std::thread::spawn(move || {
+        let _guard = writer_store.lock_writer_for_test();
+        locked_tx.send(()).expect("signal locked");
+        release_rx.recv().expect("wait release");
+    });
+    locked_rx.recv().expect("writer locked");
+
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, suites_body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.get("/api/evals/suites", &admin_headers),
+    )
+    .await
+    .expect("GET /api/evals/suites must not block while writer lock is held");
+    assert_eq!(status, StatusCode::OK, "{suites_body}");
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert_eq!(h.state.store.read_query_count() - r0, 2);
+
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, suite_detail) = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.get(
+            &format!("/api/evals/suites/{}", suite_ids[1]),
+            &admin_headers,
+        ),
+    )
+    .await
+    .expect("GET /api/evals/suites/{id} must not block while writer lock is held");
+    assert_eq!(status, StatusCode::OK, "{suite_detail}");
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert_eq!(h.state.store.read_query_count() - r0, 4);
+
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, runs_body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.get("/api/evals/runs", &admin_headers),
+    )
+    .await
+    .expect("GET /api/evals/runs must not block while writer lock is held");
+    assert_eq!(status, StatusCode::OK, "{runs_body}");
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert_eq!(h.state.store.read_query_count() - r0, 3);
+
+    release_tx.send(()).expect("release");
+    holder.join().expect("join");
+
+    let suites = suites_body["data"].as_array().expect("suites");
+    assert_eq!(suites.len(), 10);
+    for (i, suite) in suites.iter().enumerate() {
+        assert_eq!(suite["name"], format!("suite-{i:02}"));
+        assert_eq!(suite["cases"], suite_cases[i].len());
+    }
+
+    let detail_runs = suite_detail["runs"].as_array().expect("detail runs");
+    assert_eq!(detail_runs.len(), 7);
+    for run in detail_runs {
+        let id = run["id"].as_str().expect("run id");
+        let (done, total) = run_expected[id];
+        assert_eq!(run["progress"]["done"], done);
+        assert_eq!(run["progress"]["total"], total);
+    }
+
+    let runs = runs_body["data"].as_array().expect("runs");
+    assert_eq!(runs.len(), 12);
+    for run in runs {
+        let id = run["id"].as_str().expect("run id");
+        let (done, total) = run_expected[id];
+        assert_eq!(run["progress"]["done"], done);
+        assert_eq!(run["progress"]["total"], total);
+    }
+}

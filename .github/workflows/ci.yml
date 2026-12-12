@@ -39,6 +39,7 @@ jobs:
   # Seconds-long static gates share one runner instead of paying startup three times.
   lint:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -73,6 +74,7 @@ jobs:
   # them on separate runners makes the wall time the slower of the two, not the sum.
   clippy:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -88,6 +90,7 @@ jobs:
 
   test:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -96,11 +99,37 @@ jobs:
           shared-key: test
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
+      # Populate an OS-independent crates-only cache on main so tag builds in release.yml
+      # (macOS and Linux fallback) can restore downloaded crates without ever restoring `target/`.
+      - name: Check shared crates cache
+        id: crates-cache
+        if: github.ref == 'refs/heads/main'
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
+          lookup-only: true
+      - name: Fetch all locked crates for shared cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        run: cargo fetch --locked
+      - name: Save shared crates cache
+        if: github.ref == 'refs/heads/main' && steps.crates-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
 
   # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`
   # (and to `release.yml` when a tag lands on this commit).
   ui:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -130,6 +159,7 @@ jobs:
   # arm64 natively.
   build-linux:
     needs: [ui]
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
@@ -173,6 +203,7 @@ jobs:
   e2e:
     needs: [build-linux]
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     env:
       RR: /tmp/rrouter-bin/rrouter
     steps:
@@ -212,6 +243,7 @@ jobs:
   # not hold back an image. Watch the red check; it is not hidden.
   audit:
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
@@ -227,6 +259,7 @@ jobs:
   # gate is unreachable by name.
   image:
     needs: [build-linux]
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
@@ -335,6 +368,7 @@ jobs:
     needs: [lint, clippy, test, e2e, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
+    timeout-minutes: 15
     permissions:
       contents: read
       packages: write
