@@ -878,10 +878,7 @@ pub type SemanticCacheRow = (i64, String, String, String, i64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCacheCandidate {
     pub id: i64,
-    pub prompt_hash: String,
     pub embedding: Vec<u8>,
-    pub body: String,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1116,6 +1113,10 @@ impl Store {
 
     pub fn try_queue_attempt(&self, a: &AttemptRecord) -> bool {
         self.writer.try_attempt(a)
+    }
+
+    pub fn try_queue_connection_latency(&self, id: Uuid, latency_ms: u32) -> bool {
+        self.writer.try_connection_latency(id, latency_ms, now())
     }
 
     pub fn writer_rejected(&self) -> u64 {
@@ -1724,21 +1725,7 @@ impl Store {
     }
 
     pub async fn record_connection_latency(&self, id: Uuid, latency_ms: u32) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            conn.execute(
-                "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
-             VALUES (?1, ?2, ?3) \
-             ON CONFLICT(connection_id) DO UPDATE SET \
-               ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
-                                 excluded.ewma_latency_ms * 0.2, \
-               updated_at = excluded.updated_at",
-                params![id.to_string(), f64::from(latency_ms), now()],
-            )
-            .map_err(migrations::db_err)?;
-            Ok(())
-        })
-        .await
+        self.writer.connection_latency(id, latency_ms, now()).await
     }
 
     pub async fn connection_latencies(&self) -> Result<std::collections::HashMap<Uuid, f64>> {
@@ -4487,7 +4474,7 @@ impl Store {
             let conn = s.conn();
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, prompt_hash, embedding, body, created_at FROM semantic_cache \
+                    "SELECT id, embedding FROM semantic_cache \
                  WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
                    AND team_id = ?4 AND expires_at > ?5 \
                  ORDER BY id DESC LIMIT ?6",
@@ -4509,10 +4496,7 @@ impl Store {
                     |r| {
                         Ok(SemanticCacheCandidate {
                             id: r.get(0)?,
-                            prompt_hash: r.get(1)?,
-                            embedding: r.get(2)?,
-                            body: r.get(3)?,
-                            created_at: r.get(4)?,
+                            embedding: r.get(1)?,
                         })
                     },
                 )
@@ -4531,6 +4515,21 @@ impl Store {
                 )
                 .map_err(migrations::db_err)?;
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn semantic_cache_claim_hit(&self, id: i64, now: i64) -> Result<Option<String>> {
+        crate::store::db(self, move |s| -> Result<Option<String>> {
+            s.conn()
+                .query_row(
+                    "UPDATE semantic_cache SET hits = hits + 1 \
+                     WHERE id = ?1 AND expires_at > ?2 RETURNING body",
+                    params![id, now],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(migrations::db_err)
         })
         .await
     }
@@ -6142,6 +6141,26 @@ pub(crate) fn insert_attempt(conn: &Sql, a: &AttemptRecord) -> Result<()> {
             a.latency_ms,
             a.key_id.map(|u| u.to_string()),
         ],
+    )
+    .map_err(migrations::db_err)?;
+    Ok(())
+}
+
+pub(crate) fn upsert_connection_latency(
+    conn: &Sql,
+    id: Uuid,
+    latency_ms: u32,
+    ts: i64,
+) -> Result<()> {
+    cached_execute(
+        conn,
+        "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(connection_id) DO UPDATE SET \
+           ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
+                             excluded.ewma_latency_ms * 0.2, \
+           updated_at = excluded.updated_at",
+        params![id.to_string(), f64::from(latency_ms), ts],
     )
     .map_err(migrations::db_err)?;
     Ok(())
