@@ -1657,6 +1657,7 @@ async fn try_free_fallback(
     caller: &Caller,
     body: &Value,
     canonical: &ChatRequest,
+    affinity: u64,
     original_model: &str,
     policy: Option<&ProviderPolicy>,
     trace: &RequestTrace,
@@ -1688,7 +1689,6 @@ async fn try_free_fallback(
     };
 
     let config = state.config.load();
-    let affinity = affinity_of(canonical);
     let capacity = crate::provider_usage::cached_hints();
     let policy_owned = policy.cloned();
     let Ok(plan) = state
@@ -1737,6 +1737,7 @@ async fn try_free_fallback(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -1941,7 +1942,10 @@ async fn handle(
     )?;
     divert_on_budget(state, &routing, caller.key_id(), &mut model).await?;
     trace.set_model(&model);
+    let key_id = caller.key_id();
     if let Err(err) = admit_model_or_explain(state, &caller, &model, trace).await {
+        let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+            .unwrap_or_else(|| affinity_of(&canonical));
         return try_free_fallback(
             state,
             inbound,
@@ -1949,6 +1953,7 @@ async fn handle(
             &caller,
             &body,
             &canonical,
+            affinity,
             &model,
             policy.as_ref(),
             trace,
@@ -1977,6 +1982,8 @@ async fn handle(
             rtk_stats = Some(stats);
         }
     }
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+        .unwrap_or_else(|| affinity_of(&canonical));
     let mut caveman_injected = false;
     if caveman_enabled(headers) {
         let level = crate::settings::caveman_level();
@@ -1991,7 +1998,7 @@ async fn handle(
         record_compression(
             state,
             trace.request_id,
-            caller.key_id(),
+            key_id,
             rtk_stats.as_ref(),
             caveman_injected,
         );
@@ -2038,6 +2045,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2057,6 +2065,7 @@ async fn handle(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: &body,
         upstream_stream,
         trace,
@@ -2213,6 +2222,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2299,6 +2309,7 @@ async fn handle(
                 caller.allowed_models(),
                 caller.team_id(),
                 combo_start,
+                affinity,
                 trace,
                 redact_pii,
             )
@@ -2313,6 +2324,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2426,6 +2438,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2570,6 +2583,7 @@ pub async fn complete_for(
         None,
         team_id,
         combo_start,
+        affinity,
         &trace,
         false,
     )
@@ -2590,6 +2604,7 @@ async fn complete_traced(
     allowed_models: Option<&[String]>,
     team_id: Option<Uuid>,
     combo_start: Option<usize>,
+    affinity: u64,
     trace: &RequestTrace,
     redact_pii: bool,
 ) -> Result<(Candidate, rrouter_core::ChatResponse, Option<PostStop>)> {
@@ -2615,9 +2630,6 @@ async fn complete_traced(
     )?;
     divert_on_budget(state, &routing, key, &mut model).await?;
     trace.set_model(&model);
-    let affinity = client
-        .and_then(|headers| session_affinity(headers, routing.session_header.as_deref(), key))
-        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(body)?;
@@ -2656,6 +2668,7 @@ async fn complete_traced(
         state,
         inbound,
         canonical,
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -3938,6 +3951,7 @@ struct Attempt<'a> {
     state: &'a Arc<AppState>,
     inbound: Dialect,
     canonical: ChatRequest,
+    affinity: u64,
     raw: &'a Value,
     upstream_stream: bool,
     trace: &'a RequestTrace,
@@ -4223,7 +4237,7 @@ impl Attempt<'_> {
                 HeaderValue::from_static("rrouter-free-mode/1.0"),
             );
             if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-                let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+                let session = opencode_session(self.client_headers, self.affinity);
                 if let Ok(value) = HeaderValue::from_str(&session) {
                     headers.insert("x-opencode-session", value);
                 }
@@ -4422,7 +4436,7 @@ impl Attempt<'_> {
         }
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
         if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-            let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+            let session = opencode_session(self.client_headers, self.affinity);
             if let Ok(value) = HeaderValue::from_str(&session) {
                 headers.insert("x-opencode-session", value);
             }
@@ -7735,10 +7749,12 @@ mod egress_refusal_tests {
             priority: 0,
             dialect: Dialect::OpenAiChat,
         };
+        let affinity = affinity_of(&canonical);
         let attempt = Attempt {
             state: &state,
             inbound: Dialect::OpenAiChat,
             canonical,
+            affinity,
             raw: &wire,
             upstream_stream: false,
             trace: &trace,
