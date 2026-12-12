@@ -1166,3 +1166,154 @@ async fn global_admin_is_unaffected_by_the_team_rules() {
         assert_eq!(status, StatusCode::OK);
     }
 }
+
+fn file_harness() -> H {
+    let config = config();
+    let data_dir = support::TempDir::adopt(config.data_dir.clone());
+    let db_path = config.data_dir.join("rrouter.db");
+    let state = Arc::new(AppState {
+        store: Arc::new(Store::open(&db_path, None).expect("file store")),
+        catalog: Arc::new(Catalog::builtin()),
+        refresher: Arc::new(rrouter_auth::Refresher::new(
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(5))
+                .build()
+                .expect("client"),
+        )),
+        planner: std::sync::Arc::new(Planner::new()),
+        dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
+        http: reqwest::Client::builder()
+            .timeout(Duration::from_secs(5))
+            .build()
+            .expect("client"),
+        config: rrouter_gateway::config::ConfigSnapshot::from(config),
+        started: std::time::Instant::now(),
+        oauth: rrouter_auth::OAuthFlows::new(),
+        counters: Default::default(),
+        envelope_drops: Default::default(),
+        providers: Default::default(),
+        concurrency: std::sync::RwLock::new(None),
+        proxy_clients: Default::default(),
+        auth: Auth::load(&data_dir, false),
+    });
+    let router = app(Arc::clone(&state));
+    H {
+        state,
+        router,
+        _data_dir: data_dir,
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn teams_list_batches_queries_and_does_not_block_on_writer_lock() {
+    let h = file_harness();
+
+    let admin_headers = [("x-admin-token", "adm-test")];
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, empty_body) = h.get("/api/teams", &admin_headers).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_body["data"], json!([]));
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert_eq!(h.state.store.read_query_count() - r0, 1);
+
+    let owner = h.setup().await;
+    let member_cookie = h.invite(&owner, "member-batch@example.com", "member").await;
+    let member_id = user_id(&h, "member-batch@example.com").await;
+
+    let windows = ["total", "daily", "weekly", "monthly"];
+    let mut created_ids = Vec::new();
+    for i in 0..12usize {
+        let name = format!("Team-{i:02}");
+        let team = h
+            .create_team(
+                &owner,
+                json!({
+                    "name": name,
+                    "budget_tokens": 10_000,
+                    "budget_micros": 50_000,
+                    "budget_window": windows[i % 4],
+                }),
+            )
+            .await;
+        let tid: uuid::Uuid = team["id"].as_str().expect("id").parse().expect("uuid");
+        created_ids.push(tid);
+        if i % 3 != 0 {
+            let (status, body) = h
+                .post(
+                    &format!("/api/teams/{tid}/members"),
+                    json!({"user_id": member_id, "role": "member"}),
+                    &csrf(&owner),
+                )
+                .await;
+            assert_eq!(status, StatusCode::CREATED, "{body}");
+        }
+        if i % 2 == 0 {
+            let key = h
+                .create_key(&owner, json!({"name": format!("k-{i}"), "team_id": tid}))
+                .await;
+            let key_id: uuid::Uuid = key["id"].as_str().expect("key id").parse().expect("uuid");
+            h.record(key_id, "openai", "gpt-4.1", (i as u64 + 1) * 100)
+                .await;
+        }
+    }
+
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+    let (release_tx, release_rx) = std::sync::mpsc::channel();
+    let writer_store = Arc::clone(&h.state.store);
+    let holder = std::thread::spawn(move || {
+        let _guard = writer_store.lock_writer_for_test();
+        locked_tx.send(()).expect("signal locked");
+        release_rx.recv().expect("wait release");
+    });
+    locked_rx.recv().expect("writer locked");
+
+    let r0 = h.state.store.read_query_count();
+    let w0 = h.state.store.write_query_count();
+    let (status, admin_list) =
+        tokio::time::timeout(Duration::from_secs(5), h.get("/api/teams", &admin_headers))
+            .await
+            .expect("GET /api/teams must not block while writer lock is held");
+    assert_eq!(status, StatusCode::OK, "{admin_list}");
+    assert_eq!(h.state.store.write_query_count(), w0);
+    assert!(
+        h.state.store.read_query_count() - r0 <= 6,
+        "expected <= 6 read queries, got {}",
+        h.state.store.read_query_count() - r0
+    );
+
+    release_tx.send(()).expect("release");
+    holder.join().expect("join");
+
+    let rows = admin_list["data"].as_array().expect("rows");
+    assert_eq!(rows.len(), 12);
+    for (i, row) in rows.iter().enumerate() {
+        assert_eq!(row["name"], format!("Team-{i:02}"));
+        assert_eq!(row["budget_window"], windows[i % 4]);
+        let expected_members = if i % 3 != 0 { 1 } else { 0 };
+        assert_eq!(row["members"], expected_members);
+        if i % 2 == 0 {
+            assert_eq!(row["spend"]["requests"], 1);
+            assert_eq!(row["spend"]["tokens"], 30);
+            assert_eq!(row["spend"]["cost_micros"], (i as u64 + 1) * 100);
+        } else {
+            assert_eq!(row["spend"]["requests"], 0);
+            assert_eq!(row["spend"]["tokens"], 0);
+            assert_eq!(row["spend"]["cost_micros"], 0);
+        }
+    }
+
+    let r0 = h.state.store.read_query_count();
+    let (status, member_list) = h.get("/api/teams", &auth_headers(&member_cookie)).await;
+    assert_eq!(status, StatusCode::OK, "{member_list}");
+    let member_rows = member_list["data"].as_array().expect("member rows");
+    assert_eq!(member_rows.len(), 8);
+    assert!(
+        h.state.store.read_query_count() - r0 <= 6,
+        "non-admin GET /api/teams must stay bounded, got {}",
+        h.state.store.read_query_count() - r0
+    );
+    for row in member_rows {
+        assert_eq!(row["members"], 1);
+    }
+}

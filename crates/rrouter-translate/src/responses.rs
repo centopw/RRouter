@@ -15,6 +15,8 @@ use crate::{
 const D: Dialect = Dialect::OpenAiResponses;
 const PROVIDER: &str = "openai";
 
+type NativeInputs = Vec<(usize, Value)>;
+
 const KNOWN_KEYS: &[&str] = &[
     "model",
     "instructions",
@@ -58,13 +60,13 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     Ok(req)
 }
 
-fn parse_input(body: &Value) -> Result<(Vec<Message>, Vec<Value>)> {
+fn parse_input(body: &Value) -> Result<(Vec<Message>, NativeInputs)> {
     match body.get("input") {
         None | Some(Value::Null) => Ok((Vec::new(), Vec::new())),
         Some(Value::String(s)) => Ok((vec![Message::text(Role::User, s)], Vec::new())),
         Some(Value::Array(items)) => {
             let mut out: Vec<Message> = Vec::with_capacity(items.len());
-            let mut native: Vec<Value> = Vec::new();
+            let mut native: NativeInputs = Vec::new();
             for item in items.iter() {
                 let kind = req_str(item, "type").unwrap_or("message");
                 match kind {
@@ -157,7 +159,7 @@ fn parse_input(body: &Value) -> Result<(Vec<Message>, Vec<Value>)> {
                         }
                     }
                     "compaction_trigger" => {}
-                    _ => native.push(item.clone()),
+                    _ => native.push((out.len(), item.clone())),
                 }
             }
             Ok((out, native))
@@ -262,7 +264,21 @@ fn parse_tool_choice(v: &Value) -> Option<ToolChoice> {
 pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Result<Value> {
     let mut input: Vec<Value> = Vec::with_capacity(req.messages.len());
     let mut instructions = req.system.clone().unwrap_or_default();
-    for msg in &req.messages {
+    let mut native = match &req.raw_input {
+        Some((src, items)) if *src == D => {
+            let mut pending: std::collections::BTreeMap<usize, Vec<Value>> =
+                std::collections::BTreeMap::new();
+            for (position, item) in items {
+                pending.entry(*position).or_default().push(item.clone());
+            }
+            Some(pending)
+        }
+        _ => None,
+    };
+    for (index, msg) in req.messages.iter().enumerate() {
+        if let Some(rest) = native.as_mut().and_then(|pending| pending.remove(&index)) {
+            input.extend(rest);
+        }
         if msg.role == Role::System {
             let text = msg.joined_text();
             if !text.is_empty() {
@@ -313,12 +329,9 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
         }
     }
 
-    if let Some((src, native)) = &req.raw_input {
-        if *src == D {
-            let mut merged: Vec<Value> = Vec::with_capacity(native.len() + input.len());
-            merged.extend(native.iter().cloned());
-            merged.append(&mut input);
-            input = merged;
+    if let Some(pending) = native.as_mut() {
+        for rest in pending.values() {
+            input.extend(rest.iter().cloned());
         }
     }
 
@@ -678,11 +691,13 @@ impl ResponsesDecoder {
             }
             "response.output_item.done" => {
                 if let Some(item) = v.get("item") {
-                    if item.get("type").and_then(Value::as_str) == Some("compaction")
-                        && !self.compaction_emitted
-                    {
-                        out.push(StreamEvent::OpaqueItem(item.clone()));
-                        self.compaction_emitted = true;
+                    match item.get("type").and_then(Value::as_str) {
+                        Some("compaction") if !self.compaction_emitted => {
+                            out.push(StreamEvent::OpaqueItem(item.clone()));
+                            self.compaction_emitted = true;
+                        }
+                        Some("custom_tool_call") => out.push(StreamEvent::OpaqueItem(item.clone())),
+                        _ => {}
                     }
                 }
                 if let Some(slot) = self.slot(&v) {
@@ -738,8 +753,8 @@ impl ResponsesDecoder {
     }
 
     fn item_added(&mut self, item: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
-        match req_str(item, "type") {
-            Some("function_call") | Some("custom_tool_call") => {
+        if req_str(item, "type") == Some("function_call") {
+            {
                 if self.items.len() >= MAX_STREAM_SLOTS {
                     return Err(slot_limit(PROVIDER, "tool call count"));
                 }
@@ -759,7 +774,6 @@ impl ResponsesDecoder {
                 let slot = self.items.len() - 1;
                 self.ensure_started(slot, out);
             }
-            _ => {}
         }
         Ok(())
     }
@@ -808,9 +822,11 @@ impl ResponsesDecoder {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct OutItem {
     id: String,
+    call_id: String,
+    name: String,
     seq: u32,
     output_index: u32,
 }
@@ -833,6 +849,9 @@ pub struct ResponsesEncoder {
     next_output_index: u32,
     open: Option<Open>,
     open_item: Option<OutItem>,
+    open_text: String,
+    tool_args: std::collections::BTreeMap<u32, String>,
+    output: Vec<(u32, Value)>,
     tools: std::collections::BTreeMap<u32, OutItem>,
 }
 
@@ -873,6 +892,7 @@ impl ResponsesEncoder {
             }
             StreamEvent::TextDelta(t) => {
                 self.ensure_item(Open::Text, "message", 0, &mut out);
+                self.open_text.push_str(t);
                 self.emit(&mut out, "response.output_text.delta", json!({"delta": t}));
                 self.seq += 1;
             }
@@ -891,20 +911,15 @@ impl ResponsesEncoder {
                     return bytes::Bytes::from(out);
                 }
                 let item = OutItem {
-                    id: id.clone(),
+                    id: format!("fc_{}", self.seq),
+                    call_id: id.clone(),
+                    name: name.clone(),
                     seq: self.seq,
                     output_index: self.next_output_index,
                 };
                 self.seq += 1;
                 self.next_output_index += 1;
-                self.tools.insert(
-                    *index,
-                    OutItem {
-                        id: id.clone(),
-                        seq: item.seq,
-                        output_index: item.output_index,
-                    },
-                );
+                self.tools.insert(*index, item.clone());
                 let frame = self.envelope(
                     "response.output_item.added",
                     item.seq,
@@ -912,8 +927,8 @@ impl ResponsesEncoder {
                         "output_index": item.output_index,
                         "item": {
                             "type": "function_call",
-                            "id": id,
-                            "call_id": id,
+                            "id": item.id,
+                            "call_id": item.call_id,
                             "name": name,
                             "arguments": "",
                             "status": "in_progress",
@@ -932,6 +947,10 @@ impl ResponsesEncoder {
                 let Some(item) = self.tools.get(index) else {
                     return bytes::Bytes::from(out);
                 };
+                self.tool_args
+                    .entry(*index)
+                    .or_default()
+                    .push_str(partial_json);
                 let frame = self.envelope(
                     "response.function_call_arguments.delta",
                     self.seq,
@@ -948,6 +967,7 @@ impl ResponsesEncoder {
                 self.close_item(&mut out);
                 let output_index = self.next_output_index;
                 self.next_output_index += 1;
+                self.output.push((output_index, item.clone()));
                 let frame = self.envelope(
                     "response.output_item.done",
                     self.seq,
@@ -961,20 +981,23 @@ impl ResponsesEncoder {
             }
             StreamEvent::Done { reason, usage } => {
                 self.close_item(&mut out);
-                for item in std::mem::take(&mut self.tools).into_values() {
+                for (index, item) in std::mem::take(&mut self.tools) {
+                    let arguments = self.tool_args.remove(&index).unwrap_or_default();
+                    let wire = json!({
+                        "type": "function_call",
+                        "id": item.id,
+                        "call_id": item.call_id,
+                        "name": item.name,
+                        "arguments": arguments,
+                        "status": "completed",
+                    });
+                    self.output.push((item.output_index, wire.clone()));
                     let frame = self.envelope(
                         "response.output_item.done",
-                        item.seq,
-                        json!({
-                            "output_index": item.output_index,
-                            "item": {
-                                "type": "function_call",
-                                "id": item.id,
-                                "call_id": item.id,
-                                "status": "completed",
-                            },
-                        }),
+                        self.seq,
+                        json!({"output_index": item.output_index, "item": wire}),
                     );
+                    self.seq += 1;
                     out.push_str(&render_openai(
                         &frame.to_string(),
                         Some("response.output_item.done"),
@@ -998,6 +1021,13 @@ impl ResponsesEncoder {
                 if let Some(u) = usage {
                     response["usage"] = u;
                 }
+                let mut done = std::mem::take(&mut self.output);
+                done.sort_by_key(|(index, _)| *index);
+                response["output"] = Value::from(
+                    done.into_iter()
+                        .map(|(_, item)| item)
+                        .collect::<Vec<Value>>(),
+                );
                 let event = if status == "completed" {
                     "response.completed"
                 } else {
@@ -1040,6 +1070,8 @@ impl ResponsesEncoder {
         let id = format!("{item_type}_{}", self.seq);
         let item = OutItem {
             id: id.clone(),
+            call_id: String::new(),
+            name: String::new(),
             seq: self.seq,
             output_index: idx,
         };
@@ -1061,6 +1093,7 @@ impl ResponsesEncoder {
         ));
         self.open = Some(kind);
         self.open_item = Some(item);
+        self.open_text.clear();
         if kind == Open::Text {
             let Some(item) = self.open_item.as_ref() else {
                 return;
@@ -1089,19 +1122,39 @@ impl ResponsesEncoder {
             return;
         };
         let kind = self.open.take().unwrap_or(Open::None);
+        let text = std::mem::take(&mut self.open_text);
         if kind.is_open() {
             let wire = match kind {
-                Open::Text => json!({
-                    "type": "message", "id": item.id, "role": "assistant", "status": "completed",
-                    "content": [{"type": "output_text", "text": "", "annotations": []}],
-                }),
+                Open::Text => {
+                    let frame = self.envelope(
+                        "response.output_text.done",
+                        self.seq,
+                        json!({
+                            "item_id": item.id,
+                            "output_index": item.output_index,
+                            "content_index": 0,
+                            "text": text,
+                        }),
+                    );
+                    self.seq += 1;
+                    out.push_str(&render_openai(
+                        &frame.to_string(),
+                        Some("response.output_text.done"),
+                    ));
+                    json!({
+                        "type": "message", "id": item.id, "role": "assistant", "status": "completed",
+                        "content": [{"type": "output_text", "text": text, "annotations": []}],
+                    })
+                }
                 _ => json!({"type": "reasoning", "id": item.id, "summary": []}),
             };
+            self.output.push((item.output_index, wire.clone()));
             let frame = self.envelope(
                 "response.output_item.done",
-                item.seq,
+                self.seq,
                 json!({"output_index": item.output_index, "item": wire}),
             );
+            self.seq += 1;
             out.push_str(&render_openai(
                 &frame.to_string(),
                 Some("response.output_item.done"),
@@ -1209,6 +1262,24 @@ mod tests {
 
         let chat = build_request(Dialect::OpenAiChat, &req, false).unwrap();
         assert!(!chat.to_string().contains("additional_tools"));
+    }
+
+    #[test]
+    fn a_disabled_reasoning_effort_is_left_to_the_model() {
+        let body = json!({
+            "model": "m",
+            "input": "hi",
+            "reasoning": {"effort": "disabled", "context": "all_turns"},
+        });
+        let req = parse_request(Dialect::OpenAiResponses, &body).unwrap();
+        assert!(req.reasoning.is_none(), "disabled carries no effort");
+
+        let same = build_request(Dialect::OpenAiResponses, &req, false).unwrap();
+        assert!(same.get("reasoning").is_none());
+
+        let alias = json!({"model": "m", "input": "hi", "reasoning_effort": "off"});
+        let req = parse_request(Dialect::OpenAiResponses, &alias).unwrap();
+        assert!(req.reasoning.is_none());
     }
 
     #[test]
@@ -1455,6 +1526,53 @@ mod tests {
         assert_eq!(wire.matches("event: response.completed").count(), 1);
         assert!(wire.contains("\"usage\":{\"input_tokens\":2"));
         assert!(wire.contains("\"output_tokens\":3"));
+    }
+
+    #[test]
+    fn completed_response_carries_the_streamed_output() {
+        let mut enc = StreamEncoder::new(D, "");
+        let mut wire = String::new();
+        for ev in [
+            StreamEvent::Start {
+                id: "resp_7".into(),
+                model: "m".into(),
+            },
+            StreamEvent::TextDelta("po".into()),
+            StreamEvent::TextDelta("ng".into()),
+            StreamEvent::ToolCallStart {
+                index: 0,
+                id: "call_1".into(),
+                name: "exec".into(),
+            },
+            StreamEvent::ToolCallArgsDelta {
+                index: 0,
+                partial_json: "{\"cmd\":\"ls\"}".into(),
+            },
+            StreamEvent::Done {
+                reason: FinishReason::Stop,
+                usage: None,
+            },
+        ] {
+            wire.push_str(std::str::from_utf8(&enc.encode(&ev).unwrap()).unwrap());
+        }
+        let completed = wire
+            .lines()
+            .find(|line| line.contains("\"type\":\"response.completed\""))
+            .expect("completed frame");
+        let frame: Value = serde_json::from_str(
+            completed
+                .trim_start_matches("data: ")
+                .trim_end_matches('\n'),
+        )
+        .expect("completed json");
+        let output = frame["response"]["output"].as_array().expect("output");
+        assert_eq!(output[0]["content"][0]["text"], "pong");
+        assert_eq!(output[1]["name"], "exec");
+        assert_eq!(output[1]["arguments"], "{\"cmd\":\"ls\"}");
+        assert!(
+            wire.contains("\"type\":\"response.output_text.done\""),
+            "{wire}"
+        );
     }
 
     #[test]

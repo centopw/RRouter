@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.44.5 — 2026-12-13
+
+### Bug Fixes
+
+- fix(translate): complete the Responses stream and keep custom tool calls verbatim ([`e59bc6c`](https://github.com/centopw/RRouter/commit/e59bc6c2722de8592ce634b8d660edb47fc51b17))
+
 ## 0.44.4 — 2026-12-12
 
 ### Bug Fixes
