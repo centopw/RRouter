@@ -178,13 +178,45 @@ fn detect(text: &str) -> Option<(&'static str, Filter)> {
     if head.lines().any(ls_line) {
         return Some(("ls", ls));
     }
-    if non_empty.len() >= 5 {
+    if !looks_json(text) && has_consecutive_repeats(text) {
         return Some(("dedup-log", dedup_log));
     }
     if text.lines().count() >= 250 {
         return Some(("smart-truncate", smart_truncate));
     }
     None
+}
+
+fn looks_json(text: &str) -> bool {
+    let trimmed = text.trim();
+    (trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+}
+
+fn is_nontrivial_line(line: &str) -> bool {
+    let trimmed = line.trim();
+    !trimmed.is_empty() && trimmed.chars().any(|c| c.is_alphanumeric())
+}
+
+fn has_consecutive_repeats(text: &str) -> bool {
+    let mut last: Option<&str> = None;
+    let mut run = 0usize;
+    let mut dups = 0usize;
+    for line in text.lines() {
+        if Some(line) == last {
+            if is_nontrivial_line(line) {
+                run += 1;
+                dups += 1;
+                if run >= 3 || dups >= 3 {
+                    return true;
+                }
+            }
+        } else {
+            last = Some(line);
+            run = 1;
+        }
+    }
+    false
 }
 
 fn looks_git_log(head: &str) -> bool {
@@ -332,11 +364,14 @@ fn git_status(input: &str) -> String {
 }
 
 fn build_output(input: &str) -> String {
+    use std::collections::HashMap;
     let mut unique: Vec<(&str, usize)> = Vec::new();
+    let mut index: HashMap<&str, usize> = HashMap::new();
     for line in input.lines() {
-        if let Some((_, count)) = unique.iter_mut().find(|(seen, _)| *seen == line) {
-            *count += 1;
+        if let Some(&pos) = index.get(line) {
+            unique[pos].1 += 1;
         } else {
+            index.insert(line, unique.len());
             unique.push((line, 1));
         }
     }
@@ -389,8 +424,21 @@ fn find(input: &str) -> String {
     let mut by_dir: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
     for line in input.lines().filter(|line| !line.trim().is_empty()) {
         let path = line.trim();
-        let dir = path.rsplit_once('/').map(|(dir, _)| dir).unwrap_or(".");
-        by_dir.entry(dir).or_default().push(path);
+        let trimmed = if path == "/" {
+            "/"
+        } else {
+            path.trim_end_matches('/')
+        };
+        let (dir, file) = if trimmed == "/" {
+            ("/", "/")
+        } else {
+            match trimmed.rsplit_once('/') {
+                Some(("", file)) => ("/", file),
+                Some((dir, file)) => (dir, file),
+                None => (".", trimmed),
+            }
+        };
+        by_dir.entry(dir).or_default().push(file);
     }
     let dirs = by_dir.len();
     let mut out = format!("{dirs} directories:\n");
@@ -399,7 +447,11 @@ fn find(input: &str) -> String {
             out.push_str(&format!("… +{} directories\n", dirs - 20));
             break;
         }
-        out.push_str(&format!("{dir}/\n"));
+        if *dir == "/" {
+            out.push_str("/\n");
+        } else {
+            out.push_str(&format!("{dir}/\n"));
+        }
         for file in files.iter().take(10) {
             out.push_str(&format!("  {file}\n"));
         }
@@ -441,9 +493,13 @@ fn dedup_log(input: &str) -> String {
         out.push(render(seen, count));
     }
     if out.len() > 200 {
-        let extra = out.len() - 200;
-        out.truncate(200);
-        out.push(format!("… +{extra} lines"));
+        let head = &out[..120];
+        let tail = &out[out.len() - 60..];
+        let cut = out.len() - head.len() - tail.len();
+        let mut truncated = head.join("\n");
+        truncated.push_str(&format!("\n… +{cut} lines truncated\n"));
+        truncated.push_str(&tail.join("\n"));
+        return truncated;
     }
     out.join("\n")
 }
@@ -536,8 +592,10 @@ mod tests {
             Part::ToolResult { content, .. } => content,
             _ => panic!("tool result"),
         };
+        assert_eq!(stats.filters, vec!["smart-truncate"]);
         assert!(text.contains("… +"));
         assert!(text.starts_with("line 0\n"));
+        assert!(text.contains("line 399"));
         assert!(text.len() < input.len());
         assert!(stats.saved() > 0);
     }
@@ -556,5 +614,147 @@ mod tests {
             _ => panic!("tool result"),
         };
         assert!(text.contains("×120"), "{text}");
+    }
+
+    #[test]
+    fn short_json_payloads_are_untouched_and_long_json_uses_smart_truncate() {
+        let mut short_json = String::from("[\n");
+        for i in 0..20 {
+            let comma = if i + 1 < 20 { "," } else { "" };
+            short_json.push_str(&format!(
+                "  {{\n    \"id\": {i},\n    \"status\": \"ok\",\n    \"status\": \"ok\",\n    \"status\": \"ok\"\n  }}{comma}\n"
+            ));
+        }
+        short_json.push(']');
+        assert!(short_json.len() >= MIN_COMPRESS_SIZE);
+        assert!(short_json.lines().count() < 250);
+
+        let mut request = request_with(&short_json, false);
+        assert!(compress_request(&mut request).is_none());
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        assert_eq!(text, &short_json);
+
+        let mut long_json = String::from("[\n");
+        for i in 0..80 {
+            let comma = if i + 1 < 80 { "," } else { "" };
+            long_json.push_str(&format!(
+                "  {{\n    \"id\": {i},\n    \"status\": \"ok\",\n    \"status\": \"ok\",\n    \"status\": \"ok\"\n  }}{comma}\n"
+            ));
+        }
+        long_json.push(']');
+        assert!(long_json.lines().count() >= 250);
+
+        let mut request = request_with(&long_json, false);
+        let stats = compress_request(&mut request).expect("compressed");
+        assert_eq!(stats.filters, vec!["smart-truncate"]);
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        assert!(text.contains("\"id\": 0"));
+        assert!(text.contains("\"id\": 79"));
+        assert!(!text.contains("×"));
+    }
+
+    #[test]
+    fn trivial_repeated_braces_and_blank_lines_do_not_trigger_dedup() {
+        let mut source = String::new();
+        for i in 0..25 {
+            source.push_str(&format!(
+                "fn handler_{i}() {{\n    if true {{\n        let x = {i};\n    }}\n    }}\n    }}\n\n\n\n"
+            ));
+        }
+        assert!(source.len() >= MIN_COMPRESS_SIZE);
+        assert!(source.lines().count() < 250);
+
+        let mut request = request_with(&source, false);
+        assert!(compress_request(&mut request).is_none());
+    }
+
+    #[test]
+    fn dedup_log_keeps_head_and_tail() {
+        let mut lines: Vec<String> = Vec::new();
+        for _ in 0..10 {
+            lines.push("INFO heartbeat ok".to_string());
+        }
+        for i in 0..260 {
+            lines.push(format!("event {i}"));
+        }
+        lines.push("SUMMARY: 1 failed, 259 passed".to_string());
+        let input = lines.join("\n");
+
+        let mut request = request_with(&input, false);
+        let stats = compress_request(&mut request).expect("compressed");
+        assert_eq!(stats.filters, vec!["dedup-log"]);
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        assert!(text.starts_with("INFO heartbeat ok  ×10\n"));
+        assert!(text.contains("… +"));
+        assert!(text.contains("lines truncated"));
+        assert!(text.ends_with("SUMMARY: 1 failed, 259 passed"));
+        assert!(stats.saved() > 0);
+    }
+
+    #[test]
+    fn find_emits_basenames_with_positive_savings_and_handles_root_paths() {
+        let mut paths: Vec<String> = (0..12)
+            .map(|i| format!("crates/rrouter-gateway/src/routes/handler_module_{i}.rs"))
+            .collect();
+        paths.push("/hosts".to_string());
+        paths.push("/etc/hosts".to_string());
+        let input = paths.join("\n");
+        assert!(input.len() >= MIN_COMPRESS_SIZE);
+
+        let mut request = request_with(&input, false);
+        let stats = compress_request(&mut request).expect("compressed");
+        assert_eq!(stats.filters, vec!["find"]);
+        assert!(stats.saved() > 0);
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        assert!(text.contains("crates/rrouter-gateway/src/routes/\n"));
+        assert!(text.contains("  handler_module_0.rs\n"));
+        assert!(!text.contains("  crates/rrouter-gateway/src/routes/handler_module_0.rs"));
+        assert!(text.contains("/\n  hosts\n"));
+        assert!(text.contains("/etc/\n  hosts\n"));
+        assert!(!text.contains("//\n"));
+    }
+
+    #[test]
+    fn build_output_preserves_order_and_scales_linearly() {
+        let mut lines = vec![
+            "Compiling app v0.1.0".to_string(),
+            "warning: alpha".to_string(),
+            "warning: beta".to_string(),
+            "warning: alpha".to_string(),
+            "warning: gamma".to_string(),
+            "warning: beta".to_string(),
+            "warning: alpha".to_string(),
+        ];
+        for i in 0..5000 {
+            lines.push(format!("Compiling crate_{i} v0.1.0"));
+        }
+        let input = lines.join("\n");
+
+        let mut request = request_with(&input, false);
+        let stats = compress_request(&mut request).expect("compressed");
+        assert_eq!(stats.filters, vec!["build-output"]);
+        let text = match &request.messages[0].parts[0] {
+            Part::ToolResult { content, .. } => content,
+            _ => panic!("tool result"),
+        };
+        let out_lines: Vec<&str> = text.lines().collect();
+        assert_eq!(out_lines[0], "Compiling app v0.1.0");
+        assert_eq!(out_lines[1], "warning: alpha  ×3");
+        assert_eq!(out_lines[2], "warning: beta  ×2");
+        assert_eq!(out_lines[3], "warning: gamma");
+        assert_eq!(out_lines[4], "Compiling crate_0 v0.1.0");
+        assert!(text.ends_with("… +4804 unique lines"));
     }
 }
