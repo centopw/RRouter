@@ -592,20 +592,19 @@ impl Store {
 
     pub async fn session_user(&self, token_hash: &str, at: i64) -> Result<Option<User>> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db(self, move |s| -> Result<Option<User>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<User>> {
             let token_hash = token_hash_owned.as_str();
 
-            s.conn()
-                .query_row(
-                    "SELECT u.id, u.name, u.email, u.role, u.is_owner, u.disabled, \
+            conn.query_row(
+                "SELECT u.id, u.name, u.email, u.role, u.is_owner, u.disabled, \
                  u.created_at, u.last_sign_in_at FROM user_sessions s \
                  JOIN users u ON u.id = s.user_id \
                  WHERE s.token_hash = ?1 AND s.expires_at > ?2 AND u.disabled = 0",
-                    params![token_hash, at],
-                    row_to_user,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+                params![token_hash, at],
+                row_to_user,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
