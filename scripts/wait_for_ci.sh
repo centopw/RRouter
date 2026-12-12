@@ -14,9 +14,19 @@ while :; do
   # Newest push run of ci.yml for exactly this commit (a tag and its main push race, so
   # the run may not exist for the first few polls).
   row="$(gh run list --workflow ci.yml --event push --commit "$sha" --limit 1 \
-    --json status,conclusion,url --jq '.[0] | "\(.status) \(.conclusion) \(.url)"' 2>/dev/null || true)"
+    --json status,conclusion,databaseId,url \
+    --jq 'if length > 0 then .[0] | "\(.status) \(.conclusion) \(.databaseId) \(.url)" else "" end' 2>/dev/null || true)"
   case "$row" in
-    "completed success "*) echo "CI passed: ${row#completed success }"; exit 0 ;;
+    "completed success "*)
+      set -- $row
+      run_id="$3"
+      url="$4"
+      echo "CI passed (run $run_id): $url"
+      if [ -n "${GITHUB_OUTPUT:-}" ]; then
+        echo "run_id=$run_id" >> "$GITHUB_OUTPUT"
+      fi
+      exit 0
+      ;;
     "completed "*) echo "CI did not pass on $sha: $row" >&2; exit 1 ;;
   esac
   if [ "$(date +%s)" -ge "$deadline" ]; then
