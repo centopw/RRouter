@@ -2117,40 +2117,46 @@ async fn handle(
                     model: &key.model,
                     team_id: caller.team_id(),
                 };
+                let now = crate::now_unix();
                 match state
                     .store
-                    .semantic_cache_scan(&scope, crate::now_unix(), SEMANTIC_SCAN_LIMIT)
+                    .semantic_cache_scan(&scope, now, SEMANTIC_SCAN_LIMIT)
                     .await
                 {
                     Ok(candidates) => {
-                        let mut best: Option<(f32, i64, String)> = None;
+                        let mut best: Option<(f32, i64)> = None;
                         for candidate in candidates {
-                            let stored = crate::semantic::decode_embedding(&candidate.embedding);
-                            let score = crate::semantic::cosine(&vector, &stored);
+                            let score =
+                                crate::semantic::cosine_le_bytes(&vector, &candidate.embedding);
                             if score >= config.semantic_cache_threshold as f32
-                                && best.as_ref().is_none_or(|(seen, _, _)| score > *seen)
+                                && best.is_none_or(|(seen, _)| score > seen)
                             {
-                                best = Some((score, candidate.id, candidate.body));
+                                best = Some((score, candidate.id));
                             }
                         }
-                        if let Some((_score, id, body)) = best {
-                            if let Err(e) = state.store.semantic_cache_hit(id).await {
-                                tracing::warn!(error = %e, "semantic cache hit counter failed");
+                        if let Some((_score, id)) = best {
+                            match state.store.semantic_cache_claim_hit(id, now).await {
+                                Ok(Some(body)) => {
+                                    return serve_cache_hit(
+                                        state,
+                                        &caller,
+                                        &plan.candidates[0],
+                                        &plan.model,
+                                        inbound,
+                                        key_id,
+                                        trace,
+                                        started,
+                                        body,
+                                        "semantic-hit",
+                                        redact_pii,
+                                    )
+                                    .await;
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "semantic cache claim hit failed");
+                                }
                             }
-                            return serve_cache_hit(
-                                state,
-                                &caller,
-                                &plan.candidates[0],
-                                &plan.model,
-                                inbound,
-                                key_id,
-                                trace,
-                                started,
-                                body,
-                                "semantic-hit",
-                                redact_pii,
-                            )
-                            .await;
                         }
                     }
                     Err(e) => tracing::warn!(error = %e, "semantic cache read failed"),
