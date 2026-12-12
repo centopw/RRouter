@@ -45,6 +45,8 @@ const SMART_DECISION_TIMEOUT: Duration = Duration::from_secs(8);
 const SMART_DECISION_MAX_TOKENS: u32 = 128;
 const SMART_PROMPT_CHARS: usize = 4_000;
 const CACHE_HEADER: &str = "x-rrouter-cache";
+const CACHE_ENVELOPE_VERSION: u8 = 1;
+const DEFAULT_STREAM_CACHE_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 type ByteStream = Pin<Box<dyn Stream<Item = Result<Bytes>> + Send>>;
 
@@ -1845,12 +1847,14 @@ async fn try_free_fallback(
             meta: trace.meta(),
             _permit: permit,
             budget_hold: None,
+            cache_write: None,
         },
         open,
         bytes,
         verdict,
         caller.output_guardrails().cloned(),
         redact_pii,
+        None,
     );
     attach_fallback_headers(&mut http_resp, reason, &candidate);
     trace.mark_recorded();
@@ -2050,17 +2054,17 @@ async fn handle(
         resolved_dialects: Mutex::new(std::collections::HashMap::new()),
     };
 
-    let caching = !client_stream
-        && !cache_bypassed(headers)
-        && !plan.candidates.is_empty()
-        && !plan
+    let bypassed = cache_bypassed(headers);
+    let primary_cacheable = !bypassed
+        && plan
             .candidates
-            .iter()
-            .any(|candidate| cache_exempt(&candidate.provider));
-    let cache_key = if caching
+            .first()
+            .is_some_and(|candidate| !cache_exempt(&candidate.provider));
+    let scope = cache_scope(&caller);
+    let cache_key = if primary_cacheable
         && (config.cache == CacheMode::Sqlite || config.semantic_cache == CacheMode::Sqlite)
     {
-        match attempt.cache_key(&plan.candidates[0], &cache_scope(&caller)) {
+        match attempt.cache_key(&plan.candidates[0], &scope) {
             Ok(key) => Some(key),
             Err(e) => {
                 tracing::warn!(error = %e, "response cache: canonical request unavailable");
@@ -2079,20 +2083,25 @@ async fn handle(
     if let Some(key) = &cache {
         match state.store.cache_get(&key.hash, crate::now_unix()).await {
             Ok(Some(body)) => {
-                return serve_cache_hit(
-                    state,
-                    &caller,
-                    &plan.candidates[0],
-                    &plan.model,
-                    inbound,
-                    key_id,
-                    trace,
-                    started,
-                    body,
-                    "hit",
-                    redact_pii,
-                )
-                .await;
+                if let Some(cached) = decode_cached_response(&body) {
+                    return serve_cache_hit(
+                        state,
+                        &caller,
+                        &plan.candidates[0],
+                        &plan.model,
+                        inbound,
+                        client_stream,
+                        key_id,
+                        trace,
+                        started,
+                        cached,
+                        "hit",
+                        redact_pii,
+                    )
+                    .await;
+                }
+                tracing::debug!("response cache: ignoring legacy or undecodable entry");
+                crate::metrics::cache_miss();
             }
             Ok(None) => crate::metrics::cache_miss(),
             Err(e) => {
@@ -2111,7 +2120,7 @@ async fn handle(
         let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
         match embed_text(state, caller.team_id(), embedding_model, &prompt).await {
             Ok(vector) => {
-                let scope = rrouter_store::SemanticCacheScope {
+                let semantic_scope = rrouter_store::SemanticCacheScope {
                     embedding_model,
                     provider: &key.provider,
                     model: &key.model,
@@ -2119,21 +2128,24 @@ async fn handle(
                 };
                 match state
                     .store
-                    .semantic_cache_scan(&scope, crate::now_unix(), SEMANTIC_SCAN_LIMIT)
+                    .semantic_cache_scan(&semantic_scope, crate::now_unix(), SEMANTIC_SCAN_LIMIT)
                     .await
                 {
                     Ok(candidates) => {
-                        let mut best: Option<(f32, i64, String)> = None;
+                        let mut best: Option<(f32, i64, ChatResponse)> = None;
                         for candidate in candidates {
+                            let Some(cached) = decode_cached_response(&candidate.body) else {
+                                continue;
+                            };
                             let stored = crate::semantic::decode_embedding(&candidate.embedding);
                             let score = crate::semantic::cosine(&vector, &stored);
                             if score >= config.semantic_cache_threshold as f32
                                 && best.as_ref().is_none_or(|(seen, _, _)| score > *seen)
                             {
-                                best = Some((score, candidate.id, candidate.body));
+                                best = Some((score, candidate.id, cached));
                             }
                         }
-                        if let Some((_score, id, body)) = best {
+                        if let Some((_score, id, cached)) = best {
                             if let Err(e) = state.store.semantic_cache_hit(id).await {
                                 tracing::warn!(error = %e, "semantic cache hit counter failed");
                             }
@@ -2143,10 +2155,11 @@ async fn handle(
                                 &plan.candidates[0],
                                 &plan.model,
                                 inbound,
+                                client_stream,
                                 key_id,
                                 trace,
                                 started,
-                                body,
+                                cached,
                                 "semantic-hit",
                                 redact_pii,
                             )
@@ -2167,7 +2180,7 @@ async fn handle(
     }
 
     if !client_stream {
-        let (served, out) = if upstream_stream {
+        let (served, canonical_resp, out) = if upstream_stream {
             let (candidate, mut bytes, verdict) = match state
                 .dispatcher
                 .run_streaming(&plan, |c| attempt.open_stream(c))
@@ -2252,10 +2265,8 @@ async fn handle(
             }
             record_once(state, recorded);
             trace.mark_recorded();
-            (
-                candidate,
-                rrouter_translate::build_response(inbound, &assembled)?,
-            )
+            let built = rrouter_translate::build_response(inbound, &assembled)?;
+            (candidate, assembled, built)
         } else {
             let (candidate, mut resp, stop) = match complete_traced(
                 state,
@@ -2304,55 +2315,74 @@ async fn handle(
                     tracing::debug!(stage = "output", %report, "pii redacted");
                 }
             }
-            (
-                candidate,
-                rrouter_translate::build_response(inbound, &resp)?,
-            )
+            let built = rrouter_translate::build_response(inbound, &resp)?;
+            (candidate, resp, built)
         };
 
         let text = out.to_string();
-        if let Some(key) = &cache {
-            if served.model == key.model && attempt.route_dialect(&served) == key.dialect {
-                let now = crate::now_unix();
-                let expires_at = now.saturating_add(config.cache_ttl_secs as i64);
-                if let Err(e) = state
-                    .store
-                    .cache_put(&key.hash, &text, now, expires_at, config.cache_max_entries)
-                    .await
-                {
-                    tracing::warn!(error = %e, "response cache write failed");
-                }
-            }
-        }
-        if let (Some(key), Some(vector), Some(embedding_model)) = (
-            &cache_key,
-            semantic_embedding.as_ref(),
-            config.semantic_embedding_model.as_deref(),
-        ) {
-            if config.semantic_cache == CacheMode::Sqlite
-                && served.provider == key.provider
-                && served.model == key.model
-                && attempt.route_dialect(&served) == key.dialect
-            {
-                let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
-                let now = crate::now_unix();
-                let entry = rrouter_store::SemanticCacheEntry {
-                    prompt_hash: crate::semantic::prompt_hash(&prompt),
-                    embedding_model: embedding_model.to_string(),
-                    provider: served.provider.clone(),
-                    model: served.model.clone(),
-                    team_id: caller.team_id(),
-                    embedding: crate::semantic::encode_embedding(vector),
-                    body: text.clone(),
-                    created_at: now,
-                    expires_at: now.saturating_add(config.semantic_cache_ttl_secs as i64),
-                };
-                if let Err(e) = state
-                    .store
-                    .semantic_cache_put(&entry, config.semantic_cache_max_entries)
-                    .await
-                {
-                    tracing::warn!(error = %e, "semantic cache write failed");
+        if !bypassed && !cache_exempt(&served.provider) {
+            let exact_hash = if config.cache == CacheMode::Sqlite {
+                resolve_exact_cache_hash(&attempt, &served, cache.as_ref(), &scope)
+            } else {
+                None
+            };
+            let semantic_ready = config.semantic_cache == CacheMode::Sqlite
+                && cache_key.as_ref().is_some_and(|key| {
+                    served.provider == key.provider
+                        && served.model == key.model
+                        && attempt.route_dialect(&served) == key.dialect
+                })
+                && semantic_embedding.is_some()
+                && config.semantic_embedding_model.is_some();
+            if exact_hash.is_some() || semantic_ready {
+                match encode_cached_response(&canonical_resp) {
+                    Ok(envelope) => {
+                        let now = crate::now_unix();
+                        if let Some(hash) = exact_hash {
+                            let expires_at = now.saturating_add(config.cache_ttl_secs as i64);
+                            if let Err(e) = state
+                                .store
+                                .cache_put(
+                                    &hash,
+                                    &envelope,
+                                    now,
+                                    expires_at,
+                                    config.cache_max_entries,
+                                )
+                                .await
+                            {
+                                tracing::warn!(error = %e, "response cache write failed");
+                            }
+                        }
+                        if semantic_ready {
+                            if let (Some(vector), Some(embedding_model)) = (
+                                semantic_embedding.as_ref(),
+                                config.semantic_embedding_model.as_deref(),
+                            ) {
+                                let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
+                                let entry = rrouter_store::SemanticCacheEntry {
+                                    prompt_hash: crate::semantic::prompt_hash(&prompt),
+                                    embedding_model: embedding_model.to_string(),
+                                    provider: served.provider.clone(),
+                                    model: served.model.clone(),
+                                    team_id: caller.team_id(),
+                                    embedding: crate::semantic::encode_embedding(vector),
+                                    body: envelope,
+                                    created_at: now,
+                                    expires_at: now
+                                        .saturating_add(config.semantic_cache_ttl_secs as i64),
+                                };
+                                if let Err(e) = state
+                                    .store
+                                    .semantic_cache_put(&entry, config.semantic_cache_max_entries)
+                                    .await
+                                {
+                                    tracing::warn!(error = %e, "semantic cache write failed");
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => tracing::warn!(error = %e, "response cache serialization failed"),
                 }
             }
         }
@@ -2392,7 +2422,60 @@ async fn handle(
         upstream: attempt.route_dialect(&candidate),
         client_model: candidate.model.clone(),
     };
-    Ok(stream_response(
+    let cache_write = if !bypassed && !cache_exempt(&candidate.provider) {
+        let exact = if config.cache == CacheMode::Sqlite {
+            resolve_exact_cache_hash(&attempt, &candidate, cache.as_ref(), &scope).map(|hash| {
+                PendingExactCacheWrite {
+                    hash,
+                    ttl_secs: config.cache_ttl_secs,
+                    max_entries: config.cache_max_entries,
+                }
+            })
+        } else {
+            None
+        };
+        let semantic = if config.semantic_cache == CacheMode::Sqlite {
+            match (
+                cache_key.as_ref(),
+                semantic_embedding,
+                config.semantic_embedding_model.as_deref(),
+            ) {
+                (Some(key), Some(vector), Some(embedding_model))
+                    if candidate.provider == key.provider
+                        && candidate.model == key.model
+                        && open.upstream == key.dialect =>
+                {
+                    let prompt = crate::semantic::canonical_prompt(&attempt.canonical);
+                    Some(PendingSemanticCacheWrite {
+                        prompt_hash: crate::semantic::prompt_hash(&prompt),
+                        embedding_model: embedding_model.to_string(),
+                        provider: candidate.provider.clone(),
+                        model: candidate.model.clone(),
+                        team_id: caller.team_id(),
+                        embedding: crate::semantic::encode_embedding(&vector),
+                        ttl_secs: config.semantic_cache_ttl_secs,
+                        max_entries: config.semantic_cache_max_entries,
+                    })
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
+        if exact.is_some() || semantic.is_some() {
+            Some(PendingCacheWrite { exact, semantic })
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    let cache_capture_limit = cache_write.as_ref().map(|_| {
+        config
+            .max_response_bytes
+            .min(DEFAULT_STREAM_CACHE_MAX_BYTES)
+    });
+    let mut resp = stream_response(
         inbound,
         PendingRecord {
             recorded: trace.recorded_flag(),
@@ -2409,13 +2492,19 @@ async fn handle(
             meta: trace.meta(),
             _permit: permit,
             budget_hold: trace.take_budget_hold(),
+            cache_write,
         },
         open,
         bytes,
         verdict,
         caller.output_guardrails().cloned(),
         redact_pii,
-    ))
+        cache_capture_limit,
+    );
+    if cache.is_some() {
+        insert_cache_header(&mut resp, "miss");
+    }
+    Ok(resp)
 }
 
 pub async fn complete(
@@ -2663,12 +2752,191 @@ async fn complete_traced(
 }
 
 fn carried_block(upstream: Dialect, item: &Value) -> Option<Value> {
-    if upstream != Dialect::AnthropicMessages {
-        return None;
-    }
-    match item.get("op").and_then(Value::as_str) {
-        Some("start") => item.get("block").cloned(),
+    match upstream {
+        Dialect::AnthropicMessages => match item.get("op").and_then(Value::as_str) {
+            Some("start") => item.get("block").cloned(),
+            _ => None,
+        },
+        Dialect::OpenAiResponses => {
+            if item.get("type").and_then(Value::as_str) == Some("anthropic_block") {
+                None
+            } else {
+                Some(item.clone())
+            }
+        }
         _ => None,
+    }
+}
+
+struct StreamAccumulator {
+    upstream: Dialect,
+    id: String,
+    model: String,
+    text: String,
+    reasoning: String,
+    signature: Option<String>,
+    tools: Vec<(u32, String, String, String)>,
+    opaque: Vec<Value>,
+    usage: Usage,
+    finish: rrouter_core::FinishReason,
+    max_bytes: Option<usize>,
+    captured_bytes: usize,
+    overflowed: bool,
+}
+
+impl StreamAccumulator {
+    fn new(upstream: Dialect, model: String, max_bytes: Option<usize>) -> Self {
+        Self {
+            upstream,
+            id: String::new(),
+            model,
+            text: String::new(),
+            reasoning: String::new(),
+            signature: None,
+            tools: Vec::new(),
+            opaque: Vec::new(),
+            usage: Usage::default(),
+            finish: rrouter_core::FinishReason::Stop,
+            max_bytes,
+            captured_bytes: 0,
+            overflowed: false,
+        }
+    }
+
+    fn add_bytes(&mut self, len: usize) -> bool {
+        if self.overflowed {
+            return false;
+        }
+        if let Some(limit) = self.max_bytes {
+            let next = self.captured_bytes.saturating_add(len);
+            if next > limit {
+                self.overflowed = true;
+                self.text.clear();
+                self.text.shrink_to_fit();
+                self.reasoning.clear();
+                self.reasoning.shrink_to_fit();
+                self.signature = None;
+                self.tools.clear();
+                self.tools.shrink_to_fit();
+                self.opaque.clear();
+                self.opaque.shrink_to_fit();
+                return false;
+            }
+            self.captured_bytes = next;
+        }
+        true
+    }
+
+    fn push(&mut self, ev: &StreamEvent) {
+        if self.overflowed {
+            return;
+        }
+        match ev {
+            StreamEvent::Start { id, model } => {
+                if !id.is_empty() {
+                    self.id = id.clone();
+                }
+                if !model.is_empty() {
+                    self.model = model.clone();
+                }
+            }
+            StreamEvent::TextDelta(t) => {
+                if self.add_bytes(t.len()) {
+                    self.text.push_str(t);
+                }
+            }
+            StreamEvent::ReasoningDelta(t) => {
+                if self.add_bytes(t.len()) {
+                    self.reasoning.push_str(t);
+                }
+            }
+            StreamEvent::ToolCallStart { index, id, name } => {
+                if self.add_bytes(id.len().saturating_add(name.len())) {
+                    self.tools
+                        .push((*index, id.clone(), name.clone(), String::new()));
+                }
+            }
+            StreamEvent::ToolCallArgsDelta {
+                index,
+                partial_json,
+            } => {
+                if self.add_bytes(partial_json.len()) {
+                    if let Some(slot) = self.tools.iter_mut().find(|t| t.0 == *index) {
+                        slot.3.push_str(partial_json);
+                    }
+                }
+            }
+            StreamEvent::OpaqueItem(item) => {
+                if item.get("op").and_then(Value::as_str) == Some("signature") {
+                    if let Some(sig) = item.get("signature").and_then(Value::as_str) {
+                        if self.add_bytes(sig.len()) {
+                            self.signature.get_or_insert_with(String::new).push_str(sig);
+                        }
+                    }
+                } else if let Some(block) = carried_block(self.upstream, item) {
+                    let size = if self.max_bytes.is_some() {
+                        serde_json::to_string(&block).map(|s| s.len()).unwrap_or(0)
+                    } else {
+                        0
+                    };
+                    if self.add_bytes(size) {
+                        self.opaque.push(block);
+                    }
+                }
+            }
+            StreamEvent::Done { reason, usage } => {
+                self.finish = *reason;
+                if let Some(u) = usage {
+                    self.usage = *u;
+                }
+            }
+        }
+    }
+
+    fn into_response(self) -> Result<ChatResponse> {
+        let mut parts: Vec<Part> = Vec::with_capacity(self.tools.len() + self.opaque.len() + 2);
+        if !self.reasoning.is_empty() || self.signature.is_some() {
+            parts.push(Part::Reasoning {
+                text: self.reasoning,
+                signature: self.signature,
+            });
+        }
+        if !self.text.is_empty() {
+            parts.push(Part::Text(self.text));
+        }
+        for block in self.opaque {
+            parts.push(Part::Opaque(block));
+        }
+        for (_, tid, name, args) in self.tools {
+            let input = if args.trim().is_empty() {
+                Value::Object(Default::default())
+            } else {
+                serde_json::from_str(&args).map_err(|e| {
+                    Error::Translation(format!(
+                        "tool call {name:?} ({tid}) returned invalid JSON arguments: {e}"
+                    ))
+                })?
+            };
+            parts.push(Part::ToolUse {
+                id: tid,
+                name,
+                input,
+            });
+        }
+        Ok(ChatResponse {
+            id: self.id,
+            model: self.model,
+            parts,
+            finish_reason: self.finish,
+            usage: self.usage,
+        })
+    }
+
+    fn into_cached_response(self) -> Result<Option<ChatResponse>> {
+        if self.overflowed {
+            return Ok(None);
+        }
+        self.into_response().map(Some)
     }
 }
 
@@ -2689,139 +2957,22 @@ async fn reassemble_stream(
     use futures_util::StreamExt as _;
 
     let mut decoder = rrouter_translate::StreamDecoder::new(open.upstream, &open.client_model);
-    let mut text = String::new();
-    let mut reasoning = String::new();
-    let mut tools: Vec<(u32, String, String, String)> = Vec::new();
-    let mut opaque: Vec<Value> = Vec::new();
-    let mut usage = Usage::default();
-    let mut finish = rrouter_core::FinishReason::Stop;
-    let mut id = String::new();
-    let mut model = open.client_model.clone();
-    let mut signature: Option<String> = None;
+    let mut accumulator = StreamAccumulator::new(open.upstream, open.client_model.clone(), None);
     let stream = bytes;
-
-    let absorb = |events: Vec<StreamEvent>,
-                  text: &mut String,
-                  reasoning: &mut String,
-                  tools: &mut Vec<(u32, String, String, String)>,
-                  opaque: &mut Vec<Value>,
-                  usage: &mut Usage,
-                  finish: &mut rrouter_core::FinishReason,
-                  id: &mut String,
-                  model: &mut String,
-                  signature: &mut Option<String>| {
-        for ev in events {
-            match ev {
-                StreamEvent::Start {
-                    id: sid,
-                    model: smodel,
-                } => {
-                    if !sid.is_empty() {
-                        *id = sid;
-                    }
-                    if !smodel.is_empty() {
-                        *model = smodel;
-                    }
-                }
-                StreamEvent::TextDelta(t) => text.push_str(&t),
-                StreamEvent::ReasoningDelta(t) => reasoning.push_str(&t),
-                StreamEvent::ToolCallStart { index, id, name } => {
-                    tools.push((index, id, name, String::new()))
-                }
-                StreamEvent::ToolCallArgsDelta {
-                    index,
-                    partial_json,
-                } => {
-                    if let Some(slot) = tools.iter_mut().find(|t| t.0 == index) {
-                        slot.3.push_str(&partial_json);
-                    }
-                }
-                StreamEvent::OpaqueItem(item) => {
-                    if item.get("op").and_then(Value::as_str) == Some("signature") {
-                        *signature = item
-                            .get("signature")
-                            .and_then(Value::as_str)
-                            .map(str::to_string);
-                    } else if let Some(block) = carried_block(open.upstream, &item) {
-                        opaque.push(block);
-                    }
-                }
-                StreamEvent::Done { reason, usage: u } => {
-                    *finish = reason;
-                    if let Some(u) = u {
-                        *usage = u;
-                    }
-                }
-            }
-        }
-    };
 
     while let Some(chunk) = stream.next().await {
         let chunk = chunk?;
         let events = decoder.push(&chunk)?;
-        absorb(
-            events,
-            &mut text,
-            &mut reasoning,
-            &mut tools,
-            &mut opaque,
-            &mut usage,
-            &mut finish,
-            &mut id,
-            &mut model,
-            &mut signature,
-        );
+        for ev in &events {
+            accumulator.push(ev);
+        }
     }
     let events = decoder.finish()?;
-    absorb(
-        events,
-        &mut text,
-        &mut reasoning,
-        &mut tools,
-        &mut opaque,
-        &mut usage,
-        &mut finish,
-        &mut id,
-        &mut model,
-        &mut signature,
-    );
+    for ev in &events {
+        accumulator.push(ev);
+    }
 
-    let mut parts: Vec<rrouter_core::Part> = Vec::with_capacity(tools.len() + 2);
-    if !reasoning.is_empty() {
-        parts.push(rrouter_core::Part::Reasoning {
-            text: reasoning,
-            signature,
-        });
-    }
-    if !text.is_empty() {
-        parts.push(rrouter_core::Part::Text(text));
-    }
-    for block in opaque {
-        parts.push(Part::Opaque(block));
-    }
-    for (_, tid, name, args) in tools {
-        let input = if args.trim().is_empty() {
-            Value::Object(Default::default())
-        } else {
-            serde_json::from_str(&args).map_err(|e| {
-                rrouter_core::Error::Translation(format!(
-                    "tool call {name:?} ({tid}) returned invalid JSON arguments: {e}"
-                ))
-            })?
-        };
-        parts.push(rrouter_core::Part::ToolUse {
-            id: tid,
-            name,
-            input,
-        });
-    }
-    Ok(rrouter_core::ChatResponse {
-        id,
-        model,
-        parts,
-        finish_reason: finish,
-        usage,
-    })
+    accumulator.into_response()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3427,8 +3578,161 @@ fn insert_cache_header(resp: &mut Response, state: &'static str) {
         .insert(CACHE_HEADER, HeaderValue::from_static(state));
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CachedEnvelope {
+    rrouter_cache_version: u8,
+    response: ChatResponse,
+}
+
+fn encode_cached_response(response: &ChatResponse) -> Result<String> {
+    let envelope = CachedEnvelope {
+        rrouter_cache_version: CACHE_ENVELOPE_VERSION,
+        response: response.clone(),
+    };
+    serde_json::to_string(&envelope)
+        .map_err(|e| Error::Translation(format!("failed to serialize cache envelope: {e}")))
+}
+
+fn decode_cached_response(raw: &str) -> Option<ChatResponse> {
+    let envelope: CachedEnvelope = serde_json::from_str(raw).ok()?;
+    (envelope.rrouter_cache_version == CACHE_ENVELOPE_VERSION).then_some(envelope.response)
+}
+
+fn resolve_exact_cache_hash(
+    attempt: &Attempt<'_>,
+    served: &Candidate,
+    primary_key: Option<&CacheKey>,
+    scope: &str,
+) -> Option<String> {
+    if let Some(key) = primary_key {
+        if served.model == key.model && attempt.route_dialect(served) == key.dialect {
+            return Some(key.hash.clone());
+        }
+        return None;
+    }
+    attempt.cache_key(served, scope).ok().map(|key| key.hash)
+}
+
+fn strip_cache_key_noise(body: &mut Value) {
+    if let Some(obj) = body.as_object_mut() {
+        for key in [
+            "user",
+            "metadata",
+            "prompt_cache_key",
+            "stream",
+            "stream_options",
+        ] {
+            obj.remove(key);
+        }
+    }
+}
+
+fn response_to_stream_events(
+    inbound: Dialect,
+    response: &ChatResponse,
+) -> Result<Vec<StreamEvent>> {
+    let mut events = Vec::with_capacity(response.parts.len() * 2 + 2);
+    events.push(StreamEvent::Start {
+        id: response.id.clone(),
+        model: response.model.clone(),
+    });
+    let mut tool_index: u32 = 0;
+    for part in &response.parts {
+        match part {
+            Part::Reasoning { text, signature } => {
+                if !text.is_empty() {
+                    events.push(StreamEvent::ReasoningDelta(text.clone()));
+                }
+                if let Some(sig) = signature {
+                    if !sig.is_empty() {
+                        events.push(StreamEvent::OpaqueItem(serde_json::json!({
+                            "type": "anthropic_block",
+                            "op": "signature",
+                            "signature": sig,
+                        })));
+                    }
+                }
+            }
+            Part::Text(text) => {
+                if !text.is_empty() {
+                    events.push(StreamEvent::TextDelta(text.clone()));
+                }
+            }
+            Part::ToolUse { id, name, input } => {
+                let index = tool_index;
+                tool_index = tool_index.saturating_add(1);
+                events.push(StreamEvent::ToolCallStart {
+                    index,
+                    id: id.clone(),
+                    name: name.clone(),
+                });
+                let args = serde_json::to_string(input).map_err(|e| {
+                    Error::Translation(format!(
+                        "tool call {name:?} ({id}) arguments failed to serialize: {e}"
+                    ))
+                })?;
+                if !args.is_empty() {
+                    events.push(StreamEvent::ToolCallArgsDelta {
+                        index,
+                        partial_json: args,
+                    });
+                }
+            }
+            Part::Opaque(block) => match inbound {
+                Dialect::AnthropicMessages => {
+                    let wrapped =
+                        if block.get("type").and_then(Value::as_str) == Some("anthropic_block") {
+                            block.clone()
+                        } else {
+                            serde_json::json!({
+                                "type": "anthropic_block",
+                                "op": "start",
+                                "block": block,
+                            })
+                        };
+                    events.push(StreamEvent::OpaqueItem(wrapped));
+                }
+                _ => events.push(StreamEvent::OpaqueItem(block.clone())),
+            },
+            Part::Image { .. } | Part::ToolResult { .. } => {}
+        }
+    }
+    events.push(StreamEvent::Done {
+        reason: response.finish_reason,
+        usage: Some(response.usage),
+    });
+    Ok(events)
+}
+
+fn synthesize_sse(inbound: Dialect, response: &ChatResponse) -> Result<Bytes> {
+    let events = response_to_stream_events(inbound, response)?;
+    let mut encoder = rrouter_translate::StreamEncoder::new(inbound, &response.model);
+    let mut out = Vec::new();
+    for ev in &events {
+        let bytes = encoder.encode(ev)?;
+        if !bytes.is_empty() {
+            out.extend_from_slice(&bytes);
+        }
+    }
+    Ok(Bytes::from(out))
+}
+
 fn cached_response(body: String, label: &'static str) -> Response {
     let mut resp = json_text_response(body);
+    insert_cache_header(&mut resp, label);
+    resp
+}
+
+fn cached_stream_response(frames: Bytes, label: &'static str) -> Response {
+    let mut resp = Response::new(Body::from(frames));
+    let headers = resp.headers_mut();
+    headers.insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static("text/event-stream"),
+    );
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(header::CONNECTION, HeaderValue::from_static("keep-alive"));
+    headers.insert("x-accel-buffering", HeaderValue::from_static("no"));
     insert_cache_header(&mut resp, label);
     resp
 }
@@ -3440,10 +3744,11 @@ async fn serve_cache_hit(
     candidate: &Candidate,
     model: &str,
     inbound: Dialect,
+    client_stream: bool,
     key_id: Option<Uuid>,
     trace: &RequestTrace,
     started: Instant,
-    body: String,
+    mut response: ChatResponse,
     label: &'static str,
     redact_pii: bool,
 ) -> Result<Response> {
@@ -3460,16 +3765,23 @@ async fn serve_cache_hit(
             request_id: trace.request_id,
             trace_id: trace.trace_id(),
             meta: trace.meta(),
-            finish_reason: None,
+            finish_reason: Some(response.finish_reason.openai()),
             started,
             upstream_ms: 0,
             ttft: None,
-            streamed: false,
+            streamed: client_stream,
             status: 200,
             error: None,
             budget_hold: budget_hold.clone(),
         };
-        guard_output(state, policy, &body, &recorded)?;
+        guard_output(state, policy, &response_text(&response), &recorded)?;
+    }
+    if redact_pii {
+        let report = crate::redaction::redact_chat_response(&mut response);
+        if report.redacted {
+            crate::metrics::pii_redacted(crate::metrics::RedactStage::Output, &report);
+            tracing::debug!(stage = "output", %report, "pii redacted from cache");
+        }
     }
     crate::metrics::cache_hit();
     trace.set_provider(&candidate.provider);
@@ -3478,22 +3790,18 @@ async fn serve_cache_hit(
         candidate,
         model,
         inbound,
+        client_stream,
         key_id,
         trace,
         started,
         budget_hold,
     );
-    let body = if redact_pii {
-        let (redacted, report) = crate::redaction::redact(&body);
-        if report.redacted {
-            crate::metrics::pii_redacted(crate::metrics::RedactStage::Output, &report);
-            tracing::debug!(stage = "output", %report, "pii redacted from cache");
-        }
-        redacted.into_owned()
-    } else {
-        body
-    };
-    Ok(cached_response(body, label))
+    if client_stream {
+        let frames = synthesize_sse(inbound, &response)?;
+        return Ok(cached_stream_response(frames, label));
+    }
+    let out = rrouter_translate::build_response(inbound, &response)?;
+    Ok(cached_response(out.to_string(), label))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -3502,6 +3810,7 @@ fn record_cache_hit(
     candidate: &Candidate,
     model: &str,
     inbound: Dialect,
+    streamed: bool,
     key: Option<Uuid>,
     trace: &RequestTrace,
     started: Instant,
@@ -3529,7 +3838,7 @@ fn record_cache_hit(
             ttft_ms: 0,
             upstream_ms: 0,
             status: 200,
-            streamed: false,
+            streamed,
             error: None,
             requested_model: meta.requested_model,
             finish_reason: None,
@@ -3742,7 +4051,8 @@ impl Attempt<'_> {
                 "{dialect} envelopes are request-scoped and not cacheable"
             )));
         }
-        let body = self.body_for(candidate, dialect, None, None, &[], None)?;
+        let mut body = self.body_for(candidate, dialect, None, None, &[], None)?;
+        strip_cache_key_noise(&mut body);
         let mut canonical = String::with_capacity(1024);
         canonical.push_str(scope);
         canonical.push('\n');
@@ -5340,9 +5650,11 @@ struct Wire {
     guard_text_tail: String,
     guard_reasoning_tail: String,
     verdict: rrouter_router::StreamVerdict,
+    accumulator: Option<StreamAccumulator>,
 }
 
 impl Wire {
+    #[allow(clippy::too_many_arguments)]
     fn new(
         inbound: Dialect,
         upstream: Dialect,
@@ -5351,6 +5663,7 @@ impl Wire {
         guardrails: Option<Guardrails>,
         redact_pii: bool,
         verdict: rrouter_router::StreamVerdict,
+        cache_capture_limit: Option<usize>,
     ) -> Self {
         let guard_max = guardrails
             .as_ref()
@@ -5363,6 +5676,8 @@ impl Wire {
                     .unwrap_or(0)
             })
             .unwrap_or(0);
+        let accumulator = cache_capture_limit
+            .map(|limit| StreamAccumulator::new(upstream, client_model.to_string(), Some(limit)));
         Self {
             incoming,
             decoder: rrouter_translate::StreamDecoder::new(upstream, client_model),
@@ -5383,6 +5698,7 @@ impl Wire {
             guard_text_tail: String::new(),
             guard_reasoning_tail: String::new(),
             verdict,
+            accumulator,
         }
     }
 
@@ -5471,6 +5787,9 @@ impl Wire {
                 self.usage = Some(usage.unwrap_or_default());
                 self.finished = true;
             }
+            if let Some(acc) = self.accumulator.as_mut() {
+                acc.push(&ev);
+            }
             match self.encoder.encode(&ev) {
                 Ok(bytes) if bytes.is_empty() => continue,
                 Ok(bytes) => out = Some(join(out, bytes)),
@@ -5502,7 +5821,13 @@ impl Wire {
         if tail.is_empty() {
             return Ok(None);
         }
-        let bytes = self.encoder.encode(&StreamEvent::TextDelta(tail))?;
+        let tail_ev = StreamEvent::TextDelta(tail);
+        if !interrupted {
+            if let Some(acc) = self.accumulator.as_mut() {
+                acc.push(&tail_ev);
+            }
+        }
+        let bytes = self.encoder.encode(&tail_ev)?;
         Ok((!bytes.is_empty()).then_some(bytes))
     }
 
@@ -5600,6 +5925,28 @@ impl Stream for Wire {
     }
 }
 
+struct PendingExactCacheWrite {
+    hash: String,
+    ttl_secs: u64,
+    max_entries: usize,
+}
+
+struct PendingSemanticCacheWrite {
+    prompt_hash: String,
+    embedding_model: String,
+    provider: String,
+    model: String,
+    team_id: Option<Uuid>,
+    embedding: Vec<u8>,
+    ttl_secs: u64,
+    max_entries: usize,
+}
+
+struct PendingCacheWrite {
+    exact: Option<PendingExactCacheWrite>,
+    semantic: Option<PendingSemanticCacheWrite>,
+}
+
 struct PendingRecord {
     recorded: Arc<AtomicBool>,
     state: Arc<AppState>,
@@ -5615,6 +5962,7 @@ struct PendingRecord {
     meta: RequestMeta,
     _permit: Option<OwnedSemaphorePermit>,
     budget_hold: Option<Arc<crate::state::BudgetHold>>,
+    cache_write: Option<PendingCacheWrite>,
 }
 
 struct ResponseStream {
@@ -5625,7 +5973,7 @@ struct ResponseStream {
 
 impl ResponseStream {
     fn commit(&mut self, completed: bool) {
-        let Some(pending) = self.pending.take() else {
+        let Some(mut pending) = self.pending.take() else {
             return;
         };
         pending.recorded.store(true, Ordering::Release);
@@ -5663,6 +6011,73 @@ impl ResponseStream {
                 None => (200, None),
             },
         };
+        let accumulator = self.inner.accumulator.take();
+        let cache_write = pending.cache_write.take();
+        if completed
+            && status == 200
+            && self.inner.blocked.is_none()
+            && self.inner.terminal_error.is_none()
+            && !self.inner.failed
+            && !cache_exempt(&pending.candidate.provider)
+        {
+            if let (Some(cache_write), Some(accumulator)) = (cache_write, accumulator) {
+                match accumulator.into_cached_response() {
+                    Ok(Some(response)) => match encode_cached_response(&response) {
+                        Ok(envelope) => {
+                            let store = Arc::clone(&pending.state.store);
+                            tokio::spawn(async move {
+                                let now = crate::now_unix();
+                                if let Some(exact) = cache_write.exact {
+                                    let expires_at = now.saturating_add(exact.ttl_secs as i64);
+                                    if let Err(e) = store
+                                        .cache_put(
+                                            &exact.hash,
+                                            &envelope,
+                                            now,
+                                            expires_at,
+                                            exact.max_entries,
+                                        )
+                                        .await
+                                    {
+                                        tracing::warn!(error = %e, "response cache write failed");
+                                    }
+                                }
+                                if let Some(semantic) = cache_write.semantic {
+                                    let entry = rrouter_store::SemanticCacheEntry {
+                                        prompt_hash: semantic.prompt_hash,
+                                        embedding_model: semantic.embedding_model,
+                                        provider: semantic.provider,
+                                        model: semantic.model,
+                                        team_id: semantic.team_id,
+                                        embedding: semantic.embedding,
+                                        body: envelope,
+                                        created_at: now,
+                                        expires_at: now.saturating_add(semantic.ttl_secs as i64),
+                                    };
+                                    if let Err(e) =
+                                        store.semantic_cache_put(&entry, semantic.max_entries).await
+                                    {
+                                        tracing::warn!(error = %e, "semantic cache write failed");
+                                    }
+                                }
+                            });
+                        }
+                        Err(e) => {
+                            tracing::warn!(error = %e, "response cache serialization failed");
+                        }
+                    },
+                    Ok(None) => {
+                        tracing::debug!(
+                            provider = %pending.candidate.provider,
+                            "streaming response exceeded cache capture byte limit; skipping cache write"
+                        );
+                    }
+                    Err(e) => {
+                        tracing::warn!(error = %e, "streaming response assembly failed; skipping cache write");
+                    }
+                }
+            }
+        }
         record_once(
             &pending.state,
             Recorded {
@@ -5721,6 +6136,7 @@ impl Drop for ResponseStream {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn stream_response(
     inbound: Dialect,
     pending: PendingRecord,
@@ -5729,6 +6145,7 @@ fn stream_response(
     verdict: rrouter_router::StreamVerdict,
     guardrails: Option<Guardrails>,
     redact_pii: bool,
+    cache_capture_limit: Option<usize>,
 ) -> Response {
     let wire = Wire::new(
         inbound,
@@ -5738,6 +6155,7 @@ fn stream_response(
         guardrails,
         redact_pii,
         verdict,
+        cache_capture_limit,
     );
     let stream = ResponseStream {
         inner: wire,
@@ -6556,6 +6974,7 @@ mod tests {
             None,
             false,
             rrouter_router::StreamVerdict::default(),
+            None,
         );
         let frame = wire.close_with_error(Error::Translation("bad stream".into()));
         assert!(String::from_utf8_lossy(&frame).contains("bad stream"));
