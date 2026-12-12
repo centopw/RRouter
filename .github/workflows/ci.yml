@@ -4,11 +4,12 @@ name: CI
 # once per architecture in Debian 12 Bookworm and reused by e2e, Docker packaging, and
 # release.yml.
 #
-#   lint ────────────────────────────┐
-#   clippy ──────────────────────────┤
-#   test ────────────────────────────┼──► publish  (push to main only: moves sha-/main/latest)
-#   ui ─► build-linux ─┬─► e2e ──────┤    (native amd64 + arm64, pushed by digest)
-#                      └─► image ────┘
+#   lint ────────────────────────────────────────┐
+#   changes ─┬─► clippy ─────────────────────────┤
+#            ├─► test ───────────────────────────┤
+#            ├─► ui ─► build-linux ─┬─► e2e ─────┼──► publish  (push to main only: moves sha-/main/latest)
+#            │                      └─► image ───┘    (native amd64 + arm64, pushed by digest)
+#            └─► audit
 #
 # A `v*` tag does not rebuild Linux binaries or the image: release.yml waits for this
 # workflow on the tagged commit, downloads the verified Linux binaries and ui/dist, compiles
@@ -36,6 +37,85 @@ env:
   REGISTRY: ghcr.io
 
 jobs:
+  # Fast path-filter gate: docs-only commits run `changes` + `lint` and skip heavy build,
+  # test, audit, and container jobs. Fails open (`code=true`) whenever the diff base is
+  # unavailable or on `workflow_dispatch`.
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.filter.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        if: github.event_name != 'workflow_dispatch'
+        with:
+          fetch-depth: 0
+      - name: Detect non-documentation changes
+        id: filter
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PUSH_SHA: ${{ github.sha }}
+          PUSH_FORCED: ${{ github.event.forced }}
+        run: |
+          set -euo pipefail
+
+          fail_open() {
+            echo "changes: $1 -> running full CI (code=true)"
+            echo "code=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          }
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            fail_open "workflow_dispatch"
+          fi
+
+          if [ "$EVENT_NAME" = "pull_request" ]; then
+            if [ -z "$PR_BASE" ] || [ -z "$PR_HEAD" ]; then
+              fail_open "missing pull_request base or head SHA"
+            fi
+            if ! git cat-file -e "${PR_BASE}^{commit}" 2>/dev/null || ! git cat-file -e "${PR_HEAD}^{commit}" 2>/dev/null; then
+              fail_open "pull_request base or head commit unavailable"
+            fi
+            changed="$(git -c core.quotepath=false diff --name-only "${PR_BASE}...${PR_HEAD}")" || fail_open "git diff failed"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            if [ "$PUSH_FORCED" = "true" ]; then
+              fail_open "force-push"
+            fi
+            if [ -z "$PUSH_BEFORE" ] || [ "$PUSH_BEFORE" = "0000000000000000000000000000000000000000" ]; then
+              fail_open "initial push without base commit"
+            fi
+            if ! git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null || ! git cat-file -e "${PUSH_SHA}^{commit}" 2>/dev/null; then
+              fail_open "push base or head commit unavailable"
+            fi
+            changed="$(git -c core.quotepath=false diff --name-only "$PUSH_BEFORE" "$PUSH_SHA")" || fail_open "git diff failed"
+          else
+            fail_open "unhandled event ${EVENT_NAME}"
+          fi
+
+          if [ -z "$changed" ]; then
+            fail_open "empty diff"
+          fi
+
+          code=false
+          while IFS= read -r file; do
+            [ -z "$file" ] && continue
+            case "$file" in
+              docs/*|design/*|README.md|CHANGELOG.md|SECURITY.md|LICENSE|LICENSE.*|logo-light.png|.github/ISSUE_TEMPLATE/*)
+                ;;
+              *)
+                echo "changes: non-doc file changed: $file"
+                code=true
+                break
+                ;;
+            esac
+          done <<< "$changed"
+
+          echo "changes: code=${code}"
+          echo "code=${code}" >> "$GITHUB_OUTPUT"
+
   # Seconds-long static gates share one runner instead of paying startup three times.
   lint:
     runs-on: ubuntu-24.04
@@ -73,6 +153,8 @@ jobs:
   # clippy and the tests compile different profiles, so they cannot share work; running
   # them on separate runners makes the wall time the slower of the two, not the sum.
   clippy:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -89,6 +171,8 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -128,6 +212,8 @@ jobs:
   # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`
   # (and to `release.yml` when a tag lands on this commit).
   ui:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -242,6 +328,8 @@ jobs:
   # `publish`: an advisory is news about a dependency, not about the commit, so it does
   # not hold back an image. Watch the red check; it is not hidden.
   audit:
+    needs: [changes]
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -365,8 +453,8 @@ jobs:
   # partially built or untested commit can never become `latest`. release.yml re-tags
   # `sha-<short>` to the version when a tag lands on this commit.
   publish:
-    needs: [lint, clippy, test, e2e, image]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [changes, lint, clippy, test, e2e, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
