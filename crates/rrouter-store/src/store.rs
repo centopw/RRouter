@@ -1102,6 +1102,10 @@ impl Store {
         self.writer.try_attempt(a)
     }
 
+    pub fn try_queue_connection_latency(&self, id: Uuid, latency_ms: u32) -> bool {
+        self.writer.try_connection_latency(id, latency_ms, now())
+    }
+
     pub fn writer_rejected(&self) -> u64 {
         self.writer.rejected()
     }
@@ -1708,21 +1712,7 @@ impl Store {
     }
 
     pub async fn record_connection_latency(&self, id: Uuid, latency_ms: u32) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            conn.execute(
-                "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
-             VALUES (?1, ?2, ?3) \
-             ON CONFLICT(connection_id) DO UPDATE SET \
-               ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
-                                 excluded.ewma_latency_ms * 0.2, \
-               updated_at = excluded.updated_at",
-                params![id.to_string(), f64::from(latency_ms), now()],
-            )
-            .map_err(migrations::db_err)?;
-            Ok(())
-        })
-        .await
+        self.writer.connection_latency(id, latency_ms, now()).await
     }
 
     pub async fn connection_latencies(&self) -> Result<std::collections::HashMap<Uuid, f64>> {
@@ -6126,6 +6116,26 @@ pub(crate) fn insert_attempt(conn: &Sql, a: &AttemptRecord) -> Result<()> {
             a.latency_ms,
             a.key_id.map(|u| u.to_string()),
         ],
+    )
+    .map_err(migrations::db_err)?;
+    Ok(())
+}
+
+pub(crate) fn upsert_connection_latency(
+    conn: &Sql,
+    id: Uuid,
+    latency_ms: u32,
+    ts: i64,
+) -> Result<()> {
+    cached_execute(
+        conn,
+        "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(connection_id) DO UPDATE SET \
+           ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
+                             excluded.ewma_latency_ms * 0.2, \
+           updated_at = excluded.updated_at",
+        params![id.to_string(), f64::from(latency_ms), ts],
     )
     .map_err(migrations::db_err)?;
     Ok(())
