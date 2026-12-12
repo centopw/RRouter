@@ -1,14 +1,14 @@
 name: CI
 
 # One pipeline per commit. Static checks run in parallel; Linux release binaries are built
-# once per architecture in Debian 12 Bookworm and reused by e2e, Docker packaging, and
-# release.yml.
+# once per architecture in Debian 12 Bookworm and reused by Docker packaging and
+# release.yml, while `e2e` runs in parallel with the fast non-LTO `ci-e2e` profile.
 #
 #   lint ────────────────────────────────────────┐
 #   changes ─┬─► clippy ─────────────────────────┤
 #            ├─► test ───────────────────────────┤
-#            ├─► ui ─► build-linux ─┬─► e2e ─────┼──► publish  (push to main only: moves sha-/main/latest)
-#            │                      └─► image ───┘    (native amd64 + arm64, pushed by digest)
+#            ├─► ui ─┬─► build-linux ─► image ───┼──► publish  (push to main only: moves sha-/main/latest)
+#            │       └─► e2e ────────────────────┘    (native amd64 + arm64, pushed by digest)
 #            └─► audit
 #
 # A `v*` tag does not rebuild Linux binaries or the image: release.yml waits for this
@@ -209,8 +209,8 @@ jobs:
             ~/.cargo/git/db
           key: cargo-crates-v1-${{ hashFiles('Cargo.lock') }}
 
-  # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`
-  # (and to `release.yml` when a tag lands on this commit).
+  # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`,
+  # `e2e`, and `release.yml` (when a tag lands on this commit).
   ui:
     needs: [changes]
     if: needs.changes.outputs.code == 'true'
@@ -229,7 +229,7 @@ jobs:
         working-directory: ui
       - run: npm test
         working-directory: ui
-      - run: npm run build
+      - run: npm run build:vite
         working-directory: ui
       - name: Upload dashboard bundle
         uses: actions/upload-artifact@v7
@@ -240,7 +240,7 @@ jobs:
           retention-days: 7
 
   # Compile `rrouter` once per Linux architecture inside Debian 12 Bookworm (glibc 2.36) so
-  # the binary runs identically in `gcr.io/distroless/cc-debian12:nonroot`, `e2e`, and
+  # the binary runs identically in `gcr.io/distroless/cc-debian12:nonroot` and
   # GitHub Releases. Pull requests build amd64 only; pushes to main build both amd64 and
   # arm64 natively.
   build-linux:
@@ -283,24 +283,29 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # The real release binary against a mock upstream, a mock identity provider, dashboard
-  # browser flows, and a backup/restore drill. Reuses the `linux-amd64` binary built by
-  # `build-linux` instead of compiling a second time.
+  # End-to-end smoke suites and dashboard browser workflows against the embedded build.
+  # Runs in parallel with `build-linux` using the fast non-LTO `ci-e2e` Cargo profile and
+  # a cached Playwright Chromium binary.
   e2e:
-    needs: [build-linux]
+    needs: [ui]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      RR: /tmp/rrouter-bin/rrouter
+      RR: ${{ github.workspace }}/target/ci-e2e/rrouter
     steps:
       - uses: actions/checkout@v7
-      - name: Download linux-amd64 binary
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
         uses: actions/download-artifact@v8
         with:
-          name: rrouter-linux-amd64
-          path: /tmp/rrouter-bin
-      - name: Make binary executable
-        run: chmod +x /tmp/rrouter-bin/rrouter
+          name: ui-dist
+          path: ui/dist
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: ci-e2e
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -308,9 +313,28 @@ jobs:
           cache-dependency-path: ui/package-lock.json
       - run: npm ci
         working-directory: ui
-      - name: Install Chromium for dashboard workflows
+      - name: Read Playwright version
+        id: playwright-version
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./ui/package-lock.json').packages['node_modules/@playwright/test'].version")
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+      - name: Cache Playwright browsers
+        id: playwright-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ steps.playwright-version.outputs.version }}
+      - name: Install Playwright system dependencies (cache hit)
+        if: steps.playwright-cache.outputs.cache-hit == 'true'
+        run: npx playwright install-deps chromium
+        working-directory: ui
+      - name: Install Chromium for dashboard workflows (cache miss)
+        if: steps.playwright-cache.outputs.cache-hit != 'true'
         run: npx playwright install --with-deps chromium
         working-directory: ui
+      - name: Build rrouter (ci-e2e)
+        run: cargo build --profile ci-e2e --locked
       - name: Live end-to-end smoke (mock upstream + real binary)
         run: python3 scripts/e2e_smoke.py
       - name: Dashboard browser workflows against the embedded build
@@ -321,6 +345,16 @@ jobs:
         run: python3 scripts/oauth_smoke.py
       - name: Backup/restore drill
         run: python3 scripts/backup_restore_smoke.py
+      - name: Upload Playwright failure diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-diagnostics
+          path: |
+            ui/test-results/
+            ui/playwright-report/
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Dependency advisories. A newly published advisory turns this check red and is fixed by
   # bumping the crate, or — only when no fixed version exists — by an `audit.toml`
