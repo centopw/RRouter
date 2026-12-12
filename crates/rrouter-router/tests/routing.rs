@@ -10,7 +10,8 @@ use rrouter_router::breaker::{BreakerState, ProbeTicket};
 use rrouter_router::dispatch::{AttemptOutcome, RetryPolicy};
 use rrouter_router::stream_dispatch::{byte_stream, collect_stream};
 use rrouter_router::{
-    Breaker, Candidate, Catalog, Dispatcher, Plan, PlanRequest, Planner, RouteStep, Strategy,
+    Breaker, Candidate, Catalog, Dispatcher, Plan, PlanRequest, Planner, ProviderPolicy,
+    ProviderSort, RouteStep, Strategy,
 };
 use rrouter_store::{
     LayoutDocument, LayoutGroup, LayoutItem, ModelRow, Store, LAYOUT_SCHEMA_VERSION,
@@ -1133,6 +1134,126 @@ async fn cheapest_prefers_the_providers_row_over_the_vendor_row() {
         order(&store, "gpt-4.1", Strategy::Cheapest).await,
         vec![openai, github]
     );
+}
+
+async fn price_cost(store: &Store, provider: &str, model: &str, cost: serde_json::Value) {
+    store
+        .upsert_model(&ModelRow {
+            provider: provider.into(),
+            model: model.into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: serde_json::json!({}),
+            cost: Some(cost),
+            source: "custom".into(),
+            updated_at: 0,
+        })
+        .await
+        .expect("price row");
+}
+
+#[tokio::test]
+async fn cheapest_factors_cache_rates_into_price_ranking() {
+    let store = Store::open_in_memory().unwrap();
+    let no_cache_discount = conn(&store, "openai", "gpt-4.1", 0).await;
+    let cheap_cache = conn(&store, "github", "gpt-4.1", 0).await;
+    price_cost(
+        &store,
+        "openai",
+        "gpt-4.1",
+        serde_json::json!({ "input": 10.0, "output": 10.0 }),
+    )
+    .await;
+    price_cost(
+        &store,
+        "github",
+        "gpt-4.1",
+        serde_json::json!({ "input": 10.0, "output": 10.0, "cache_read": 1.0, "cache_write": 12.0 }),
+    )
+    .await;
+
+    assert_eq!(
+        order(&store, "gpt-4.1", Strategy::Cheapest).await,
+        vec![cheap_cache, no_cache_discount]
+    );
+}
+
+#[tokio::test]
+async fn cheapest_does_not_treat_cache_only_price_row_as_free() {
+    let store = Store::open_in_memory().unwrap();
+    let cache_only = conn(&store, "openai", "gpt-4.1", 0).await;
+    let cheaper = conn(&store, "github", "gpt-4.1", 0).await;
+    price_cost(
+        &store,
+        "openai",
+        "gpt-4.1",
+        serde_json::json!({ "cache_read": 5.0 }),
+    )
+    .await;
+    price_cost(
+        &store,
+        "github",
+        "gpt-4.1",
+        serde_json::json!({ "input": 1.0, "output": 1.0 }),
+    )
+    .await;
+
+    assert_eq!(
+        order(&store, "gpt-4.1", Strategy::Cheapest).await,
+        vec![cheaper, cache_only]
+    );
+}
+
+#[tokio::test]
+async fn max_price_policy_checks_uncached_list_price_not_cached_discount() {
+    let store = Store::open_in_memory().unwrap();
+    let _discounted = conn(&store, "openai", "gpt-4.1", 0).await;
+    let under_cap = conn(&store, "github", "gpt-4.1", 0).await;
+    price_cost(
+        &store,
+        "openai",
+        "gpt-4.1",
+        serde_json::json!({ "input": 10.0, "output": 10.0, "cache_read": 0.1, "cache_write": 0.1 }),
+    )
+    .await;
+    price_cost(
+        &store,
+        "github",
+        "gpt-4.1",
+        serde_json::json!({ "input": 8.0, "output": 8.0 }),
+    )
+    .await;
+
+    let planner = Planner::new();
+    let catalog = Catalog::builtin();
+    let policy = ProviderPolicy {
+        max_price_per_million: Some(18.0),
+        sort: Some(ProviderSort::Price),
+        ..ProviderPolicy::default()
+    };
+    let plan = planner
+        .plan(
+            &catalog,
+            &store,
+            PlanRequest {
+                model: "gpt-4.1",
+                stream: false,
+                affinity: None,
+                strategy: Strategy::Cheapest,
+                policy: Some(&policy),
+                allowed_models: None,
+                team_id: None,
+                canary: None,
+                canary_seed: 0,
+                combo_start: None,
+                default_group: None,
+            },
+        )
+        .await
+        .expect("plan");
+    let chosen: Vec<_> = plan.candidates.iter().map(|c| c.connection).collect();
+    assert_eq!(chosen, vec![under_cap]);
 }
 
 #[tokio::test]
