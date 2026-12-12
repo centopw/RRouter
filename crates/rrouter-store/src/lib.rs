@@ -37,11 +37,11 @@ pub use store::{
     CompressionSummary, Connection, ConnectionScope, ExhaustedAccounts, FreeModeConfig, FreeModel,
     Guardrails, KeyKind, KeyModel, KeyScope, LegacyCustomEndpoint, ModelAlias, ModelCost, ModelRow,
     PromptTemplate, PromptTemplateVersion, ProviderProfile, QuotaPing, QuotaPingMode,
-    SemanticCacheCandidate, SemanticCacheEntry, SemanticCacheScope, StatusFilter, Store,
-    UsageAttributionQuery, UsageAttributionSummary, UsageBucket, UsageDimension, UsageModelBucket,
-    UsageQuery, UsageRecord, UsageSummary, UsageSummaryByConnection, API_KEY_PREFIX,
-    MAX_API_KEY_NAME, MAX_ATTRIBUTION_ROWS, MAX_COMBO_ROUTER_MODEL, MAX_CONNECTION_NAME,
-    MAX_QUOTA_PING_MODEL,
+    SemanticCacheCandidate, SemanticCacheEntry, SemanticCacheHit, SemanticCacheScope, StatusFilter,
+    Store, UsageAttributionQuery, UsageAttributionSummary, UsageBucket, UsageDimension,
+    UsageModelBucket, UsageQuery, UsageRecord, UsageSummary, UsageSummaryByConnection,
+    API_KEY_PREFIX, MAX_API_KEY_NAME, MAX_ATTRIBUTION_ROWS, MAX_COMBO_ROUTER_MODEL,
+    MAX_CONNECTION_NAME, MAX_QUOTA_PING_MODEL, SEMANTIC_BODY_FORMAT_CANONICAL,
 };
 pub use teams::{normalize_name, Team, TeamMember, TeamPatch, TeamRole, TeamSpend, MAX_TEAM_NAME};
 pub use users::{

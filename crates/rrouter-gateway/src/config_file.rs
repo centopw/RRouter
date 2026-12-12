@@ -103,6 +103,7 @@ struct FileConfig {
     semantic_embedding_model: Option<String>,
     semantic_cache_ttl_secs: Option<u64>,
     semantic_cache_max_entries: Option<usize>,
+    semantic_embedding_timeout_ms: Option<u64>,
     cache_breakpoints: Option<bool>,
     health_probe_interval_secs: Option<u64>,
     session_header: Option<String>,
@@ -218,6 +219,11 @@ impl FileLayer {
             &mut values,
             "semantic_cache_max_entries",
             file.semantic_cache_max_entries,
+        );
+        insert_num(
+            &mut values,
+            "semantic_embedding_timeout_ms",
+            file.semantic_embedding_timeout_ms,
         );
         insert_num(
             &mut values,
