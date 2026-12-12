@@ -250,6 +250,20 @@ impl Harness {
         .await
     }
 
+    async fn get_with_bytes(&self, uri: &str) -> (StatusCode, usize, Value) {
+        let req = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let res = self.router.clone().oneshot(req).await.expect("oneshot");
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        let len = bytes.len();
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, len, value)
+    }
+
     async fn get_as(&self, uri: &str, token: &str) -> (StatusCode, Value) {
         self.call(
             Request::builder()
@@ -3118,4 +3132,355 @@ async fn custom_provider_connection_needs_no_base_url_override() {
         .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     assert_eq!(body["base_url_override"], mock, "{body}");
+}
+
+#[tokio::test]
+async fn models_count_matches_registry_list_across_states() {
+    let h = harness();
+
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    let (list_status, list_body) = h.get("/api/models").await;
+    assert_eq!(list_status, StatusCode::OK, "{list_body}");
+    assert_eq!(count_body["count"], 0);
+    assert_eq!(
+        count_body["count"].as_u64(),
+        Some(list_body["data"].as_array().expect("data").len() as u64)
+    );
+
+    h.state
+        .store
+        .upsert_model(&ModelRow {
+            provider: "openai".into(),
+            model: "synced-only-model".into(),
+            display: Some("Synced Only".into()),
+            context: Some(128_000),
+            max_output: Some(4_096),
+            caps: json!({}),
+            cost: None,
+            source: "synced".into(),
+            updated_at: 0,
+        })
+        .await
+        .expect("synced row");
+
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    let (list_status, list_body) = h.get("/api/models").await;
+    assert_eq!(list_status, StatusCode::OK, "{list_body}");
+    assert_eq!(count_body["count"], 0);
+    assert_eq!(
+        count_body["count"].as_u64(),
+        Some(list_body["data"].as_array().expect("data").len() as u64)
+    );
+
+    let mock = start_mock().await;
+    let openai_conn = h.connect("openai", &mock).await;
+
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    let (list_status, list_body) = h.get("/api/models").await;
+    assert_eq!(list_status, StatusCode::OK, "{list_body}");
+    let connected_len = list_body["data"].as_array().expect("data").len() as u64;
+    assert!(connected_len > 0);
+    assert_eq!(count_body["count"].as_u64(), Some(connected_len));
+
+    h.state
+        .store
+        .upsert_model(&ModelRow {
+            provider: "openai".into(),
+            model: "custom-model-1".into(),
+            display: Some("Custom 1".into()),
+            context: Some(64_000),
+            max_output: Some(8_192),
+            caps: json!({}),
+            cost: None,
+            source: "custom".into(),
+            updated_at: 0,
+        })
+        .await
+        .expect("custom row");
+    h.state
+        .store
+        .upsert_model(&ModelRow {
+            provider: "unknown-provider".into(),
+            model: "ignored-upstream".into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: json!({}),
+            cost: None,
+            source: SOURCE_UPSTREAM.into(),
+            updated_at: 0,
+        })
+        .await
+        .expect("unknown upstream row");
+
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    let (list_status, list_body) = h.get("/api/models").await;
+    assert_eq!(list_status, StatusCode::OK, "{list_body}");
+    let with_custom_len = list_body["data"].as_array().expect("data").len() as u64;
+    assert_eq!(with_custom_len, connected_len + 1);
+    assert_eq!(count_body["count"].as_u64(), Some(with_custom_len));
+
+    h.state
+        .store
+        .set_disabled("custom-model-1", true)
+        .await
+        .expect("disable");
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    let (list_status, list_body) = h.get("/api/models").await;
+    assert_eq!(list_status, StatusCode::OK, "{list_body}");
+    assert_eq!(
+        count_body["count"].as_u64(),
+        Some(list_body["data"].as_array().expect("data").len() as u64)
+    );
+
+    let conn_id = uuid::Uuid::parse_str(&openai_conn).expect("uuid");
+    h.state
+        .store
+        .set_connection_active(conn_id, false)
+        .await
+        .expect("pause");
+    let (status, count_body) = h.get("/api/models/count").await;
+    assert_eq!(status, StatusCode::OK, "{count_body}");
+    assert_eq!(count_body["count"], 0);
+}
+
+#[tokio::test]
+async fn models_count_allows_non_admin_readers() {
+    let h = harness();
+    let mock = start_mock().await;
+    h.connect("openai", &mock).await;
+
+    let setup_code = h.state.auth.code().expect("setup code");
+    let setup_req = Request::builder()
+        .method("POST")
+        .uri("/api/auth/setup")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "setup_code": setup_code,
+                "name": "Owner",
+                "email": "owner@example.com",
+                "password": "correct horse battery",
+            })
+            .to_string(),
+        ))
+        .expect("setup req");
+    let setup_res = h.router.clone().oneshot(setup_req).await.expect("setup");
+    assert_eq!(setup_res.status(), StatusCode::CREATED);
+    let owner_cookie = setup_res
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(';').next())
+        .expect("owner cookie")
+        .to_string();
+
+    let invite_req = Request::builder()
+        .method("POST")
+        .uri("/api/users/invites")
+        .header("content-type", "application/json")
+        .header("cookie", &owner_cookie)
+        .header("x-rrouter-csrf", "1")
+        .body(Body::from(
+            json!({"email": "member@example.com", "role": "member"}).to_string(),
+        ))
+        .expect("invite req");
+    let (invite_status, invite_body) = h.call(invite_req).await;
+    assert_eq!(invite_status, StatusCode::CREATED, "{invite_body}");
+    let token = invite_body["token"].as_str().expect("token");
+
+    let signup_req = Request::builder()
+        .method("POST")
+        .uri("/api/auth/signup")
+        .header("content-type", "application/json")
+        .body(Body::from(
+            json!({
+                "token": token,
+                "name": "Member",
+                "password": "another long password",
+            })
+            .to_string(),
+        ))
+        .expect("signup req");
+    let signup_res = h.router.clone().oneshot(signup_req).await.expect("signup");
+    assert_eq!(signup_res.status(), StatusCode::CREATED);
+    let member_cookie = signup_res
+        .headers()
+        .get("set-cookie")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|raw| raw.split(';').next())
+        .expect("member cookie")
+        .to_string();
+
+    let system_req = Request::builder()
+        .method("GET")
+        .uri("/api/system")
+        .header("cookie", &member_cookie)
+        .body(Body::empty())
+        .expect("system req");
+    let (system_status, _) = h.call(system_req).await;
+    assert_eq!(system_status, StatusCode::FORBIDDEN);
+
+    let count_req = Request::builder()
+        .method("GET")
+        .uri("/api/models/count")
+        .header("cookie", &member_cookie)
+        .body(Body::empty())
+        .expect("count req");
+    let (count_status, count_body) = h.call(count_req).await;
+    assert_eq!(count_status, StatusCode::OK, "{count_body}");
+    assert!(count_body["count"].as_u64().expect("count") > 0);
+}
+
+#[tokio::test]
+async fn registry_list_benchmark_large_layout_and_count_payload() {
+    let h = harness();
+    let mock = start_mock().await;
+    let (status, created) = h
+        .post(
+            "/api/models/providers",
+            json!({
+                "name": "Bench Provider",
+                "code": "bench",
+                "base_url": mock,
+                "dialect": "openai",
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{created}");
+    let provider_id = created["id"].as_str().expect("provider id").to_string();
+    h.connect(&provider_id, &mock).await;
+
+    for idx in 0..500usize {
+        h.state
+            .store
+            .upsert_model(&ModelRow {
+                provider: provider_id.clone(),
+                model: format!("bench-model-{idx:04}"),
+                display: Some(format!("Bench Model {idx}")),
+                context: Some(128_000),
+                max_output: Some(16_384),
+                caps: json!({"vision": true, "tools": true}),
+                cost: Some(json!({"input": 1.0, "output": 2.0})),
+                source: "custom".into(),
+                updated_at: 0,
+            })
+            .await
+            .expect("upsert bench model");
+    }
+
+    let preset = h
+        .state
+        .store
+        .default_model_preset()
+        .await
+        .expect("preset lookup")
+        .expect("default preset");
+
+    let mut groups = Vec::with_capacity(200);
+    for g in 0..200usize {
+        let is_free = g % 2 == 0;
+        let id = if is_free {
+            format!("g-{g:03}")
+        } else {
+            format!("provider:other-provider-{g}")
+        };
+        groups.push(LayoutGroup {
+            id,
+            name: format!("Group {g}"),
+            slug: if is_free {
+                Some(format!("group-{g:03}"))
+            } else {
+                None
+            },
+            provider: if is_free {
+                None
+            } else {
+                Some(format!("other-provider-{g}"))
+            },
+            visible: true,
+            access: None,
+        });
+    }
+
+    let mut items = Vec::with_capacity(5_000);
+    for i in 0..5_000usize {
+        let (prov, model_id, group) = if i >= 4_500 {
+            let model_idx = i - 4_500;
+            let group_idx = (model_idx * 2) % 200;
+            (
+                provider_id.clone(),
+                format!("bench-model-{model_idx:04}"),
+                Some(format!("g-{group_idx:03}")),
+            )
+        } else {
+            let g = i % 200;
+            if g % 2 == 0 {
+                (
+                    format!("decoy-provider-{}", i % 20),
+                    format!("decoy-model-{i:04}"),
+                    Some(format!("g-{g:03}")),
+                )
+            } else {
+                (
+                    format!("other-provider-{g}"),
+                    format!("decoy-model-{i:04}"),
+                    Some(format!("provider:other-provider-{g}")),
+                )
+            }
+        };
+        items.push(LayoutItem {
+            provider: prov,
+            id: model_id,
+            group,
+            position: i as u32,
+            visible: true,
+            last_visible_position: None,
+            hidden_at: None,
+        });
+    }
+
+    let layout = LayoutDocument {
+        schema_version: rrouter_store::LAYOUT_SCHEMA_VERSION,
+        auto_include_new: true,
+        groups,
+        items,
+    };
+    h.state
+        .store
+        .update_model_preset_layout(preset.id, preset.revision, &layout, "bench")
+        .await
+        .expect("layout write");
+
+    let list_started = Instant::now();
+    let (list_status, list_bytes, list_body) = h.get_with_bytes("/api/models").await;
+    let list_elapsed = list_started.elapsed();
+    assert_eq!(list_status, StatusCode::OK);
+    let listed = list_body["data"].as_array().expect("data");
+    assert_eq!(listed.len(), 500);
+    assert!(listed.iter().all(|item| {
+        item["reference"]
+            .as_str()
+            .is_some_and(|r| r.starts_with("group-") && r.contains("/bench/bench-model-"))
+    }));
+
+    let count_started = Instant::now();
+    let (count_status, count_bytes, count_body) = h.get_with_bytes("/api/models/count").await;
+    let count_elapsed = count_started.elapsed();
+    assert_eq!(count_status, StatusCode::OK);
+    assert_eq!(count_body["count"], 500);
+    assert!(count_bytes < list_bytes);
+
+    eprintln!(
+        "BENCHMARK models=500 items=5000 groups=200 list_ms={:.3} list_bytes={} count_ms={:.3} count_bytes={}",
+        list_elapsed.as_secs_f64() * 1000.0,
+        list_bytes,
+        count_elapsed.as_secs_f64() * 1000.0,
+        count_bytes
+    );
 }

@@ -45,6 +45,9 @@ pub async fn serve_connections(
             accepted = listener.accept() => match accepted {
                 Ok((stream, remote)) => {
                     backoff.on_success();
+                    if let Err(e) = stream.set_nodelay(true) {
+                        tracing::debug!(error = %e, "failed to set TCP_NODELAY on accepted socket");
+                    }
                     let service = router
                         .clone()
                         .layer(axum::Extension(axum::extract::ConnectInfo(remote)));

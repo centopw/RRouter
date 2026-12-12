@@ -4935,25 +4935,31 @@ fn semantic_cache_scan_is_scoped_and_expires() {
 
     let shared = scan("text-embedding-3-small", "openai", "gpt-4.1", None, now);
     assert_eq!(shared.len(), 1);
-    assert_eq!(shared[0].body, "shared body");
-    assert_eq!(
-        shared[0].prompt_hash,
-        rrouter_store::cache_key("hello"),
-        "the exact-text dedupe key is stored"
-    );
+    let shared_body = rt()
+        .block_on(store.semantic_cache_claim_hit(shared[0].id, now))
+        .expect("claim shared");
+    assert_eq!(shared_body.as_deref(), Some("shared body"));
+    let expired_claim = rt()
+        .block_on(store.semantic_cache_claim_hit(shared[0].id, now + 61))
+        .expect("claim expired");
+    assert_eq!(expired_claim, None, "expired row cannot be claimed");
+    let missing_claim = rt()
+        .block_on(store.semantic_cache_claim_hit(999_999, now))
+        .expect("claim missing");
+    assert_eq!(missing_claim, None, "missing row returns None");
 
-    assert!(
-        scan(
-            "text-embedding-3-small",
-            "openai",
-            "gpt-4.1",
-            Some(team),
-            now
-        )
-        .len()
-            == 1,
-        "the team sees its own row"
+    let team_rows = scan(
+        "text-embedding-3-small",
+        "openai",
+        "gpt-4.1",
+        Some(team),
+        now,
     );
+    assert_eq!(team_rows.len(), 1, "the team sees its own row");
+    let team_body = rt()
+        .block_on(store.semantic_cache_claim_hit(team_rows[0].id, now))
+        .expect("claim team");
+    assert_eq!(team_body.as_deref(), Some("team body"));
     assert!(
         scan("text-embedding-3-large", "openai", "gpt-4.1", None, now).is_empty(),
         "a different embedding model is a different vector space"
@@ -5024,7 +5030,11 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
             .semantic_cache_scan(&scope, now, 8)
             .await
             .expect("scan");
-        assert_eq!(row[0].body, "second", "the latest response wins");
+        let body = store
+            .semantic_cache_claim_hit(row[0].id, now)
+            .await
+            .expect("claim");
+        assert_eq!(body.as_deref(), Some("second"), "the latest response wins");
 
         store.prune_expired_cache(now + 61).await.expect("prune");
         assert!(
@@ -5036,6 +5046,48 @@ fn semantic_cache_refreshes_and_prunes_expired_rows() {
             "the sweep drops expired semantic rows"
         );
     });
+}
+
+#[test]
+fn semantic_cache_scan_uses_index_without_temp_btree() {
+    let dir = TempDir::new("semantic-eqp");
+    let _store = dir.store();
+    let conn = rusqlite::Connection::open(dir.db()).expect("open db");
+    let mut stmt = conn
+        .prepare(
+            "EXPLAIN QUERY PLAN \
+             SELECT id, embedding FROM semantic_cache \
+             WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
+               AND team_id = ?4 AND expires_at > ?5 \
+             ORDER BY id DESC LIMIT ?6",
+        )
+        .expect("prepare explain");
+    let plan: Vec<String> = stmt
+        .query_map(
+            rusqlite::params![
+                "text-embedding-3-small",
+                "openai",
+                "gpt-4.1",
+                "",
+                1_700_000_000i64,
+                512i64
+            ],
+            |r| r.get::<_, String>(3),
+        )
+        .expect("query explain")
+        .map(|r| r.expect("row"))
+        .collect();
+    assert!(
+        plan.iter()
+            .any(|detail| detail.contains("idx_semantic_cache_scan")),
+        "expected scan to use idx_semantic_cache_scan, got: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|detail| detail.contains("TEMP B-TREE FOR ORDER BY")),
+        "expected scan to avoid TEMP B-TREE FOR ORDER BY, got: {plan:?}"
+    );
 }
 
 #[test]
@@ -5336,4 +5388,106 @@ fn provider_profiles_keep_a_currency_and_usd_rate_across_edits_and_restarts() {
         (again.currency.as_str(), again.usd_rate),
         ("VND", 1.0 / 26000.0)
     );
+}
+
+#[test]
+fn team_member_counts_batches_memberships_on_the_read_pool() {
+    let dir = TempDir::new("team-member-counts");
+    let store = dir.store();
+    let rt = rt();
+    rt.block_on(async {
+        let empty = store.team_member_counts().await.expect("empty counts");
+        assert!(empty.is_empty());
+
+        let alpha = store
+            .create_team("alpha", 0, 0, BudgetWindow::Total)
+            .await
+            .expect("alpha");
+        let beta = store
+            .create_team("beta", 0, 0, BudgetWindow::Daily)
+            .await
+            .expect("beta");
+        let gamma = store
+            .create_team("gamma", 0, 0, BudgetWindow::Weekly)
+            .await
+            .expect("gamma");
+
+        let u1 = store
+            .create_user(
+                "One",
+                "one@example.com",
+                "hash",
+                rrouter_store::UserRole::Member,
+                false,
+            )
+            .await
+            .expect("u1");
+        let u2 = store
+            .create_user(
+                "Two",
+                "two@example.com",
+                "hash",
+                rrouter_store::UserRole::Member,
+                false,
+            )
+            .await
+            .expect("u2");
+
+        store
+            .add_team_member(alpha.id, u1.id, rrouter_store::TeamRole::TeamAdmin)
+            .await
+            .expect("m1");
+        store
+            .add_team_member(alpha.id, u2.id, rrouter_store::TeamRole::Member)
+            .await
+            .expect("m2");
+        store
+            .add_team_member(beta.id, u1.id, rrouter_store::TeamRole::Viewer)
+            .await
+            .expect("m3");
+
+        let (locked_tx, locked_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let writer_store = store.clone();
+        let holder = std::thread::spawn(move || {
+            let _guard = writer_store.lock_writer_for_test();
+            locked_tx.send(()).expect("signal locked");
+            release_rx.recv().expect("wait release");
+        });
+        locked_rx.recv().expect("writer locked");
+
+        let w0 = store.write_query_count();
+        let r0 = store.read_query_count();
+        let counts = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.team_member_counts(),
+        )
+        .await
+        .expect("team_member_counts must not block on writer lock")
+        .expect("counts");
+        let members = tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            store.team_members(alpha.id),
+        )
+        .await
+        .expect("team_members must not block on writer lock")
+        .expect("members");
+        assert_eq!(store.write_query_count(), w0);
+        assert_eq!(store.read_query_count() - r0, 2);
+
+        release_tx.send(()).expect("release");
+        holder.join().expect("join");
+
+        assert_eq!(counts.get(&alpha.id), Some(&2));
+        assert_eq!(counts.get(&beta.id), Some(&1));
+        assert_eq!(counts.get(&gamma.id), None);
+        assert_eq!(members.len(), 2);
+
+        assert!(store
+            .remove_team_member(alpha.id, u2.id)
+            .await
+            .expect("remove"));
+        let after = store.team_member_counts().await.expect("after");
+        assert_eq!(after.get(&alpha.id), Some(&1));
+    });
 }

@@ -820,6 +820,7 @@ async fn special_inner(
                 endpoint: kind.endpoint(),
                 usage,
                 key: caller.key_id(),
+                track_tpm: caller.tracks_tpm(),
                 request_id: trace.request_id,
                 trace_id: trace.trace_id(),
                 meta: trace.meta(),
@@ -853,6 +854,7 @@ fn reported_usage(value: &Value) -> Option<Usage> {
         .unwrap_or(0);
     let cache_read = usage
         .pointer("/input_tokens_details/cached_tokens")
+        .or_else(|| usage.pointer("/prompt_tokens_details/cached_tokens"))
         .and_then(Value::as_u64)
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
@@ -863,7 +865,7 @@ fn reported_usage(value: &Value) -> Option<Usage> {
         .and_then(|n| u32::try_from(n).ok())
         .unwrap_or(0);
     Some(Usage {
-        input_tokens: input,
+        input_tokens: input.saturating_sub(cache_read),
         output_tokens: output,
         cache_read_tokens: cache_read,
         cache_write_tokens: 0,
@@ -1608,6 +1610,7 @@ fn record_passthrough(
             endpoint: kind.endpoint(),
             usage,
             key,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id(),
             meta: trace.meta(),
@@ -1803,6 +1806,7 @@ async fn try_free_fallback(
             endpoint: endpoint_of(inbound),
             usage: resp.usage,
             key: key_id,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id(),
             meta: trace.meta(),
@@ -1866,6 +1870,7 @@ async fn try_free_fallback(
             started,
             upstream_ms: trace.upstream_ms(),
             key: key_id,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id().to_string(),
             meta: trace.meta(),
@@ -2144,40 +2149,46 @@ async fn handle(
                     model: &key.model,
                     team_id: caller.team_id(),
                 };
+                let now = crate::now_unix();
                 match state
                     .store
-                    .semantic_cache_scan(&scope, crate::now_unix(), SEMANTIC_SCAN_LIMIT)
+                    .semantic_cache_scan(&scope, now, SEMANTIC_SCAN_LIMIT)
                     .await
                 {
                     Ok(candidates) => {
-                        let mut best: Option<(f32, i64, String)> = None;
+                        let mut best: Option<(f32, i64)> = None;
                         for candidate in candidates {
-                            let stored = crate::semantic::decode_embedding(&candidate.embedding);
-                            let score = crate::semantic::cosine(&vector, &stored);
+                            let score =
+                                crate::semantic::cosine_le_bytes(&vector, &candidate.embedding);
                             if score >= config.semantic_cache_threshold as f32
-                                && best.as_ref().is_none_or(|(seen, _, _)| score > *seen)
+                                && best.is_none_or(|(seen, _)| score > seen)
                             {
-                                best = Some((score, candidate.id, candidate.body));
+                                best = Some((score, candidate.id));
                             }
                         }
-                        if let Some((_score, id, body)) = best {
-                            if let Err(e) = state.store.semantic_cache_hit(id).await {
-                                tracing::warn!(error = %e, "semantic cache hit counter failed");
+                        if let Some((_score, id)) = best {
+                            match state.store.semantic_cache_claim_hit(id, now).await {
+                                Ok(Some(body)) => {
+                                    return serve_cache_hit(
+                                        state,
+                                        &caller,
+                                        &plan.candidates[0],
+                                        &plan.model,
+                                        inbound,
+                                        key_id,
+                                        trace,
+                                        started,
+                                        body,
+                                        "semantic-hit",
+                                        redact_pii,
+                                    )
+                                    .await;
+                                }
+                                Ok(None) => {}
+                                Err(e) => {
+                                    tracing::warn!(error = %e, "semantic cache claim hit failed");
+                                }
                             }
-                            return serve_cache_hit(
-                                state,
-                                &caller,
-                                &plan.candidates[0],
-                                &plan.model,
-                                inbound,
-                                key_id,
-                                trace,
-                                started,
-                                body,
-                                "semantic-hit",
-                                redact_pii,
-                            )
-                            .await;
                         }
                     }
                     Err(e) => tracing::warn!(error = %e, "semantic cache read failed"),
@@ -2239,6 +2250,7 @@ async fn handle(
                 endpoint: endpoint_of(inbound),
                 usage: assembled.usage,
                 key: key_id,
+                track_tpm: trace.tracks_tpm(),
                 request_id: trace.request_id,
                 trace_id: trace.trace_id(),
                 meta: trace.meta(),
@@ -2443,6 +2455,7 @@ async fn handle(
             started,
             upstream_ms: trace.upstream_ms(),
             key: key_id,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id().to_string(),
             meta: trace.meta(),
@@ -2474,7 +2487,14 @@ pub async fn complete_for(
     let trace = RequestTrace::new(Uuid::new_v4(), inbound, None);
     let policy = ProviderPolicy::from_body(body)?;
     let team_id = match key {
-        Some(id) => state.store.key_team(id).await?,
+        Some(id) => {
+            if let Some(api_key) = state.store.get_api_key(id).await? {
+                trace.set_track_tpm(api_key.tpm > 0);
+                api_key.team_id
+            } else {
+                None
+            }
+        }
         None => None,
     };
     let canonical = rrouter_translate::parse_request(inbound, body)?;
@@ -2608,6 +2628,7 @@ async fn complete_traced(
             endpoint: endpoint_of(inbound),
             usage: resp.usage,
             key,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id(),
             meta: trace.meta(),
@@ -2668,6 +2689,7 @@ async fn complete_traced(
         endpoint: endpoint_of(inbound),
         usage: assembled.usage,
         key,
+        track_tpm: trace.tracks_tpm(),
         request_id: trace.request_id,
         trace_id: trace.trace_id(),
         meta: trace.meta(),
@@ -3508,6 +3530,7 @@ async fn serve_cache_hit(
             endpoint: endpoint_of(inbound),
             usage: Usage::default(),
             key: key_id,
+            track_tpm: trace.tracks_tpm(),
             request_id: trace.request_id,
             trace_id: trace.trace_id(),
             meta: trace.meta(),
@@ -4663,6 +4686,7 @@ struct RequestTrace {
     span: tracing::Span,
     attempts: AtomicU32,
     authenticated: AtomicBool,
+    track_tpm: AtomicBool,
     recorded: Arc<AtomicBool>,
     input_tokens_est: AtomicU32,
     upstream_ms: AtomicU32,
@@ -4714,6 +4738,7 @@ impl RequestTrace {
             tracestate: started.tracestate,
             attempts: AtomicU32::new(0),
             authenticated: AtomicBool::new(false),
+            track_tpm: AtomicBool::new(false),
             recorded: Arc::new(AtomicBool::new(false)),
             input_tokens_est: AtomicU32::new(0),
             upstream_ms: AtomicU32::new(0),
@@ -4795,15 +4820,25 @@ impl RequestTrace {
         self.labels().key = key;
     }
 
+    fn set_track_tpm(&self, track: bool) {
+        self.track_tpm.store(track, Ordering::Relaxed);
+    }
+
+    fn tracks_tpm(&self) -> bool {
+        self.track_tpm.load(Ordering::Relaxed)
+    }
+
     async fn authenticate(&self, state: &AppState, headers: &HeaderMap) -> Result<Caller> {
         let caller = state.authenticate(headers).await?;
         self.set_key(caller.key_id());
+        self.set_track_tpm(caller.tracks_tpm());
         self.authenticated.store(true, Ordering::Relaxed);
         Ok(caller)
     }
 
     fn authenticate_internal(&self) -> Caller {
         self.set_key(None);
+        self.set_track_tpm(false);
         self.authenticated.store(true, Ordering::Relaxed);
         Caller::Anonymous
     }
@@ -5221,10 +5256,12 @@ impl RequestTrace {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .take();
-        state.record_tokens(
-            rec.key_id,
-            u64::from(rec.input_tokens) + u64::from(rec.output_tokens),
-        );
+        if self.tracks_tpm() {
+            state.record_tokens(
+                rec.key_id,
+                u64::from(rec.input_tokens) + u64::from(rec.output_tokens),
+            );
+        }
         if !state.store.try_queue_usage(&rec) {
             tracing::warn!(
                 request_id = %rec.request_id.map(|id| id.to_string()).unwrap_or_default(),
@@ -5299,15 +5336,15 @@ fn classify_unrouted(err: &Error) -> &'static str {
 }
 
 fn spawn_latency(state: &AppState, connection: Uuid, latency_ms: u32) {
-    let store = Arc::clone(&state.store);
-    tokio::spawn(async move {
-        if let Err(e) = store
-            .record_connection_latency(connection, latency_ms)
-            .await
-        {
-            tracing::warn!(error = %e, "latency sample failed");
-        }
-    });
+    if !state
+        .store
+        .try_queue_connection_latency(connection, latency_ms)
+    {
+        tracing::warn!(
+            connection_id = %connection,
+            "latency sample rejected: the writer queue is full"
+        );
+    }
 }
 
 fn record_account_refusal(state: &AppState, connection: Uuid, refusal: Refusal, detail: &str) {
@@ -5661,6 +5698,7 @@ struct PendingRecord {
     started: Instant,
     upstream_ms: u32,
     key: Option<Uuid>,
+    track_tpm: bool,
     request_id: Uuid,
     trace_id: String,
     meta: RequestMeta,
@@ -5724,6 +5762,7 @@ impl ResponseStream {
                 endpoint: endpoint_of(self.inner.inbound),
                 usage: tokens,
                 key: pending.key,
+                track_tpm: pending.track_tpm,
                 request_id: pending.request_id,
                 trace_id: &pending.trace_id,
                 meta: pending.meta.clone(),
@@ -5838,6 +5877,7 @@ struct Recorded<'a> {
     endpoint: &'static str,
     usage: Usage,
     key: Option<Uuid>,
+    track_tpm: bool,
     request_id: Uuid,
     trace_id: &'a str,
     meta: RequestMeta,
@@ -5858,7 +5898,9 @@ fn record_once(state: &AppState, r: Recorded<'_>) {
         + u64::from(usage.output_tokens)
         + u64::from(usage.cache_read_tokens)
         + u64::from(usage.cache_write_tokens);
-    state.record_tokens(r.key, spent);
+    if r.track_tpm {
+        state.record_tokens(r.key, spent);
+    }
     if spent > 0 {
         let norm_model =
             rrouter_router::free_mode::normalize_model_key(&candidate.provider, &candidate.model);
@@ -6413,6 +6455,7 @@ async fn embeddings_inner(
                     endpoint: "/v1/embeddings",
                     usage: embedding_usage(&value),
                     key: caller.key_id(),
+                    track_tpm: caller.tracks_tpm(),
                     request_id: trace.request_id,
                     trace_id: trace.trace_id(),
                     meta: trace.meta(),
@@ -7411,6 +7454,46 @@ mod egress_refusal_tests {
             affinity_of(&fallback_a),
             affinity_of(&fallback_b),
             "empty prompt_cache_key falls back to system and first message"
+        );
+    }
+
+    #[test]
+    fn reported_usage_subtracts_cached_tokens_from_prompt_and_input_counts() {
+        let chat = json!({
+            "usage": {
+                "prompt_tokens": 100,
+                "completion_tokens": 25,
+                "prompt_tokens_details": {"cached_tokens": 40},
+                "completion_tokens_details": {"reasoning_tokens": 10}
+            }
+        });
+        assert_eq!(
+            reported_usage(&chat),
+            Some(Usage {
+                input_tokens: 60,
+                output_tokens: 25,
+                cache_read_tokens: 40,
+                cache_write_tokens: 0,
+                reasoning_tokens: 10,
+            })
+        );
+
+        let responses = json!({
+            "usage": {
+                "input_tokens": 15,
+                "output_tokens": 5,
+                "input_tokens_details": {"cached_tokens": 20}
+            }
+        });
+        assert_eq!(
+            reported_usage(&responses),
+            Some(Usage {
+                input_tokens: 0,
+                output_tokens: 5,
+                cache_read_tokens: 20,
+                cache_write_tokens: 0,
+                reasoning_tokens: 0,
+            })
         );
     }
 }

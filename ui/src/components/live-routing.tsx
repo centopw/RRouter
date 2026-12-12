@@ -15,6 +15,7 @@ import { BrandMark, type BrandMarkState } from "./brand-mark";
 import { ProviderIcon, providerBrand } from "./provider-icon";
 import { ago } from "../lib/format";
 import { useReducedMotion } from "../lib/media";
+import { usePageVisible } from "../lib/use-page-visible";
 import { useConnections, useIsAdmin, useLiveUsage } from "../lib/queries";
 import type { UsageEvent } from "../lib/api";
 
@@ -145,16 +146,6 @@ function useDocumentTheme(): "light" | "dark" {
     return () => observer.disconnect();
   }, []);
   return theme;
-}
-
-function usePageVisible(): boolean {
-  const [visible, setVisible] = useState(() => document.visibilityState !== "hidden");
-  useEffect(() => {
-    const update = () => setVisible(document.visibilityState !== "hidden");
-    document.addEventListener("visibilitychange", update);
-    return () => document.removeEventListener("visibilitychange", update);
-  }, []);
-  return visible;
 }
 
 export function LiveRoutingCard({

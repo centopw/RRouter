@@ -1,6 +1,7 @@
+use std::collections::{HashMap, HashSet};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, OptionalExtension, Row};
+use rusqlite::{params, params_from_iter, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -298,8 +299,7 @@ impl Store {
     }
 
     pub async fn eval_suites(&self) -> Result<Vec<EvalSuite>> {
-        crate::store::db(self, move |s| -> Result<Vec<EvalSuite>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<EvalSuite>> {
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {SUITE_COLUMNS} FROM eval_suites ORDER BY name ASC"
@@ -314,32 +314,30 @@ impl Store {
     }
 
     pub async fn eval_suite(&self, id: Uuid) -> Result<Option<EvalSuite>> {
-        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
-            s.conn()
-                .query_row(
-                    &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE id = ?1"),
-                    params![id.to_string()],
-                    row_to_suite,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<EvalSuite>> {
+            conn.query_row(
+                &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE id = ?1"),
+                params![id.to_string()],
+                row_to_suite,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn eval_suite_by_name(&self, name: &str) -> Result<Option<EvalSuite>> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<EvalSuite>> {
             let name = name_owned.as_str();
 
-            s.conn()
-                .query_row(
-                    &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE name = ?1"),
-                    params![name.trim()],
-                    row_to_suite,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+            conn.query_row(
+                &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE name = ?1"),
+                params![name.trim()],
+                row_to_suite,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
@@ -483,8 +481,7 @@ impl Store {
     }
 
     pub async fn eval_cases(&self, suite_id: Uuid) -> Result<Vec<EvalCase>> {
-        crate::store::db(self, move |s| -> Result<Vec<EvalCase>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<EvalCase>> {
             let mut stmt = conn
                 .prepare(&format!(
                     "SELECT {CASE_COLUMNS} FROM eval_cases WHERE suite_id = ?1 \
@@ -500,15 +497,71 @@ impl Store {
     }
 
     pub async fn eval_case_count(&self, suite_id: Uuid) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
-            s.conn()
-                .query_row(
-                    "SELECT count(*) FROM eval_cases WHERE suite_id = ?1",
-                    params![suite_id.to_string()],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|n| n as usize)
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<usize> {
+            conn.query_row(
+                "SELECT count(*) FROM eval_cases WHERE suite_id = ?1",
+                params![suite_id.to_string()],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| usize::try_from(n).unwrap_or(0))
+            .map_err(migrations::db_err)
+        })
+        .await
+    }
+
+    pub async fn eval_case_counts(
+        &self,
+        suite_ids: Option<&[Uuid]>,
+    ) -> Result<HashMap<Uuid, usize>> {
+        let filter = match suite_ids {
+            None => None,
+            Some(ids) => {
+                let unique = dedup_uuids(ids);
+                if unique.is_empty() {
+                    return Ok(HashMap::new());
+                }
+                Some(unique)
+            }
+        };
+        crate::store::db_read(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+            let mut out = HashMap::new();
+            match filter {
+                None => {
+                    let mut stmt = conn
+                        .prepare("SELECT suite_id, count(*) FROM eval_cases GROUP BY suite_id")
+                        .map_err(migrations::db_err)?;
+                    let rows = stmt
+                        .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?)))
+                        .map_err(migrations::db_err)?;
+                    for row in rows {
+                        let (raw, count) = row.map_err(migrations::db_err)?;
+                        if let Ok(id) = Uuid::parse_str(&raw) {
+                            out.insert(id, usize::try_from(count).unwrap_or(0));
+                        }
+                    }
+                }
+                Some(ids) => {
+                    let holes = in_placeholders(ids.len());
+                    let sql = format!(
+                        "SELECT suite_id, count(*) FROM eval_cases \
+                         WHERE suite_id IN ({holes}) GROUP BY suite_id"
+                    );
+                    let mut stmt = conn.prepare(&sql).map_err(migrations::db_err)?;
+                    let values: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+                    let rows = stmt
+                        .query_map(params_from_iter(values.iter()), |r| {
+                            Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                        })
+                        .map_err(migrations::db_err)?;
+                    for row in rows {
+                        let (raw, count) = row.map_err(migrations::db_err)?;
+                        if let Ok(id) = Uuid::parse_str(&raw) {
+                            out.insert(id, usize::try_from(count).unwrap_or(0));
+                        }
+                    }
+                }
+            }
+            Ok(out)
         })
         .await
     }
@@ -597,8 +650,7 @@ impl Store {
     }
 
     pub async fn eval_runs(&self, suite_id: Option<Uuid>, limit: usize) -> Result<Vec<EvalRun>> {
-        crate::store::db(self, move |s| -> Result<Vec<EvalRun>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<EvalRun>> {
             let limit = limit.clamp(1, EVAL_RUN_PAGE) as i64;
             let mut out = Vec::new();
             match suite_id {
@@ -636,15 +688,14 @@ impl Store {
     }
 
     pub async fn eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
-        crate::store::db(self, move |s| -> Result<Option<EvalRun>> {
-            s.conn()
-                .query_row(
-                    &format!("SELECT {RUN_COLUMNS} FROM eval_runs WHERE id = ?1"),
-                    params![id.to_string()],
-                    row_to_run,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<Option<EvalRun>> {
+            conn.query_row(
+                &format!("SELECT {RUN_COLUMNS} FROM eval_runs WHERE id = ?1"),
+                params![id.to_string()],
+                row_to_run,
+            )
+            .optional()
+            .map_err(migrations::db_err)
         })
         .await
     }
@@ -786,8 +837,7 @@ impl Store {
     }
 
     pub async fn eval_results(&self, run_id: Uuid) -> Result<Vec<EvalResult>> {
-        crate::store::db(self, move |s| -> Result<Vec<EvalResult>> {
-            let conn = s.conn();
+        crate::store::db_read(self, move |_s, conn| -> Result<Vec<EvalResult>> {
             let mut stmt = conn
                 .prepare(
                     "SELECT r.id, r.run_id, r.case_id, c.name, c.input, r.output, r.score, \
@@ -805,16 +855,63 @@ impl Store {
     }
 
     pub async fn eval_result_count(&self, run_id: Uuid) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
-            s.conn()
-                .query_row(
-                    "SELECT count(*) FROM eval_results WHERE run_id = ?1",
-                    params![run_id.to_string()],
-                    |r| r.get::<_, i64>(0),
-                )
-                .map(|n| n as usize)
-                .map_err(migrations::db_err)
+        crate::store::db_read(self, move |_s, conn| -> Result<usize> {
+            conn.query_row(
+                "SELECT count(*) FROM eval_results WHERE run_id = ?1",
+                params![run_id.to_string()],
+                |r| r.get::<_, i64>(0),
+            )
+            .map(|n| usize::try_from(n).unwrap_or(0))
+            .map_err(migrations::db_err)
         })
         .await
     }
+
+    pub async fn eval_result_counts(&self, run_ids: &[Uuid]) -> Result<HashMap<Uuid, usize>> {
+        let ids = dedup_uuids(run_ids);
+        if ids.is_empty() {
+            return Ok(HashMap::new());
+        }
+        crate::store::db_read(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+            let holes = in_placeholders(ids.len());
+            let sql = format!(
+                "SELECT run_id, count(*) FROM eval_results \
+                 WHERE run_id IN ({holes}) GROUP BY run_id"
+            );
+            let mut stmt = conn.prepare(&sql).map_err(migrations::db_err)?;
+            let values: Vec<String> = ids.iter().map(Uuid::to_string).collect();
+            let rows = stmt
+                .query_map(params_from_iter(values.iter()), |r| {
+                    Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
+                })
+                .map_err(migrations::db_err)?;
+            let mut out = HashMap::new();
+            for row in rows {
+                let (raw, count) = row.map_err(migrations::db_err)?;
+                if let Ok(id) = Uuid::parse_str(&raw) {
+                    out.insert(id, usize::try_from(count).unwrap_or(0));
+                }
+            }
+            Ok(out)
+        })
+        .await
+    }
+}
+
+fn dedup_uuids(ids: &[Uuid]) -> Vec<Uuid> {
+    let mut seen = HashSet::with_capacity(ids.len());
+    let mut out = Vec::with_capacity(ids.len());
+    for &id in ids {
+        if seen.insert(id) {
+            out.push(id);
+        }
+    }
+    out
+}
+
+fn in_placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|n| format!("?{n}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }

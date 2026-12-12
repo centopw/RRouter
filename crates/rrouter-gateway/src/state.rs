@@ -796,9 +796,18 @@ impl AppState {
                 }
             }
         }
-        match self.counters.try_admit(key.id, key.rpm, key.tpm) {
-            Ok(()) => Ok(Some(self.rate_limits(
+        if key.rpm == 0 && key.tpm == 0 {
+            return Ok(Some(Self::rate_limits_from_window(
                 key,
+                WindowSnapshot::empty(),
+                budget_tokens_remaining,
+                budget_micros_remaining,
+            )));
+        }
+        match self.counters.try_admit_snapshot(key.id, key.rpm, key.tpm) {
+            Ok(window) => Ok(Some(Self::rate_limits_from_window(
+                key,
+                window,
                 budget_tokens_remaining,
                 budget_micros_remaining,
             ))),
@@ -946,29 +955,19 @@ impl AppState {
         let Caller::Key(key) = caller else {
             return None;
         };
+        if key.rpm == 0 && key.tpm == 0 {
+            return None;
+        }
         let window = self.counters.snapshot(key.id);
-        let usage = |limit: u32, used: u64| {
-            (limit > 0).then(|| WindowUsage {
-                limit: u64::from(limit),
-                remaining: u64::from(limit).saturating_sub(used),
-                reset_in: window.reset_in,
-            })
-        };
-        Some(RateLimits {
-            requests: usage(key.rpm, window.requests_used),
-            tokens: usage(key.tpm, window.tokens_used),
-            budget_tokens_remaining: None,
-            budget_micros_remaining: None,
-        })
+        Some(Self::rate_limits_from_window(key, window, None, None))
     }
 
-    fn rate_limits(
-        &self,
+    fn rate_limits_from_window(
         key: &ApiKey,
+        window: WindowSnapshot,
         budget_tokens_remaining: Option<u64>,
         budget_micros_remaining: Option<u64>,
     ) -> RateLimits {
-        let window = self.counters.snapshot(key.id);
         let usage = |limit: u32, used: u64| {
             (limit > 0).then(|| WindowUsage {
                 limit: u64::from(limit),
@@ -1012,6 +1011,10 @@ impl Caller {
             Self::Anonymous => None,
             Self::Key(key) => Some(key.id),
         }
+    }
+
+    pub fn tracks_tpm(&self) -> bool {
+        matches!(self, Self::Key(key) if key.tpm > 0)
     }
 
     pub fn allowed_models(&self) -> Option<&[String]> {
@@ -1135,16 +1138,27 @@ fn dollars(micros: u64) -> String {
     }
 }
 
-#[derive(Default)]
+const KEY_COUNTER_SHARDS: usize = 64;
+
 pub struct KeyCounters {
-    inner: Mutex<HashMap<Uuid, Window>>,
+    shards: [Mutex<HashMap<Uuid, Window>>; KEY_COUNTER_SHARDS],
     budget_locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+}
+
+impl Default for KeyCounters {
+    fn default() -> Self {
+        Self {
+            shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
+            budget_locks: Mutex::new(HashMap::new()),
+        }
+    }
 }
 
 #[derive(Default)]
 struct Window {
     requests: VecDeque<Instant>,
     tokens: VecDeque<(Instant, u64)>,
+    tokens_total: u64,
 }
 
 #[derive(Default)]
@@ -1194,12 +1208,31 @@ impl Window {
             .front()
             .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= MINUTE)
         {
-            self.tokens.pop_front();
+            if let Some((_, count)) = self.tokens.pop_front() {
+                self.tokens_total = self.tokens_total.saturating_sub(count);
+            }
         }
     }
 
     fn token_total(&self) -> u64 {
-        self.tokens.iter().map(|(_, n)| *n).sum()
+        self.tokens_total
+    }
+
+    fn snapshot(&self, now: Instant) -> WindowSnapshot {
+        let oldest = self
+            .requests
+            .front()
+            .copied()
+            .into_iter()
+            .chain(self.tokens.front().map(|(at, _)| *at))
+            .min();
+        WindowSnapshot {
+            requests_used: self.requests.len() as u64,
+            tokens_used: self.token_total(),
+            reset_in: oldest
+                .map(|at| MINUTE.saturating_sub(now.saturating_duration_since(at)))
+                .unwrap_or(MINUTE),
+        }
     }
 }
 
@@ -1221,32 +1254,34 @@ impl WindowSnapshot {
 }
 
 impl KeyCounters {
+    fn shard(&self, id: Uuid) -> &Mutex<HashMap<Uuid, Window>> {
+        let raw = id.as_u128();
+        let folded = (raw as u64) ^ ((raw >> 64) as u64);
+        let mixed = folded ^ (folded >> 32) ^ (folded >> 16) ^ (folded >> 8);
+        &self.shards[(mixed as usize) & (KEY_COUNTER_SHARDS - 1)]
+    }
+
     pub fn snapshot(&self, id: Uuid) -> WindowSnapshot {
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let Some(window) = map.get_mut(&id) else {
             return WindowSnapshot::empty();
         };
         window.prune(now);
-        let oldest = window
-            .requests
-            .front()
-            .copied()
-            .into_iter()
-            .chain(window.tokens.front().map(|(at, _)| *at))
-            .min();
-        WindowSnapshot {
-            requests_used: window.requests.len() as u64,
-            tokens_used: window.token_total(),
-            reset_in: oldest
-                .map(|at| MINUTE.saturating_sub(now.saturating_duration_since(at)))
-                .unwrap_or(MINUTE),
-        }
+        window.snapshot(now)
     }
 
-    pub fn try_admit(&self, id: Uuid, rpm: u32, tpm: u32) -> std::result::Result<(), Cap> {
+    pub fn try_admit_snapshot(
+        &self,
+        id: Uuid,
+        rpm: u32,
+        tpm: u32,
+    ) -> std::result::Result<WindowSnapshot, Cap> {
+        if rpm == 0 && tpm == 0 {
+            return Ok(WindowSnapshot::empty());
+        }
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
         if rpm > 0 && window.requests.len() as u32 >= rpm {
@@ -1256,8 +1291,14 @@ impl KeyCounters {
         if tpm > 0 && used >= u64::from(tpm) {
             return Err(Cap::Tpm { limit: tpm, used });
         }
-        window.requests.push_back(now);
-        Ok(())
+        if rpm > 0 {
+            window.requests.push_back(now);
+        }
+        Ok(window.snapshot(now))
+    }
+
+    pub fn try_admit(&self, id: Uuid, rpm: u32, tpm: u32) -> std::result::Result<(), Cap> {
+        self.try_admit_snapshot(id, rpm, tpm).map(|_| ())
     }
 
     pub fn record_tokens(&self, id: Uuid, tokens: u64) {
@@ -1265,14 +1306,15 @@ impl KeyCounters {
             return;
         }
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
         window.tokens.push_back((now, tokens));
+        window.tokens_total = window.tokens_total.saturating_add(tokens);
     }
 
     pub fn forget(&self, id: Uuid) {
-        self.inner
+        self.shard(id)
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&id);
@@ -1428,5 +1470,129 @@ mod tests {
             })
         );
         assert_eq!(counters.try_admit(Uuid::new_v4(), 0, 100), Ok(()));
+    }
+
+    #[test]
+    fn tokens_total_tracks_inserts_pruning_and_forget() {
+        let counters = KeyCounters::default();
+        let id = Uuid::new_v4();
+        counters.record_tokens(id, 15);
+        counters.record_tokens(id, 25);
+        counters.record_tokens(id, 60);
+
+        assert_eq!(counters.snapshot(id).tokens_used, 100);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get(&id).expect("window");
+            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
+            assert_eq!(window.tokens_total, sum);
+            assert_eq!(window.tokens_total, 100);
+        }
+
+        {
+            let expired = Instant::now() - MINUTE - Duration::from_secs(1);
+            let mut map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get_mut(&id).expect("window");
+            window.tokens[0].0 = expired;
+            window.tokens[1].0 = expired;
+        }
+
+        assert_eq!(counters.snapshot(id).tokens_used, 60);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get(&id).expect("window");
+            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
+            assert_eq!(window.tokens_total, sum);
+            assert_eq!(window.tokens_total, 60);
+        }
+
+        counters.forget(id);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            assert!(!map.contains_key(&id));
+        }
+        assert_eq!(counters.snapshot(id), WindowSnapshot::empty());
+    }
+
+    #[tokio::test]
+    async fn admit_key_skips_counter_writes_for_unrestricted_keys() {
+        let data_dir = std::env::temp_dir().join(format!("rrouter-state-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&data_dir).expect("temp dir");
+        let dir = data_dir.display().to_string();
+        let env = move |name: &str| match name {
+            "RROUTER_DATA_DIR" => Some(dir.clone()),
+            "RROUTER_PORT" => Some("0".into()),
+            _ => None,
+        };
+        let config = Config::resolve(&env, None).expect("config").config;
+        let http = reqwest::Client::new();
+        let state = AppState {
+            store: Arc::new(Store::open_in_memory().expect("store")),
+            catalog: Arc::new(rrouter_router::Catalog::builtin()),
+            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
+            planner: Arc::new(rrouter_router::Planner::new()),
+            dispatcher: Arc::new(dispatcher(&config)),
+            http,
+            config: ConfigSnapshot::from(config),
+            started: Instant::now(),
+            oauth: rrouter_auth::OAuthFlows::new(),
+            counters: KeyCounters::default(),
+            envelope_drops: EnvelopeDrops::default(),
+            providers: RwLock::default(),
+            concurrency: RwLock::new(None),
+            proxy_clients: ProxyClients::default(),
+            auth: crate::auth::Auth::load(&data_dir, false),
+        };
+        let (_, key) = state
+            .store
+            .create_api_key(Some("unrestricted"))
+            .await
+            .expect("key");
+        assert_eq!(key.rpm, 0);
+        assert_eq!(key.tpm, 0);
+        let caller = Caller::Key(key.clone());
+
+        let limits = state
+            .admit_key(&caller)
+            .await
+            .expect("admitted")
+            .expect("rate limits");
+        assert_eq!(limits.requests, None);
+        assert_eq!(limits.tokens, None);
+        assert_eq!(state.refused_limits(&caller), None);
+        assert_eq!(state.counters.snapshot(key.id), WindowSnapshot::empty());
+        {
+            let map = state
+                .counters
+                .shard(key.id)
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            assert!(!map.contains_key(&key.id));
+        }
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn try_admit_stays_constant_time_with_large_token_window() {
+        let counters = KeyCounters::default();
+        let id = Uuid::new_v4();
+        for _ in 0..20_000 {
+            counters.record_tokens(id, 1);
+        }
+        assert_eq!(counters.snapshot(id).tokens_used, 20_000);
+
+        let started = Instant::now();
+        for _ in 0..10_000 {
+            assert_eq!(counters.try_admit(id, 0, u32::MAX), Ok(()));
+        }
+        let elapsed = started.elapsed();
+        eprintln!(
+            "try_admit 10000 calls with 20000 token entries: {:.2} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "try_admit regressed to linear scan: {elapsed:?}"
+        );
     }
 }

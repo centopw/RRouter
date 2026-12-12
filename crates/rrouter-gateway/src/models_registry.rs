@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -705,6 +705,35 @@ pub async fn list(state: &AppState) -> Result<Vec<ModelItem>> {
         item.code = state.provider_code(&item.provider);
     }
     Ok(items)
+}
+
+pub async fn count(state: &AppState) -> Result<usize> {
+    let store = state.store.as_ref();
+    let active_providers: HashSet<String> = store
+        .list_connections(None)
+        .await?
+        .into_iter()
+        .filter(|conn| conn.is_active)
+        .map(|conn| conn.provider)
+        .collect();
+    if active_providers.is_empty() {
+        return Ok(0);
+    }
+    let mut keys: HashSet<(String, String)> = HashSet::new();
+    for info in state.catalog.all() {
+        if active_providers.contains(&info.provider) {
+            keys.insert((info.provider, info.id));
+        }
+    }
+    for row in store.list_models().await? {
+        if row.source == SOURCE_SYNCED || !active_providers.contains(&row.provider) {
+            continue;
+        }
+        if row.source == SOURCE_CUSTOM || state.provider_spec(&row.provider).is_some() {
+            keys.insert((row.provider, row.model));
+        }
+    }
+    Ok(keys.len())
 }
 
 pub async fn item(state: &AppState, provider: &str, id: &str) -> Result<Option<ModelItem>> {
