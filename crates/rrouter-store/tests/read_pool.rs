@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::LazyLock;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use rrouter_store::{
@@ -43,6 +43,8 @@ static RT: LazyLock<Runtime> = LazyLock::new(|| {
         .build()
         .expect("runtime")
 });
+static HEAVY_TEST_LOCK: Mutex<()> = Mutex::new(());
+
 fn rt() -> &'static Runtime {
     &RT
 }
@@ -182,6 +184,9 @@ fn best_elapsed(store: &Store, key_id: Uuid, tasks: usize, rounds: usize) -> Dur
 
 #[test]
 fn concurrent_reads_overlap_across_the_pool() {
+    let _guard = HEAVY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let pooled_dir = TempDir::new("pooled");
     let serial_dir = TempDir::new("serial");
     let pooled = Store::open_with_readers(&pooled_dir.db(), None, 4).expect("open pooled");
@@ -244,6 +249,9 @@ fn reads_complete_while_a_writer_holds_its_transaction() {
 
 #[test]
 fn grouped_usage_reads_over_a_large_range_keep_temp_storage_in_memory() {
+    let _guard = HEAVY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = TempDir::new("groupby");
     let store = Store::open_with_readers(&dir.db(), None, 2).expect("open");
     let (_, key) = rt()
@@ -464,6 +472,9 @@ fn best_analytics_elapsed(store: &Store, tasks: usize, rounds: usize) -> Duratio
 
 #[test]
 fn usage_analytics_reads_overlap_across_the_pool() {
+    let _guard = HEAVY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let pooled_dir = TempDir::new("analytics-pooled");
     let serial_dir = TempDir::new("analytics-serial");
     let pooled = Store::open_with_readers(&pooled_dir.db(), None, 4).expect("open pooled");
@@ -494,6 +505,9 @@ fn usage_analytics_reads_overlap_across_the_pool() {
 
 #[test]
 fn concurrent_usage_analytics_do_not_stall_writer_queue() {
+    let _guard = HEAVY_TEST_LOCK
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
     let dir = TempDir::new("writer-throughput");
     let store = Store::open_with_readers(&dir.db(), None, 4).expect("open");
     let (_, key) = rt()
