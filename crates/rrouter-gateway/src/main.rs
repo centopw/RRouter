@@ -718,6 +718,7 @@ async fn serve(
         dispatcher,
         http,
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         config: rrouter_gateway::config::ConfigSnapshot::new(config.clone())
             .with_routing(routing)
             .with_ha(ha),
