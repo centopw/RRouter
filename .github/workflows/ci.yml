@@ -1,15 +1,18 @@
 name: CI
 
-# One pipeline per commit. Everything below runs in parallel; nothing is built twice.
+# One pipeline per commit. Static checks run in parallel; Linux release binaries are built
+# once per architecture in Debian 12 Bookworm and reused by e2e, Docker packaging, and
+# release.yml.
 #
-#   lint ─┐
-#   clippy ┤
-#   test ──┤
-#   e2e ───┼──► publish   (push to main only: moves sha-/main/latest to the new image)
-#   image ─┘    (native amd64 + arm64, pushed by digest; no tag moves until the rest is green)
+#   lint ────────────────────────────┐
+#   clippy ──────────────────────────┤
+#   test ────────────────────────────┼──► publish  (push to main only: moves sha-/main/latest)
+#   ui ─► build-linux ─┬─► e2e ──────┤    (native amd64 + arm64, pushed by digest)
+#                      └─► image ────┘
 #
-# A `v*` tag does not rebuild anything: release.yml waits for this workflow on the tagged
-# commit, then re-tags the image this workflow already built (see docs/RELEASES.md).
+# A `v*` tag does not rebuild Linux binaries or the image: release.yml waits for this
+# workflow on the tagged commit, downloads the verified Linux binaries and ui/dist, compiles
+# only macOS, and re-tags the image this workflow already built (see docs/RELEASES.md).
 
 on:
   push:
@@ -94,18 +97,12 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - run: cargo test --workspace --locked
 
-  # The real release binary against a mock upstream, a mock identity provider and a
-  # backup/restore drill. This used to run inside the docker workflow after the unit
-  # tests; it needs only a release build, so it runs alongside everything else.
-  e2e:
+  # Build and verify the dashboard once per commit and hand `ui/dist` to `build-linux`
+  # (and to `release.yml` when a tag lands on this commit).
+  ui:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: release
-          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -119,10 +116,84 @@ jobs:
         working-directory: ui
       - run: npm run build
         working-directory: ui
+      - name: Upload dashboard bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ui-dist
+          path: ui/dist
+          if-no-files-found: error
+          retention-days: 7
+
+  # Compile `rrouter` once per Linux architecture inside Debian 12 Bookworm (glibc 2.36) so
+  # the binary runs identically in `gcr.io/distroless/cc-debian12:nonroot`, `e2e`, and
+  # GitHub Releases. Pull requests build amd64 only; pushes to main build both amd64 and
+  # arm64 natively.
+  build-linux:
+    needs: [ui]
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
+    runs-on: ${{ matrix.runner }}
+    container:
+      image: rust:1-slim-bookworm
+    steps:
+      - uses: actions/checkout@v7
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
+      - name: Install build dependencies
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends pkg-config cmake make
+          rm -rf /var/lib/apt/lists/*
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-linux-${{ matrix.arch }}
+          # Cache downloaded crates only. Restoring compiled `target/` output would let a
+          # poisoned cache reach a signed release artifact.
+          cache-targets: "false"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Build rrouter
+        run: cargo build --release --locked --bin rrouter
+      - name: Upload Linux binary
+        uses: actions/upload-artifact@v7
+        with:
+          name: rrouter-${{ matrix.asset }}
+          path: target/release/rrouter
+          if-no-files-found: error
+          retention-days: 7
+
+  # The real release binary against a mock upstream, a mock identity provider, dashboard
+  # browser flows, and a backup/restore drill. Reuses the `linux-amd64` binary built by
+  # `build-linux` instead of compiling a second time.
+  e2e:
+    needs: [build-linux]
+    runs-on: ubuntu-24.04
+    env:
+      RR: /tmp/rrouter-bin/rrouter
+    steps:
+      - uses: actions/checkout@v7
+      - name: Download linux-amd64 binary
+        uses: actions/download-artifact@v8
+        with:
+          name: rrouter-linux-amd64
+          path: /tmp/rrouter-bin
+      - name: Make binary executable
+        run: chmod +x /tmp/rrouter-bin/rrouter
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci
+        working-directory: ui
       - name: Install Chromium for dashboard workflows
         run: npx playwright install --with-deps chromium
         working-directory: ui
-      - run: cargo build --release --locked
       - name: Live end-to-end smoke (mock upstream + real binary)
         run: python3 scripts/e2e_smoke.py
       - name: Dashboard browser workflows against the embedded build
@@ -149,19 +220,31 @@ jobs:
           tool: cargo-audit
       - run: cargo audit
 
-  # One native builder per architecture (no QEMU). Pull requests build amd64 only and
-  # never push; main builds both and pushes each by digest. Pushing a digest moves no tag,
-  # so an image from a commit that later fails a gate is unreachable by name.
+  # One native packager per architecture (no QEMU, no second compile). Downloads the
+  # matching binary from `build-linux` and packages the thin `prebuilt` Dockerfile target.
+  # Pull requests build amd64 only and never push; main builds both and pushes each by
+  # digest. Pushing a digest moves no tag, so an image from a commit that later fails a
+  # gate is unreachable by name.
   image:
+    needs: [build-linux]
     strategy:
       fail-fast: false
-      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64"}]}' || '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64"}]}') }}
+      matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"platform":"linux/amd64","runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"platform":"linux/arm64","runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
     runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
       packages: write
     steps:
       - uses: actions/checkout@v7
+
+      - name: Download prebuilt binary
+        uses: actions/download-artifact@v8
+        with:
+          name: rrouter-${{ matrix.asset }}
+          path: prebuilt
+
+      - name: Make binary executable
+        run: chmod +x prebuilt/rrouter
 
       # GHCR paths are lowercase; the repository name keeps its original case.
       - name: Lowercase image name
@@ -184,17 +267,17 @@ jobs:
           images: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}
 
       # `provenance: false` keeps buildx from minting a second attestation per digest.
-      # Only main writes the layer cache, so PR builds cannot evict it.
       - name: Build (pull request, load only, no push)
         if: github.event_name == 'pull_request'
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: prebuilt
+          build-args: RROUTER_BIN=prebuilt/rrouter
           platforms: ${{ matrix.platform }}
           load: true
           tags: rrouter:pr
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
           provenance: false
 
       - name: Build and push by digest
@@ -203,12 +286,12 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: prebuilt
+          build-args: RROUTER_BIN=prebuilt/rrouter
           platforms: ${{ matrix.platform }}
           outputs: >-
             type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.arch }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.arch }}
           provenance: false
 
       # The runnable-image check (entrypoint, writable /data, built-in healthcheck) uses
