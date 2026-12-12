@@ -1656,6 +1656,7 @@ async fn try_free_fallback(
     caller: &Caller,
     body: &Value,
     canonical: &ChatRequest,
+    affinity: u64,
     original_model: &str,
     policy: Option<&ProviderPolicy>,
     trace: &RequestTrace,
@@ -1687,7 +1688,6 @@ async fn try_free_fallback(
     };
 
     let config = state.config.load();
-    let affinity = affinity_of(canonical);
     let capacity = crate::provider_usage::cached_hints();
     let policy_owned = policy.cloned();
     let Ok(plan) = state
@@ -1736,6 +1736,7 @@ async fn try_free_fallback(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -1940,7 +1941,10 @@ async fn handle(
     )?;
     divert_on_budget(state, &routing, caller.key_id(), &mut model).await?;
     trace.set_model(&model);
+    let key_id = caller.key_id();
     if let Err(err) = admit_model_or_explain(state, &caller, &model, trace).await {
+        let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+            .unwrap_or_else(|| affinity_of(&canonical));
         return try_free_fallback(
             state,
             inbound,
@@ -1948,6 +1952,7 @@ async fn handle(
             &caller,
             &body,
             &canonical,
+            affinity,
             &model,
             policy.as_ref(),
             trace,
@@ -1976,6 +1981,8 @@ async fn handle(
             rtk_stats = Some(stats);
         }
     }
+    let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
+        .unwrap_or_else(|| affinity_of(&canonical));
     let mut caveman_injected = false;
     if caveman_enabled(headers) {
         let level = crate::settings::caveman_level();
@@ -1990,7 +1997,7 @@ async fn handle(
         record_compression(
             state,
             trace.request_id,
-            caller.key_id(),
+            key_id,
             rtk_stats.as_ref(),
             caveman_injected,
         );
@@ -2037,6 +2044,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2056,6 +2064,7 @@ async fn handle(
         state,
         inbound,
         canonical: canonical.clone(),
+        affinity,
         raw: &body,
         upstream_stream,
         trace,
@@ -2284,6 +2293,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2370,6 +2380,7 @@ async fn handle(
                 caller.allowed_models(),
                 caller.team_id(),
                 combo_start,
+                affinity,
                 trace,
                 redact_pii,
             )
@@ -2384,6 +2395,7 @@ async fn handle(
                         &caller,
                         &body,
                         &canonical,
+                        affinity,
                         &model,
                         policy.as_ref(),
                         trace,
@@ -2530,6 +2542,7 @@ async fn handle(
                 &caller,
                 &body,
                 &canonical,
+                affinity,
                 &model,
                 policy.as_ref(),
                 trace,
@@ -2676,6 +2689,7 @@ pub async fn complete_for(
         None,
         team_id,
         combo_start,
+        affinity,
         &trace,
         false,
     )
@@ -2696,6 +2710,7 @@ async fn complete_traced(
     allowed_models: Option<&[String]>,
     team_id: Option<Uuid>,
     combo_start: Option<usize>,
+    affinity: u64,
     trace: &RequestTrace,
     redact_pii: bool,
 ) -> Result<(Candidate, rrouter_core::ChatResponse, Option<PostStop>)> {
@@ -2721,9 +2736,6 @@ async fn complete_traced(
     )?;
     divert_on_budget(state, &routing, key, &mut model).await?;
     trace.set_model(&model);
-    let affinity = client
-        .and_then(|headers| session_affinity(headers, routing.session_header.as_deref(), key))
-        .unwrap_or_else(|| affinity_of(&canonical));
     let canary_seed = canary_seed_for(trace, Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(body)?;
@@ -2762,6 +2774,7 @@ async fn complete_traced(
         state,
         inbound,
         canonical,
+        affinity,
         raw: body,
         upstream_stream,
         trace,
@@ -3376,6 +3389,27 @@ fn outbound_headers(
         .entry(header::CONTENT_TYPE)
         .or_insert(HeaderValue::from_static("application/json"));
     Ok(headers)
+}
+
+fn merge_anthropic_beta(headers: &mut axum::http::HeaderMap, token: &str) {
+    let mut merged: Vec<String> = Vec::new();
+    for value in headers.get_all("anthropic-beta").iter() {
+        let Ok(text) = value.to_str() else {
+            continue;
+        };
+        for part in text.split(',') {
+            let part = part.trim();
+            if !part.is_empty() && !merged.iter().any(|t| t.eq_ignore_ascii_case(part)) {
+                merged.push(part.to_string());
+            }
+        }
+    }
+    if !merged.iter().any(|t| t.eq_ignore_ascii_case(token)) {
+        merged.push(token.to_string());
+    }
+    if let Ok(value) = HeaderValue::from_str(&merged.join(",")) {
+        headers.insert("anthropic-beta", value);
+    }
 }
 
 pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> String {
@@ -4023,6 +4057,7 @@ struct Attempt<'a> {
     state: &'a Arc<AppState>,
     inbound: Dialect,
     canonical: ChatRequest,
+    affinity: u64,
     raw: &'a Value,
     upstream_stream: bool,
     trace: &'a RequestTrace,
@@ -4093,7 +4128,7 @@ impl Attempt<'_> {
         prepared: &Prepared,
         extra: &[&'static str],
         efforts: Option<&crate::models_registry::PublishedEfforts>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<&'static str>)> {
         self.body_for(
             candidate,
             prepared.dialect,
@@ -4112,21 +4147,22 @@ impl Attempt<'_> {
         qoder: Option<&QoderPrepared>,
         extra: &[&'static str],
         efforts: Option<&crate::models_registry::PublishedEfforts>,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<&'static str>)> {
         if dialect == Dialect::QoderAgent {
             let qoder = qoder.ok_or_else(|| {
                 Error::Translation("qoder needs the account's fetched model_config".into())
             })?;
             let mut request = self.canonical.clone();
             request.model = candidate.model.clone();
-            return rrouter_translate::qoder::build_request(
+            let body = rrouter_translate::qoder::build_request(
                 &request,
                 &rrouter_translate::qoder::Envelope {
                     model: &qoder.model,
                     model_config: &qoder.model_config,
                     session_id: &qoder.session_id,
                 },
-            );
+            )?;
+            return Ok((body, None));
         }
         if dialect == Dialect::GoogleCodeAssist {
             let project = project.ok_or_else(|| {
@@ -4148,8 +4184,9 @@ impl Attempt<'_> {
                 &candidate.model,
                 project,
             )?;
-            return Ok(rrouter_translate::google_cca::without_fields(
-                envelope, &dropped,
+            return Ok((
+                rrouter_translate::google_cca::without_fields(envelope, &dropped),
+                None,
             ));
         }
         let mut body = if dialect == self.inbound {
@@ -4166,18 +4203,27 @@ impl Attempt<'_> {
             let wire = self
                 .provider(candidate)?
                 .wire_profile()
-                .with_auto_cache(self.state.cache_breakpoints());
+                .with_auto_cache(false);
             rrouter_translate::build_request_with(dialect, &request, self.upstream_stream, &wire)?
         };
         drop_unsupported_sampling(&candidate.provider, &mut body);
+        let mut extra_beta = None;
         if dialect == Dialect::AnthropicMessages {
             crate::claude_code::inject_identity(self.provider(candidate)?, &mut body);
+            if self.state.cache_breakpoints() {
+                let policy =
+                    rrouter_translate::cache::CachePolicy::new(self.state.cache_breakpoint_ttl());
+                let added = rrouter_translate::cache::anthropic_breakpoints_with(&mut body, policy);
+                if added > 0 {
+                    extra_beta = policy.ttl.beta_token();
+                }
+            }
         }
         if let (Some(efforts), Some(reasoning)) = (efforts, &self.canonical.reasoning) {
             apply_published_effort(dialect, &mut body, reasoning, efforts);
         }
         self.trace.fill_reasoning_effort(&body);
-        Ok(body)
+        Ok((body, extra_beta))
     }
 
     fn cache_key(&self, candidate: &Candidate, scope: &str) -> Result<CacheKey> {
@@ -4187,7 +4233,7 @@ impl Attempt<'_> {
                 "{dialect} envelopes are request-scoped and not cacheable"
             )));
         }
-        let mut body = self.body_for(candidate, dialect, None, None, &[], None)?;
+        let (mut body, _) = self.body_for(candidate, dialect, None, None, &[], None)?;
         strip_cache_key_noise(&mut body);
         let mut canonical = String::with_capacity(1024);
         canonical.push_str(scope);
@@ -4297,7 +4343,7 @@ impl Attempt<'_> {
                 HeaderValue::from_static("rrouter-free-mode/1.0"),
             );
             if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-                let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+                let session = opencode_session(self.client_headers, self.affinity);
                 if let Ok(value) = HeaderValue::from_str(&session) {
                     headers.insert("x-opencode-session", value);
                 }
@@ -4496,7 +4542,7 @@ impl Attempt<'_> {
         }
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
         if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-            let session = opencode_session(self.client_headers, affinity_of(&self.canonical));
+            let session = opencode_session(self.client_headers, self.affinity);
             if let Ok(value) = HeaderValue::from_str(&session) {
                 headers.insert("x-opencode-session", value);
             }
@@ -4574,18 +4620,22 @@ impl Attempt<'_> {
         candidate: &Candidate,
         prepared: &Prepared,
         wire: &Value,
+        extra_anthropic_beta: Option<&'static str>,
     ) -> std::result::Result<reqwest::Response, Box<Failure>> {
         let mut transport: Option<Error> = None;
         let mut last_server_error: Option<(u16, Bytes, Option<u64>)> = None;
         for url in &prepared.urls {
             let sent = Instant::now();
-            let (headers, body) = match &prepared.qoder {
+            let (mut headers, body) = match &prepared.qoder {
                 Some(qoder) => match signed_qoder_body(prepared, qoder, url, wire) {
                     Ok((headers, body)) => (headers, Some(body)),
                     Err(error) => return Err(Box::new(Failure::transport(error))),
                 },
                 None => (prepared.headers.clone(), None),
             };
+            if let Some(token) = extra_anthropic_beta {
+                merge_anthropic_beta(&mut headers, token);
+            }
             let mut request = prepared.http.post(url).headers(headers);
             if !self.upstream_stream {
                 request = request.timeout(self.state.request_timeout());
@@ -4632,9 +4682,12 @@ impl Attempt<'_> {
                                     egress: None,
                                     direct: None,
                                 };
-                                return Box::pin(
-                                    self.post_with_fallback(candidate, &fallback, wire),
-                                )
+                                return Box::pin(self.post_with_fallback(
+                                    candidate,
+                                    &fallback,
+                                    wire,
+                                    extra_anthropic_beta,
+                                ))
                                 .await;
                             }
                         } else {
@@ -4740,10 +4793,13 @@ impl Attempt<'_> {
         )
         .await;
         loop {
-            let wire = self
+            let (wire, extra_beta) = self
                 .outbound_dropping(candidate, prepared, &repair, efforts.as_ref())
                 .map_err(|error| Box::new(Failure::transport(error)))?;
-            let failure = match self.post_with_fallback(candidate, prepared, &wire).await {
+            let failure = match self
+                .post_with_fallback(candidate, prepared, &wire, extra_beta)
+                .await
+            {
                 Ok(resp) => {
                     self.state.envelope_drops.record(
                         &candidate.provider,
@@ -7838,10 +7894,12 @@ mod egress_refusal_tests {
             priority: 0,
             dialect: Dialect::OpenAiChat,
         };
+        let affinity = affinity_of(&canonical);
         let attempt = Attempt {
             state: &state,
             inbound: Dialect::OpenAiChat,
             canonical,
+            affinity,
             raw: &wire,
             upstream_stream: false,
             trace: &trace,
@@ -7896,7 +7954,7 @@ mod egress_refusal_tests {
         );
 
         let resp = match attempt
-            .post_with_fallback(&candidate, &prepared, &wire)
+            .post_with_fallback(&candidate, &prepared, &wire, None)
             .await
         {
             Ok(resp) => resp,
