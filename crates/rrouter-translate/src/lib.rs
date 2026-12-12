@@ -483,14 +483,15 @@ fn finish_from_responses(status: Option<&str>, incomplete_reason: Option<&str>) 
 
 fn usage_from_openai(u: Option<&Value>) -> Usage {
     let Some(u) = u else { return Usage::default() };
+    let cache_read_tokens = u
+        .pointer("/prompt_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0);
     Usage {
-        input_tokens: u32_at(u, "prompt_tokens"),
+        input_tokens: u32_at(u, "prompt_tokens").saturating_sub(cache_read_tokens),
         output_tokens: u32_at(u, "completion_tokens"),
-        cache_read_tokens: u
-            .pointer("/prompt_tokens_details/cached_tokens")
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0),
+        cache_read_tokens,
         cache_write_tokens: 0,
         reasoning_tokens: u
             .pointer("/completion_tokens_details/reasoning_tokens")
@@ -503,8 +504,12 @@ fn usage_from_openai(u: Option<&Value>) -> Usage {
 fn usage_to_openai(usage: Usage) -> Value {
     let mut details = Map::new();
     details.insert("cached_tokens".into(), Value::from(usage.cache_read_tokens));
+    let prompt_tokens = usage
+        .input_tokens
+        .saturating_add(usage.cache_read_tokens)
+        .saturating_add(usage.cache_write_tokens);
     serde_json::json!({
-        "prompt_tokens": usage.input_tokens,
+        "prompt_tokens": prompt_tokens,
         "completion_tokens": usage.output_tokens,
         "total_tokens": usage.total(),
         "prompt_tokens_details": Value::Object(details),
@@ -534,14 +539,15 @@ fn usage_to_anthropic(usage: Usage) -> Value {
 
 fn usage_from_responses(u: Option<&Value>) -> Usage {
     let Some(u) = u else { return Usage::default() };
+    let cache_read_tokens = u
+        .pointer("/input_tokens_details/cached_tokens")
+        .and_then(Value::as_u64)
+        .and_then(|n| u32::try_from(n).ok())
+        .unwrap_or(0);
     Usage {
-        input_tokens: u32_at(u, "input_tokens"),
+        input_tokens: u32_at(u, "input_tokens").saturating_sub(cache_read_tokens),
         output_tokens: u32_at(u, "output_tokens"),
-        cache_read_tokens: u
-            .pointer("/input_tokens_details/cached_tokens")
-            .and_then(Value::as_u64)
-            .and_then(|n| u32::try_from(n).ok())
-            .unwrap_or(0),
+        cache_read_tokens,
         cache_write_tokens: 0,
         reasoning_tokens: u
             .pointer("/output_tokens_details/reasoning_tokens")
@@ -552,8 +558,12 @@ fn usage_from_responses(u: Option<&Value>) -> Usage {
 }
 
 fn usage_to_responses(usage: Usage) -> Value {
+    let input_tokens = usage
+        .input_tokens
+        .saturating_add(usage.cache_read_tokens)
+        .saturating_add(usage.cache_write_tokens);
     serde_json::json!({
-        "input_tokens": usage.input_tokens,
+        "input_tokens": input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total(),
         "input_tokens_details": {"cached_tokens": usage.cache_read_tokens},
