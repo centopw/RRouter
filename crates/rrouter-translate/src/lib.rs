@@ -296,7 +296,12 @@ fn is_identity_key(key: &str) -> bool {
     matches!(key, "model" | "stream")
 }
 
-const PORTABLE_OPENAI_FIELDS: &[&str] = &["service_tier", "prompt_cache_key", "safety_identifier"];
+const PORTABLE_OPENAI_FIELDS: &[&str] = &[
+    "service_tier",
+    "prompt_cache_key",
+    "prompt_cache_retention",
+    "safety_identifier",
+];
 
 fn openai_family(dialect: Dialect) -> bool {
     matches!(dialect, Dialect::OpenAiChat | Dialect::OpenAiResponses)
