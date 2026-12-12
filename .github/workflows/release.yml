@@ -202,7 +202,7 @@ jobs:
       # cached `.crate` tarball checksum against `Cargo.lock` before compiling.
       - name: Restore crates cache
         if: steps.ci-bin.outcome != 'success'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: |
             ~/.cargo/registry/index
