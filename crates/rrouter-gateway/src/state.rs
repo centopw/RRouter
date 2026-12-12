@@ -48,6 +48,7 @@ pub struct RateLimits {
 
 pub(crate) struct BudgetHold {
     _guards: Vec<OwnedMutexGuard<()>>,
+    _redis: Vec<crate::redis_coord::RedisLockGuard>,
 }
 
 #[derive(Default)]
@@ -100,6 +101,11 @@ pub struct AppState {
     pub providers: RwLock<crate::provider_catalog::ProviderCatalog>,
     pub concurrency: RwLock<Option<Arc<tokio::sync::Semaphore>>>,
     pub auth: crate::auth::Auth,
+}
+
+pub struct SlotGuard {
+    _local: Option<tokio::sync::OwnedSemaphorePermit>,
+    _redis: Option<crate::redis_coord::RedisSlotGuard>,
 }
 
 pub enum Slot {
@@ -181,7 +187,9 @@ impl AppState {
         tokio::spawn(async move {
             tokio::time::sleep(FIRST_SWEEP_DELAY).await;
             loop {
-                state.retention_sweep().await;
+                if state.is_leader("retention", Duration::from_secs(300)).await {
+                    state.retention_sweep().await;
+                }
                 tokio::time::sleep(SWEEP_INTERVAL).await;
             }
         });
@@ -369,6 +377,17 @@ impl AppState {
         self.started.elapsed().as_secs()
     }
 
+    pub fn redis(&self) -> Option<&Arc<crate::redis_coord::RedisCoord>> {
+        self.counters.redis()
+    }
+
+    pub async fn is_leader(&self, name: &str, ttl: Duration) -> bool {
+        match self.redis() {
+            Some(redis) => redis.try_acquire_or_renew_lease(name, ttl).await,
+            None => true,
+        }
+    }
+
     pub fn try_slot(&self) -> Slot {
         let concurrency = self
             .concurrency
@@ -382,6 +401,30 @@ impl AppState {
             Ok(permit) => Slot::Granted(Some(permit)),
             Err(_) => Slot::Full,
         }
+    }
+
+    pub async fn acquire_slot(&self) -> Result<Option<SlotGuard>> {
+        let max_concurrency = self.config.load().max_concurrency;
+        let local = match self.try_slot() {
+            Slot::Granted(permit) => permit,
+            Slot::Full => return Ok(None),
+        };
+        let redis_guard = if let Some(redis) = self.redis() {
+            let lease_secs = self.config.load().request_timeout_secs.clamp(30, 900);
+            match redis
+                .try_acquire_slot(max_concurrency, Duration::from_secs(lease_secs))
+                .await?
+            {
+                Some(guard) => guard,
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        Ok(Some(SlotGuard {
+            _local: local,
+            _redis: redis_guard,
+        }))
     }
 
     pub fn reload_from_file(&self, path: &Path) -> Result<ReloadOutcome, String> {
@@ -670,10 +713,27 @@ impl AppState {
         ids.sort_unstable();
         ids.dedup();
         let mut guards = Vec::with_capacity(ids.len());
+        let mut redis_guards = Vec::new();
         for id in ids {
             guards.push(self.counters.budget_lock(id).lock_owned().await);
+            if let Some(redis) = self.redis() {
+                if let Some(guard) = redis
+                    .acquire_lock(
+                        "budget",
+                        id,
+                        Duration::from_secs(60),
+                        Duration::from_secs(15),
+                    )
+                    .await?
+                {
+                    redis_guards.push(guard);
+                }
+            }
         }
-        Ok(Some(Arc::new(BudgetHold { _guards: guards })))
+        Ok(Some(Arc::new(BudgetHold {
+            _guards: guards,
+            _redis: redis_guards,
+        })))
     }
 
     pub(crate) async fn budget_pressure(&self, caller_key: Option<Uuid>) -> Result<Option<u8>> {
@@ -791,12 +851,15 @@ impl AppState {
                 }
             }
         }
-        match self.counters.try_admit(key.id, key.rpm, key.tpm) {
-            Ok(()) => Ok(Some(self.rate_limits(
-                key,
-                budget_tokens_remaining,
-                budget_micros_remaining,
-            ))),
+        match self
+            .counters
+            .try_admit_async(key.id, key.rpm, key.tpm)
+            .await?
+        {
+            Ok(()) => Ok(Some(
+                self.rate_limits_async(key, budget_tokens_remaining, budget_micros_remaining)
+                    .await,
+            )),
             Err(Cap::Rpm { limit }) => Err(Error::Limited {
                 code: "rate_limited",
                 message: format!(
@@ -957,13 +1020,13 @@ impl AppState {
         })
     }
 
-    fn rate_limits(
+    async fn rate_limits_async(
         &self,
         key: &ApiKey,
         budget_tokens_remaining: Option<u64>,
         budget_micros_remaining: Option<u64>,
     ) -> RateLimits {
-        let window = self.counters.snapshot(key.id);
+        let window = self.counters.snapshot_async(key.id).await;
         let usage = |limit: u32, used: u64| {
             (limit > 0).then(|| WindowUsage {
                 limit: u64::from(limit),
@@ -1134,6 +1197,7 @@ fn dollars(micros: u64) -> String {
 pub struct KeyCounters {
     inner: Mutex<HashMap<Uuid, Window>>,
     budget_locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    redis: Option<Arc<crate::redis_coord::RedisCoord>>,
 }
 
 #[derive(Default)]
@@ -1216,6 +1280,41 @@ impl WindowSnapshot {
 }
 
 impl KeyCounters {
+    pub fn with_redis(redis: Arc<crate::redis_coord::RedisCoord>) -> Self {
+        Self {
+            inner: Mutex::new(HashMap::new()),
+            budget_locks: Mutex::new(HashMap::new()),
+            redis: Some(redis),
+        }
+    }
+
+    pub fn redis(&self) -> Option<&Arc<crate::redis_coord::RedisCoord>> {
+        self.redis.as_ref()
+    }
+
+    pub async fn snapshot_async(&self, id: Uuid) -> WindowSnapshot {
+        if let Some(redis) = &self.redis {
+            if let Some(snap) = redis.snapshot(id).await {
+                return snap;
+            }
+        }
+        self.snapshot(id)
+    }
+
+    pub async fn try_admit_async(
+        &self,
+        id: Uuid,
+        rpm: u32,
+        tpm: u32,
+    ) -> Result<std::result::Result<(), Cap>> {
+        if let Some(redis) = &self.redis {
+            if let Some(outcome) = redis.try_admit(id, rpm, tpm).await? {
+                return Ok(outcome);
+            }
+        }
+        Ok(self.try_admit(id, rpm, tpm))
+    }
+
     pub fn snapshot(&self, id: Uuid) -> WindowSnapshot {
         let now = Instant::now();
         let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
@@ -1264,6 +1363,15 @@ impl KeyCounters {
         let window = map.entry(id).or_default();
         window.prune(now);
         window.tokens.push_back((now, tokens));
+        drop(map);
+        if let Some(redis) = &self.redis {
+            let redis = Arc::clone(redis);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    redis.record_tokens(id, tokens).await;
+                });
+            }
+        }
     }
 
     pub fn forget(&self, id: Uuid) {
@@ -1271,6 +1379,14 @@ impl KeyCounters {
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&id);
+        if let Some(redis) = &self.redis {
+            let redis = Arc::clone(redis);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    redis.forget_key(id).await;
+                });
+            }
+        }
     }
 
     fn budget_lock(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {

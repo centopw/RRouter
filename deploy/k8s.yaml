@@ -1,10 +1,15 @@
-# Single-replica deployment for Kubernetes.
+# Single-replica deployment for Kubernetes (SQLite default).
 #
-# SQLite means exactly one process may write the database, so the strategy is Recreate
-# and the replica count must never be scaled up. Point ingress at the Service and add
-# authentication for /api and /metrics there (the admin API trusts loopback only; with
-# this manifest every pod-local caller is loopback, including anything that can reach
-# the container network).
+# SQLite means exactly one process may write the database, so the default strategy is
+# Recreate with replicas: 1.
+#
+# For High Availability (multi-replica, zero-downtime RollingUpdate), configure an external
+# Postgres database and Redis instance:
+#   1. Set RROUTER_STORE_BACKEND=postgres, RROUTER_DATABASE_URL, RROUTER_MASTER_KEY (required
+#      shared Secret across all replicas), RROUTER_REDIS_URL, and RROUTER_CACHE=redis.
+#   2. Change `replicas: 2` (or higher) and `strategy: { type: RollingUpdate, rollingUpdate: { maxUnavailable: 0, maxSurge: 1 } }`.
+#   3. Replace the `rrouter-data` PVC with `emptyDir: {}` and enable the PodDisruptionBudget below.
+#   4. Or use the Helm chart in deploy/helm/rrouter with `store.backend=postgres`.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:

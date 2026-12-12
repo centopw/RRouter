@@ -91,7 +91,7 @@ fn an_invalid_file_leaves_the_running_config_untouched() {
     let file = dir.join("bad.json");
     std::fs::write(
         &file,
-        format!(r#"{{"data_dir":"{}","cache":"redis"}}"#, dir.display()),
+        format!(r#"{{"data_dir":"{}","cache":"memcached"}}"#, dir.display()),
     )
     .expect("write config");
 

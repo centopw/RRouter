@@ -1254,19 +1254,24 @@ pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::
     Some(tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(SYNC_BOOT_DELAY_SECS)).await;
         loop {
-            match sync(&state).await {
-                Ok((models, providers, at)) => {
-                    tracing::info!(models, providers, at, "models.dev synced")
+            if state
+                .is_leader("model_sync", Duration::from_secs(300))
+                .await
+            {
+                match sync(&state).await {
+                    Ok((models, providers, at)) => {
+                        tracing::info!(models, providers, at, "models.dev synced")
+                    }
+                    Err(error) => tracing::warn!(%error, "models.dev sync failed"),
                 }
-                Err(error) => tracing::warn!(%error, "models.dev sync failed"),
+                let summary = crate::routes::models::refresh_upstream_all(&state).await;
+                tracing::info!(
+                    providers = summary.providers_fetched,
+                    models = summary.total_models,
+                    errors = summary.errors.len(),
+                    "upstream models refreshed"
+                );
             }
-            let summary = crate::routes::models::refresh_upstream_all(&state).await;
-            tracing::info!(
-                providers = summary.providers_fetched,
-                models = summary.total_models,
-                errors = summary.errors.len(),
-                "upstream models refreshed"
-            );
             tokio::time::sleep(interval).await;
         }
     }))

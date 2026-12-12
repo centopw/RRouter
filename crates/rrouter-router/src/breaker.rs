@@ -1,9 +1,63 @@
+use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::health::{Health, HealthConfig, HealthSignal};
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum BreakerEvent {
+    ConnOpen {
+        conn: Uuid,
+        until_unix_ms: i64,
+        consecutive_failures: u32,
+        rate_limit_strikes: u32,
+    },
+    ConnClosed {
+        conn: Uuid,
+    },
+    ModelCooldown {
+        conn: Uuid,
+        model: String,
+        until_unix_ms: i64,
+        strikes: u32,
+    },
+    ModelCleared {
+        conn: Uuid,
+        model: String,
+    },
+    HealthSample {
+        conn: Uuid,
+        model: String,
+        ok: bool,
+        latency_ms: Option<u64>,
+    },
+}
+
+pub type BreakerSyncHook = Arc<dyn Fn(BreakerEvent) + Send + Sync>;
+
+fn unix_ms_after(wait: Duration) -> i64 {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    now_ms.saturating_add(wait.as_millis() as i64)
+}
+
+fn instant_from_unix_ms(until_unix_ms: i64, now: Instant) -> Option<Instant> {
+    let now_ms = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as i64;
+    let rem = until_unix_ms - now_ms;
+    if rem <= 0 {
+        None
+    } else {
+        Some(now + Duration::from_millis(rem as u64))
+    }
+}
 
 const OPEN_AUTH_ERROR: Duration = Duration::from_secs(300);
 const BACKOFF_BASE: Duration = Duration::from_secs(30);
@@ -58,6 +112,7 @@ pub struct Breaker {
     entries: Mutex<HashMap<Uuid, Entry>>,
     model_entries: Mutex<HashMap<(Uuid, String), ModelEntry>>,
     health: Health,
+    sync_hook: Mutex<Option<BreakerSyncHook>>,
 }
 
 impl Default for Breaker {
@@ -89,6 +144,7 @@ impl Breaker {
             entries: Mutex::new(HashMap::new()),
             model_entries: Mutex::new(HashMap::new()),
             health: Health::new(config),
+            sync_hook: Mutex::new(None),
         }
     }
 
@@ -104,6 +160,85 @@ impl Breaker {
             entries: Mutex::new(HashMap::new()),
             model_entries: Mutex::new(HashMap::new()),
             health: Health::new(config),
+            sync_hook: Mutex::new(None),
+        }
+    }
+
+    pub fn set_sync_hook(&self, hook: Option<BreakerSyncHook>) {
+        *self.sync_hook.lock().unwrap_or_else(|e| e.into_inner()) = hook;
+    }
+
+    fn emit(&self, event: BreakerEvent) {
+        let hook = self
+            .sync_hook
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        if let Some(hook) = hook {
+            hook(event);
+        }
+    }
+
+    pub fn apply_remote_event(&self, event: BreakerEvent) {
+        let now = Instant::now();
+        match event {
+            BreakerEvent::ConnOpen {
+                conn,
+                until_unix_ms,
+                consecutive_failures,
+                rate_limit_strikes,
+            } => {
+                let Some(until) = instant_from_unix_ms(until_unix_ms, now) else {
+                    return;
+                };
+                let mut map = self.lock();
+                let entry = map.entry(conn).or_insert_with(Entry::new);
+                let should_update = match entry.state {
+                    BreakerState::Open { until: existing } => until > existing,
+                    _ => true,
+                };
+                if should_update {
+                    entry.state = BreakerState::Open { until };
+                }
+                entry.consecutive_failures = entry.consecutive_failures.max(consecutive_failures);
+                entry.rate_limit_strikes = entry.rate_limit_strikes.max(rate_limit_strikes);
+            }
+            BreakerEvent::ConnClosed { conn } => {
+                let mut map = self.lock();
+                let entry = map.entry(conn).or_insert_with(Entry::new);
+                entry.state = BreakerState::Closed;
+                entry.consecutive_failures = 0;
+                entry.rate_limit_strikes = 0;
+            }
+            BreakerEvent::ModelCooldown {
+                conn,
+                model,
+                until_unix_ms,
+                strikes,
+            } => {
+                let Some(until) = instant_from_unix_ms(until_unix_ms, now) else {
+                    return;
+                };
+                let mut map = self.model_lock();
+                let entry = map.entry((conn, model)).or_insert(ModelEntry {
+                    until: now,
+                    strikes: 0,
+                });
+                entry.until = entry.until.max(until);
+                entry.strikes = entry.strikes.max(strikes);
+            }
+            BreakerEvent::ModelCleared { conn, model } => {
+                self.model_lock().remove(&(conn, model));
+            }
+            BreakerEvent::HealthSample {
+                conn,
+                model,
+                ok,
+                latency_ms,
+            } => {
+                self.health
+                    .record_at(conn, &model, ok, latency_ms.map(Duration::from_millis), now);
+            }
         }
     }
 
@@ -229,17 +364,41 @@ impl Breaker {
     }
 
     pub fn record_success(&self, conn: Uuid) {
-        let mut map = self.lock();
-        let entry = map.entry(conn).or_insert_with(Entry::new);
-        entry.state = BreakerState::Closed;
-        entry.consecutive_failures = 0;
-        entry.rate_limit_strikes = 0;
+        let changed = {
+            let mut map = self.lock();
+            let entry = map.entry(conn).or_insert_with(Entry::new);
+            let was_open = !matches!(entry.state, BreakerState::Closed)
+                || entry.consecutive_failures > 0
+                || entry.rate_limit_strikes > 0;
+            entry.state = BreakerState::Closed;
+            entry.consecutive_failures = 0;
+            entry.rate_limit_strikes = 0;
+            was_open
+        };
+        if changed {
+            self.emit(BreakerEvent::ConnClosed { conn });
+        }
     }
 
     pub fn record_success_for(&self, conn: Uuid, model: &str) {
-        self.model_lock().remove(&(conn, model.to_string()));
+        let removed = self
+            .model_lock()
+            .remove(&(conn, model.to_string()))
+            .is_some();
         self.record_success(conn);
         self.health.record(conn, model, true, None);
+        if removed {
+            self.emit(BreakerEvent::ModelCleared {
+                conn,
+                model: model.to_string(),
+            });
+        }
+        self.emit(BreakerEvent::HealthSample {
+            conn,
+            model: model.to_string(),
+            ok: true,
+            latency_ms: None,
+        });
     }
 
     pub fn record_success_ticket(&self, conn: Uuid, ticket: ProbeTicket) {
@@ -250,22 +409,49 @@ impl Breaker {
         if !self.apply_success(conn, ticket) {
             return;
         }
-        self.model_lock().remove(&(conn, model.to_string()));
+        let removed = self
+            .model_lock()
+            .remove(&(conn, model.to_string()))
+            .is_some();
         self.health.record(conn, model, true, None);
+        if removed {
+            self.emit(BreakerEvent::ModelCleared {
+                conn,
+                model: model.to_string(),
+            });
+        }
+        self.emit(BreakerEvent::HealthSample {
+            conn,
+            model: model.to_string(),
+            ok: true,
+            latency_ms: None,
+        });
     }
 
     fn apply_success(&self, conn: Uuid, ticket: ProbeTicket) -> bool {
-        let mut map = self.lock();
-        let entry = map.entry(conn).or_insert_with(Entry::new);
-        let current = match (entry.state, ticket) {
-            (BreakerState::Closed, _) => true,
-            (BreakerState::HalfOpen { .. }, ProbeTicket::Probe { epoch }) => epoch == entry.epoch,
-            _ => false,
+        let (current, changed) = {
+            let mut map = self.lock();
+            let entry = map.entry(conn).or_insert_with(Entry::new);
+            let current = match (entry.state, ticket) {
+                (BreakerState::Closed, _) => true,
+                (BreakerState::HalfOpen { .. }, ProbeTicket::Probe { epoch }) => {
+                    epoch == entry.epoch
+                }
+                _ => false,
+            };
+            let changed = current
+                && (!matches!(entry.state, BreakerState::Closed)
+                    || entry.consecutive_failures > 0
+                    || entry.rate_limit_strikes > 0);
+            if current {
+                entry.state = BreakerState::Closed;
+                entry.consecutive_failures = 0;
+                entry.rate_limit_strikes = 0;
+            }
+            (current, changed)
         };
-        if current {
-            entry.state = BreakerState::Closed;
-            entry.consecutive_failures = 0;
-            entry.rate_limit_strikes = 0;
+        if changed {
+            self.emit(BreakerEvent::ConnClosed { conn });
         }
         current
     }
@@ -296,8 +482,23 @@ impl Breaker {
         if !self.apply_success(conn, ticket) {
             return false;
         }
-        self.model_lock().remove(&(conn, model.to_string()));
+        let removed = self
+            .model_lock()
+            .remove(&(conn, model.to_string()))
+            .is_some();
         self.health.record_at(conn, model, true, None, now);
+        if removed {
+            self.emit(BreakerEvent::ModelCleared {
+                conn,
+                model: model.to_string(),
+            });
+        }
+        self.emit(BreakerEvent::HealthSample {
+            conn,
+            model: model.to_string(),
+            ok: true,
+            latency_ms: None,
+        });
         true
     }
 
@@ -341,6 +542,12 @@ impl Breaker {
         now: Instant,
     ) {
         self.health.record_at(conn, model, ok, latency, now);
+        self.emit(BreakerEvent::HealthSample {
+            conn,
+            model: model.to_string(),
+            ok,
+            latency_ms: latency.map(|d| d.as_millis() as u64),
+        });
     }
 
     fn record_rate_limit_answered(&self, conn: Uuid) {
@@ -370,31 +577,54 @@ impl Breaker {
         now: Instant,
     ) {
         self.health.record_at(conn, model, false, None, now);
+        self.emit(BreakerEvent::HealthSample {
+            conn,
+            model: model.to_string(),
+            ok: false,
+            latency_ms: None,
+        });
         if status == 429 {
-            let mut map = self.model_lock();
-            let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
-                until: now,
-                strikes: 0,
+            let (wait, strikes) = {
+                let mut map = self.model_lock();
+                let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
+                    until: now,
+                    strikes: 0,
+                });
+                entry.strikes = entry.strikes.saturating_add(1);
+                let exponential = BACKOFF_BASE
+                    .checked_mul(1u32 << (entry.strikes - 1).min(16))
+                    .unwrap_or(BACKOFF_CAP)
+                    .min(BACKOFF_CAP);
+                let wait = retry_after.unwrap_or(exponential).min(BACKOFF_CAP);
+                entry.until = now + wait;
+                (wait, entry.strikes)
+            };
+            self.emit(BreakerEvent::ModelCooldown {
+                conn,
+                model: model.to_string(),
+                until_unix_ms: unix_ms_after(wait),
+                strikes,
             });
-            entry.strikes = entry.strikes.saturating_add(1);
-            let exponential = BACKOFF_BASE
-                .checked_mul(1u32 << (entry.strikes - 1).min(16))
-                .unwrap_or(BACKOFF_CAP)
-                .min(BACKOFF_CAP);
-            let wait = retry_after.unwrap_or(exponential).min(BACKOFF_CAP);
-            entry.until = now + wait;
-            drop(map);
             self.record_rate_limit_answered(conn);
             return;
         }
         if let Some(hint) = retry_after {
             let wait = hint.min(BACKOFF_CAP);
-            let mut map = self.model_lock();
-            let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
-                until: now,
-                strikes: 0,
+            let strikes = {
+                let mut map = self.model_lock();
+                let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
+                    until: now,
+                    strikes: 0,
+                });
+                entry.until = entry.until.max(now + wait);
+                entry.strikes
+            };
+            self.emit(BreakerEvent::ModelCooldown {
+                conn,
+                model: model.to_string(),
+                until_unix_ms: unix_ms_after(wait),
+                strikes,
             });
-            entry.until = entry.until.max(now + wait);
         }
         self.record_failure_at(conn, status, retry_after, now);
     }
@@ -450,10 +680,26 @@ impl Breaker {
             || status == 401
             || status == 403
             || entry.consecutive_failures >= self.policy.failures;
-        if tripped || was_half_open {
+        let opened = if tripped || was_half_open {
             entry.state = BreakerState::Open {
                 until: now + open_for,
             };
+            Some((
+                entry.consecutive_failures,
+                entry.rate_limit_strikes,
+                open_for,
+            ))
+        } else {
+            None
+        };
+        drop(map);
+        if let Some((consecutive_failures, rate_limit_strikes, open_for)) = opened {
+            self.emit(BreakerEvent::ConnOpen {
+                conn,
+                until_unix_ms: unix_ms_after(open_for),
+                consecutive_failures,
+                rate_limit_strikes,
+            });
         }
     }
 

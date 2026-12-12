@@ -11,7 +11,7 @@ pub mod retry;
 pub mod rules;
 pub mod stream_dispatch;
 
-pub use breaker::{Breaker, BreakerState};
+pub use breaker::{Breaker, BreakerEvent, BreakerState, BreakerSyncHook};
 pub use candidate::{Candidate, CapacityHint, CapacityHints, Plan, RouteStep};
 pub use capabilities::{capabilities, ProviderCapabilities, QUANTIZATIONS};
 pub use catalog::{Catalog, ModelInfo};

@@ -36,11 +36,20 @@ pub trait CredentialStore: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<Credentials>> + Send + '_>>;
 }
 
+pub type RefreshLockGuard = Box<dyn std::any::Any + Send>;
+pub type RefreshLockFuture<'a> =
+    Pin<Box<dyn Future<Output = Result<RefreshLockGuard>> + Send + 'a>>;
+
+pub trait RefreshLockProvider: Send + Sync {
+    fn lock(&self, id: Uuid) -> RefreshLockFuture<'_>;
+}
+
 type RefreshLock = Arc<AsyncMutex<()>>;
 
 pub struct Refresher {
     http: reqwest::Client,
     locks: Mutex<HashMap<Uuid, RefreshLock>>,
+    dist_lock: Option<Arc<dyn RefreshLockProvider>>,
 }
 
 impl Refresher {
@@ -48,6 +57,18 @@ impl Refresher {
         Self {
             http,
             locks: Mutex::new(HashMap::new()),
+            dist_lock: None,
+        }
+    }
+
+    pub fn with_lock_provider(
+        http: reqwest::Client,
+        provider: Arc<dyn RefreshLockProvider>,
+    ) -> Self {
+        Self {
+            http,
+            locks: Mutex::new(HashMap::new()),
+            dist_lock: Some(provider),
         }
     }
 
@@ -78,6 +99,10 @@ impl Refresher {
 
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
+        let _dist_guard = match &self.dist_lock {
+            Some(provider) => Some(provider.lock(id).await?),
+            None => None,
+        };
 
         let creds = store.load(id).await?;
         if !self.is_stale(provider, &creds) {
@@ -114,6 +139,10 @@ impl Refresher {
     {
         let lock = self.lock_for(id);
         let _guard = lock.lock().await;
+        let _dist_guard = match &self.dist_lock {
+            Some(provider) => Some(provider.lock(id).await?),
+            None => None,
+        };
 
         let creds = store.load(id).await?;
         if rejected.is_some() && creds.access_token.as_deref() != rejected {

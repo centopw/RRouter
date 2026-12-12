@@ -8,6 +8,7 @@ license.workspace = true
 rrouter-core.workspace = true
 rrouter-auth.workspace = true
 rusqlite.workspace = true
+postgres.workspace = true
 aes-gcm.workspace = true
 rand.workspace = true
 uuid.workspace = true

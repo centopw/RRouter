@@ -1786,16 +1786,21 @@ pub fn spawn_catalog_sync(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(Duration::from_secs(2)).await;
         loop {
-            match sync_public_catalogs(&state).await {
-                Ok(statuses) => {
-                    let total: usize = statuses.iter().map(|s| s.usable).sum();
-                    tracing::info!(
-                        catalogs = statuses.len(),
-                        usable_models = total,
-                        "free-mode public catalogs synced"
-                    );
+            if state
+                .is_leader("free_catalog_sync", Duration::from_secs(300))
+                .await
+            {
+                match sync_public_catalogs(&state).await {
+                    Ok(statuses) => {
+                        let total: usize = statuses.iter().map(|s| s.usable).sum();
+                        tracing::info!(
+                            catalogs = statuses.len(),
+                            usable_models = total,
+                            "free-mode public catalogs synced"
+                        );
+                    }
+                    Err(error) => tracing::warn!(%error, "free-mode public catalog sync failed"),
                 }
-                Err(error) => tracing::warn!(%error, "free-mode public catalog sync failed"),
             }
             tokio::time::sleep(Duration::from_secs(30 * 60)).await;
         }

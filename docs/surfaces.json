@@ -7868,6 +7868,7 @@
     "crates/rrouter-gateway/tests/free_mode.rs",
     "crates/rrouter-gateway/tests/google_cca.rs",
     "crates/rrouter-gateway/tests/guardrail.rs",
+    "crates/rrouter-gateway/tests/ha_postgres_redis.rs",
     "crates/rrouter-gateway/tests/keys.rs",
     "crates/rrouter-gateway/tests/liveness_reload.rs",
     "crates/rrouter-gateway/tests/model_lists.rs",

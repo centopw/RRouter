@@ -19,7 +19,10 @@ pub use base_url::{effective_base_url, validate_base_url_override};
 pub use credentials::Credentials;
 pub use endpoint::capability_endpoint;
 pub use flows::{Challenge, OAuthFlows, SignedIn};
-pub use fresh::{CredentialStore, Refresher, GITHUB_COPILOT_TOKEN_URL, LEAD_SECS};
+pub use fresh::{
+    CredentialStore, RefreshLockFuture, RefreshLockGuard, RefreshLockProvider, Refresher,
+    GITHUB_COPILOT_TOKEN_URL, LEAD_SECS,
+};
 pub use headers::{build_headers, merge_client_headers, resolve_base_url};
 pub use loopback::LoopbackServer;
 pub use overrides::{invalid_overrides, override_for, reload_overrides, OverrideKind};

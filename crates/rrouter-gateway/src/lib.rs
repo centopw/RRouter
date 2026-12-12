@@ -22,6 +22,7 @@ pub mod proxy;
 pub mod quota_ping;
 pub mod quota_ping_plan;
 pub mod redaction;
+pub mod redis_coord;
 pub mod routes;
 pub mod semantic;
 pub mod settings;
@@ -721,9 +722,10 @@ async fn v1_models(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
 ) -> Response {
-    let _permit = match state.try_slot() {
-        state::Slot::Granted(permit) => permit,
-        state::Slot::Full => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
+    let _permit = match state.acquire_slot().await {
+        Ok(Some(permit)) => permit,
+        Ok(None) => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
+        Err(e) => return error::error_response(rrouter_core::Dialect::OpenAiChat, &e),
     };
     routes::models::list_models(axum::extract::State(state), headers).await
 }
@@ -733,9 +735,10 @@ async fn v1_model(
     headers: axum::http::HeaderMap,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
-    let _permit = match state.try_slot() {
-        state::Slot::Granted(permit) => permit,
-        state::Slot::Full => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
+    let _permit = match state.acquire_slot().await {
+        Ok(Some(permit)) => permit,
+        Ok(None) => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
+        Err(e) => return error::error_response(rrouter_core::Dialect::OpenAiChat, &e),
     };
     routes::models::get_model(
         axum::extract::State(state),

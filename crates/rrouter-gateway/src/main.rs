@@ -33,7 +33,7 @@ fn main() -> ExitCode {
              by RROUTER_CONFIG. `--check-config` validates that merge and exits 0/1;\n\
              `--print-config` prints the effective, secrets-free configuration.\n\n\
              usage: rrouter admin show-setup-code | reset-password <email> | backup <file> |\n\
-             free-mode <import <file>|show>\n\
+             free-mode <import <file>|show> | migrate-to-postgres --sqlite <file> --postgres <url>\n\
              `admin free-mode import` validates a free-mode document and applies it to a\n\
              stopped instance; `admin free-mode show` prints what is imported."
         );
@@ -71,9 +71,9 @@ fn main() -> ExitCode {
     }
 
     #[cfg(feature = "otel")]
-    let result = run(loaded.config, loaded.routing, loaded.otel);
+    let result = run(loaded.config, loaded.routing, loaded.ha, loaded.otel);
     #[cfg(not(feature = "otel"))]
-    let result = run(loaded.config, loaded.routing);
+    let result = run(loaded.config, loaded.routing, loaded.ha);
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
@@ -123,13 +123,18 @@ fn probe_env(path: &str) -> ExitCode {
 }
 
 fn admin(args: &[String]) -> ExitCode {
-    let config = match Config::from_env() {
-        Ok(config) => config,
+    if args.first().map(String::as_str) == Some("migrate-to-postgres") {
+        return admin_migrate_to_postgres(&args[1..]);
+    }
+    let loaded = match Config::load_env() {
+        Ok(loaded) => loaded,
         Err(problem) => {
             eprintln!("rrouter: invalid configuration: {problem}");
             return ExitCode::FAILURE;
         }
     };
+    let config = loaded.config;
+    let ha = loaded.ha;
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -140,7 +145,7 @@ fn admin(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    let store = match Store::open(&config.db_path(), config.master_key.clone()) {
+    let store = match open_store(&config, &ha) {
         Ok(store) => store,
         Err(e) => {
             eprintln!("rrouter: open store: {e}");
@@ -212,8 +217,86 @@ fn admin(args: &[String]) -> ExitCode {
         }
         _ => {
             eprintln!(
-                "usage: rrouter admin show-setup-code | admin reset-password <email> | admin backup <file> | admin free-mode <import <file>|show>"
+                "usage: rrouter admin show-setup-code | admin reset-password <email> | admin backup <file> | admin free-mode <import <file>|show> | admin migrate-to-postgres --sqlite <file> --postgres <url>"
             );
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn open_store(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> Result<Store, String> {
+    match ha.store_backend {
+        rrouter_store::StoreBackendKind::Sqlite => {
+            Store::open(&config.db_path(), config.master_key.clone()).map_err(|e| e.to_string())
+        }
+        rrouter_store::StoreBackendKind::Postgres => {
+            let url = ha.database_url.as_deref().ok_or_else(|| {
+                "RROUTER_DATABASE_URL is required for postgres backend".to_string()
+            })?;
+            Store::open_postgres(url, config.master_key.clone(), ha.db_max_connections)
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+fn admin_migrate_to_postgres(args: &[String]) -> ExitCode {
+    let mut sqlite_path: Option<String> = None;
+    let mut postgres_url: Option<String> = None;
+    let mut master_key: Option<String> = std::env::var("RROUTER_MASTER_KEY")
+        .ok()
+        .filter(|v| !v.trim().is_empty());
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--sqlite" if i + 1 < args.len() => {
+                sqlite_path = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--postgres" if i + 1 < args.len() => {
+                postgres_url = Some(args[i + 1].clone());
+                i += 2;
+            }
+            "--master-key" if i + 1 < args.len() => {
+                master_key = Some(args[i + 1].clone());
+                i += 2;
+            }
+            other => {
+                eprintln!("rrouter: unknown argument {other:?}");
+                eprintln!(
+                    "usage: rrouter admin migrate-to-postgres --sqlite <path> --postgres <url> [--master-key <key>]"
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+    }
+    let Some(sqlite_path) = sqlite_path else {
+        eprintln!("rrouter: --sqlite <path> is required");
+        return ExitCode::FAILURE;
+    };
+    let Some(postgres_url) = postgres_url.or_else(|| {
+        std::env::var("RROUTER_DATABASE_URL")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+    }) else {
+        eprintln!("rrouter: --postgres <url> (or RROUTER_DATABASE_URL) is required");
+        return ExitCode::FAILURE;
+    };
+    match rrouter_store::migrate_sqlite_to_postgres(
+        std::path::Path::new(&sqlite_path),
+        &postgres_url,
+        master_key.as_deref(),
+    ) {
+        Ok(report) => {
+            println!(
+                "Migrated {} table(s) ({} rows) from {} to Postgres",
+                report.tables.len(),
+                report.total_rows,
+                sqlite_path
+            );
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            eprintln!("rrouter: migrate-to-postgres failed: {e}");
             ExitCode::FAILURE
         }
     }
@@ -506,14 +589,18 @@ fn build_http_client(config: &Config) -> Result<reqwest::Client, String> {
 }
 
 #[cfg(not(feature = "otel"))]
-fn run(config: Config, routing: RoutingSettings) -> Result<(), String> {
+fn run(
+    config: Config,
+    routing: RoutingSettings,
+    ha: rrouter_gateway::config::HaConfig,
+) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
         .map_err(|e| format!("runtime: {e}"))?;
     let (writer, mut guard) = logging::writer(std::io::stdout(), logging::DEFAULT_QUEUE);
     let log = init_tracing(&config.log_filter, config.log_format, &writer);
-    let result = runtime.block_on(serve(config, routing, log, writer));
+    let result = runtime.block_on(serve(config, routing, ha, log, writer));
     guard.flush();
     result
 }
@@ -522,6 +609,7 @@ fn run(config: Config, routing: RoutingSettings) -> Result<(), String> {
 fn run(
     config: Config,
     routing: RoutingSettings,
+    ha: rrouter_gateway::config::HaConfig,
     otel: Option<rrouter_gateway::config::OtelConfig>,
 ) -> Result<(), String> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -543,7 +631,7 @@ fn run(
         exporter.as_ref(),
     );
     let result = runtime.block_on(async move {
-        let result = serve(config, routing, log, writer).await;
+        let result = serve(config, routing, ha, log, writer).await;
         if let Some(exporter) = exporter {
             let flushed = tokio::time::timeout(
                 Duration::from_secs(5),
@@ -570,13 +658,25 @@ fn run(
 async fn serve(
     config: Config,
     routing: RoutingSettings,
+    ha: rrouter_gateway::config::HaConfig,
     log: LogReload,
     writer: NonBlockingWriter,
 ) -> Result<(), String> {
     std::fs::create_dir_all(&config.data_dir)
         .map_err(|e| format!("create data dir {}: {e}", config.data_dir.display()))?;
-    let store = Store::open(&config.db_path(), config.master_key.clone())
-        .map_err(|e| format!("open store: {e}"))?;
+    let store = open_store(&config, &ha).map_err(|e| format!("open store: {e}"))?;
+    let redis = match ha.redis_url.as_deref() {
+        Some(url) => Some(
+            rrouter_gateway::redis_coord::RedisCoord::connect(
+                url,
+                ha.redis_key_prefix.clone(),
+                ha.replica_id.clone(),
+                ha.redis_failure_policy,
+            )
+            .await?,
+        ),
+        None => None,
+    };
     let users_exist = store
         .users_exist()
         .await
@@ -590,20 +690,40 @@ async fn serve(
     let providers = rrouter_gateway::provider_catalog::ProviderCatalog::load(&store)
         .await
         .map_err(|e| format!("load providers: {e}"))?;
+    let dispatcher = Arc::new(dispatcher_with(&config, &routing));
+    let refresher = match &redis {
+        Some(coord) => Arc::new(rrouter_auth::Refresher::with_lock_provider(
+            http.clone(),
+            Arc::clone(coord) as Arc<dyn rrouter_auth::RefreshLockProvider>,
+        )),
+        None => Arc::new(rrouter_auth::Refresher::new(http.clone())),
+    };
+    let counters = match &redis {
+        Some(coord) => rrouter_gateway::state::KeyCounters::with_redis(Arc::clone(coord)),
+        None => Default::default(),
+    };
+    if let Some(coord) = &redis {
+        dispatcher
+            .breaker()
+            .set_sync_hook(Some(coord.breaker_hook()));
+        coord.spawn_breaker_sync(dispatcher.breaker_arc());
+    }
     let state = Arc::new(AppState {
         store,
         catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
+        refresher,
         planner: Arc::new(rrouter_router::Planner::with_free_rotation(
             rrouter_router::FreeRotation::new(),
         )),
-        dispatcher: Arc::new(dispatcher_with(&config, &routing)),
+        dispatcher,
         http,
         proxy_clients: Default::default(),
-        config: rrouter_gateway::config::ConfigSnapshot::new(config.clone()).with_routing(routing),
+        config: rrouter_gateway::config::ConfigSnapshot::new(config.clone())
+            .with_routing(routing)
+            .with_ha(ha),
         started: Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
+        counters,
         envelope_drops: Default::default(),
         providers: std::sync::RwLock::new(providers),
         concurrency: std::sync::RwLock::new(concurrency_for(config.max_concurrency)),
@@ -671,10 +791,11 @@ async fn serve(
     );
 
     let stop = Arc::new(tokio::sync::Notify::new());
-    let mut webhooks = rrouter_gateway::webhooks::spawn(
+    let mut webhooks = rrouter_gateway::webhooks::spawn_with_coord(
         Arc::clone(&state.store),
         state.http.clone(),
         Arc::clone(&stop),
+        state.redis().cloned(),
     );
     let graceful = {
         let stop = Arc::clone(&stop);

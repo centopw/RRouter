@@ -49,6 +49,8 @@ hyper-util = { version = "0.1", features = ["server-auto", "service", "tokio"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rusqlite = { version = "0.41", features = ["bundled"] }
+postgres = "0.19"
+redis = { version = "1.8", default-features = false, features = ["tokio-comp", "connection-manager", "script", "aio"] }
 aes-gcm = "0.10"
 # Qoder COSY signing: AES-128-CBC payload, RSA PKCS#1 v1.5 key wrap, MD5 signature.
 # `rsa` is pinned to 0.10 because 0.9 is RUSTSEC-2023-0071 (Marvin attack).

@@ -5,8 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, params_from_iter, Connection as Sql, OptionalExtension, Row};
+use rusqlite::{params, Connection as Sql};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -15,8 +14,11 @@ use rrouter_core::{Error, Result};
 
 use crate::teams::Team;
 
+use crate::backend::{ConnGuard, DbRow, DbTx, DbValue, PgPool, StoreBackendKind};
 use crate::crypto::Cipher;
+use crate::db_params;
 use crate::migrations;
+use crate::pg_migrations;
 use crate::read_pool::ReadPool;
 use crate::writer::{Writer, WRITER_QUEUE};
 use rrouter_auth::{CredentialStore, Credentials};
@@ -983,17 +985,29 @@ pub struct UsageBucket {
 }
 
 #[derive(Clone)]
+enum StoreInner {
+    Sqlite {
+        conn: Arc<Mutex<Sql>>,
+        readers: Option<Arc<ReadPool>>,
+    },
+    Postgres {
+        pool: Arc<PgPool>,
+    },
+}
+
+#[derive(Clone)]
 pub struct Store {
-    conn: Arc<Mutex<Sql>>,
+    inner: StoreInner,
     cipher: Arc<Cipher>,
     writer: Arc<Writer>,
-    readers: Option<Arc<ReadPool>>,
     config_generation: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for Store {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Store").finish_non_exhaustive()
+        f.debug_struct("Store")
+            .field("backend", &self.backend_kind())
+            .finish_non_exhaustive()
     }
 }
 
@@ -1017,6 +1031,37 @@ impl Store {
         Self::open_with(path, cipher, readers)
     }
 
+    pub fn open_postgres(
+        url: &str,
+        master_key: Option<String>,
+        max_connections: usize,
+    ) -> Result<Self> {
+        let raw_key = master_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                Error::Store(
+                    "RROUTER_MASTER_KEY is required when using Postgres so every replica shares \
+                     one credential encryption key"
+                        .into(),
+                )
+            })?;
+        let cipher = Cipher::from_hex(raw_key)?;
+        let pool = PgPool::open(url, max_connections)?;
+        {
+            let mut client = pool.lease()?;
+            client.with_client(pg_migrations::migrate)?;
+        }
+        let writer = Writer::start_postgres(Arc::clone(&pool), WRITER_QUEUE);
+        Ok(Self {
+            inner: StoreInner::Postgres { pool },
+            cipher: Arc::new(cipher),
+            writer,
+            config_generation: Arc::new(AtomicU64::new(0)),
+        })
+    }
+
     pub fn open_in_memory() -> Result<Self> {
         crate::read_pool::init_memstatus();
         let mut key = [0u8; 32];
@@ -1032,10 +1077,9 @@ impl Store {
         let conn = Arc::new(Mutex::new(conn));
         let writer = Writer::start(conn.clone(), queue);
         Self {
-            conn,
+            inner: StoreInner::Sqlite { conn, readers },
             cipher: Arc::new(cipher),
             writer,
-            readers,
             config_generation: Arc::new(AtomicU64::new(0)),
         }
     }
@@ -1066,8 +1110,22 @@ impl Store {
         Ok(Self::assemble(conn, cipher, WRITER_QUEUE, readers))
     }
 
+    pub fn is_postgres(&self) -> bool {
+        matches!(self.inner, StoreInner::Postgres { .. })
+    }
+
+    pub fn backend_kind(&self) -> StoreBackendKind {
+        match self.inner {
+            StoreInner::Sqlite { .. } => StoreBackendKind::Sqlite,
+            StoreInner::Postgres { .. } => StoreBackendKind::Postgres,
+        }
+    }
+
     pub fn read_pool_size(&self) -> usize {
-        self.readers.as_ref().map_or(0, |pool| pool.size())
+        match &self.inner {
+            StoreInner::Sqlite { readers, .. } => readers.as_ref().map_or(0, |pool| pool.size()),
+            StoreInner::Postgres { pool } => pool.size(),
+        }
     }
 
     pub fn config_generation(&self) -> u64 {
@@ -1087,7 +1145,65 @@ impl Store {
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Sql> {
-        self.conn.lock().unwrap_or_else(|p| p.into_inner())
+        match &self.inner {
+            StoreInner::Sqlite { conn, .. } => conn.lock().unwrap_or_else(|p| p.into_inner()),
+            StoreInner::Postgres { .. } => {
+                panic!("Store::conn() called on Postgres backend; use db_conn()")
+            }
+        }
+    }
+
+    pub(crate) fn db_conn(&self) -> Result<ConnGuard<'_>> {
+        match &self.inner {
+            StoreInner::Sqlite { conn, .. } => Ok(ConnGuard::Sqlite(
+                conn.lock().unwrap_or_else(|p| p.into_inner()),
+            )),
+            StoreInner::Postgres { pool } => Ok(ConnGuard::Postgres(pool.lease()?)),
+        }
+    }
+
+    pub(crate) fn read_conn(&self) -> Result<ConnGuard<'_>> {
+        match &self.inner {
+            StoreInner::Sqlite {
+                readers: Some(pool),
+                ..
+            } => Ok(ConnGuard::SqliteRead(pool.lease())),
+            StoreInner::Sqlite {
+                conn,
+                readers: None,
+            } => Ok(ConnGuard::Sqlite(
+                conn.lock().unwrap_or_else(|p| p.into_inner()),
+            )),
+            StoreInner::Postgres { pool } => Ok(ConnGuard::Postgres(pool.lease()?)),
+        }
+    }
+
+    pub async fn get_kv_setting(&self, key: &str) -> Result<Option<String>> {
+        let key_owned = key.to_string();
+        db(self, move |s| {
+            let mut conn = s.read_conn()?;
+            conn.query_optional(
+                "SELECT value FROM kv_settings WHERE key = ?1",
+                crate::db_params![key_owned],
+                |r| r.get(0),
+            )
+        })
+        .await
+    }
+
+    pub async fn set_kv_setting(&self, key: &str, value: &str) -> Result<()> {
+        let key_owned = key.to_string();
+        let value_owned = value.to_string();
+        db(self, move |s| {
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO kv_settings (key, value) VALUES (?1, ?2) \
+                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                crate::db_params![key_owned, value_owned],
+            )?;
+            Ok(())
+        })
+        .await
     }
 
     pub async fn drain(&self) -> Result<()> {
@@ -1111,24 +1227,22 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let quota = &quota_owned;
 
-            s.conn()
-                .execute(
-                    "INSERT INTO account_quotas \
+            s.db_conn()?.execute(
+                "INSERT INTO account_quotas \
                  (connection_id, window, max_requests, max_tokens, max_cost_micros, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6) \
                  ON CONFLICT(connection_id) DO UPDATE SET window = excluded.window, \
                  max_requests = excluded.max_requests, max_tokens = excluded.max_tokens, \
                  max_cost_micros = excluded.max_cost_micros, updated_at = excluded.updated_at",
-                    params![
-                        quota.connection_id.to_string(),
-                        quota.window.as_str(),
-                        quota.max_requests.min(i64::MAX as u64) as i64,
-                        quota.max_tokens.min(i64::MAX as u64) as i64,
-                        quota.max_cost_micros.min(i64::MAX as u64) as i64,
-                        now(),
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    quota.connection_id.to_string(),
+                    quota.window.as_str(),
+                    quota.max_requests.min(i64::MAX as u64) as i64,
+                    quota.max_tokens.min(i64::MAX as u64) as i64,
+                    quota.max_cost_micros.min(i64::MAX as u64) as i64,
+                    now(),
+                ],
+            )?;
             s.bump_config();
             Ok(())
         })
@@ -1137,12 +1251,10 @@ impl Store {
 
     pub async fn clear_account_quota(&self, id: Uuid) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            s.conn()
-                .execute(
-                    "DELETE FROM account_quotas WHERE connection_id = ?1",
-                    params![id.to_string()],
-                )
-                .map_err(migrations::db_err)?;
+            s.db_conn()?.execute(
+                "DELETE FROM account_quotas WHERE connection_id = ?1",
+                db_params![id.to_string()],
+            )?;
             s.bump_config();
             Ok(())
         })
@@ -1150,25 +1262,21 @@ impl Store {
     }
 
     pub async fn account_quotas(&self) -> Result<Vec<AccountQuota>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<AccountQuota>> {
-            let mut stmt = conn
-                .prepare_cached(
-                    "SELECT connection_id, window, max_requests, max_tokens, max_cost_micros \
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<AccountQuota>> {
+            conn.query_all(
+                "SELECT connection_id, window, max_requests, max_tokens, max_cost_micros \
                  FROM account_quotas ORDER BY connection_id",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+                db_params![],
+                |r| {
                     Ok(AccountQuota {
-                        connection_id: Uuid::parse_str(&r.get::<_, String>(0)?).unwrap_or_default(),
-                        window: BudgetWindow::from_stored(&r.get::<_, String>(1)?),
-                        max_requests: r.get::<_, i64>(2)?.max(0) as u64,
-                        max_tokens: r.get::<_, i64>(3)?.max(0) as u64,
-                        max_cost_micros: r.get::<_, i64>(4)?.max(0) as u64,
+                        connection_id: Uuid::parse_str(&r.get::<String>(0)?).unwrap_or_default(),
+                        window: BudgetWindow::from_stored(&r.get::<String>(1)?),
+                        max_requests: r.get::<i64>(2)?.max(0) as u64,
+                        max_tokens: r.get::<i64>(3)?.max(0) as u64,
+                        max_cost_micros: r.get::<i64>(4)?.max(0) as u64,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -1177,29 +1285,27 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, AccountUsage>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, AccountUsage>> {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT connection_id, count(*), sum(input_tokens + output_tokens + \
-                 cache_read_tokens + cache_write_tokens), sum(cost_micros) FROM usage \
-                 WHERE connection_id IS NOT NULL AND ts >= ?1 GROUP BY connection_id",
-                    )
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![since.unwrap_or(i64::MIN)], |r| {
+                let rows = conn.query_all(
+                    "SELECT connection_id, count(*), \
+                     CAST(COALESCE(sum(input_tokens + output_tokens + \
+                     cache_read_tokens + cache_write_tokens), 0) AS BIGINT), \
+                     CAST(COALESCE(sum(cost_micros), 0) AS BIGINT) FROM usage \
+                     WHERE connection_id IS NOT NULL AND ts >= ?1 GROUP BY connection_id",
+                    db_params![since.unwrap_or(i64::MIN)],
+                    |r| {
                         Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, i64>(1)?,
-                            r.get::<_, Option<i64>>(2)?.unwrap_or(0),
-                            r.get::<_, Option<i64>>(3)?.unwrap_or(0),
+                            r.get::<String>(0)?,
+                            r.get::<i64>(1)?,
+                            r.get::<i64>(2)?,
+                            r.get::<i64>(3)?,
                         ))
-                    })
-                    .map_err(migrations::db_err)?;
+                    },
+                )?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, requests, tokens, cost_micros) = row.map_err(migrations::db_err)?;
+                for (raw, requests, tokens, cost_micros) in rows {
                     let Ok(id) = Uuid::parse_str(&raw) else {
                         continue;
                     };
@@ -1309,13 +1415,12 @@ impl Store {
             let now = now();
             let email = credentials.account_label.clone();
             {
-                let conn = s.conn();
-                conn.execute(
+                s.db_conn()?.execute(
                     "INSERT INTO connections \
-                 (id, provider, auth_type, name, email, priority, is_active, data, backoff_level, \
-                  created_at, updated_at, team_id, owner_user_id) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, 0, 1, ?6, 0, ?7, ?7, ?8, ?9)",
-                    params![
+                     (id, provider, auth_type, name, email, priority, is_active, data, backoff_level, \
+                      created_at, updated_at, team_id, owner_user_id) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, 0, 1, ?6, 0, ?7, ?7, ?8, ?9)",
+                    db_params![
                         id.to_string(),
                         provider,
                         auth_type,
@@ -1326,8 +1431,7 @@ impl Store {
                         team_id.map(|t| t.to_string()),
                         owner_user_id.map(|u| u.to_string())
                     ],
-                )
-                .map_err(migrations::db_err)?;
+                )?;
             }
             s.bump_config();
             s.get_connection(id)
@@ -1349,19 +1453,16 @@ impl Store {
             }
         }
         crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE connections SET team_id = ?2, owner_user_id = ?3, updated_at = ?4 \
+            let n = s.db_conn()?.execute(
+                "UPDATE connections SET team_id = ?2, owner_user_id = ?3, updated_at = ?4 \
                  WHERE id = ?1",
-                    params![
-                        id.to_string(),
-                        team_id.map(|t| t.to_string()),
-                        owner_user_id.map(|u| u.to_string()),
-                        now()
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    id.to_string(),
+                    team_id.map(|t| t.to_string()),
+                    owner_user_id.map(|u| u.to_string()),
+                    now()
+                ],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1372,16 +1473,12 @@ impl Store {
     }
 
     pub async fn get_connection(&self, id: Uuid) -> Result<Option<Connection>> {
-        crate::store::db_read(self, move |s, conn| -> Result<Option<Connection>> {
-            let mut stmt = conn
-                .prepare_cached(&format!(
-                    "SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"
-                ))
-                .map_err(migrations::db_err)?;
-            let blob = stmt
-                .query_row(params![id.to_string()], row_to_connection)
-                .optional()
-                .map_err(migrations::db_err)?;
+        crate::store::db_read_conn(self, move |s, conn| -> Result<Option<Connection>> {
+            let blob = conn.query_optional(
+                &format!("SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"),
+                db_params![id.to_string()],
+                row_to_connection,
+            )?;
             blob.map(|raw| s.decode(raw)).transpose()
         })
         .await
@@ -1398,44 +1495,34 @@ impl Store {
         provider: Option<&str>,
     ) -> Result<Vec<Connection>> {
         let provider_owned = provider.map(str::to_owned);
-        crate::store::db_read(self, move |s, conn| -> Result<Vec<Connection>> {
+        crate::store::db_read_conn(self, move |s, conn| -> Result<Vec<Connection>> {
             let provider = provider_owned.as_deref();
 
-            let raws = {
-                let mut where_: Vec<String> = Vec::new();
-                let mut args: Vec<SqlValue> = Vec::new();
-                if let Some(provider) = provider {
-                    args.push(SqlValue::Text(provider.to_string()));
-                    where_.push(format!("provider = ?{}", args.len()));
-                }
-                if let ConnectionScope::Team(team) = scope {
-                    args.push(SqlValue::Text(team.to_string()));
-                    where_.push(format!("team_id = ?{}", args.len()));
-                }
-                let filter = if where_.is_empty() {
-                    String::new()
-                } else {
-                    format!(" WHERE {}", where_.join(" AND "))
-                };
-                let order = if provider.is_some() {
-                    " ORDER BY priority ASC, created_at ASC"
-                } else {
-                    " ORDER BY provider ASC, priority ASC, created_at ASC"
-                };
-                let mut stmt = conn
-                    .prepare_cached(&format!(
-                        "SELECT {CONN_COLUMNS} FROM connections{filter}{order}"
-                    ))
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params_from_iter(args.iter()), row_to_connection)
-                    .map_err(migrations::db_err)?;
-                let mut out = Vec::new();
-                for r in rows {
-                    out.push(r.map_err(migrations::db_err)?);
-                }
-                out
+            let mut where_: Vec<String> = Vec::new();
+            let mut args: Vec<DbValue> = Vec::new();
+            if let Some(provider) = provider {
+                args.push(DbValue::Text(provider.to_string()));
+                where_.push(format!("provider = ?{}", args.len()));
+            }
+            if let ConnectionScope::Team(team) = scope {
+                args.push(DbValue::Text(team.to_string()));
+                where_.push(format!("team_id = ?{}", args.len()));
+            }
+            let filter = if where_.is_empty() {
+                String::new()
+            } else {
+                format!(" WHERE {}", where_.join(" AND "))
             };
+            let order = if provider.is_some() {
+                " ORDER BY priority ASC, created_at ASC"
+            } else {
+                " ORDER BY provider ASC, priority ASC, created_at ASC"
+            };
+            let raws = conn.query_all(
+                &format!("SELECT {CONN_COLUMNS} FROM connections{filter}{order}"),
+                &args,
+                row_to_connection,
+            )?;
             raws.into_iter().map(|raw| s.decode(raw)).collect()
         })
         .await
@@ -1444,18 +1531,14 @@ impl Store {
     pub async fn merge_credentials(&self, id: Uuid, patch: Credentials) -> Result<Connection> {
         crate::store::db_async(self, move |s| async move {
             {
-                let mut conn = s.conn();
-                let tx = conn
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                    .map_err(migrations::db_err)?;
+                let mut conn = s.db_conn()?;
+                let mut tx = conn.transaction()?;
                 let raw = tx
-                    .query_row(
+                    .query_optional(
                         &format!("SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"),
-                        params![id.to_string()],
+                        db_params![id.to_string()],
                         row_to_connection,
-                    )
-                    .optional()
-                    .map_err(migrations::db_err)?
+                    )?
                     .ok_or_else(|| Error::NotFound(format!("connection {id}")))?;
 
                 let mut merged = s.decode(raw)?.credentials;
@@ -1464,16 +1547,14 @@ impl Store {
                 if let Some(label) = merged.account_label.clone() {
                     tx.execute(
                         "UPDATE connections SET email = ?2, updated_at = ?3 WHERE id = ?1",
-                        params![id.to_string(), label, now()],
-                    )
-                    .map_err(migrations::db_err)?;
+                        db_params![id.to_string(), label, now()],
+                    )?;
                 }
                 tx.execute(
                     "UPDATE connections SET data = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id.to_string(), blob, now()],
-                )
-                .map_err(migrations::db_err)?;
-                tx.commit().map_err(migrations::db_err)?;
+                    db_params![id.to_string(), blob, now()],
+                )?;
+                tx.commit()?;
             }
             s.bump_config();
             s.get_connection(id)
@@ -1494,23 +1575,18 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let last_error = last_error_owned.as_deref();
 
-            let conn = s.conn();
             let now = now();
-            let mut stmt = conn
-            .prepare(
+            let n = s.db_conn()?.execute(
                 "UPDATE connections SET backoff_level = ?2, last_error = ?3, last_error_code = ?4, \
                  last_error_at = ?5, updated_at = ?5 WHERE id = ?1",
-            )
-            .map_err(migrations::db_err)?;
-            let n = stmt
-                .execute(params![
+                db_params![
                     id.to_string(),
                     backoff_level,
                     last_error,
-                    code,
+                    code.map(i64::from),
                     now
-                ])
-                .map_err(migrations::db_err)?;
+                ],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1533,18 +1609,13 @@ impl Store {
             let refusal = refusal_owned.as_str();
             let reason = reason_owned.as_deref();
 
-            let conn = s.conn();
             let now = now();
-            let mut stmt = conn
-                .prepare(
-                    "UPDATE connections SET is_active = 0, refusal = ?2, backoff_level = 0, \
+            let n = s.db_conn()?.execute(
+                "UPDATE connections SET is_active = 0, refusal = ?2, backoff_level = 0, \
                  last_error = ?3, last_error_code = ?4, last_error_at = ?5, updated_at = ?5 \
                  WHERE id = ?1",
-                )
-                .map_err(migrations::db_err)?;
-            let n = stmt
-                .execute(params![id.to_string(), refusal, reason, code, now])
-                .map_err(migrations::db_err)?;
+                db_params![id.to_string(), refusal, reason, code.map(i64::from), now],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1567,31 +1638,27 @@ impl Store {
             let refusal = refusal_owned.as_str();
             let reason = reason_owned.as_deref();
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             let reason = match reason.map(str::trim).filter(|text| !text.is_empty()) {
                 Some(text) => format!("{refusal}: {text}"),
                 None => refusal.to_string(),
             };
             let now = now();
-            let n = conn
-            .execute(
+            let n = conn.execute(
                 "UPDATE connections SET last_error = ?2, last_error_code = ?3, last_error_at = ?4, \
                  updated_at = ?4 WHERE id = ?1 \
-                 AND (last_error IS NOT ?2 OR last_error_code IS NOT ?3)",
-                params![id.to_string(), reason, code, now],
-            )
-            .map_err(migrations::db_err)?;
+                 AND (last_error IS DISTINCT FROM ?2 OR last_error_code IS DISTINCT FROM ?3)",
+                db_params![id.to_string(), reason.as_str(), code.map(i64::from), now],
+            )?;
             if n > 0 {
                 return Ok(());
             }
             let exists = conn
-                .query_row(
+                .query_optional(
                     "SELECT 1 FROM connections WHERE id = ?1",
-                    params![id.to_string()],
+                    db_params![id.to_string()],
                     |_| Ok(()),
-                )
-                .optional()
-                .map_err(migrations::db_err)?
+                )?
                 .is_some();
             if !exists {
                 return Err(Error::NotFound(format!("connection {id}")));
@@ -1604,13 +1671,10 @@ impl Store {
 
     pub async fn set_connection_priority(&self, id: Uuid, priority: i32) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE connections SET priority = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id.to_string(), priority, now()],
-                )
-                .map_err(migrations::db_err)?;
+            let n = s.db_conn()?.execute(
+                "UPDATE connections SET priority = ?2, updated_at = ?3 WHERE id = ?1",
+                db_params![id.to_string(), i64::from(priority), now()],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1633,13 +1697,10 @@ impl Store {
                     )));
                 }
             }
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE connections SET name = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id.to_string(), name, now()],
-                )
-                .map_err(migrations::db_err)?;
+            let n = s.db_conn()?.execute(
+                "UPDATE connections SET name = ?2, updated_at = ?3 WHERE id = ?1",
+                db_params![id.to_string(), name, now()],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1657,18 +1718,14 @@ impl Store {
     ) -> Result<Connection> {
         crate::store::db_async(self, move |s| async move {
             {
-                let mut conn = s.conn();
-                let tx = conn
-                    .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                    .map_err(migrations::db_err)?;
+                let mut conn = s.db_conn()?;
+                let mut tx = conn.transaction()?;
                 let raw = tx
-                    .query_row(
+                    .query_optional(
                         &format!("SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"),
-                        params![id.to_string()],
+                        db_params![id.to_string()],
                         row_to_connection,
-                    )
-                    .optional()
-                    .map_err(migrations::db_err)?
+                    )?
                     .ok_or_else(|| Error::NotFound(format!("connection {id}")))?;
                 let mut merged = s.decode(raw)?.credentials;
                 merged.free_mode = free_mode;
@@ -1676,10 +1733,9 @@ impl Store {
                 let blob = s.seal(&id, &merged)?;
                 tx.execute(
                     "UPDATE connections SET data = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id.to_string(), blob, now()],
-                )
-                .map_err(migrations::db_err)?;
-                tx.commit().map_err(migrations::db_err)?;
+                    db_params![id.to_string(), blob, now()],
+                )?;
+                tx.commit()?;
             }
             s.bump_config();
             s.get_connection(id)
@@ -1691,13 +1747,10 @@ impl Store {
 
     pub async fn set_connection_weight(&self, id: Uuid, weight: u32) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE connections SET weight = ?2, updated_at = ?3 WHERE id = ?1",
-                    params![id.to_string(), weight.clamp(MIN_WEIGHT, MAX_WEIGHT), now()],
-                )
-                .map_err(migrations::db_err)?;
+            let n = s.db_conn()?.execute(
+                "UPDATE connections SET weight = ?2, updated_at = ?3 WHERE id = ?1",
+                db_params![id.to_string(), weight.clamp(MIN_WEIGHT, MAX_WEIGHT), now()],
+            )?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
@@ -1709,35 +1762,31 @@ impl Store {
 
     pub async fn record_connection_latency(&self, id: Uuid, latency_ms: u32) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            conn.execute(
+            s.db_conn()?.execute(
                 "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
-             VALUES (?1, ?2, ?3) \
-             ON CONFLICT(connection_id) DO UPDATE SET \
-               ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
-                                 excluded.ewma_latency_ms * 0.2, \
-               updated_at = excluded.updated_at",
-                params![id.to_string(), f64::from(latency_ms), now()],
-            )
-            .map_err(migrations::db_err)?;
+                 VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(connection_id) DO UPDATE SET \
+                   ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
+                                     excluded.ewma_latency_ms * 0.2, \
+                   updated_at = excluded.updated_at",
+                db_params![id.to_string(), f64::from(latency_ms), now()],
+            )?;
             Ok(())
         })
         .await
     }
 
     pub async fn connection_latencies(&self) -> Result<std::collections::HashMap<Uuid, f64>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, f64>> {
-                let mut stmt = conn
-                    .prepare("SELECT connection_id, ewma_latency_ms FROM connection_stats")
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, f64>(1)?)))
-                    .map_err(migrations::db_err)?;
+                let rows = conn.query_all(
+                    "SELECT connection_id, ewma_latency_ms FROM connection_stats",
+                    db_params![],
+                    |r| Ok((r.get::<String>(0)?, r.get::<f64>(1)?)),
+                )?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, ewma) = row.map_err(migrations::db_err)?;
+                for (raw, ewma) in rows {
                     if let Ok(id) = Uuid::parse_str(&raw) {
                         out.insert(id, ewma);
                     }
@@ -1749,36 +1798,30 @@ impl Store {
     }
 
     pub async fn set_connection_active(&self, id: Uuid, active: bool) -> Result<()> {
-        crate::store::db(self, move |s| ->Result<()> {
-            let conn = s.conn();
+        crate::store::db(self, move |s| -> Result<()> {
             let sql = if active {
                 "UPDATE connections SET is_active = 1, refusal = NULL, updated_at = ?2 WHERE id = ?1"
             } else {
                 "UPDATE connections SET is_active = 0, updated_at = ?2 WHERE id = ?1"
             };
-            let n = conn
-                .execute(sql, params![id.to_string(), now()])
-                .map_err(migrations::db_err)?;
+            let n = s.db_conn()?.execute(sql, db_params![id.to_string(), now()])?;
             if n == 0 {
                 return Err(Error::NotFound(format!("connection {id}")));
             }
             s.bump_config();
             Ok(())
-        }).await
+        })
+        .await
     }
 
     pub async fn delete_connection(&self, id: Uuid) -> Result<bool> {
         crate::store::db(self, move |s| -> Result<bool> {
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let n = tx
-                .execute(
-                    "DELETE FROM connections WHERE id = ?1",
-                    params![id.to_string()],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let n = tx.execute(
+                "DELETE FROM connections WHERE id = ?1",
+                db_params![id.to_string()],
+            )?;
             if n == 0 {
                 return Ok(false);
             }
@@ -1790,11 +1833,10 @@ impl Store {
             ] {
                 tx.execute(
                     &format!("DELETE FROM {table} WHERE connection_id = ?1"),
-                    params![id.to_string()],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![id.to_string()],
+                )?;
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             s.bump_config();
             Ok(true)
         })
@@ -1894,22 +1936,20 @@ impl Store {
             let key_hash = hash_api_key(&plaintext);
             let id = Uuid::new_v4();
             let created_at = now();
-            let conn = s.conn();
-            conn.execute(
+            s.db_conn()?.execute(
                 "INSERT INTO api_keys \
-             (id, key_hash, name, is_active, created_at, team_id, owner_user_id, default_group) \
-             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
-                params![
+                 (id, key_hash, name, is_active, created_at, team_id, owner_user_id, default_group) \
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
+                db_params![
                     id.to_string(),
-                    key_hash,
+                    key_hash.as_str(),
                     name,
                     created_at,
                     team_id.map(|t| t.to_string()),
                     owner_user_id.map(|u| u.to_string()),
                     default_group.as_deref(),
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             Ok((
                 plaintext,
                 ApiKey {
@@ -1952,18 +1992,15 @@ impl Store {
                     "only a system key kind can be ensured".into(),
                 ));
             }
-            let conn = s.conn();
-            let existing: Option<(ApiKey, Option<Vec<u8>>)> = conn
-                .query_row(
-                    &format!(
-                        "SELECT {}, sealed_secret FROM api_keys WHERE kind = ?1",
-                        Self::KEY_COLUMNS
-                    ),
-                    params![kind.as_str()],
-                    |r| Ok((row_to_api_key(r)?, r.get(19)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let existing: Option<(ApiKey, Option<Vec<u8>>)> = conn.query_optional(
+                &format!(
+                    "SELECT {}, sealed_secret FROM api_keys WHERE kind = ?1",
+                    Self::KEY_COLUMNS
+                ),
+                db_params![kind.as_str()],
+                |r| Ok((row_to_api_key(r)?, r.get(19)?)),
+            )?;
             if let Some((key, sealed)) = existing {
                 let sealed = sealed.ok_or_else(|| {
                     Error::Store(format!("system key {} has no sealed secret", key.id))
@@ -1985,25 +2022,22 @@ impl Store {
             let sealed = s.cipher.seal(id.as_bytes(), plaintext.as_bytes())?;
             let created_at = now();
             conn.execute(
-            "INSERT INTO api_keys (id, key_hash, name, is_active, created_at, kind, sealed_secret) \
-             VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
-            params![
-                id.to_string(),
-                key_hash,
-                name,
-                created_at,
-                kind.as_str(),
-                sealed
-            ],
-        )
-        .map_err(migrations::db_err)?;
-            let key = conn
-                .query_row(
-                    &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
-                    params![id.to_string()],
-                    row_to_api_key,
-                )
-                .map_err(migrations::db_err)?;
+                "INSERT INTO api_keys (id, key_hash, name, is_active, created_at, kind, sealed_secret) \
+                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6)",
+                db_params![
+                    id.to_string(),
+                    key_hash.as_str(),
+                    name,
+                    created_at,
+                    kind.as_str(),
+                    sealed
+                ],
+            )?;
+            let key = conn.query_row(
+                &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
+                db_params![id.to_string()],
+                row_to_api_key,
+            )?;
             Ok((plaintext, key, true))
         })
         .await
@@ -2011,7 +2045,7 @@ impl Store {
 
     pub async fn verify_api_key(&self, presented: &str) -> Result<Option<ApiKey>> {
         let presented_owned = presented.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<ApiKey>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ApiKey>> {
             let presented = presented_owned.as_str();
 
             let presented = presented.trim();
@@ -2019,67 +2053,53 @@ impl Store {
                 return Ok(None);
             }
             let hash = hash_api_key(presented);
-            let mut stmt = conn
-                .prepare_cached(&format!(
+            conn.query_optional(
+                &format!(
                     "SELECT {} FROM api_keys WHERE key_hash = ?1",
                     Self::KEY_COLUMNS
-                ))
-                .map_err(migrations::db_err)?;
-            stmt.query_row(params![hash], row_to_api_key)
-                .optional()
-                .map_err(migrations::db_err)
+                ),
+                db_params![hash],
+                row_to_api_key,
+            )
         })
         .await
     }
 
     pub async fn list_api_keys(&self) -> Result<Vec<ApiKey>> {
-        crate::store::db(self, move |s| -> Result<Vec<ApiKey>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ApiKey>> {
+            conn.query_all(
+                &format!(
                     "SELECT {} FROM api_keys ORDER BY created_at ASC",
                     Self::KEY_COLUMNS
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], row_to_api_key)
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                ),
+                db_params![],
+                row_to_api_key,
+            )
         })
         .await
     }
 
     pub async fn list_api_keys_in_team(&self, team_id: Uuid) -> Result<Vec<ApiKey>> {
-        crate::store::db(self, move |s| -> Result<Vec<ApiKey>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ApiKey>> {
+            conn.query_all(
+                &format!(
                     "SELECT {} FROM api_keys WHERE team_id = ?1 ORDER BY created_at ASC",
                     Self::KEY_COLUMNS
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![team_id.to_string()], row_to_api_key)
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                ),
+                db_params![team_id.to_string()],
+                row_to_api_key,
+            )
         })
         .await
     }
 
     pub async fn touch_api_key_last_used(&self, id: Uuid, now: i64) -> Result<bool> {
         crate::store::db(self, move |s| -> Result<bool> {
-            let n = s
-                .conn()
-                .execute(
-                    "UPDATE api_keys SET last_used_at = ?2 \
+            let n = s.db_conn()?.execute(
+                "UPDATE api_keys SET last_used_at = ?2 \
                  WHERE id = ?1 AND (last_used_at = 0 OR last_used_at <= ?2 - 60)",
-                    params![id.to_string(), now],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![id.to_string(), now],
+            )?;
             Ok(n > 0)
         })
         .await
@@ -2092,76 +2112,60 @@ impl Store {
             }
         }
         crate::store::db(self, move |s| -> Result<bool> {
-            let n = s
-                .conn()
-                .execute(
-                    "UPDATE api_keys SET team_id = ?2 WHERE id = ?1",
-                    params![id.to_string(), team_id.map(|t| t.to_string())],
-                )
-                .map_err(migrations::db_err)?;
+            let n = s.db_conn()?.execute(
+                "UPDATE api_keys SET team_id = ?2 WHERE id = ?1",
+                db_params![id.to_string(), team_id.map(|t| t.to_string())],
+            )?;
             Ok(n > 0)
         })
         .await
     }
 
     pub async fn key_team(&self, id: Uuid) -> Result<Option<Uuid>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<Uuid>> {
-            let raw: Option<Option<String>> = conn
-                .query_row(
-                    "SELECT team_id FROM api_keys WHERE id = ?1",
-                    params![id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Uuid>> {
+            let raw: Option<Option<String>> = conn.query_optional(
+                "SELECT team_id FROM api_keys WHERE id = ?1",
+                db_params![id.to_string()],
+                |r| r.get(0),
+            )?;
             Ok(raw.flatten().and_then(|raw| Uuid::parse_str(&raw).ok()))
         })
         .await
     }
 
     pub async fn key_team_row(&self, key_id: Uuid) -> Result<Option<Team>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<Team>> {
-            conn.query_row(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Team>> {
+            conn.query_optional(
                 "SELECT t.id, t.name, t.created_at, t.budget_tokens, t.budget_micros, \
                         t.budget_window, t.allowed_models \
                  FROM teams t JOIN api_keys k ON k.team_id = t.id WHERE k.id = ?1",
-                params![key_id.to_string()],
+                db_params![key_id.to_string()],
                 |r| {
                     Ok(Team {
                         id: uuid_col(r.get(0)?)?,
                         name: r.get(1)?,
                         created_at: r.get(2)?,
-                        budget_tokens: r.get_u64(3)?,
-                        budget_micros: r.get_u64(4)?,
-                        budget_window: BudgetWindow::from_stored(&r.get::<_, String>(5)?),
-                        allowed_models: crate::teams::decode_allowlist(r.get(6)?, 6)?,
+                        budget_tokens: r.get(3)?,
+                        budget_micros: r.get(4)?,
+                        budget_window: BudgetWindow::from_stored(&r.get::<String>(5)?),
+                        allowed_models: crate::teams::decode_allowlist_db(r.get(6)?)?,
                     })
                 },
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn key_teams(&self) -> Result<std::collections::HashMap<Uuid, Option<Uuid>>> {
-        crate::store::db(
+        crate::store::db_read_conn(
             self,
-            move |s| -> Result<std::collections::HashMap<Uuid, Option<Uuid>>> {
-                let conn = s.conn();
-                let mut stmt = conn
-                    .prepare("SELECT id, team_id FROM api_keys")
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], |r| {
-                        let id: String = r.get(0)?;
-                        let team: Option<String> = r.get(1)?;
-                        Ok((id, team))
-                    })
-                    .map_err(migrations::db_err)?;
+            move |_s, conn| -> Result<std::collections::HashMap<Uuid, Option<Uuid>>> {
+                let rows =
+                    conn.query_all("SELECT id, team_id FROM api_keys", db_params![], |r| {
+                        Ok((r.get::<String>(0)?, r.get::<Option<String>>(1)?))
+                    })?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (id, team) = row.map_err(migrations::db_err)?;
+                for (id, team) in rows {
                     if let Ok(id) = Uuid::parse_str(&id) {
                         out.insert(id, team.and_then(|raw| Uuid::parse_str(&raw).ok()));
                     }
@@ -2173,14 +2177,12 @@ impl Store {
     }
 
     pub async fn get_api_key(&self, id: Uuid) -> Result<Option<ApiKey>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<ApiKey>> {
-            conn.query_row(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ApiKey>> {
+            conn.query_optional(
                 &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
-                params![id.to_string()],
+                db_params![id.to_string()],
                 row_to_api_key,
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
@@ -2190,16 +2192,12 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Option<ApiKey>> {
             let patch = &patch_owned;
 
-            let conn = s.conn();
-            let mut key: ApiKey = match conn
-                .query_row(
-                    &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
-                    params![id.to_string()],
-                    row_to_api_key,
-                )
-                .optional()
-                .map_err(migrations::db_err)?
-            {
+            let mut conn = s.db_conn()?;
+            let mut key: ApiKey = match conn.query_optional(
+                &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
+                db_params![id.to_string()],
+                row_to_api_key,
+            )? {
                 Some(k) => k,
                 None => return Ok(None),
             };
@@ -2230,10 +2228,10 @@ impl Store {
             };
             conn.execute(
                 "UPDATE api_keys SET is_active = ?2, rpm = ?3, tpm = ?4, budget_tokens = ?5, \
-             allowed_models = ?6, expires_at = ?7, budget_micros = ?8, budget_window = ?9, \
-             guardrails = ?10, scope = ?11, name = ?12, owner_user_id = ?13, \
-             default_group = ?14 WHERE id = ?1",
-                params![
+                 allowed_models = ?6, expires_at = ?7, budget_micros = ?8, budget_window = ?9, \
+                 guardrails = ?10, scope = ?11, name = ?12, owner_user_id = ?13, \
+                 default_group = ?14 WHERE id = ?1",
+                db_params![
                     id.to_string(),
                     key.is_active as i64,
                     key.rpm,
@@ -2245,12 +2243,11 @@ impl Store {
                     key.budget_window.as_str(),
                     guardrails,
                     key.scope.as_str(),
-                    key.name,
+                    key.name.as_deref(),
                     key.owner_user_id.map(|user| user.to_string()),
-                    key.default_group,
+                    key.default_group.as_deref(),
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             Ok(Some(key))
         })
         .await
@@ -2258,19 +2255,16 @@ impl Store {
 
     pub async fn delete_api_key(&self, id: Uuid) -> Result<bool> {
         crate::store::db(self, move |s| -> Result<bool> {
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "DELETE FROM api_keys WHERE id = ?1",
-                    params![id.to_string()],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "DELETE FROM api_keys WHERE id = ?1",
+                db_params![id.to_string()],
+            )?;
             if n > 0 {
                 conn.execute(
                     "DELETE FROM key_models WHERE key_id = ?1",
-                    params![id.to_string()],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![id.to_string()],
+                )?;
             }
             Ok(n > 0)
         })
@@ -2278,69 +2272,55 @@ impl Store {
     }
 
     pub async fn key_models(&self, key_id: Uuid) -> Result<Vec<KeyModel>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<KeyModel>> {
-            let mut stmt = conn
-            .prepare(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<KeyModel>> {
+            conn.query_all(
                 "SELECT from_ref, to_ref FROM key_models WHERE key_id = ?1 ORDER BY from_ref ASC",
-            )
-            .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![key_id.to_string()], |r| {
+                db_params![key_id.to_string()],
+                |r| {
                     Ok(KeyModel {
                         from: r.get(0)?,
                         to: r.get(1)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
 
     pub async fn key_model_target(&self, key_id: Uuid, from: &str) -> Result<Option<String>> {
         let from_owned = from.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<String>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<String>> {
             let from = from_owned.as_str();
 
-            conn.query_row(
+            conn.query_optional(
                 "SELECT to_ref FROM key_models WHERE key_id = ?1 AND from_ref = ?2",
-                params![key_id.to_string(), from],
+                db_params![key_id.to_string(), from],
                 |r| r.get(0),
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn key_models_all(&self) -> Result<std::collections::HashMap<Uuid, Vec<KeyModel>>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, Vec<KeyModel>>> {
-                let mut stmt = conn
-            .prepare(
-                "SELECT key_id, from_ref, to_ref FROM key_models ORDER BY key_id ASC, from_ref ASC",
-            )
-            .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], |r| {
+                let rows = conn.query_all(
+                    "SELECT key_id, from_ref, to_ref FROM key_models ORDER BY key_id ASC, from_ref ASC",
+                    db_params![],
+                    |r| {
                         Ok((
-                            r.get::<_, String>(0)?,
+                            r.get::<String>(0)?,
                             KeyModel {
                                 from: r.get(1)?,
                                 to: r.get(2)?,
                             },
                         ))
-                    })
-                    .map_err(migrations::db_err)?;
+                    },
+                )?;
                 let mut out: std::collections::HashMap<Uuid, Vec<KeyModel>> =
                     std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, model) = row.map_err(migrations::db_err)?;
+                for (raw, model) in rows {
                     if let Ok(id) = Uuid::parse_str(&raw) {
                         out.entry(id).or_default().push(model);
                     }
@@ -2356,54 +2336,42 @@ impl Store {
         crate::store::db(self, move |s| -> Result<bool> {
             let models = models_owned.as_slice();
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let exists: bool = tx
-                .query_row(
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let exists = tx
+                .query_optional(
                     "SELECT 1 FROM api_keys WHERE id = ?1",
-                    params![key_id.to_string()],
-                    |_| Ok(true),
-                )
-                .optional()
-                .map_err(migrations::db_err)?
-                .unwrap_or(false);
+                    db_params![key_id.to_string()],
+                    |_| Ok(()),
+                )?
+                .is_some();
             if !exists {
                 return Ok(false);
             }
             tx.execute(
                 "DELETE FROM key_models WHERE key_id = ?1",
-                params![key_id.to_string()],
-            )
-            .map_err(migrations::db_err)?;
-            {
-                let mut stmt = tx
-                    .prepare(
-                        "INSERT INTO key_models (key_id, from_ref, to_ref) VALUES (?1, ?2, ?3)",
-                    )
-                    .map_err(migrations::db_err)?;
-                for m in models {
-                    stmt.execute(params![key_id.to_string(), m.from, m.to])
-                        .map_err(migrations::db_err)?;
-                }
+                db_params![key_id.to_string()],
+            )?;
+            for m in models {
+                tx.execute(
+                    "INSERT INTO key_models (key_id, from_ref, to_ref) VALUES (?1, ?2, ?3)",
+                    db_params![key_id.to_string(), m.from.as_str(), m.to.as_str()],
+                )?;
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(true)
         })
         .await
     }
 
     pub async fn api_key_spend(&self, id: Uuid, since: Option<i64>) -> Result<u64> {
-        crate::store::db_read(self, move |_s, conn| -> Result<u64> {
-            let total: i64 = conn
-                .query_row(
-                    "SELECT COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + \
-                 cache_write_tokens), 0) FROM usage WHERE key_id = ?1 AND ts >= ?2",
-                    params![id.to_string(), since.unwrap_or(i64::MIN)],
-                    |r| r.get(0),
-                )
-                .map_err(migrations::db_err)?;
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<u64> {
+            let total: i64 = conn.query_row(
+                "SELECT CAST(COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + \
+                 cache_write_tokens), 0) AS BIGINT) FROM usage WHERE key_id = ?1 AND ts >= ?2",
+                db_params![id.to_string(), since.unwrap_or(i64::MIN)],
+                |r| r.get(0),
+            )?;
             Ok(total.max(0) as u64)
         })
         .await
@@ -2413,24 +2381,18 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT key_id, sum(input_tokens + output_tokens + cache_read_tokens + \
-                 cache_write_tokens) FROM usage WHERE key_id IS NOT NULL AND ts >= ?1 \
-                 GROUP BY key_id",
-                    )
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![since.unwrap_or(i64::MIN)], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                    })
-                    .map_err(migrations::db_err)?;
+                let rows = conn.query_all(
+                    "SELECT key_id, CAST(COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + \
+                     cache_write_tokens), 0) AS BIGINT) FROM usage WHERE key_id IS NOT NULL AND ts >= ?1 \
+                     GROUP BY key_id",
+                    db_params![since.unwrap_or(i64::MIN)],
+                    |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+                )?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, total) = row.map_err(migrations::db_err)?;
+                for (raw, total) in rows {
                     if let Ok(id) = Uuid::parse_str(&raw) {
                         out.insert(id, total.max(0) as u64);
                     }
@@ -2442,15 +2404,13 @@ impl Store {
     }
 
     pub async fn api_key_cost_spend(&self, id: Uuid, since: Option<i64>) -> Result<u64> {
-        crate::store::db_read(self, move |_s, conn| -> Result<u64> {
-            let total: i64 = conn
-                .query_row(
-                    "SELECT COALESCE(sum(cost_micros), 0) FROM usage \
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<u64> {
+            let total: i64 = conn.query_row(
+                "SELECT CAST(COALESCE(sum(cost_micros), 0) AS BIGINT) FROM usage \
                  WHERE key_id = ?1 AND ts >= ?2",
-                    params![id.to_string(), since.unwrap_or(i64::MIN)],
-                    |r| r.get(0),
-                )
-                .map_err(migrations::db_err)?;
+                db_params![id.to_string(), since.unwrap_or(i64::MIN)],
+                |r| r.get(0),
+            )?;
             Ok(total.max(0) as u64)
         })
         .await
@@ -2460,23 +2420,17 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT key_id, sum(cost_micros) FROM usage \
-                 WHERE key_id IS NOT NULL AND ts >= ?1 GROUP BY key_id",
-                    )
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![since.unwrap_or(i64::MIN)], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                    })
-                    .map_err(migrations::db_err)?;
+                let rows = conn.query_all(
+                    "SELECT key_id, CAST(COALESCE(sum(cost_micros), 0) AS BIGINT) FROM usage \
+                     WHERE key_id IS NOT NULL AND ts >= ?1 GROUP BY key_id",
+                    db_params![since.unwrap_or(i64::MIN)],
+                    |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+                )?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, total) = row.map_err(migrations::db_err)?;
+                for (raw, total) in rows {
                     if let Ok(id) = Uuid::parse_str(&raw) {
                         out.insert(id, total.max(0) as u64);
                     }
@@ -2490,56 +2444,42 @@ impl Store {
     pub async fn model_costs(&self, model: &str, providers: &[&str]) -> Result<Vec<ModelCost>> {
         let model_owned = model.to_string();
         let providers_owned: Vec<String> = providers.iter().map(|p| (*p).to_string()).collect();
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<ModelCost>> {
-            let model = model_owned.as_str();
-            let providers: Vec<&str> = providers_owned.iter().map(String::as_str).collect();
-            let providers = providers.as_slice();
-
-            if providers.is_empty() {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelCost>> {
+            if providers_owned.is_empty() {
                 return Ok(Vec::new());
             }
-            let placeholders = (2..providers.len() + 2)
+            let placeholders = (2..providers_owned.len() + 2)
                 .map(|i| format!("?{i}"))
                 .collect::<Vec<_>>()
                 .join(", ");
             let sql = format!(
                 "SELECT provider, cost, source FROM models \
-             WHERE model = ?1 AND cost IS NOT NULL AND provider IN ({placeholders})"
+                 WHERE model = ?1 AND cost IS NOT NULL AND provider IN ({placeholders})"
             );
-            let mut stmt = conn.prepare_cached(&sql).map_err(migrations::db_err)?;
-            let mut params: Vec<&dyn rusqlite::ToSql> = Vec::with_capacity(providers.len() + 1);
-            params.push(&model);
-            for provider in providers {
-                params.push(provider);
+            let mut params = Vec::with_capacity(providers_owned.len() + 1);
+            params.push(DbValue::from(model_owned));
+            for provider in providers_owned {
+                params.push(DbValue::from(provider));
             }
-            let rows = stmt
-                .query_map(params.as_slice(), |r| {
-                    Ok(ModelCost {
-                        provider: r.get(0)?,
-                        cost: parse_cost_blob(r.get::<_, String>(1)?),
-                        source: r.get(2)?,
-                    })
+            conn.query_all(&sql, &params, |r| {
+                Ok(ModelCost {
+                    provider: r.get(0)?,
+                    cost: parse_cost_blob(r.get::<String>(1)?),
+                    source: r.get(2)?,
                 })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+            })
         })
         .await
     }
 
     pub async fn count_api_keys(&self) -> Result<usize> {
         crate::store::db(self, move |s| -> Result<usize> {
-            let conn = s.conn();
-            let n: i64 = conn
-                .query_row(
-                    "SELECT count(*) FROM api_keys WHERE kind = 'user'",
-                    [],
-                    |r| r.get(0),
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n: i64 = conn.query_row(
+                "SELECT count(*) FROM api_keys WHERE kind = 'user'",
+                db_params![],
+                |r| r.get(0),
+            )?;
             Ok(usize::try_from(n).unwrap_or(usize::MAX))
         })
         .await
@@ -2557,13 +2497,12 @@ impl Store {
             let alias = alias_owned.as_str();
             let target = target_owned.as_str();
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO model_aliases (alias, target) VALUES (?1, ?2) \
-             ON CONFLICT(alias) DO UPDATE SET target = excluded.target",
-                params![alias, target],
-            )
-            .map_err(migrations::db_err)?;
+                 ON CONFLICT(alias) DO UPDATE SET target = excluded.target",
+                db_params![alias, target],
+            )?;
             s.bump_config();
             Ok(())
         })
@@ -2571,24 +2510,32 @@ impl Store {
     }
 
     fn rename_alias(&self, from: &str, to: &str) -> Result<()> {
-        let conn = self.conn();
-        let taken: bool = conn
-            .query_row(
-                "SELECT EXISTS (SELECT 1 FROM model_aliases WHERE alias = ?1 AND alias != ?2)",
-                params![to, from],
-                |r| r.get(0),
-            )
-            .map_err(migrations::db_err)?;
-        if taken {
+        let mut conn = self.db_conn()?;
+        let taken: i64 = conn.query_row(
+            "SELECT CASE WHEN EXISTS (SELECT 1 FROM model_aliases WHERE alias = ?1 AND alias != ?2) THEN 1 ELSE 0 END",
+            db_params![to, from],
+            |r| r.get(0),
+        )?;
+        if taken != 0 {
             return Err(Error::BadRequest(format!(
                 "alias {to:?} already exists; delete it before re-posting {from:?}"
             )));
         }
+        let existing_legacy: Option<String> = conn.query_optional(
+            "SELECT legacy_names FROM model_aliases WHERE alias = ?1",
+            db_params![from],
+            |r| r.get(0),
+        )?;
+        let mut legacy: Vec<String> = existing_legacy
+            .as_deref()
+            .and_then(|raw| serde_json::from_str(raw).ok())
+            .unwrap_or_default();
+        legacy.push(from.to_string());
+        let legacy_json = serde_json::to_string(&legacy)?;
         conn.execute(
-            "UPDATE model_aliases              SET legacy_names = (SELECT json_insert(legacy_names, '$[#]', ?2) FROM model_aliases WHERE alias = ?1),                  alias = ?3              WHERE alias = ?1",
-            params![from, from, to],
-        )
-        .map_err(migrations::db_err)?;
+            "UPDATE model_aliases SET legacy_names = ?2, alias = ?3 WHERE alias = ?1",
+            db_params![from, legacy_json, to],
+        )?;
         self.bump_config();
         Ok(())
     }
@@ -2609,7 +2556,7 @@ impl Store {
 
     pub async fn alias_target(&self, alias: &str) -> Result<Option<String>> {
         let alias_owned = alias.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<String>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<String>> {
             let alias = alias_owned.as_str();
 
             let Some(stored) = alias_stored_name_on(conn, alias)? else {
@@ -2627,41 +2574,36 @@ impl Store {
     async fn alias_stored_name(&self, alias: &str) -> Result<Option<String>> {
         let alias_owned = alias.to_string();
         crate::store::db(self, move |s| -> Result<Option<String>> {
-            alias_stored_name_on(&s.conn(), alias_owned.as_str())
+            let mut conn = s.db_conn()?;
+            alias_stored_name_on(&mut conn, alias_owned.as_str())
         })
         .await
     }
 
     pub async fn quota_pings(&self) -> Result<Vec<QuotaPing>> {
         crate::store::db(self, move |s| -> Result<Vec<QuotaPing>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
                  ping_model, last_ping_at, last_ping_reset_at, last_ping_slot, last_error, \
                  updated_at FROM quota_pings ORDER BY connection_id ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], row_to_quota_ping)
-                .map_err(migrations::db_err)?;
-            rows.map(|row| row.map_err(migrations::db_err)).collect()
+                db_params![],
+                row_to_quota_ping,
+            )
         })
         .await
     }
 
     pub async fn quota_ping(&self, connection_id: Uuid) -> Result<Option<QuotaPing>> {
         crate::store::db(self, move |s| -> Result<Option<QuotaPing>> {
-            s.conn()
-                .query_row(
-                    "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
+                "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
                  ping_model, last_ping_at, last_ping_reset_at, last_ping_slot, last_error, \
                  updated_at FROM quota_pings WHERE connection_id = ?1",
-                    params![connection_id.to_string()],
-                    row_to_quota_ping,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+                db_params![connection_id.to_string()],
+                row_to_quota_ping,
+            )
         })
         .await
     }
@@ -2700,18 +2642,19 @@ impl Store {
                 )));
             }
             let stamp = now();
-            s.conn()
-                .execute(
+            {
+                let mut conn = s.db_conn()?;
+                conn.execute(
                     "INSERT INTO quota_pings \
-                 (connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
-                  ping_model, last_ping_at, last_ping_reset_at, last_ping_slot, last_error, \
-                  updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
-                 ON CONFLICT(connection_id) DO UPDATE SET mode = excluded.mode, \
-                 anchor = excluded.anchor, timezone = excluded.timezone, \
-                 window_hours = excluded.window_hours, slots_per_day = excluded.slots_per_day, \
-                 ping_model = excluded.ping_model, updated_at = excluded.updated_at",
-                    params![
+                     (connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
+                      ping_model, last_ping_at, last_ping_reset_at, last_ping_slot, last_error, \
+                      updated_at) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12) \
+                     ON CONFLICT(connection_id) DO UPDATE SET mode = excluded.mode, \
+                     anchor = excluded.anchor, timezone = excluded.timezone, \
+                     window_hours = excluded.window_hours, slots_per_day = excluded.slots_per_day, \
+                     ping_model = excluded.ping_model, updated_at = excluded.updated_at",
+                    db_params![
                         ping.connection_id.to_string(),
                         ping.mode.as_str(),
                         anchor,
@@ -2721,12 +2664,12 @@ impl Store {
                         ping_model,
                         ping.last_ping_at,
                         ping.last_ping_reset_at,
-                        ping.last_ping_slot,
-                        ping.last_error,
+                        ping.last_ping_slot.as_deref(),
+                        ping.last_error.as_deref(),
                         stamp
                     ],
-                )
-                .map_err(migrations::db_err)?;
+                )?;
+            }
             s.quota_ping(ping.connection_id)
                 .await?
                 .ok_or_else(|| Error::Store("quota ping vanished after upsert".into()))
@@ -2748,22 +2691,21 @@ impl Store {
             let last_ping_slot = last_ping_slot_owned.as_deref();
             let last_error = last_error_owned.as_deref();
 
-            s.conn()
-                .execute(
-                    "UPDATE quota_pings SET last_ping_at = COALESCE(?2, last_ping_at), \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "UPDATE quota_pings SET last_ping_at = COALESCE(?2, last_ping_at), \
                  last_ping_reset_at = COALESCE(?3, last_ping_reset_at), \
                  last_ping_slot = COALESCE(?4, last_ping_slot), last_error = ?5, \
                  updated_at = ?6 WHERE connection_id = ?1",
-                    params![
-                        connection_id.to_string(),
-                        last_ping_at,
-                        last_ping_reset_at,
-                        last_ping_slot,
-                        last_error,
-                        now()
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    connection_id.to_string(),
+                    last_ping_at,
+                    last_ping_reset_at,
+                    last_ping_slot,
+                    last_error,
+                    now()
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -2771,13 +2713,12 @@ impl Store {
 
     pub async fn clear_quota_ping_schedule(&self, connection_id: Uuid) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            s.conn()
-                .execute(
-                    "UPDATE quota_pings SET last_ping_reset_at = NULL, last_ping_slot = NULL, \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "UPDATE quota_pings SET last_ping_reset_at = NULL, last_ping_slot = NULL, \
                  last_error = NULL, updated_at = ?2 WHERE connection_id = ?1",
-                    params![connection_id.to_string(), now()],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![connection_id.to_string(), now()],
+            )?;
             Ok(())
         })
         .await
@@ -2795,20 +2736,19 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let window_id = window_id_owned.as_str();
 
-            s.conn()
-                .execute(
-                    "INSERT INTO quota_ping_samples \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO quota_ping_samples \
                  (connection_id, window_id, used_percent, resets_at, sampled_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5)",
-                    params![
-                        connection_id.to_string(),
-                        window_id,
-                        used_percent,
-                        resets_at,
-                        sampled_at
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    connection_id.to_string(),
+                    window_id,
+                    used_percent,
+                    resets_at,
+                    sampled_at
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -2824,33 +2764,26 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Vec<(i64, f64)>> {
             let window_id = window_id_owned.as_str();
 
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT (sampled_at / 86400) * 86400 AS day, max(used_percent) \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT (sampled_at / 86400) * 86400 AS day, max(used_percent) \
                  FROM quota_ping_samples \
                  WHERE connection_id = ?1 AND window_id = ?2 AND sampled_at >= ?3 \
                  GROUP BY day ORDER BY day ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![connection_id.to_string(), window_id, since], |r| {
-                    Ok((r.get::<_, i64>(0)?, r.get::<_, f64>(1)?))
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                db_params![connection_id.to_string(), window_id, since],
+                |r| Ok((r.get::<i64>(0)?, r.get::<f64>(1)?)),
+            )
         })
         .await
     }
 
     pub async fn prune_quota_ping_samples(&self, before: i64) -> Result<usize> {
         crate::store::db(self, move |s| -> Result<usize> {
-            s.conn()
-                .execute(
-                    "DELETE FROM quota_ping_samples WHERE sampled_at < ?1",
-                    params![before],
-                )
-                .map_err(migrations::db_err)
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "DELETE FROM quota_ping_samples WHERE sampled_at < ?1",
+                db_params![before],
+            )
         })
         .await
     }
@@ -2859,23 +2792,17 @@ impl Store {
         &self,
         since: i64,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read(
+        crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT connection_id, count(*) FROM usage \
-                 WHERE connection_id IS NOT NULL AND ts >= ?1 GROUP BY connection_id",
-                    )
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map(params![since], |r| {
-                        Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
-                    })
-                    .map_err(migrations::db_err)?;
+                let rows = conn.query_all(
+                    "SELECT connection_id, count(*) FROM usage \
+                     WHERE connection_id IS NOT NULL AND ts >= ?1 GROUP BY connection_id",
+                    db_params![since],
+                    |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
+                )?;
                 let mut out = std::collections::HashMap::new();
-                for row in rows {
-                    let (raw, count) = row.map_err(migrations::db_err)?;
+                for (raw, count) in rows {
                     if let Ok(id) = Uuid::parse_str(&raw) {
                         out.insert(id, count.max(0) as u64);
                     }
@@ -2887,21 +2814,19 @@ impl Store {
     }
 
     pub async fn list_aliases(&self) -> Result<Vec<ModelAlias>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<ModelAlias>> {
-            let mut stmt = conn
-                .prepare_cached("SELECT alias, target FROM model_aliases ORDER BY alias ASC")
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelAlias>> {
+            let rows = conn.query_all(
+                "SELECT alias, target FROM model_aliases ORDER BY alias ASC",
+                db_params![],
+                |r| {
                     Ok(ModelAlias {
                         alias: r.get(0)?,
                         target: r.get(1)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
+                },
+            )?;
             let mut out = Vec::new();
-            for r in rows {
-                let alias = r.map_err(migrations::db_err)?;
+            for alias in rows {
                 let canonical = crate::canonical_ref(&alias.alias);
                 if canonical.is_empty() || out.iter().any(|a: &ModelAlias| a.alias == canonical) {
                     continue;
@@ -2922,26 +2847,25 @@ impl Store {
             let alias = alias_owned.as_str();
 
             let Some(stored) = s.alias_stored_name(alias).await? else {
-                let conn = s.conn();
-                let legacy = legacy_named(&conn, "model_aliases", "alias", alias)?;
+                let mut conn = s.db_conn()?;
+                let legacy = legacy_named(&mut conn, "model_aliases", "alias", alias)?;
                 let mut deleted = 0;
                 for old in legacy {
-                    deleted += conn
-                        .execute("DELETE FROM model_aliases WHERE alias = ?1", params![old])
-                        .map_err(migrations::db_err)?;
+                    deleted += conn.execute(
+                        "DELETE FROM model_aliases WHERE alias = ?1",
+                        db_params![old],
+                    )?;
                 }
                 if deleted > 0 {
                     s.bump_config();
                 }
                 return Ok(deleted > 0);
             };
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "DELETE FROM model_aliases WHERE alias = ?1",
-                    params![stored],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "DELETE FROM model_aliases WHERE alias = ?1",
+                db_params![stored],
+            )?;
             s.bump_config();
             Ok(n > 0)
         })
@@ -2953,19 +2877,17 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let model = model_owned.as_str();
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             if disabled {
                 conn.execute(
                     "INSERT INTO disabled_models (model) VALUES (?1) ON CONFLICT(model) DO NOTHING",
-                    params![model],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![model],
+                )?;
             } else {
                 conn.execute(
                     "DELETE FROM disabled_models WHERE model = ?1",
-                    params![model],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![model],
+                )?;
             }
             s.bump_config();
             Ok(())
@@ -2974,18 +2896,12 @@ impl Store {
     }
 
     pub async fn disabled_models(&self) -> Result<Vec<String>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<String>> {
-            let mut stmt = conn
-                .prepare_cached("SELECT model FROM disabled_models ORDER BY model ASC")
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| r.get::<_, String>(0))
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<String>> {
+            conn.query_all(
+                "SELECT model FROM disabled_models ORDER BY model ASC",
+                db_params![],
+                |r| r.get::<String>(0),
+            )
         })
         .await
     }
@@ -2995,57 +2911,48 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let row = &row_owned;
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO free_models (provider, model, free, price, source, connection_id, \
-             discovered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-             ON CONFLICT(provider, model) DO UPDATE SET free = excluded.free, \
-             price = excluded.price, source = excluded.source, \
-             connection_id = excluded.connection_id, discovered_at = excluded.discovered_at",
-                params![
-                    row.provider,
-                    row.model,
+                 discovered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                 ON CONFLICT(provider, model) DO UPDATE SET free = excluded.free, \
+                 price = excluded.price, source = excluded.source, \
+                 connection_id = excluded.connection_id, discovered_at = excluded.discovered_at",
+                db_params![
+                    row.provider.as_str(),
+                    row.model.as_str(),
                     i64::from(row.free),
                     row.price,
-                    row.source,
+                    row.source.as_str(),
                     row.connection_id.map(|id| id.to_string()),
                     row.discovered_at,
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             Ok(())
         })
         .await
     }
 
     pub async fn list_free_models(&self) -> Result<Vec<FreeModel>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<FreeModel>> {
-            let mut stmt = conn
-                .prepare(
-                    "SELECT provider, model, free, price, source, connection_id, discovered_at \
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<FreeModel>> {
+            conn.query_all(
+                "SELECT provider, model, free, price, source, connection_id, discovered_at \
                  FROM free_models ORDER BY provider ASC, model ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+                db_params![],
+                |r| {
                     Ok(FreeModel {
                         provider: r.get(0)?,
                         model: r.get(1)?,
-                        free: r.get::<_, i64>(2)? != 0,
+                        free: r.get::<i64>(2)? != 0,
                         price: r.get(3)?,
                         source: r.get(4)?,
                         connection_id: r
-                            .get::<_, Option<String>>(5)?
+                            .get::<Option<String>>(5)?
                             .and_then(|raw| Uuid::parse_str(&raw).ok()),
                         discovered_at: r.get(6)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -3055,16 +2962,14 @@ impl Store {
         crate::store::db(self, move |s| -> Result<usize> {
             let provider = provider_owned.as_deref();
 
-            let conn = s.conn();
-            let removed = match provider {
+            let mut conn = s.db_conn()?;
+            match provider {
                 Some(provider) => conn.execute(
                     "DELETE FROM free_models WHERE provider = ?1",
-                    params![provider],
+                    db_params![provider],
                 ),
-                None => conn.execute("DELETE FROM free_models", []),
+                None => conn.execute("DELETE FROM free_models", db_params![]),
             }
-            .map_err(migrations::db_err)?;
-            Ok(removed)
         })
         .await
     }
@@ -3083,46 +2988,45 @@ impl Store {
             if live_models.is_empty() {
                 return Ok(());
             }
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
             let live_ids: Vec<&str> = live_models.iter().map(|r| r.model.as_str()).collect();
-            let placeholders = std::iter::repeat_n("?", live_ids.len())
+            let placeholders = (2..live_ids.len() + 2)
+                .map(|i| format!("?{i}"))
                 .collect::<Vec<_>>()
                 .join(",");
-            let params: Vec<String> = std::iter::once(provider.to_string())
-                .chain(live_ids.into_iter().map(str::to_string))
-                .collect();
+            let mut params = Vec::with_capacity(live_ids.len() + 1);
+            params.push(DbValue::from(provider));
+            for id in live_ids {
+                params.push(DbValue::from(id));
+            }
             tx.execute(
                 &format!(
                     "DELETE FROM free_models WHERE provider = ?1 \
-                 AND source IN ('public-catalog', 'public-catalog-unusable') \
-                 AND model NOT IN ({placeholders})"
+                     AND source IN ('public-catalog', 'public-catalog-unusable') \
+                     AND model NOT IN ({placeholders})"
                 ),
-                params_from_iter(params.iter()),
-            )
-            .map_err(migrations::db_err)?;
+                &params,
+            )?;
             for row in live_models {
                 tx.execute(
-                "INSERT INTO free_models (provider, model, free, price, source, connection_id, \
-                 discovered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
-                 ON CONFLICT(provider, model) DO UPDATE SET free = excluded.free, \
-                 price = excluded.price, source = excluded.source, \
-                 connection_id = excluded.connection_id, discovered_at = excluded.discovered_at",
-                params![
-                    row.provider,
-                    row.model,
-                    i64::from(row.free),
-                    row.price,
-                    row.source,
-                    row.connection_id.map(|id| id.to_string()),
-                    row.discovered_at,
-                ],
-            )
-            .map_err(migrations::db_err)?;
+                    "INSERT INTO free_models (provider, model, free, price, source, connection_id, \
+                     discovered_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) \
+                     ON CONFLICT(provider, model) DO UPDATE SET free = excluded.free, \
+                     price = excluded.price, source = excluded.source, \
+                     connection_id = excluded.connection_id, discovered_at = excluded.discovered_at",
+                    db_params![
+                        row.provider.as_str(),
+                        row.model.as_str(),
+                        i64::from(row.free),
+                        row.price,
+                        row.source.as_str(),
+                        row.connection_id.map(|id| id.to_string()),
+                        row.discovered_at,
+                    ],
+                )?;
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(())
         })
         .await
@@ -3143,14 +3047,13 @@ impl Store {
             let routing = serde_json::to_string(routing)?;
             let now = now();
             {
-                let conn = s.conn();
+                let mut conn = s.db_conn()?;
                 conn.execute(
-                "INSERT INTO free_mode (id, document, routing, updated_at) VALUES (1, ?1, ?2, ?3) \
-                 ON CONFLICT(id) DO UPDATE SET document = excluded.document, \
-                 routing = excluded.routing, updated_at = excluded.updated_at",
-                params![document, routing, now],
-            )
-            .map_err(migrations::db_err)?;
+                    "INSERT INTO free_mode (id, document, routing, updated_at) VALUES (1, ?1, ?2, ?3) \
+                     ON CONFLICT(id) DO UPDATE SET document = excluded.document, \
+                     routing = excluded.routing, updated_at = excluded.updated_at",
+                    db_params![document.as_str(), routing.as_str(), now],
+                )?;
             }
             Ok(FreeModeConfig {
                 document: serde_json::from_str(&document)?,
@@ -3162,21 +3065,12 @@ impl Store {
     }
 
     pub async fn free_mode_config(&self) -> Result<Option<FreeModeConfig>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<FreeModeConfig>> {
-            let row = conn
-                .query_row(
-                    "SELECT document, routing, updated_at FROM free_mode WHERE id = 1",
-                    [],
-                    |r| {
-                        Ok((
-                            r.get::<_, String>(0)?,
-                            r.get::<_, String>(1)?,
-                            r.get::<_, i64>(2)?,
-                        ))
-                    },
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<FreeModeConfig>> {
+            let row = conn.query_optional(
+                "SELECT document, routing, updated_at FROM free_mode WHERE id = 1",
+                db_params![],
+                |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?, r.get::<i64>(2)?)),
+            )?;
             let Some((document, routing, updated_at)) = row else {
                 return Ok(None);
             };
@@ -3214,16 +3108,14 @@ impl Store {
             }
             obj.insert("teardown".to_string(), serde_json::Value::Bool(true));
 
-            let conn = s.conn();
-            conn.execute("DELETE FROM free_models", [])
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            conn.execute("DELETE FROM free_models", db_params![])?;
             conn.execute(
-            "INSERT INTO free_mode (id, document, routing, updated_at) VALUES (1, 'null', ?1, ?2) \
-             ON CONFLICT(id) DO UPDATE SET document = 'null', routing = excluded.routing, \
-             updated_at = excluded.updated_at",
-            params![routing.to_string(), now()],
-        )
-        .map_err(migrations::db_err)?;
+                "INSERT INTO free_mode (id, document, routing, updated_at) VALUES (1, 'null', ?1, ?2) \
+                 ON CONFLICT(id) DO UPDATE SET document = 'null', routing = excluded.routing, \
+                 updated_at = excluded.updated_at",
+                db_params![routing.to_string(), now()],
+            )?;
             Ok(())
         })
         .await
@@ -3248,22 +3140,21 @@ impl Store {
             let row = &row_owned;
 
             let caps = serde_json::to_string(&row.caps)?;
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 UPSERT_MODEL_SQL,
-                params![
-                    row.provider,
-                    row.model,
-                    row.display,
+                db_params![
+                    row.provider.as_str(),
+                    row.model.as_str(),
+                    row.display.as_deref(),
                     row.context,
                     row.max_output,
                     caps,
                     row.cost.as_ref().map(|c| c.to_string()),
-                    row.source,
+                    row.source.as_str(),
                     now()
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             s.bump_config();
             Ok(())
         })
@@ -3277,13 +3168,11 @@ impl Store {
             let provider = provider_owned.as_str();
             let model = model_owned.as_str();
 
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "DELETE FROM models WHERE provider = ?1 AND model = ?2 AND source = 'custom'",
-                    params![provider, model],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "DELETE FROM models WHERE provider = ?1 AND model = ?2 AND source = 'custom'",
+                db_params![provider, model],
+            )?;
             s.bump_config();
             Ok(n > 0)
         })
@@ -3291,36 +3180,29 @@ impl Store {
     }
 
     pub async fn list_models(&self) -> Result<Vec<ModelRow>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<ModelRow>> {
-            let mut stmt = conn
-            .prepare(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelRow>> {
+            conn.query_all(
                 "SELECT provider, model, display, context, max_output, caps, cost, source, updated_at \
                  FROM models ORDER BY provider ASC, model ASC",
-            )
-            .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+                db_params![],
+                |r| {
                     Ok(ModelRow {
                         provider: r.get(0)?,
                         model: r.get(1)?,
                         display: r.get(2)?,
                         context: r.get(3)?,
                         max_output: r.get(4)?,
-                        caps: parse_caps(r.get::<_, String>(5)?),
+                        caps: parse_caps(r.get::<String>(5)?),
                         cost: r
-                            .get::<_, Option<String>>(6)?
+                            .get::<Option<String>>(6)?
                             .and_then(|raw| serde_json::from_str(&raw).ok()),
                         source: r.get(7)?,
                         updated_at: r.get(8)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
-        }).await
+                },
+            )
+        })
+        .await
     }
 
     pub async fn model_caps(
@@ -3330,17 +3212,16 @@ impl Store {
     ) -> Result<Option<serde_json::Value>> {
         let provider_owned = provider.to_string();
         let model_owned = model.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<serde_json::Value>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<serde_json::Value>> {
             let provider = provider_owned.as_str();
             let model = model_owned.as_str();
 
-            let mut stmt = conn
-                .prepare_cached("SELECT caps FROM models WHERE provider = ?1 AND model = ?2")
-                .map_err(migrations::db_err)?;
-            stmt.query_row(params![provider, model], |r| r.get::<_, String>(0))
-                .optional()
-                .map(|raw| raw.map(parse_caps))
-                .map_err(migrations::db_err)
+            let raw = conn.query_optional(
+                "SELECT caps FROM models WHERE provider = ?1 AND model = ?2",
+                db_params![provider, model],
+                |r| r.get::<String>(0),
+            )?;
+            Ok(raw.map(parse_caps))
         })
         .await
     }
@@ -3350,10 +3231,8 @@ impl Store {
         crate::store::db(self, move |s| -> Result<usize> {
             let source = source_owned.as_str();
 
-            let conn = s.conn();
-            let n = conn
-                .execute("DELETE FROM models WHERE source = ?1", params![source])
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute("DELETE FROM models WHERE source = ?1", db_params![source])?;
             s.bump_config();
             Ok(n)
         })
@@ -3361,15 +3240,12 @@ impl Store {
     }
 
     pub async fn list_provider_profiles(&self) -> Result<Vec<ProviderProfile>> {
-        crate::store::db_read(self, move |_s, conn| -> Result<Vec<ProviderProfile>> {
-            let mut stmt = conn
-            .prepare_cached(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ProviderProfile>> {
+            conn.query_all(
                 "SELECT provider, code, display, dialect, base_url, created_at, currency, usd_rate \
                  FROM provider_profiles ORDER BY provider ASC",
-            )
-            .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+                db_params![],
+                |r| {
                     Ok(ProviderProfile {
                         provider: r.get(0)?,
                         code: r.get(1)?,
@@ -3380,41 +3256,34 @@ impl Store {
                         currency: r.get(6)?,
                         usd_rate: r.get(7)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
 
     pub async fn provider_profile(&self, provider: &str) -> Result<Option<ProviderProfile>> {
         let provider_owned = provider.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<ProviderProfile>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ProviderProfile>> {
             let provider = provider_owned.as_str();
 
-            conn.query_row(
-            "SELECT provider, code, display, dialect, base_url, created_at, currency, usd_rate \
-             FROM provider_profiles WHERE provider = ?1",
-            params![provider],
-            |r| {
-                Ok(ProviderProfile {
-                    provider: r.get(0)?,
-                    code: r.get(1)?,
-                    display: r.get(2)?,
-                    dialect: r.get(3)?,
-                    base_url: r.get(4)?,
-                    created_at: r.get(5)?,
-                    currency: r.get(6)?,
-                    usd_rate: r.get(7)?,
-                })
-            },
-        )
-        .optional()
-        .map_err(migrations::db_err)
+            conn.query_optional(
+                "SELECT provider, code, display, dialect, base_url, created_at, currency, usd_rate \
+                 FROM provider_profiles WHERE provider = ?1",
+                db_params![provider],
+                |r| {
+                    Ok(ProviderProfile {
+                        provider: r.get(0)?,
+                        code: r.get(1)?,
+                        display: r.get(2)?,
+                        dialect: r.get(3)?,
+                        base_url: r.get(4)?,
+                        created_at: r.get(5)?,
+                        currency: r.get(6)?,
+                        usd_rate: r.get(7)?,
+                    })
+                },
+            )
         })
         .await
     }
@@ -3426,13 +3295,11 @@ impl Store {
             let provider = provider_owned.as_str();
             let code = code_owned.as_str();
 
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE provider_profiles SET code = ?1 WHERE provider = ?2",
-                    params![code, provider],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "UPDATE provider_profiles SET code = ?1 WHERE provider = ?2",
+                db_params![code, provider],
+            )?;
             s.bump_config();
             Ok(n > 0)
         })
@@ -3451,13 +3318,11 @@ impl Store {
             let provider = provider_owned.as_str();
             let currency = currency_owned.as_str();
 
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "UPDATE provider_profiles SET currency = ?1, usd_rate = ?2 WHERE provider = ?3",
-                    params![currency, usd_rate, provider],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "UPDATE provider_profiles SET currency = ?1, usd_rate = ?2 WHERE provider = ?3",
+                db_params![currency, usd_rate, provider],
+            )?;
             s.bump_config();
             Ok(n > 0)
         })
@@ -3471,14 +3336,12 @@ impl Store {
             let code = code_owned.as_str();
             let except = except_owned.as_deref();
 
-            let conn = s.conn();
-            let n: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM provider_profiles WHERE code = ?1 AND provider <> ?2",
-                    params![code, except.unwrap_or("")],
-                    |r| r.get(0),
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM provider_profiles WHERE code = ?1 AND provider <> ?2",
+                db_params![code, except.unwrap_or("")],
+                |r| r.get(0),
+            )?;
             Ok(n > 0)
         })
         .await
@@ -3489,23 +3352,22 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let profile = &profile_owned;
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO provider_profiles \
-             (provider, code, display, dialect, base_url, created_at, currency, usd_rate) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![
-                    profile.provider,
-                    profile.code,
-                    profile.display,
-                    profile.dialect,
-                    profile.base_url,
+                 (provider, code, display, dialect, base_url, created_at, currency, usd_rate) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+                db_params![
+                    profile.provider.as_str(),
+                    profile.code.as_str(),
+                    profile.display.as_deref(),
+                    profile.dialect.as_deref(),
+                    profile.base_url.as_deref(),
                     profile.created_at,
-                    profile.currency,
+                    profile.currency.as_str(),
                     profile.usd_rate
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             s.bump_config();
             Ok(())
         })
@@ -3519,13 +3381,12 @@ impl Store {
             let provider = provider_owned.as_str();
             let code = code_owned.as_str();
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
-                "INSERT OR IGNORE INTO provider_profiles (provider, code, created_at) \
-             VALUES (?1, ?2, ?3)",
-                params![provider, code, now()],
-            )
-            .map_err(migrations::db_err)?;
+                "INSERT INTO provider_profiles (provider, code, created_at) \
+                 VALUES (?1, ?2, ?3) ON CONFLICT(provider) DO NOTHING",
+                db_params![provider, code, now()],
+            )?;
             Ok(())
         })
         .await
@@ -3533,28 +3394,27 @@ impl Store {
 
     pub async fn update_custom_provider(&self, profile: &ProviderProfile) -> Result<bool> {
         let profile_owned = profile.clone();
-        crate::store::db(self, move |s| ->Result<bool> {
+        crate::store::db(self, move |s| -> Result<bool> {
             let profile = &profile_owned;
 
-            let conn = s.conn();
-            let n = conn
-            .execute(
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
                 "UPDATE provider_profiles SET code = ?1, display = ?2, dialect = ?3, base_url = ?4, \
                  currency = ?5, usd_rate = ?6 WHERE provider = ?7 AND display IS NOT NULL",
-                params![
-                    profile.code,
-                    profile.display,
-                    profile.dialect,
-                    profile.base_url,
-                    profile.currency,
+                db_params![
+                    profile.code.as_str(),
+                    profile.display.as_deref(),
+                    profile.dialect.as_deref(),
+                    profile.base_url.as_deref(),
+                    profile.currency.as_str(),
                     profile.usd_rate,
-                    profile.provider
+                    profile.provider.as_str()
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             s.bump_config();
             Ok(n > 0)
-        }).await
+        })
+        .await
     }
 
     pub async fn delete_custom_provider(&self, provider: &str) -> Result<bool> {
@@ -3562,18 +3422,18 @@ impl Store {
         crate::store::db(self, move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
 
-            let conn = s.conn();
-            let n = conn
-                .execute(
-                    "DELETE FROM provider_profiles WHERE provider = ?1 AND display IS NOT NULL",
-                    params![provider],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "DELETE FROM provider_profiles WHERE provider = ?1 AND display IS NOT NULL",
+                db_params![provider],
+            )?;
             if n == 0 {
                 return Ok(false);
             }
-            conn.execute("DELETE FROM models WHERE provider = ?1", params![provider])
-                .map_err(migrations::db_err)?;
+            conn.execute(
+                "DELETE FROM models WHERE provider = ?1",
+                db_params![provider],
+            )?;
             s.bump_config();
             Ok(true)
         })
@@ -3583,24 +3443,25 @@ impl Store {
     pub async fn legacy_custom_endpoints(&self) -> Result<Vec<LegacyCustomEndpoint>> {
         crate::store::db(self, move |s| -> Result<Vec<LegacyCustomEndpoint>> {
             let raws: Vec<(Uuid, String, String, Vec<u8>)> = {
-                let conn = s.conn();
-                let mut stmt = conn
-                    .prepare(
-                        "SELECT id, provider, name, data FROM connections \
+                let mut conn = s.db_conn()?;
+                let rows = conn.query_all(
+                    "SELECT id, provider, name, data FROM connections \
                      WHERE provider IN ('openai', 'anthropic') AND auth_type = 'api_key' \
                        AND name IS NOT NULL AND TRIM(name) <> '' \
                      ORDER BY created_at ASC, id ASC",
-                    )
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], |r| {
+                    db_params![],
+                    |r| {
                         let raw: String = r.get(0)?;
-                        Ok((raw, r.get(1)?, r.get(2)?, r.get(3)?))
-                    })
-                    .map_err(migrations::db_err)?;
+                        Ok((
+                            raw,
+                            r.get::<String>(1)?,
+                            r.get::<String>(2)?,
+                            r.get::<Vec<u8>>(3)?,
+                        ))
+                    },
+                )?;
                 let mut out = Vec::new();
-                for row in rows {
-                    let (raw, provider, name, blob) = row.map_err(migrations::db_err)?;
+                for (raw, provider, name, blob) in rows {
                     let id = Uuid::parse_str(&raw)
                         .map_err(|e| Error::Store(format!("connection id {raw:?}: {e}")))?;
                     out.push((id, provider, name, blob));
@@ -3644,40 +3505,32 @@ impl Store {
         crate::store::db(self, move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let old: Option<String> = tx
-                .query_row(
-                    "SELECT provider FROM connections WHERE id = ?1",
-                    params![connection_id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let old: Option<String> = tx.query_optional(
+                "SELECT provider FROM connections WHERE id = ?1",
+                db_params![connection_id.to_string()],
+                |r| r.get(0),
+            )?;
             let Some(old) = old else {
                 return Ok(false);
             };
             tx.execute(
                 "UPDATE connections SET provider = ?2, updated_at = ?3 WHERE id = ?1",
-                params![connection_id.to_string(), provider, now()],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![connection_id.to_string(), provider, now()],
+            )?;
             tx.execute(
                 "UPDATE free_models SET provider = ?2 WHERE connection_id = ?1",
-                params![connection_id.to_string(), provider],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![connection_id.to_string(), provider],
+            )?;
             if models_follow && old != provider {
                 tx.execute(
                     "UPDATE models SET provider = ?2 \
-                 WHERE provider = ?1 AND source IN ('custom', 'upstream', 'probe')",
-                    params![old, provider],
-                )
-                .map_err(migrations::db_err)?;
+                     WHERE provider = ?1 AND source IN ('custom', 'upstream', 'probe')",
+                    db_params![old, provider],
+                )?;
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             s.bump_config();
             Ok(true)
         })
@@ -3689,14 +3542,12 @@ impl Store {
         crate::store::db(self, move |s| -> Result<bool> {
             let name = name_owned.as_str();
 
-            let conn = s.conn();
-            let n: i64 = conn
-                .query_row(
-                    "SELECT COUNT(*) FROM data_migrations WHERE name = ?1",
-                    params![name],
-                    |r| r.get(0),
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n: i64 = conn.query_row(
+                "SELECT COUNT(*) FROM data_migrations WHERE name = ?1",
+                db_params![name],
+                |r| r.get(0),
+            )?;
             Ok(n > 0)
         })
         .await
@@ -3707,13 +3558,12 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let name = name_owned.as_str();
 
-            s.conn()
-                .execute(
-                    "INSERT INTO data_migrations (name, applied_at) VALUES (?1, ?2) \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO data_migrations (name, applied_at) VALUES (?1, ?2) \
                  ON CONFLICT(name) DO NOTHING",
-                    params![name, now()],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![name, now()],
+            )?;
             Ok(())
         })
         .await
@@ -3772,20 +3622,15 @@ impl Store {
                 ComboStrategy::Fallback | ComboStrategy::RoundRobin => None,
             };
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let existing: Option<(Uuid, i64, Option<String>)> = tx
-                .query_row(
-                    "SELECT id, created_at, tier FROM combos WHERE name = ?1",
-                    params![name],
-                    |r| Ok((uuid_col(r.get(0)?)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let existing: Option<(Uuid, i64, Option<String>)> = tx.query_optional(
+                "SELECT id, created_at, tier FROM combos WHERE name = ?1",
+                db_params![name],
+                |r| Ok((uuid_col(r.get(0)?)?, r.get(1)?, r.get(2)?)),
+            )?;
             if let Some(router) = &router_model {
-                if combo_reference(&tx, router, name)? {
+                if combo_reference(&mut tx, router, name)? {
                     return Err(Error::BadRequest(
                         "router_model resolves to a combo; a smart combo cannot recurse".into(),
                     ));
@@ -3793,21 +3638,20 @@ impl Store {
             }
             let (id, created_at, tier) = existing.unwrap_or_else(|| (Uuid::new_v4(), now(), None));
             tx.execute(
-            "INSERT INTO combos (id, name, models, strategy, router_model, cursor, created_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) \
-             ON CONFLICT(name) DO UPDATE SET models = excluded.models, \
-             strategy = excluded.strategy, router_model = excluded.router_model, cursor = 0",
-            params![
-                id.to_string(),
-                name,
-                json,
-                strategy.as_str(),
-                router_model,
-                created_at
-            ],
-        )
-        .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                "INSERT INTO combos (id, name, models, strategy, router_model, cursor, created_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, 0, ?6) \
+                 ON CONFLICT(name) DO UPDATE SET models = excluded.models, \
+                 strategy = excluded.strategy, router_model = excluded.router_model, cursor = 0",
+                db_params![
+                    id.to_string(),
+                    name,
+                    json,
+                    strategy.as_str(),
+                    router_model.as_deref(),
+                    created_at
+                ],
+            )?;
+            tx.commit()?;
             s.bump_config();
             Ok(Combo {
                 id,
@@ -3835,13 +3679,11 @@ impl Store {
         let stored = combo.stored_name.clone();
         let text = tier.map(|tier| tier.as_str().to_string());
         let changed = crate::store::db(self, move |s| -> Result<bool> {
-            let n = s
-                .conn()
-                .execute(
-                    "UPDATE combos SET tier = ?2 WHERE name = ?1",
-                    params![stored, text],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute(
+                "UPDATE combos SET tier = ?2 WHERE name = ?1",
+                db_params![stored, text],
+            )?;
             Ok(n > 0)
         })
         .await?;
@@ -3860,18 +3702,13 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Option<usize>> {
             let name = name_owned.as_str();
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let row: Option<(i64, String)> = tx
-                .query_row(
-                    "SELECT cursor, models FROM combos WHERE name = ?1",
-                    params![stored],
-                    |r| Ok((r.get(0)?, r.get(1)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let row: Option<(i64, String)> = tx.query_optional(
+                "SELECT cursor, models FROM combos WHERE name = ?1",
+                db_params![stored.as_str()],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
             let Some((cursor, models)) = row else {
                 return Ok(None);
             };
@@ -3884,10 +3721,9 @@ impl Store {
             let start = cursor.rem_euclid(count as i64) as usize;
             tx.execute(
                 "UPDATE combos SET cursor = ?2 WHERE name = ?1",
-                params![stored, ((start + 1) % count) as i64],
-            )
-            .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                db_params![stored.as_str(), ((start + 1) % count) as i64],
+            )?;
+            tx.commit()?;
             Ok(Some(start))
         })
         .await
@@ -3899,69 +3735,57 @@ impl Store {
 
     pub async fn get_combo(&self, name: &str) -> Result<Option<Combo>> {
         let name_owned = name.to_string();
-        crate::store::db_read(self, move |_s, conn| -> Result<Option<Combo>> {
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Combo>> {
             let name = name_owned.as_str();
 
-            let mut stmt = conn
-            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
-            .map_err(migrations::db_err)?;
             let want = crate::canonical_ref(name);
             if want.is_empty() {
                 return Ok(None);
             }
-            let rows = stmt
-                .query_map([], row_to_combo)
-                .map_err(migrations::db_err)?;
+            let rows = conn.query_all(
+                "SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC",
+                db_params![],
+                row_to_combo,
+            )?;
             let mut exact = None;
-            for row in rows {
-                let row = row.map_err(migrations::db_err)?;
+            for row in &rows {
                 if crate::canonical_ref(&row.name) != want {
                     continue;
                 }
                 if row.name == name || row.name == want {
-                    exact = Some(row);
+                    exact = Some(row.name.clone());
                     break;
                 }
-                exact.get_or_insert(row);
+                exact.get_or_insert_with(|| row.name.clone());
             }
-            if let Some(row) = exact {
-                return decode_combo(row).map(Some);
+            if let Some(exact_name) = exact {
+                if let Some(row) = rows.into_iter().find(|r| r.name == exact_name) {
+                    return decode_combo(row).map(Some);
+                }
+                return Ok(None);
             }
-            let mut stmt = conn
-            .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
-            .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], row_to_combo)
-                .map_err(migrations::db_err)?;
-            let rows = rows
-                .collect::<Result<Vec<_>, _>>()
-                .map_err(migrations::db_err)?;
             let legacy = legacy_named(conn, "combos", "name", name)?;
             match rows.into_iter().find(|row| legacy.contains(&row.name)) {
                 Some(row) => decode_combo(row).map(Some),
                 None => Ok(None),
             }
-        }).await
+        })
+        .await
     }
 
     pub async fn list_combos(&self) -> Result<Vec<Combo>> {
-        crate::store::db(self, move |s| ->Result<Vec<Combo>> {
+        crate::store::db(self, move |s| -> Result<Vec<Combo>> {
             let rows = {
-                let conn = s.conn();
-                let mut stmt = conn
-                .prepare_cached("SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC")
-                .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], row_to_combo)
-                    .map_err(migrations::db_err)?;
-                let mut out = Vec::new();
-                for r in rows {
-                    out.push(r.map_err(migrations::db_err)?);
-                }
-                out
+                let mut conn = s.db_conn()?;
+                conn.query_all(
+                    "SELECT id, name, models, strategy, router_model, cursor, created_at, tier FROM combos ORDER BY name ASC",
+                    db_params![],
+                    row_to_combo,
+                )?
             };
             rows.into_iter().map(decode_combo).collect()
-        }).await
+        })
+        .await
     }
 
     pub async fn prune_combo_members(
@@ -3975,21 +3799,16 @@ impl Store {
             if removals.is_empty() {
                 return Ok((Vec::new(), Vec::new()));
             }
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
             let mut changed = Vec::new();
             let mut left_empty = Vec::new();
             for (id, dropping) in removals {
-                let row: Option<String> = tx
-                    .query_row(
-                        "SELECT models FROM combos WHERE id = ?1",
-                        params![id.to_string()],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(migrations::db_err)?;
+                let row: Option<String> = tx.query_optional(
+                    "SELECT models FROM combos WHERE id = ?1",
+                    db_params![id.to_string()],
+                    |r| r.get(0),
+                )?;
                 let Some(raw) = row else {
                     continue;
                 };
@@ -4011,12 +3830,11 @@ impl Store {
                 let json = serde_json::to_string(&kept)?;
                 tx.execute(
                     "UPDATE combos SET models = ?2 WHERE id = ?1",
-                    params![id.to_string(), json],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![id.to_string(), json],
+                )?;
                 changed.push(*id);
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             s.bump_config();
             Ok((changed, left_empty))
         })
@@ -4029,23 +3847,20 @@ impl Store {
             let name = name_owned.as_str();
 
             let Some(stored) = s.combo_stored_name(name).await? else {
-                let conn = s.conn();
-                let legacy = legacy_named(&conn, "combos", "name", name)?;
+                let mut conn = s.db_conn()?;
+                let legacy = legacy_named(&mut conn, "combos", "name", name)?;
                 let mut deleted = 0;
                 for old in legacy {
-                    deleted += conn
-                        .execute("DELETE FROM combos WHERE name = ?1", params![old])
-                        .map_err(migrations::db_err)?;
+                    deleted +=
+                        conn.execute("DELETE FROM combos WHERE name = ?1", db_params![old])?;
                 }
                 if deleted > 0 {
                     s.bump_config();
                 }
                 return Ok(deleted > 0);
             };
-            let conn = s.conn();
-            let n = conn
-                .execute("DELETE FROM combos WHERE name = ?1", params![stored])
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let n = conn.execute("DELETE FROM combos WHERE name = ?1", db_params![stored])?;
             s.bump_config();
             Ok(n > 0)
         })
@@ -4065,12 +3880,11 @@ impl Store {
             }
             if let Some(stored) = s.combo_stored_name(name).await? {
                 if stored != canonical {
-                    s.conn()
-                        .execute(
-                            "UPDATE combos SET name = ?2 WHERE name = ?1",
-                            params![stored, canonical],
-                        )
-                        .map_err(migrations::db_err)?;
+                    let mut conn = s.db_conn()?;
+                    conn.execute(
+                        "UPDATE combos SET name = ?2 WHERE name = ?1",
+                        db_params![stored, canonical.as_str()],
+                    )?;
                 }
                 return Ok(canonical);
             }
@@ -4089,18 +3903,13 @@ impl Store {
             validate_template(name, body)?;
             let id = Uuid::new_v4().to_string();
             let now = now();
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let taken: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM prompt_templates WHERE name = ?1",
-                    params![name],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let taken: Option<String> = tx.query_optional(
+                "SELECT id FROM prompt_templates WHERE name = ?1",
+                db_params![name],
+                |r| r.get(0),
+            )?;
             if taken.is_some() {
                 return Err(Error::BadRequest(format!(
                     "template name already exists: {name}"
@@ -4108,12 +3917,11 @@ impl Store {
             }
             tx.execute(
                 "INSERT INTO prompt_templates (id, name, body, version, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, 1, ?4, ?4)",
-                params![id, name, body, now],
-            )
-            .map_err(migrations::db_err)?;
-            insert_template_version(&tx, &id, 1, body, now)?;
-            tx.commit().map_err(migrations::db_err)?;
+                 VALUES (?1, ?2, ?3, 1, ?4, ?4)",
+                db_params![id.as_str(), name, body, now],
+            )?;
+            insert_template_version(&mut tx, &id, 1, body, now)?;
+            tx.commit()?;
             Ok(PromptTemplate {
                 id,
                 name: name.to_string(),
@@ -4131,14 +3939,12 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Option<PromptTemplate>> {
             let id = id_owned.as_str();
 
-            let conn = s.conn();
-            conn.query_row(
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
                 &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates WHERE id = ?1"),
-                params![id],
+                db_params![id],
                 row_to_template,
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
@@ -4148,34 +3954,24 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Option<PromptTemplate>> {
             let name = name_owned.as_str();
 
-            let conn = s.conn();
-            conn.query_row(
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
                 &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates WHERE name = ?1"),
-                params![name],
+                db_params![name],
                 row_to_template,
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
 
     pub async fn list_templates(&self) -> Result<Vec<PromptTemplate>> {
         crate::store::db(self, move |s| -> Result<Vec<PromptTemplate>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
-                    "SELECT {TEMPLATE_COLUMNS} FROM prompt_templates ORDER BY name ASC"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], row_to_template)
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates ORDER BY name ASC"),
+                db_params![],
+                row_to_template,
+            )
         })
         .await
     }
@@ -4194,32 +3990,24 @@ impl Store {
             let name = name_owned.as_deref();
             let body = body_owned.as_str();
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let existing: Option<PromptTemplate> = tx
-                .query_row(
-                    &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates WHERE id = ?1"),
-                    params![id],
-                    row_to_template,
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let existing: Option<PromptTemplate> = tx.query_optional(
+                &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates WHERE id = ?1"),
+                db_params![id],
+                row_to_template,
+            )?;
             let Some(mut row) = existing else {
                 return Err(Error::NotFound(format!("template {id}")));
             };
             let name = name.unwrap_or(&row.name);
             validate_template(name, body)?;
             if name != row.name {
-                let conflict: Option<String> = tx
-                    .query_row(
-                        "SELECT id FROM prompt_templates WHERE name = ?1 AND id <> ?2",
-                        params![name, id],
-                        |r| r.get(0),
-                    )
-                    .optional()
-                    .map_err(migrations::db_err)?;
+                let conflict: Option<String> = tx.query_optional(
+                    "SELECT id FROM prompt_templates WHERE name = ?1 AND id <> ?2",
+                    db_params![name, id],
+                    |r| r.get(0),
+                )?;
                 if conflict.is_some() {
                     return Err(Error::BadRequest(format!(
                         "template name already exists: {name}"
@@ -4231,15 +4019,20 @@ impl Store {
                 row.version += 1;
                 row.body = body.to_string();
                 row.updated_at = now();
-                insert_template_version(&tx, id, row.version, body, row.updated_at)?;
+                insert_template_version(&mut tx, id, row.version, body, row.updated_at)?;
             }
             tx.execute(
                 "UPDATE prompt_templates SET name = ?2, body = ?3, version = ?4, updated_at = ?5 \
-             WHERE id = ?1",
-                params![id, row.name, row.body, row.version, row.updated_at],
-            )
-            .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                 WHERE id = ?1",
+                db_params![
+                    id,
+                    row.name.as_str(),
+                    row.body.as_str(),
+                    row.version,
+                    row.updated_at
+                ],
+            )?;
+            tx.commit()?;
             Ok(row)
         })
         .await
@@ -4250,19 +4043,15 @@ impl Store {
         crate::store::db(self, move |s| -> Result<bool> {
             let id = id_owned.as_str();
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
             tx.execute(
                 "DELETE FROM prompt_template_versions WHERE template_id = ?1",
-                params![id],
-            )
-            .map_err(migrations::db_err)?;
-            let deleted = tx
-                .execute("DELETE FROM prompt_templates WHERE id = ?1", params![id])
-                .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                db_params![id],
+            )?;
+            let deleted =
+                tx.execute("DELETE FROM prompt_templates WHERE id = ?1", db_params![id])?;
+            tx.commit()?;
             Ok(deleted > 0)
         })
         .await
@@ -4273,27 +4062,19 @@ impl Store {
         crate::store::db(self, move |s| -> Result<Vec<PromptTemplateVersion>> {
             let id = id_owned.as_str();
 
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT version, body, created_at FROM prompt_template_versions \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT version, body, created_at FROM prompt_template_versions \
                  WHERE template_id = ?1 ORDER BY version DESC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![id], |r| {
+                db_params![id],
+                |r| {
                     Ok(PromptTemplateVersion {
                         version: r.get(0)?,
                         body: r.get(1)?,
                         created_at: r.get(2)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -4302,14 +4083,12 @@ impl Store {
         let key_owned = key.to_string();
         let row: Option<(String, i64, i64)> = crate::store::db(self, move |s| {
             let key = key_owned.as_str();
-            s.conn()
-                .query_row(
-                    "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
-                    params![key],
-                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-                )
-                .optional()
-                .map_err(migrations::db_err)
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
+                "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
+                db_params![key],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
         })
         .await?;
         let Some((body, expires_at, created_at)) = row else {
@@ -4338,28 +4117,26 @@ impl Store {
             let key = key_owned.as_str();
             let body = body_owned.as_str();
 
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO response_cache (key, body, created_at, expires_at, hits) \
-             VALUES (?1, ?2, ?3, ?4, 0) \
-             ON CONFLICT(key) DO UPDATE SET \
-               body = excluded.body, created_at = excluded.created_at, \
-               expires_at = excluded.expires_at, hits = 0",
-                params![key, body, created_at, expires_at],
-            )
-            .map_err(migrations::db_err)?;
+                 VALUES (?1, ?2, ?3, ?4, 0) \
+                 ON CONFLICT(key) DO UPDATE SET \
+                   body = excluded.body, created_at = excluded.created_at, \
+                   expires_at = excluded.expires_at, hits = 0",
+                db_params![key, body, created_at, expires_at],
+            )?;
             conn.execute(
                 "DELETE FROM response_cache WHERE expires_at <= ?1",
-                params![created_at],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![created_at],
+            )?;
             conn.execute(
-                "DELETE FROM response_cache WHERE rowid IN ( \
-               SELECT rowid FROM response_cache ORDER BY created_at ASC, rowid ASC \
-               LIMIT max(0, (SELECT count(*) FROM response_cache) - ?1))",
-                params![max_entries],
-            )
-            .map_err(migrations::db_err)?;
+                "DELETE FROM response_cache WHERE key IN ( \
+                   SELECT key FROM response_cache WHERE key != ?2 ORDER BY created_at ASC, key ASC \
+                   LIMIT CASE WHEN (SELECT count(*) FROM response_cache) > ?1 \
+                     THEN (SELECT count(*) FROM response_cache) - ?1 ELSE 0 END)",
+                db_params![max_entries, key],
+            )?;
             Ok(())
         })
         .await
@@ -4368,29 +4145,21 @@ impl Store {
     pub async fn cache_entries(&self) -> Result<Vec<CacheEntry>> {
         self.drain().await?;
         crate::store::db(self, move |s| -> Result<Vec<CacheEntry>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT key, body, created_at, expires_at, hits FROM response_cache \
-                 ORDER BY created_at ASC, rowid ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT key, body, created_at, expires_at, hits FROM response_cache \
+                 ORDER BY created_at ASC, key ASC",
+                db_params![],
+                |r| {
                     Ok(CacheEntry {
                         key: r.get(0)?,
                         body: r.get(1)?,
                         created_at: r.get(2)?,
                         expires_at: r.get(3)?,
-                        hits: u32::try_from(r.get::<_, i64>(4)?).unwrap_or(u32::MAX),
+                        hits: u32::try_from(r.get::<i64>(4)?).unwrap_or(u32::MAX),
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for row in rows {
-                out.push(row.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -4405,43 +4174,41 @@ impl Store {
             let entry = &entry_owned;
 
             let max_entries = i64::try_from(max_entries.max(1)).unwrap_or(i64::MAX);
-            let conn = s.conn();
+            let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO semantic_cache \
-             (prompt_hash, embedding_model, provider, model, team_id, embedding, body, \
-              created_at, expires_at, hits) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0) \
-             ON CONFLICT(embedding_model, provider, model, team_id, prompt_hash) DO UPDATE SET \
-               embedding = excluded.embedding, body = excluded.body, \
-               created_at = excluded.created_at, expires_at = excluded.expires_at, hits = 0",
-                params![
-                    entry.prompt_hash,
-                    entry.embedding_model,
-                    entry.provider,
-                    entry.model,
+                 (prompt_hash, embedding_model, provider, model, team_id, embedding, body, \
+                  created_at, expires_at, hits) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0) \
+                 ON CONFLICT(embedding_model, provider, model, team_id, prompt_hash) DO UPDATE SET \
+                   embedding = excluded.embedding, body = excluded.body, \
+                   created_at = excluded.created_at, expires_at = excluded.expires_at, hits = 0",
+                db_params![
+                    entry.prompt_hash.as_str(),
+                    entry.embedding_model.as_str(),
+                    entry.provider.as_str(),
+                    entry.model.as_str(),
                     entry
                         .team_id
                         .map(|team| team.to_string())
                         .unwrap_or_default(),
-                    entry.embedding,
-                    entry.body,
+                    entry.embedding.as_slice(),
+                    entry.body.as_str(),
                     entry.created_at,
                     entry.expires_at,
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             conn.execute(
                 "DELETE FROM semantic_cache WHERE expires_at <= ?1",
-                params![entry.created_at],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![entry.created_at],
+            )?;
             conn.execute(
                 "DELETE FROM semantic_cache WHERE id IN ( \
-               SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC \
-               LIMIT max(0, (SELECT count(*) FROM semantic_cache) - ?1))",
-                params![max_entries],
-            )
-            .map_err(migrations::db_err)?;
+                   SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC \
+                   LIMIT CASE WHEN (SELECT count(*) FROM semantic_cache) > ?1 \
+                     THEN (SELECT count(*) FROM semantic_cache) - ?1 ELSE 0 END)",
+                db_params![max_entries],
+            )?;
             Ok(())
         })
         .await
@@ -4468,52 +4235,44 @@ impl Store {
             };
 
             let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, prompt_hash, embedding, body, created_at FROM semantic_cache \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT id, prompt_hash, embedding, body, created_at FROM semantic_cache \
                  WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
                    AND team_id = ?4 AND expires_at > ?5 \
                  ORDER BY id DESC LIMIT ?6",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(
-                    params![
-                        scope.embedding_model,
-                        scope.provider,
-                        scope.model,
-                        scope
-                            .team_id
-                            .map(|team| team.to_string())
-                            .unwrap_or_default(),
-                        now,
-                        limit
-                    ],
-                    |r| {
-                        Ok(SemanticCacheCandidate {
-                            id: r.get(0)?,
-                            prompt_hash: r.get(1)?,
-                            embedding: r.get(2)?,
-                            body: r.get(3)?,
-                            created_at: r.get(4)?,
-                        })
-                    },
-                )
-                .map_err(migrations::db_err)?;
-            rows.map(|row| row.map_err(migrations::db_err)).collect()
+                db_params![
+                    scope.embedding_model,
+                    scope.provider,
+                    scope.model,
+                    scope
+                        .team_id
+                        .map(|team| team.to_string())
+                        .unwrap_or_default(),
+                    now,
+                    limit
+                ],
+                |r| {
+                    Ok(SemanticCacheCandidate {
+                        id: r.get(0)?,
+                        prompt_hash: r.get(1)?,
+                        embedding: r.get(2)?,
+                        body: r.get(3)?,
+                        created_at: r.get(4)?,
+                    })
+                },
+            )
         })
         .await
     }
 
     pub async fn semantic_cache_hit(&self, id: i64) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            s.conn()
-                .execute(
-                    "UPDATE semantic_cache SET hits = hits + 1 WHERE id = ?1",
-                    params![id],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "UPDATE semantic_cache SET hits = hits + 1 WHERE id = ?1",
+                db_params![id],
+            )?;
             Ok(())
         })
         .await
@@ -4521,19 +4280,13 @@ impl Store {
 
     pub async fn semantic_cache_entries(&self) -> Result<Vec<SemanticCacheRow>> {
         crate::store::db(self, move |s| -> Result<Vec<SemanticCacheRow>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, embedding_model, provider, model, expires_at FROM semantic_cache \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT id, embedding_model, provider, model, expires_at FROM semantic_cache \
                  ORDER BY id ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], |r| {
-                    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|row| row.map_err(migrations::db_err)).collect()
+                db_params![],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )
         })
         .await
     }
@@ -4548,16 +4301,13 @@ impl Store {
 
     pub async fn attempts_for(&self, request_id: Uuid) -> Result<Vec<AttemptRecord>> {
         crate::store::db(self, move |s| -> Result<Vec<AttemptRecord>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT id, ts, attempt, provider, model, connection_id, status, error, \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT id, ts, attempt, provider, model, connection_id, status, error, \
                         latency_ms, key_id \
                  FROM attempts WHERE request_id = ?1 ORDER BY attempt ASC, id ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![request_id.to_string()], |r| {
+                db_params![request_id.to_string()],
+                |r| {
                     let cid: Option<String> = r.get(5)?;
                     let kid: Option<String> = r.get(9)?;
                     Ok(AttemptRecord {
@@ -4573,29 +4323,22 @@ impl Store {
                         latency_ms: r.get(8)?,
                         key_id: kid.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
 
     pub async fn usage_by_request(&self, request_id: Uuid) -> Result<Option<UsageRecord>> {
         crate::store::db(self, move |s| -> Result<Option<UsageRecord>> {
-            let conn = s.conn();
-            conn.query_row(
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
                 &format!(
                     "SELECT {USAGE_COLUMNS} FROM usage WHERE request_id = ?1 ORDER BY id DESC"
                 ),
-                params![request_id.to_string()],
+                db_params![request_id.to_string()],
                 row_to_usage,
             )
-            .optional()
-            .map_err(migrations::db_err)
         })
         .await
     }
@@ -4615,9 +4358,9 @@ impl Store {
             let headers = headers_owned.as_deref();
             let body = body_owned.as_str();
 
-            s.conn()
-                .execute(
-                    "INSERT INTO request_captures \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO request_captures \
                  (request_id, ts, request_headers, request_body, request_bytes, \
                   request_truncated, created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?2) \
@@ -4627,16 +4370,15 @@ impl Store {
                    request_bytes = excluded.request_bytes, \
                    request_truncated = excluded.request_truncated, \
                    updated_at = excluded.updated_at",
-                    params![
-                        request_id.to_string(),
-                        ts,
-                        headers,
-                        body,
-                        sql_u64(bytes),
-                        truncated as i64
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    request_id.to_string(),
+                    ts,
+                    headers,
+                    body,
+                    sql_u64(bytes),
+                    truncated as i64
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -4654,9 +4396,9 @@ impl Store {
             let body = body_owned.as_str();
 
             let now = now();
-            s.conn()
-                .execute(
-                    "INSERT INTO request_captures \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO request_captures \
                  (request_id, ts, response_body, response_bytes, response_truncated, \
                   created_at, updated_at) \
                  VALUES (?1, ?2, ?3, ?4, ?5, ?2, ?2) \
@@ -4665,15 +4407,14 @@ impl Store {
                    response_bytes = excluded.response_bytes, \
                    response_truncated = excluded.response_truncated, \
                    updated_at = excluded.updated_at",
-                    params![
-                        request_id.to_string(),
-                        now,
-                        body,
-                        sql_u64(bytes),
-                        truncated as i64
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    request_id.to_string(),
+                    now,
+                    body,
+                    sql_u64(bytes),
+                    truncated as i64
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -4681,28 +4422,26 @@ impl Store {
 
     pub async fn capture_by_request(&self, request_id: Uuid) -> Result<Option<CaptureRecord>> {
         crate::store::db(self, move |s| -> Result<Option<CaptureRecord>> {
-            s.conn()
-                .query_row(
-                    "SELECT request_id, ts, request_headers, request_body, response_body, \
+            let mut conn = s.db_conn()?;
+            conn.query_optional(
+                "SELECT request_id, ts, request_headers, request_body, response_body, \
                         request_bytes, response_bytes, request_truncated, response_truncated \
                  FROM request_captures WHERE request_id = ?1",
-                    params![request_id.to_string()],
-                    |r| {
-                        Ok(CaptureRecord {
-                            request_id: uuid_col(r.get(0)?)?,
-                            ts: r.get(1)?,
-                            request_headers: r.get(2)?,
-                            request_body: r.get(3)?,
-                            response_body: r.get(4)?,
-                            request_bytes: r.get_u64(5)?,
-                            response_bytes: r.get_u64(6)?,
-                            request_truncated: r.get::<_, i64>(7)? != 0,
-                            response_truncated: r.get::<_, i64>(8)? != 0,
-                        })
-                    },
-                )
-                .optional()
-                .map_err(migrations::db_err)
+                db_params![request_id.to_string()],
+                |r| {
+                    Ok(CaptureRecord {
+                        request_id: uuid_col(r.get(0)?)?,
+                        ts: r.get(1)?,
+                        request_headers: r.get(2)?,
+                        request_body: r.get(3)?,
+                        response_body: r.get(4)?,
+                        request_bytes: r.get_u64(5)?,
+                        response_bytes: r.get_u64(6)?,
+                        request_truncated: r.get::<i64>(7)? != 0,
+                        response_truncated: r.get::<i64>(8)? != 0,
+                    })
+                },
+            )
         })
         .await
     }
@@ -4712,21 +4451,20 @@ impl Store {
         crate::store::db(self, move |s| -> Result<()> {
             let event = &event_owned;
 
-            s.conn()
-                .execute(
-                    "INSERT INTO compression_events \
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO compression_events \
                  (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman) \
                  VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6)",
-                    params![
-                        event.ts,
-                        event.request_id.map(|id| id.to_string()),
-                        event.key_id.map(|id| id.to_string()),
-                        sql_u64(event.rtk_before),
-                        sql_u64(event.rtk_after),
-                        event.caveman as i64,
-                    ],
-                )
-                .map_err(migrations::db_err)?;
+                db_params![
+                    event.ts,
+                    event.request_id.map(|id| id.to_string()),
+                    event.key_id.map(|id| id.to_string()),
+                    sql_u64(event.rtk_before),
+                    sql_u64(event.rtk_after),
+                    event.caveman as i64,
+                ],
+            )?;
             Ok(())
         })
         .await
@@ -4742,30 +4480,31 @@ impl Store {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
-            let mut args: Vec<SqlValue> = vec![since.into()];
+            let mut args: Vec<DbValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_row(
+                &format!(
                     "SELECT count(*), \
-                        coalesce(sum(CASE WHEN rtk_before > 0 THEN 1 ELSE 0 END), 0), \
-                        coalesce(sum(rtk_before), 0), coalesce(sum(rtk_after), 0), \
-                        coalesce(sum(caveman), 0) \
-                 FROM compression_events \
-                 WHERE {} {team_sql}",
+                            CAST(COALESCE(sum(CASE WHEN rtk_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(rtk_before), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(rtk_after), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(caveman), 0) AS BIGINT) \
+                     FROM compression_events \
+                     WHERE {} {team_sql}",
                     since_filter(1)
-                ))
-                .map_err(migrations::db_err)?;
-            stmt.query_row(params_from_iter(args), |r| {
-                Ok(CompressionSummary {
-                    requests: r.get_u64(0)?,
-                    rtk_requests: r.get_u64(1)?,
-                    rtk_before: r.get_u64(2)?,
-                    rtk_after: r.get_u64(3)?,
-                    caveman_requests: r.get_u64(4)?,
-                })
-            })
-            .map_err(migrations::db_err)
+                ),
+                &args,
+                |r| {
+                    Ok(CompressionSummary {
+                        requests: r.get_u64(0)?,
+                        rtk_requests: r.get_u64(1)?,
+                        rtk_before: r.get_u64(2)?,
+                        rtk_after: r.get_u64(3)?,
+                        caveman_requests: r.get_u64(4)?,
+                    })
+                },
+            )
         })
         .await
     }
@@ -4778,70 +4517,63 @@ impl Store {
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
             let key_id = query.key_id.map(|k| k.to_string());
             let status = query.status.map(StatusFilter::as_sql);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
-                 WHERE {} \
-                 AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
-                 AND (?5 IS NULL OR provider = ?5) \
-                 AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
-                 AND (?8 IS NULL OR key_id = ?8) \
-                 AND (?9 IS NULL \
-                      OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
-                      OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
-                 AND (?10 IS NULL OR session_id = ?10) \
-                 AND (?11 IS NULL OR end_user = ?11) \
-                 AND (?12 IS NULL OR tag = ?12) \
-                 ORDER BY ts DESC, id DESC LIMIT ?1",
+                     WHERE {} \
+                     AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
+                     AND (?5 IS NULL OR provider = ?5) \
+                     AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
+                     AND (?8 IS NULL OR key_id = ?8) \
+                     AND (?9 IS NULL \
+                          OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
+                          OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
+                     AND (?10 IS NULL OR session_id = ?10) \
+                     AND (?11 IS NULL OR end_user = ?11) \
+                     AND (?12 IS NULL OR tag = ?12) \
+                     ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(
-                    params![
-                        limit,
-                        query.since,
-                        query.before_ts,
-                        query.before_id,
-                        query.provider.as_deref(),
-                        query.model.as_deref(),
-                        query.bare_model.as_deref(),
-                        key_id.as_deref(),
-                        status,
-                        query.session_id.as_deref(),
-                        query.end_user.as_deref(),
-                        query.tag.as_deref(),
-                    ],
-                    row_to_usage,
-                )
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                ),
+                db_params![
+                    limit,
+                    query.since,
+                    query.before_ts,
+                    query.before_id,
+                    query.provider.as_deref(),
+                    query.model.as_deref(),
+                    query.bare_model.as_deref(),
+                    key_id.as_deref(),
+                    status,
+                    query.session_id.as_deref(),
+                    query.end_user.as_deref(),
+                    query.tag.as_deref(),
+                ],
+                row_to_usage,
+            )
         })
         .await
     }
 
     pub async fn usage_summary(&self, since: Option<i64>) -> Result<Vec<UsageSummary>> {
         crate::store::db(self, move |s| -> Result<Vec<UsageSummary>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT provider, model, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
-                 FROM usage WHERE {} \
-                 GROUP BY provider, model ORDER BY provider ASC, model ASC",
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
+                     FROM usage WHERE {} \
+                     GROUP BY provider, model ORDER BY provider ASC, model ASC",
                     since_filter(1)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![since], |r| {
+                ),
+                db_params![since],
+                |r| {
                     let avg: f64 = r.get(9)?;
                     Ok(UsageSummary {
                         provider: r.get(0)?,
@@ -4855,13 +4587,8 @@ impl Store {
                         cost_micros: r.get_u64(8)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -4881,7 +4608,7 @@ impl Store {
             let limit = i64::try_from(query.limit.clamp(1, MAX_ATTRIBUTION_ROWS)).unwrap_or(1);
             let group = query.group_by.column();
             let (team_sql, team_args) = team_filter(teams, 7);
-            let mut args: Vec<SqlValue> = vec![
+            let mut args: Vec<DbValue> = vec![
                 query.since.into(),
                 query.until.into(),
                 query.session_id.clone().into(),
@@ -4890,24 +4617,26 @@ impl Store {
             ];
             args.push(limit.into());
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT {group}, count(*), \
-                            sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                            sum(input_tokens), sum(output_tokens), \
-                            sum(cache_read_tokens), sum(cache_write_tokens), \
-                            sum(cost_micros), avg(latency_ms) \
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(avg(latency_ms) AS DOUBLE PRECISION) \
                      FROM usage WHERE ts >= coalesce(?1, -9223372036854775808) \
                      AND (?2 IS NULL OR ts < ?2) \
                      AND (?3 IS NULL OR session_id = ?3) \
                      AND (?4 IS NULL OR end_user = ?4) \
                      AND (?5 IS NULL OR tag = ?5) {team_sql} \
                      GROUP BY {group} ORDER BY sum(cost_micros) DESC, count(*) DESC LIMIT ?6"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                ),
+                &args,
+                |r| {
                     let avg: Option<f64> = r.get(8)?;
                     Ok(UsageAttributionSummary {
                         value: r.get(0)?,
@@ -4921,9 +4650,8 @@ impl Store {
                         avg_latency_ms: avg.unwrap_or(0.0).round().clamp(0.0, u32::MAX as f64)
                             as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -5028,19 +4756,19 @@ impl Store {
     pub async fn usage_series(&self, since: i64, bucket_secs: i64) -> Result<Vec<UsageBucket>> {
         crate::store::db(self, move |s| -> Result<Vec<UsageBucket>> {
             let bucket_secs = bucket_secs.max(60);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT (ts / ?2) * ?2 AS bucket, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT (ts / ?2) * ?2 AS bucket, count(*), \
+                        CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                        CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
                  FROM usage WHERE ts >= ?1 GROUP BY bucket ORDER BY bucket ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![since, bucket_secs], |r| {
+                db_params![since, bucket_secs],
+                |r| {
                     let avg: f64 = r.get(8)?;
                     Ok(UsageBucket {
                         start: r.get(0)?,
@@ -5053,13 +4781,8 @@ impl Store {
                         cost_micros: r.get_u64(7)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -5071,20 +4794,20 @@ impl Store {
     ) -> Result<Vec<UsageModelBucket>> {
         crate::store::db(self, move |s| -> Result<Vec<UsageModelBucket>> {
             let bucket_secs = bucket_secs.max(60);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT (ts / ?2) * ?2 AS bucket, provider, model, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                "SELECT (ts / ?2) * ?2 AS bucket, provider, model, count(*), \
+                        CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                        CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                        CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
                  FROM usage WHERE ts >= ?1 \
                  GROUP BY bucket, provider, model ORDER BY bucket ASC, provider ASC, model ASC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![since, bucket_secs], |r| {
+                db_params![since, bucket_secs],
+                |r| {
                     let avg: f64 = r.get(10)?;
                     Ok(UsageModelBucket {
                         start: r.get(0)?,
@@ -5099,13 +4822,8 @@ impl Store {
                         cost_micros: r.get_u64(9)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            let mut out = Vec::new();
-            for r in rows {
-                out.push(r.map_err(migrations::db_err)?);
-            }
-            Ok(out)
+                },
+            )
         })
         .await
     }
@@ -5125,9 +4843,9 @@ impl Store {
             let key_id = query.key_id.map(|k| k.to_string());
             let status = query
                 .status
-                .map(|status| SqlValue::Text(StatusFilter::as_sql(status).to_string()))
-                .unwrap_or(SqlValue::Null);
-            let mut args: Vec<SqlValue> = vec![
+                .map(|status| DbValue::Text(StatusFilter::as_sql(status).to_string()))
+                .unwrap_or(DbValue::Null);
+            let mut args: Vec<DbValue> = vec![
                 i64::try_from(query.limit).unwrap_or(i64::MAX).into(),
                 query.since.into(),
                 query.before_ts.into(),
@@ -5142,30 +4860,28 @@ impl Store {
                 query.tag.clone().into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
-                 WHERE {} \
-                 AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
-                 AND (?5 IS NULL OR provider = ?5) \
-                 AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
-                 AND (?8 IS NULL OR key_id = ?8) \
-                 AND (?9 IS NULL \
-                      OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
-                      OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
-                 AND (?10 IS NULL OR session_id = ?10) \
-                 AND (?11 IS NULL OR end_user = ?11) \
-                 AND (?12 IS NULL OR tag = ?12) \
-                 {team_sql} \
-                 ORDER BY ts DESC, id DESC LIMIT ?1",
+                     WHERE {} \
+                     AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
+                     AND (?5 IS NULL OR provider = ?5) \
+                     AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
+                     AND (?8 IS NULL OR key_id = ?8) \
+                     AND (?9 IS NULL \
+                          OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
+                          OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
+                     AND (?10 IS NULL OR session_id = ?10) \
+                     AND (?11 IS NULL OR end_user = ?11) \
+                     AND (?12 IS NULL OR tag = ?12) \
+                     {team_sql} \
+                     ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), row_to_usage)
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                ),
+                &args,
+                row_to_usage,
+            )
         })
         .await
     }
@@ -5180,23 +4896,25 @@ impl Store {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
-            let mut args: Vec<SqlValue> = vec![since.into()];
+            let mut args: Vec<DbValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT provider, model, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
-                 FROM usage WHERE {} {team_sql} \
-                 GROUP BY provider, model ORDER BY provider ASC, model ASC",
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
+                     FROM usage WHERE {} {team_sql} \
+                     GROUP BY provider, model ORDER BY provider ASC, model ASC",
                     since_filter(1)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                ),
+                &args,
+                |r| {
                     let avg: f64 = r.get(9)?;
                     Ok(UsageSummary {
                         provider: r.get(0)?,
@@ -5210,9 +4928,8 @@ impl Store {
                         cost_micros: r.get_u64(8)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -5227,21 +4944,20 @@ impl Store {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
-            let mut args: Vec<SqlValue> = vec![since.into()];
+            let mut args: Vec<DbValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT coalesce(unrouted_reason, 'other'), count(*), max(ts), \
-                        requested_model, error \
-                 FROM usage WHERE provider = '' AND {}{team_sql} \
-                 GROUP BY coalesce(unrouted_reason, 'other') \
-                 ORDER BY count(*) DESC",
+                            max(requested_model), max(error) \
+                     FROM usage WHERE provider = '' AND {}{team_sql} \
+                     GROUP BY coalesce(unrouted_reason, 'other') \
+                     ORDER BY count(*) DESC",
                     since_filter(1),
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                ),
+                &args,
+                |r| {
                     Ok(UnroutedReason {
                         reason: r.get(0)?,
                         requests: r.get_u64(1)?,
@@ -5249,9 +4965,8 @@ impl Store {
                         sample_model: r.get(3)?,
                         sample_error: r.get(4)?,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -5266,24 +4981,26 @@ impl Store {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
-            let mut args: Vec<SqlValue> = vec![since.into()];
+            let mut args: Vec<DbValue> = vec![since.into()];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT connection_id, provider, model, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
-                 FROM usage WHERE {} {team_sql} \
-                 GROUP BY connection_id, provider, model \
-                 ORDER BY provider ASC, model ASC, connection_id ASC",
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
+                     FROM usage WHERE {} {team_sql} \
+                     GROUP BY connection_id, provider, model \
+                     ORDER BY provider ASC, model ASC, connection_id ASC",
                     since_filter(1)
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                ),
+                &args,
+                |r| {
                     let avg: f64 = r.get(10)?;
                     Ok(UsageSummaryByConnection {
                         connection_id: opt_uuid_col(r.get(0)?)?,
@@ -5298,9 +5015,8 @@ impl Store {
                         cost_micros: r.get_u64(9)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -5318,26 +5034,28 @@ impl Store {
 
             let bucket_secs = bucket_secs.max(60);
             let (team_sql, team_args) = team_filter(teams, 4);
-            let mut args: Vec<SqlValue> = vec![
+            let mut args: Vec<DbValue> = vec![
                 bucket_secs.into(),
                 since.into(),
                 connection_id.map(|id| id.to_string()).into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT (ts / ?1) * ?1 AS bucket, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
-                 FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
-                 GROUP BY bucket ORDER BY bucket ASC"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
+                     FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
+                     GROUP BY bucket ORDER BY bucket ASC"
+                ),
+                &args,
+                |r| {
                     let avg: f64 = r.get(8)?;
                     Ok(UsageBucket {
                         start: r.get(0)?,
@@ -5350,9 +5068,8 @@ impl Store {
                         cost_micros: r.get_u64(7)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
@@ -5370,26 +5087,28 @@ impl Store {
 
             let bucket_secs = bucket_secs.max(60);
             let (team_sql, team_args) = team_filter(teams, 4);
-            let mut args: Vec<SqlValue> = vec![
+            let mut args: Vec<DbValue> = vec![
                 bucket_secs.into(),
                 since.into(),
                 connection_id.map(|id| id.to_string()).into(),
             ];
             args.extend(team_args);
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+            let mut conn = s.db_conn()?;
+            conn.query_all(
+                &format!(
                     "SELECT (ts / ?1) * ?1 AS bucket, provider, model, count(*), \
-                        sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), \
-                        sum(input_tokens), sum(output_tokens), \
-                        sum(cache_read_tokens), sum(cache_write_tokens), \
-                        sum(cost_micros), avg(latency_ms) \
-                 FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
-                 GROUP BY bucket, provider, model ORDER BY bucket ASC, provider ASC, model ASC"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params_from_iter(args), |r| {
+                            CAST(COALESCE(sum(CASE WHEN status >= 400 OR error IS NOT NULL THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(input_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(output_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_read_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
+                            CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
+                     FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
+                     GROUP BY bucket, provider, model ORDER BY bucket ASC, provider ASC, model ASC"
+                ),
+                &args,
+                |r| {
                     let avg: f64 = r.get(10)?;
                     Ok(UsageModelBucket {
                         start: r.get(0)?,
@@ -5404,62 +5123,57 @@ impl Store {
                         cost_micros: r.get_u64(9)?,
                         avg_latency_ms: avg.round().clamp(0.0, u32::MAX as f64) as u32,
                     })
-                })
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                },
+            )
         })
         .await
     }
 
     pub async fn delete_usage(&self, id: i64) -> Result<bool> {
         crate::store::db(self, move |s| -> Result<bool> {
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let request_id: Option<String> = tx
-                .query_row(
-                    "SELECT request_id FROM usage WHERE id = ?1",
-                    params![id],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let request_id: Option<String> = tx.query_optional(
+                "SELECT request_id FROM usage WHERE id = ?1",
+                db_params![id],
+                |r| r.get(0),
+            )?;
             let Some(request_id) = request_id else {
                 return Ok(false);
             };
-            tx.execute("DELETE FROM usage WHERE id = ?1", params![id])
-                .map_err(migrations::db_err)?;
+            tx.execute("DELETE FROM usage WHERE id = ?1", db_params![id])?;
             if !request_id.is_empty() {
                 tx.execute(
                     "DELETE FROM attempts WHERE request_id = ?1",
-                    params![request_id],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![request_id.as_str()],
+                )?;
                 tx.execute(
                     "DELETE FROM request_captures WHERE request_id = ?1",
-                    params![request_id],
-                )
-                .map_err(migrations::db_err)?;
+                    db_params![request_id.as_str()],
+                )?;
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(true)
         })
         .await
     }
 
-    async fn prune_chunked(&self, table: &'static str, cutoff: i64) -> Result<usize> {
+    async fn prune_chunked(
+        &self,
+        table: &'static str,
+        pk: &'static str,
+        cutoff: i64,
+    ) -> Result<usize> {
         let sql = format!(
-            "DELETE FROM {table} WHERE rowid IN \
-             (SELECT rowid FROM {table} WHERE ts < ?1 LIMIT ?2)"
+            "DELETE FROM {table} WHERE {pk} IN \
+             (SELECT {pk} FROM {table} WHERE ts < ?1 LIMIT ?2)"
         );
         let mut total = 0usize;
         loop {
             let sql = sql.clone();
             let n = crate::store::db(self, move |s| {
-                s.conn()
-                    .execute(&sql, params![cutoff, PRUNE_CHUNK])
-                    .map_err(migrations::db_err)
+                let mut conn = s.db_conn()?;
+                conn.execute(&sql, db_params![cutoff, PRUNE_CHUNK])
             })
             .await?;
             total += n;
@@ -5471,39 +5185,35 @@ impl Store {
     }
 
     pub async fn prune_usage(&self, cutoff: i64) -> Result<usize> {
-        self.prune_chunked("usage", cutoff).await
+        self.prune_chunked("usage", "id", cutoff).await
     }
 
     pub async fn prune_attempts(&self, cutoff: i64) -> Result<usize> {
-        self.prune_chunked("attempts", cutoff).await
+        self.prune_chunked("attempts", "id", cutoff).await
     }
 
     pub async fn prune_captures(&self, cutoff: i64) -> Result<usize> {
-        self.prune_chunked("request_captures", cutoff).await
+        self.prune_chunked("request_captures", "request_id", cutoff)
+            .await
     }
 
     pub async fn prune_compression(&self, cutoff: i64) -> Result<usize> {
-        self.prune_chunked("compression_events", cutoff).await
+        self.prune_chunked("compression_events", "id", cutoff).await
     }
 
     pub async fn prune_expired_cache(&self, now: i64) -> Result<usize> {
         crate::store::db(self, move |s| -> Result<usize> {
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let deleted = tx
-                .execute(
-                    "DELETE FROM response_cache WHERE expires_at < ?1",
-                    params![now],
-                )
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let deleted = tx.execute(
+                "DELETE FROM response_cache WHERE expires_at < ?1",
+                db_params![now],
+            )?;
             tx.execute(
                 "DELETE FROM semantic_cache WHERE expires_at < ?1",
-                params![now],
-            )
-            .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                db_params![now],
+            )?;
+            tx.commit()?;
             Ok(deleted)
         })
         .await
@@ -5515,6 +5225,11 @@ impl Store {
     }
 
     fn backup_blocking(&self, path: &std::path::Path) -> Result<()> {
+        if self.is_postgres() {
+            return Err(Error::BadRequest(
+                "file backup is only supported for SQLite; use pg_dump for Postgres".into(),
+            ));
+        }
         if path.exists() {
             return Err(Error::BadRequest(format!(
                 "{} already exists; choose a new path",
@@ -5555,9 +5270,12 @@ impl Store {
 
     pub async fn optimize(&self) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            let conn = s.conn();
-            conn.execute_batch("PRAGMA optimize")
-                .map_err(migrations::db_err)
+            let mut conn = s.db_conn()?;
+            if conn.is_postgres() {
+                conn.execute_batch("ANALYZE")
+            } else {
+                conn.execute_batch("PRAGMA optimize")
+            }
         })
         .await
     }
@@ -5611,7 +5329,7 @@ fn validate_template(name: &str, body: &str) -> Result<()> {
     Ok(())
 }
 
-fn row_to_template(r: &Row<'_>) -> rusqlite::Result<PromptTemplate> {
+fn row_to_template(r: &DbRow<'_>) -> Result<PromptTemplate> {
     Ok(PromptTemplate {
         id: r.get(0)?,
         name: r.get(1)?,
@@ -5623,7 +5341,7 @@ fn row_to_template(r: &Row<'_>) -> rusqlite::Result<PromptTemplate> {
 }
 
 fn insert_template_version(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &mut DbTx<'_>,
     template_id: &str,
     version: i64,
     body: &str,
@@ -5632,9 +5350,8 @@ fn insert_template_version(
     tx.execute(
         "INSERT INTO prompt_template_versions (template_id, version, body, created_at) \
          VALUES (?1, ?2, ?3, ?4)",
-        params![template_id, version, body, created_at],
-    )
-    .map_err(migrations::db_err)?;
+        db_params![template_id, version, body, created_at],
+    )?;
     Ok(())
 }
 
@@ -5666,10 +5383,10 @@ fn since_filter(param: usize) -> String {
     format!("ts >= coalesce(?{param}, -9223372036854775808)")
 }
 
-fn team_filter(teams: Option<&[Uuid]>, first: usize) -> (String, Vec<SqlValue>) {
+fn team_filter(teams: Option<&[Uuid]>, first: usize) -> (String, Vec<DbValue>) {
     match teams {
         None => (String::new(), Vec::new()),
-        Some([]) => (" AND 0".to_string(), Vec::new()),
+        Some([]) => (" AND 1 = 0".to_string(), Vec::new()),
         Some(ids) => {
             let holes = (first..first + ids.len())
                 .map(|n| format!("?{n}"))
@@ -5677,9 +5394,7 @@ fn team_filter(teams: Option<&[Uuid]>, first: usize) -> (String, Vec<SqlValue>) 
                 .join(", ");
             (
                 format!(" AND team_id IN ({holes})"),
-                ids.iter()
-                    .map(|id| SqlValue::Text(id.to_string()))
-                    .collect(),
+                ids.iter().map(|id| DbValue::Text(id.to_string())).collect(),
             )
         }
     }
@@ -5689,24 +5404,11 @@ pub(crate) fn sql_u64(value: u64) -> i64 {
     i64::try_from(value).unwrap_or(i64::MAX)
 }
 
-pub(crate) trait RowExt {
-    fn get_u64(&self, idx: usize) -> rusqlite::Result<u64>;
+fn uuid_col(s: String) -> Result<Uuid> {
+    Uuid::parse_str(&s).map_err(|e| Error::Store(format!("invalid uuid {s:?}: {e}")))
 }
 
-impl RowExt for Row<'_> {
-    fn get_u64(&self, idx: usize) -> rusqlite::Result<u64> {
-        let value: i64 = self.get(idx)?;
-        Ok(value.max(0) as u64)
-    }
-}
-
-fn uuid_col(s: String) -> rusqlite::Result<Uuid> {
-    Uuid::parse_str(&s).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(0, rusqlite::types::Type::Text, Box::new(e))
-    })
-}
-
-fn opt_uuid_col(raw: Option<String>) -> rusqlite::Result<Option<Uuid>> {
+fn opt_uuid_col(raw: Option<String>) -> Result<Option<Uuid>> {
     raw.map(uuid_col).transpose()
 }
 
@@ -5716,7 +5418,7 @@ const USAGE_COLUMNS: &str = "id, ts, request_id, provider, model, connection_id,
      finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
      fallback_reason, unrouted_reason, resolved_ref, route_trail";
 
-fn row_to_usage(r: &Row<'_>) -> rusqlite::Result<UsageRecord> {
+fn row_to_usage(r: &DbRow<'_>) -> Result<UsageRecord> {
     let cid: Option<String> = r.get(5)?;
     let rid: String = r.get(2)?;
     let kid: Option<String> = r.get(16)?;
@@ -5736,7 +5438,7 @@ fn row_to_usage(r: &Row<'_>) -> rusqlite::Result<UsageRecord> {
         latency_ms: r.get(11)?,
         ttft_ms: r.get(12)?,
         status: r.get(13)?,
-        streamed: r.get::<_, i64>(14)? != 0,
+        streamed: r.get::<i64>(14)? != 0,
         error: r.get(15)?,
         key_id: kid.as_deref().and_then(|s| Uuid::parse_str(s).ok()),
         cost_micros: r.get_u64(17)?,
@@ -5755,7 +5457,7 @@ fn row_to_usage(r: &Row<'_>) -> rusqlite::Result<UsageRecord> {
     })
 }
 
-fn row_to_connection(r: &Row<'_>) -> rusqlite::Result<RawConnection> {
+fn row_to_connection(r: &DbRow<'_>) -> Result<RawConnection> {
     Ok(RawConnection {
         id: uuid_col(r.get(0)?)?,
         provider: r.get(1)?,
@@ -5763,7 +5465,7 @@ fn row_to_connection(r: &Row<'_>) -> rusqlite::Result<RawConnection> {
         name: r.get(3)?,
         email: r.get(4)?,
         priority: r.get(5)?,
-        is_active: r.get::<_, i64>(6)? != 0,
+        is_active: r.get::<i64>(6)? != 0,
         data: r.get(7)?,
         backoff_level: r.get(8)?,
         last_error: r.get(9)?,
@@ -5771,33 +5473,35 @@ fn row_to_connection(r: &Row<'_>) -> rusqlite::Result<RawConnection> {
         last_error_at: r.get(11)?,
         created_at: r.get(12)?,
         updated_at: r.get(13)?,
-        weight: (r.get::<_, i64>(14)?).clamp(i64::from(MIN_WEIGHT), i64::from(MAX_WEIGHT)) as u32,
+        weight: (r.get::<i64>(14)?).clamp(i64::from(MIN_WEIGHT), i64::from(MAX_WEIGHT)) as u32,
         team_id: opt_uuid_col(r.get(15)?)?,
         owner_user_id: opt_uuid_col(r.get(16)?)?,
         refusal: r.get(17)?,
     })
 }
 
-fn row_to_api_key(r: &Row<'_>) -> rusqlite::Result<ApiKey> {
+fn row_to_api_key(r: &DbRow<'_>) -> Result<ApiKey> {
     let raw_models: Option<String> = r.get(8)?;
     let allowed_models = match raw_models {
-        Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
-        })?),
+        Some(text) => Some(
+            serde_json::from_str(&text)
+                .map_err(|e| Error::Store(format!("api_key allowed_models JSON: {e}")))?,
+        ),
         None => None,
     };
     let raw_guardrails: Option<String> = r.get(12)?;
     let guardrails = match raw_guardrails {
-        Some(text) => Some(serde_json::from_str(&text).map_err(|e| {
-            rusqlite::Error::FromSqlConversionFailure(12, rusqlite::types::Type::Text, Box::new(e))
-        })?),
+        Some(text) => Some(
+            serde_json::from_str(&text)
+                .map_err(|e| Error::Store(format!("api_key guardrails JSON: {e}")))?,
+        ),
         None => None,
     };
     Ok(ApiKey {
         id: uuid_col(r.get(0)?)?,
         key_hash: r.get(1)?,
         name: r.get(2)?,
-        is_active: r.get::<_, i64>(3)? != 0,
+        is_active: r.get::<i64>(3)? != 0,
         created_at: r.get(4)?,
         rpm: r.get(5)?,
         tpm: r.get(6)?,
@@ -5805,12 +5509,12 @@ fn row_to_api_key(r: &Row<'_>) -> rusqlite::Result<ApiKey> {
         allowed_models,
         expires_at: r.get(9)?,
         budget_micros: r.get_u64(10)?,
-        budget_window: BudgetWindow::from_stored(&r.get::<_, String>(11)?),
+        budget_window: BudgetWindow::from_stored(&r.get::<String>(11)?),
         guardrails,
-        scope: KeyScope::from_stored(&r.get::<_, String>(13)?),
+        scope: KeyScope::from_stored(&r.get::<String>(13)?),
         team_id: opt_uuid_col(r.get(14)?)?,
         owner_user_id: opt_uuid_col(r.get(15)?)?,
-        kind: KeyKind::from_stored(&r.get::<_, String>(16)?),
+        kind: KeyKind::from_stored(&r.get::<String>(16)?),
         last_used_at: r.get(17)?,
         default_group: r.get(18)?,
     })
@@ -5827,14 +5531,14 @@ struct RawCombo {
     tier: Option<String>,
 }
 
-fn row_to_quota_ping(r: &Row<'_>) -> rusqlite::Result<QuotaPing> {
+fn row_to_quota_ping(r: &DbRow<'_>) -> Result<QuotaPing> {
     Ok(QuotaPing {
         connection_id: uuid_col(r.get(0)?)?,
-        mode: QuotaPingMode::from_stored(&r.get::<_, String>(1)?),
+        mode: QuotaPingMode::from_stored(&r.get::<String>(1)?),
         anchor: r.get(2)?,
         timezone: r.get(3)?,
         window_hours: r.get(4)?,
-        slots_per_day: r.get::<_, i64>(5)?.max(0) as u32,
+        slots_per_day: r.get::<i64>(5)?.max(0) as u32,
         ping_model: r.get(6)?,
         last_ping_at: r.get(7)?,
         last_ping_reset_at: r.get(8)?,
@@ -5861,7 +5565,7 @@ fn validate_anchor(raw: &str) -> Result<String> {
     Ok(format!("{hour}:{minute}"))
 }
 
-fn row_to_combo(r: &Row<'_>) -> rusqlite::Result<RawCombo> {
+fn row_to_combo(r: &DbRow<'_>) -> Result<RawCombo> {
     Ok(RawCombo {
         id: uuid_col(r.get(0)?)?,
         name: r.get(1)?,
@@ -5896,21 +5600,13 @@ fn decode_combo(raw: RawCombo) -> Result<Combo> {
     })
 }
 
-fn combo_reference(
-    tx: &rusqlite::Transaction<'_>,
-    reference: &str,
-    self_name: &str,
-) -> Result<bool> {
+fn combo_reference(tx: &mut DbTx<'_>, reference: &str, self_name: &str) -> Result<bool> {
     let mut current = reference.trim().to_string();
-    if let Some(target) = tx
-        .query_row(
-            "SELECT target FROM model_aliases WHERE alias = ?1",
-            params![current],
-            |r| r.get::<_, String>(0),
-        )
-        .optional()
-        .map_err(migrations::db_err)?
-    {
+    if let Some(target) = tx.query_optional(
+        "SELECT target FROM model_aliases WHERE alias = ?1",
+        db_params![current.as_str()],
+        |r| r.get::<String>(0),
+    )? {
         current = target;
     }
     if current.strip_prefix("combo:").is_some() {
@@ -5919,14 +5615,12 @@ fn combo_reference(
     if current == self_name {
         return Ok(true);
     }
-    tx.query_row(
+    let hit = tx.query_optional(
         "SELECT 1 FROM combos WHERE name = ?1",
-        params![current],
-        |r| r.get::<_, i64>(0),
-    )
-    .optional()
-    .map(|hit| hit.is_some())
-    .map_err(migrations::db_err)
+        db_params![current.as_str()],
+        |r| r.get::<i64>(0),
+    )?;
+    Ok(hit.is_some())
 }
 
 fn merge_into(dst: &mut Credentials, patch: Credentials) {
@@ -5987,30 +5681,27 @@ fn folded_model(raw: Option<&str>) -> Option<String> {
     .filter(|name| !name.is_empty())
 }
 
-fn alias_target_on(conn: &Sql, name: &str) -> Result<Option<String>> {
-    let mut stmt = conn
-        .prepare_cached("SELECT target FROM model_aliases WHERE alias = ?1")
-        .map_err(migrations::db_err)?;
-    stmt.query_row(params![name], |r| r.get(0))
-        .optional()
-        .map_err(migrations::db_err)
+fn alias_target_on(conn: &mut ConnGuard<'_>, name: &str) -> Result<Option<String>> {
+    conn.query_optional(
+        "SELECT target FROM model_aliases WHERE alias = ?1",
+        db_params![name],
+        |r| r.get(0),
+    )
 }
 
-fn alias_stored_name_on(conn: &Sql, alias: &str) -> Result<Option<String>> {
+fn alias_stored_name_on(conn: &mut ConnGuard<'_>, alias: &str) -> Result<Option<String>> {
     let want = crate::canonical_ref(alias);
     if want.is_empty() {
         return Ok(None);
     }
-    let mut stmt = conn
-        .prepare_cached("SELECT alias FROM model_aliases ORDER BY alias ASC")
-        .map_err(migrations::db_err)?;
-    let rows = stmt
-        .query_map([], |r| r.get::<_, String>(0))
-        .map_err(migrations::db_err)?;
+    let rows = conn.query_all(
+        "SELECT alias FROM model_aliases ORDER BY alias ASC",
+        db_params![],
+        |r| r.get::<String>(0),
+    )?;
     let mut fallback = None;
     let mut exact = None;
-    for row in rows {
-        let stored = row.map_err(migrations::db_err)?;
+    for stored in rows {
         if crate::canonical_ref(&stored) != want {
             continue;
         }
@@ -6024,23 +5715,19 @@ fn alias_stored_name_on(conn: &Sql, alias: &str) -> Result<Option<String>> {
 }
 
 fn legacy_named(
-    conn: &rusqlite::Connection,
+    conn: &mut ConnGuard<'_>,
     table: &str,
     name_column: &str,
     name: &str,
 ) -> Result<Vec<String>> {
     let sql = format!(
-        "SELECT {name_column}, legacy_names FROM {table} WHERE instr(lower(legacy_names), ?1) > 0"
+        "SELECT {name_column}, legacy_names FROM {table} WHERE lower(legacy_names) LIKE ?1"
     );
-    let mut stmt = conn.prepare(&sql).map_err(migrations::db_err)?;
-    let rows = stmt
-        .query_map(
-            rusqlite::params![format!("\"{}\"", name.to_lowercase())],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
-        .map_err(migrations::db_err)?
-        .collect::<Result<Vec<_>, _>>()
-        .map_err(migrations::db_err)?;
+    let rows = conn.query_all(
+        &sql,
+        db_params![format!("%\"{}\"%", name.to_lowercase())],
+        |r| Ok((r.get::<String>(0)?, r.get::<String>(1)?)),
+    )?;
     Ok(rows
         .into_iter()
         .filter(|(_, raw)| {
@@ -6054,80 +5741,72 @@ fn legacy_named(
         .collect())
 }
 
-fn cached_execute(conn: &Sql, sql: &str, params: impl rusqlite::Params) -> rusqlite::Result<usize> {
-    conn.prepare_cached(sql)?.execute(params)
-}
-
-pub(crate) fn insert_usage(conn: &Sql, r: &UsageRecord) -> Result<()> {
-    cached_execute(
-        conn,
-            "INSERT INTO usage \
-             (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
-              output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
-              streamed, error, cost_micros, upstream_ms, trace_id, team_id, requested_model, \
-              finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
-              fallback_reason, unrouted_reason, resolved_ref, route_trail) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-                     ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, \
-                     ?26, ?27, ?28, ?29, ?30)",
-            params![
-                r.ts,
-                r.request_id.map(|u| u.to_string()).unwrap_or_default(),
-                r.provider,
-                folded_model(Some(&r.model)).unwrap_or_default(),
-                r.connection_id.map(|u| u.to_string()),
-                r.endpoint,
-                r.key_id.map(|u| u.to_string()),
-                r.input_tokens,
-                r.output_tokens,
-                r.cache_read_tokens,
-                r.cache_write_tokens,
-                r.latency_ms,
-                r.ttft_ms,
-                r.status,
-                r.streamed as i64,
-                r.error,
-                sql_u64(r.cost_micros),
-                r.upstream_ms,
-                r.trace_id,
-                folded_model(r.requested_model.as_deref()),
-                r.finish_reason,
-                r.reasoning_effort,
-                r.reasoning_tokens,
-                r.session_id,
-                r.end_user,
-                r.tag,
-                r.fallback_reason,
-                r.unrouted_reason,
-                r.resolved_ref,
-                r.route_trail,
-            ],
-        )
-        .map_err(migrations::db_err)?;
+pub(crate) fn insert_usage_tx(tx: &mut DbTx<'_>, r: &UsageRecord) -> Result<()> {
+    tx.execute(
+        "INSERT INTO usage \
+         (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
+          output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
+          streamed, error, cost_micros, upstream_ms, trace_id, team_id, requested_model, \
+          finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
+          fallback_reason, unrouted_reason, resolved_ref, route_trail) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
+                 ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, \
+                 ?26, ?27, ?28, ?29, ?30)",
+        crate::db_params![
+            r.ts,
+            r.request_id.map(|u| u.to_string()).unwrap_or_default(),
+            r.provider.as_str(),
+            folded_model(Some(&r.model)).unwrap_or_default(),
+            r.connection_id.map(|u| u.to_string()),
+            r.endpoint.as_deref(),
+            r.key_id.map(|u| u.to_string()),
+            r.input_tokens,
+            r.output_tokens,
+            r.cache_read_tokens,
+            r.cache_write_tokens,
+            r.latency_ms,
+            r.ttft_ms,
+            r.status,
+            r.streamed as i64,
+            r.error.as_deref(),
+            sql_u64(r.cost_micros),
+            r.upstream_ms,
+            r.trace_id.as_deref(),
+            folded_model(r.requested_model.as_deref()),
+            r.finish_reason.as_deref(),
+            r.reasoning_effort.as_deref(),
+            r.reasoning_tokens,
+            r.session_id.as_deref(),
+            r.end_user.as_deref(),
+            r.tag.as_deref(),
+            r.fallback_reason.as_deref(),
+            r.unrouted_reason.as_deref(),
+            r.resolved_ref.as_deref(),
+            r.route_trail.as_deref(),
+        ],
+    )?;
     Ok(())
 }
 
-pub(crate) fn insert_attempt(conn: &Sql, a: &AttemptRecord) -> Result<()> {
-    cached_execute(
-        conn,
+pub(crate) fn insert_attempt_tx(tx: &mut DbTx<'_>, a: &AttemptRecord) -> Result<()> {
+    tx.execute(
         "INSERT INTO attempts \
-             (request_id, ts, attempt, provider, model, connection_id, status, error, latency_ms, \
-              key_id) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        params![
+         (request_id, ts, attempt, provider, model, connection_id, status, error, latency_ms, \
+          key_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        crate::db_params![
             a.request_id.to_string(),
             a.ts,
             a.attempt,
-            a.provider,
-            a.model,
+            a.provider.as_str(),
+            a.model.as_str(),
             a.connection_id.map(|u| u.to_string()),
             a.status,
-            a.error,
+            a.error.as_deref(),
             a.latency_ms,
             a.key_id.map(|u| u.to_string()),
         ],
-    )
-    .map_err(migrations::db_err)?;
+    )?;
     Ok(())
 }
 
@@ -6140,22 +5819,16 @@ where
     finish(tokio::task::spawn_blocking(move || f(&store)).await)
 }
 
-pub(crate) async fn db_read<T, F>(store: &Store, f: F) -> Result<T>
+pub(crate) async fn db_read_conn<T, F>(store: &Store, f: F) -> Result<T>
 where
     T: Send + 'static,
-    F: FnOnce(&Store, &Sql) -> Result<T> + Send + 'static,
+    F: FnOnce(&Store, &mut ConnGuard<'_>) -> Result<T> + Send + 'static,
 {
     let store = store.clone();
     finish(
-        tokio::task::spawn_blocking(move || match &store.readers {
-            Some(pool) => {
-                let reader = pool.lease();
-                f(&store, &reader)
-            }
-            None => {
-                let guard = store.conn();
-                f(&store, &guard)
-            }
+        tokio::task::spawn_blocking(move || {
+            let mut conn = store.read_conn()?;
+            f(&store, &mut conn)
         })
         .await,
     )
@@ -6981,7 +6654,7 @@ mod model_source_tests {
 
 #[cfg(test)]
 mod pragma_tests {
-    use super::Store;
+    use super::{Store, StoreInner};
 
     #[test]
     fn every_connection_keeps_temp_storage_in_memory() {
@@ -6996,7 +6669,10 @@ mod pragma_tests {
             .expect("writer pragma");
         assert_eq!(writer, 2, "the writer spills temp storage to disk");
 
-        let pool = store.readers.as_ref().expect("read pool");
+        let pool = match &store.inner {
+            StoreInner::Sqlite { readers, .. } => readers.as_ref().expect("read pool"),
+            StoreInner::Postgres { .. } => panic!("expected sqlite store"),
+        };
         let mut readers = Vec::new();
         for _ in 0..pool.size() {
             let reader = pool.lease();
