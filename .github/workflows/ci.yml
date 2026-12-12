@@ -201,13 +201,20 @@ jobs:
   # browser flows, and a backup/restore drill. Reuses the `linux-amd64` binary built by
   # `build-linux` instead of compiling a second time.
   e2e:
-    needs: [build-linux]
+    needs: [ui, build-linux]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       RR: /tmp/rrouter-bin/rrouter
     steps:
       - uses: actions/checkout@v7
+      - name: Clean committed dashboard bundle
+        run: rm -rf ui/dist
+      - name: Download dashboard bundle
+        uses: actions/download-artifact@v8
+        with:
+          name: ui-dist
+          path: ui/dist
       - name: Download linux-amd64 binary
         uses: actions/download-artifact@v8
         with:
