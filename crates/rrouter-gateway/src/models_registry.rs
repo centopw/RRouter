@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -707,6 +707,35 @@ pub async fn list(state: &AppState) -> Result<Vec<ModelItem>> {
     Ok(items)
 }
 
+pub async fn count(state: &AppState) -> Result<usize> {
+    let store = state.store.as_ref();
+    let active_providers: HashSet<String> = store
+        .list_connections(None)
+        .await?
+        .into_iter()
+        .filter(|conn| conn.is_active)
+        .map(|conn| conn.provider)
+        .collect();
+    if active_providers.is_empty() {
+        return Ok(0);
+    }
+    let mut keys: HashSet<(String, String)> = HashSet::new();
+    for info in state.catalog.all() {
+        if active_providers.contains(&info.provider) {
+            keys.insert((info.provider, info.id));
+        }
+    }
+    for row in store.list_models().await? {
+        if row.source == SOURCE_SYNCED || !active_providers.contains(&row.provider) {
+            continue;
+        }
+        if row.source == SOURCE_CUSTOM || state.provider_spec(&row.provider).is_some() {
+            keys.insert((row.provider, row.model));
+        }
+    }
+    Ok(keys.len())
+}
+
 pub async fn item(state: &AppState, provider: &str, id: &str) -> Result<Option<ModelItem>> {
     let rows = state.store.list_models().await?;
     let Some(row) = rows
@@ -1254,19 +1283,24 @@ pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::
     Some(tokio::spawn(async move {
         tokio::time::sleep(std::time::Duration::from_secs(SYNC_BOOT_DELAY_SECS)).await;
         loop {
-            match sync(&state).await {
-                Ok((models, providers, at)) => {
-                    tracing::info!(models, providers, at, "models.dev synced")
+            if state
+                .is_leader("model_sync", Duration::from_secs(300))
+                .await
+            {
+                match sync(&state).await {
+                    Ok((models, providers, at)) => {
+                        tracing::info!(models, providers, at, "models.dev synced")
+                    }
+                    Err(error) => tracing::warn!(%error, "models.dev sync failed"),
                 }
-                Err(error) => tracing::warn!(%error, "models.dev sync failed"),
+                let summary = crate::routes::models::refresh_upstream_all(&state).await;
+                tracing::info!(
+                    providers = summary.providers_fetched,
+                    models = summary.total_models,
+                    errors = summary.errors.len(),
+                    "upstream models refreshed"
+                );
             }
-            let summary = crate::routes::models::refresh_upstream_all(&state).await;
-            tracing::info!(
-                providers = summary.providers_fetched,
-                models = summary.total_models,
-                errors = summary.errors.len(),
-                "upstream models refreshed"
-            );
             tokio::time::sleep(interval).await;
         }
     }))

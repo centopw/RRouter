@@ -48,6 +48,7 @@ pub struct RateLimits {
 
 pub(crate) struct BudgetHold {
     _guards: Vec<OwnedMutexGuard<()>>,
+    _redis: Vec<crate::redis_coord::RedisLockGuard>,
 }
 
 #[derive(Default)]
@@ -56,6 +57,153 @@ pub struct ProxyClients {
 }
 
 const PROXY_CLIENTS_MAX: usize = 64;
+
+const RTK_WATERMARKS_MAX: usize = 4_096;
+
+const RTK_WATERMARK_TTL: Duration = Duration::from_secs(3600);
+
+const RTK_MAX_SEGMENTS: usize = 64;
+
+#[derive(Debug, Clone)]
+struct RtkWatermarkEntry {
+    prefix_len: usize,
+    prefix_digest: [u8; 32],
+    segments: Vec<rrouter_rtk::PolicySegment>,
+    last_seen: Instant,
+}
+
+#[derive(Debug)]
+pub struct RtkWatermarks {
+    entries: RwLock<HashMap<u64, RtkWatermarkEntry>>,
+    max_entries: usize,
+    ttl: Duration,
+}
+
+impl Default for RtkWatermarks {
+    fn default() -> Self {
+        Self::with_limits(RTK_WATERMARKS_MAX, RTK_WATERMARK_TTL)
+    }
+}
+
+impl RtkWatermarks {
+    pub fn with_limits(max_entries: usize, ttl: Duration) -> Self {
+        Self {
+            entries: RwLock::new(HashMap::new()),
+            max_entries: max_entries.max(1),
+            ttl,
+        }
+    }
+
+    pub fn resolve_and_update(
+        &self,
+        affinity: u64,
+        body: &serde_json::Value,
+        current_rtk: bool,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
+        self.resolve_and_update_at(affinity, body, current_rtk, Instant::now())
+    }
+
+    fn resolve_and_update_at(
+        &self,
+        affinity: u64,
+        body: &serde_json::Value,
+        current_rtk: bool,
+        now: Instant,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
+        let raw_len = rrouter_rtk::history_len(body);
+        if raw_len == 0 {
+            return (Vec::new(), current_rtk);
+        }
+        let full_digest = rrouter_rtk::prefix_digest(body, raw_len);
+        let mut entries = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+
+        if let Some(entry) = entries.get_mut(&affinity) {
+            let alive = now.saturating_duration_since(entry.last_seen) < self.ttl;
+            if alive {
+                if raw_len > entry.prefix_len
+                    && rrouter_rtk::prefix_digest(body, entry.prefix_len) == entry.prefix_digest
+                {
+                    let prefix_segments = entry.segments.clone();
+                    let extend_same = entry
+                        .segments
+                        .last()
+                        .is_some_and(|seg| seg.rtk_enabled == current_rtk);
+                    if extend_same {
+                        if let Some(last) = entry.segments.last_mut() {
+                            last.end = raw_len;
+                        }
+                    } else if entry.segments.len() < RTK_MAX_SEGMENTS {
+                        entry.segments.push(rrouter_rtk::PolicySegment {
+                            end: raw_len,
+                            rtk_enabled: current_rtk,
+                        });
+                    } else {
+                        entry.segments = vec![rrouter_rtk::PolicySegment {
+                            end: raw_len,
+                            rtk_enabled: current_rtk,
+                        }];
+                        entry.prefix_len = raw_len;
+                        entry.prefix_digest = full_digest;
+                        entry.last_seen = now;
+                        return (Vec::new(), current_rtk);
+                    }
+                    entry.prefix_len = raw_len;
+                    entry.prefix_digest = full_digest;
+                    entry.last_seen = now;
+                    return (prefix_segments, current_rtk);
+                }
+                if raw_len == entry.prefix_len && full_digest == entry.prefix_digest {
+                    let last_enabled = entry
+                        .segments
+                        .last()
+                        .map_or(current_rtk, |seg| seg.rtk_enabled);
+                    if current_rtk == last_enabled {
+                        entry.last_seen = now;
+                        return (entry.segments.clone(), current_rtk);
+                    }
+                }
+            }
+        }
+
+        if !entries.contains_key(&affinity) && entries.len() >= self.max_entries {
+            entries.retain(|_, e| now.saturating_duration_since(e.last_seen) < self.ttl);
+            if entries.len() >= self.max_entries {
+                let oldest = entries
+                    .iter()
+                    .min_by_key(|(_, e)| e.last_seen)
+                    .map(|(k, _)| *k);
+                if let Some(oldest) = oldest {
+                    entries.remove(&oldest);
+                }
+            }
+        }
+
+        entries.insert(
+            affinity,
+            RtkWatermarkEntry {
+                prefix_len: raw_len,
+                prefix_digest: full_digest,
+                segments: vec![rrouter_rtk::PolicySegment {
+                    end: raw_len,
+                    rtk_enabled: current_rtk,
+                }],
+                last_seen: now,
+            },
+        );
+        (Vec::new(), current_rtk)
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .len()
+    }
+}
 
 impl ProxyClients {
     fn get(&self, url: &str) -> Option<reqwest::Client> {
@@ -92,6 +240,7 @@ pub struct AppState {
     pub dispatcher: Arc<rrouter_router::Dispatcher>,
     pub http: reqwest::Client,
     pub proxy_clients: ProxyClients,
+    pub rtk_watermarks: RtkWatermarks,
     pub config: ConfigSnapshot,
     pub started: Instant,
     pub oauth: rrouter_auth::OAuthFlows,
@@ -100,6 +249,11 @@ pub struct AppState {
     pub providers: RwLock<crate::provider_catalog::ProviderCatalog>,
     pub concurrency: RwLock<Option<Arc<tokio::sync::Semaphore>>>,
     pub auth: crate::auth::Auth,
+}
+
+pub struct SlotGuard {
+    _local: Option<tokio::sync::OwnedSemaphorePermit>,
+    _redis: Option<crate::redis_coord::RedisSlotGuard>,
 }
 
 pub enum Slot {
@@ -181,7 +335,9 @@ impl AppState {
         tokio::spawn(async move {
             tokio::time::sleep(FIRST_SWEEP_DELAY).await;
             loop {
-                state.retention_sweep().await;
+                if state.is_leader("retention", Duration::from_secs(300)).await {
+                    state.retention_sweep().await;
+                }
                 tokio::time::sleep(SWEEP_INTERVAL).await;
             }
         });
@@ -342,6 +498,10 @@ impl AppState {
         self.config.routing().cache_breakpoints
     }
 
+    pub fn cache_breakpoint_ttl(&self) -> rrouter_translate::cache::CacheTtl {
+        self.config.routing().cache_breakpoint_ttl
+    }
+
     pub fn health_probe_interval(&self) -> Option<std::time::Duration> {
         let secs = self.config.routing().health_probe_interval_secs;
         (secs > 0).then(|| std::time::Duration::from_secs(secs))
@@ -369,6 +529,17 @@ impl AppState {
         self.started.elapsed().as_secs()
     }
 
+    pub fn redis(&self) -> Option<&Arc<crate::redis_coord::RedisCoord>> {
+        self.counters.redis()
+    }
+
+    pub async fn is_leader(&self, name: &str, ttl: Duration) -> bool {
+        match self.redis() {
+            Some(redis) => redis.try_acquire_or_renew_lease(name, ttl).await,
+            None => true,
+        }
+    }
+
     pub fn try_slot(&self) -> Slot {
         let concurrency = self
             .concurrency
@@ -382,6 +553,30 @@ impl AppState {
             Ok(permit) => Slot::Granted(Some(permit)),
             Err(_) => Slot::Full,
         }
+    }
+
+    pub async fn acquire_slot(&self) -> Result<Option<SlotGuard>> {
+        let max_concurrency = self.config.load().max_concurrency;
+        let local = match self.try_slot() {
+            Slot::Granted(permit) => permit,
+            Slot::Full => return Ok(None),
+        };
+        let redis_guard = if let Some(redis) = self.redis() {
+            let lease_secs = self.config.load().request_timeout_secs.clamp(30, 900);
+            match redis
+                .try_acquire_slot(max_concurrency, Duration::from_secs(lease_secs))
+                .await?
+            {
+                Some(guard) => guard,
+                None => return Ok(None),
+            }
+        } else {
+            None
+        };
+        Ok(Some(SlotGuard {
+            _local: local,
+            _redis: redis_guard,
+        }))
     }
 
     pub fn reload_from_file(&self, path: &Path) -> Result<ReloadOutcome, String> {
@@ -670,10 +865,27 @@ impl AppState {
         ids.sort_unstable();
         ids.dedup();
         let mut guards = Vec::with_capacity(ids.len());
+        let mut redis_guards = Vec::new();
         for id in ids {
             guards.push(self.counters.budget_lock(id).lock_owned().await);
+            if let Some(redis) = self.redis() {
+                if let Some(guard) = redis
+                    .acquire_lock(
+                        "budget",
+                        id,
+                        Duration::from_secs(60),
+                        Duration::from_secs(15),
+                    )
+                    .await?
+                {
+                    redis_guards.push(guard);
+                }
+            }
         }
-        Ok(Some(Arc::new(BudgetHold { _guards: guards })))
+        Ok(Some(Arc::new(BudgetHold {
+            _guards: guards,
+            _redis: redis_guards,
+        })))
     }
 
     pub(crate) async fn budget_pressure(&self, caller_key: Option<Uuid>) -> Result<Option<u8>> {
@@ -791,9 +1003,22 @@ impl AppState {
                 }
             }
         }
-        match self.counters.try_admit(key.id, key.rpm, key.tpm) {
-            Ok(()) => Ok(Some(self.rate_limits(
+        if key.rpm == 0 && key.tpm == 0 {
+            return Ok(Some(Self::rate_limits_from_window(
                 key,
+                WindowSnapshot::empty(),
+                budget_tokens_remaining,
+                budget_micros_remaining,
+            )));
+        }
+        match self
+            .counters
+            .try_admit_snapshot_async(key.id, key.rpm, key.tpm)
+            .await?
+        {
+            Ok(window) => Ok(Some(Self::rate_limits_from_window(
+                key,
+                window,
                 budget_tokens_remaining,
                 budget_micros_remaining,
             ))),
@@ -941,29 +1166,19 @@ impl AppState {
         let Caller::Key(key) = caller else {
             return None;
         };
+        if key.rpm == 0 && key.tpm == 0 {
+            return None;
+        }
         let window = self.counters.snapshot(key.id);
-        let usage = |limit: u32, used: u64| {
-            (limit > 0).then(|| WindowUsage {
-                limit: u64::from(limit),
-                remaining: u64::from(limit).saturating_sub(used),
-                reset_in: window.reset_in,
-            })
-        };
-        Some(RateLimits {
-            requests: usage(key.rpm, window.requests_used),
-            tokens: usage(key.tpm, window.tokens_used),
-            budget_tokens_remaining: None,
-            budget_micros_remaining: None,
-        })
+        Some(Self::rate_limits_from_window(key, window, None, None))
     }
 
-    fn rate_limits(
-        &self,
+    fn rate_limits_from_window(
         key: &ApiKey,
+        window: WindowSnapshot,
         budget_tokens_remaining: Option<u64>,
         budget_micros_remaining: Option<u64>,
     ) -> RateLimits {
-        let window = self.counters.snapshot(key.id);
         let usage = |limit: u32, used: u64| {
             (limit > 0).then(|| WindowUsage {
                 limit: u64::from(limit),
@@ -1007,6 +1222,10 @@ impl Caller {
             Self::Anonymous => None,
             Self::Key(key) => Some(key.id),
         }
+    }
+
+    pub fn tracks_tpm(&self) -> bool {
+        matches!(self, Self::Key(key) if key.tpm > 0)
     }
 
     pub fn allowed_models(&self) -> Option<&[String]> {
@@ -1130,16 +1349,29 @@ fn dollars(micros: u64) -> String {
     }
 }
 
-#[derive(Default)]
+const KEY_COUNTER_SHARDS: usize = 64;
+
 pub struct KeyCounters {
-    inner: Mutex<HashMap<Uuid, Window>>,
+    shards: [Mutex<HashMap<Uuid, Window>>; KEY_COUNTER_SHARDS],
     budget_locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    redis: Option<Arc<crate::redis_coord::RedisCoord>>,
+}
+
+impl Default for KeyCounters {
+    fn default() -> Self {
+        Self {
+            shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
+            budget_locks: Mutex::new(HashMap::new()),
+            redis: None,
+        }
+    }
 }
 
 #[derive(Default)]
 struct Window {
     requests: VecDeque<Instant>,
     tokens: VecDeque<(Instant, u64)>,
+    tokens_total: u64,
 }
 
 #[derive(Default)]
@@ -1189,12 +1421,31 @@ impl Window {
             .front()
             .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= MINUTE)
         {
-            self.tokens.pop_front();
+            if let Some((_, count)) = self.tokens.pop_front() {
+                self.tokens_total = self.tokens_total.saturating_sub(count);
+            }
         }
     }
 
     fn token_total(&self) -> u64 {
-        self.tokens.iter().map(|(_, n)| *n).sum()
+        self.tokens_total
+    }
+
+    fn snapshot(&self, now: Instant) -> WindowSnapshot {
+        let oldest = self
+            .requests
+            .front()
+            .copied()
+            .into_iter()
+            .chain(self.tokens.front().map(|(at, _)| *at))
+            .min();
+        WindowSnapshot {
+            requests_used: self.requests.len() as u64,
+            tokens_used: self.token_total(),
+            reset_in: oldest
+                .map(|at| MINUTE.saturating_sub(now.saturating_duration_since(at)))
+                .unwrap_or(MINUTE),
+        }
     }
 }
 
@@ -1216,32 +1467,83 @@ impl WindowSnapshot {
 }
 
 impl KeyCounters {
+    pub fn with_redis(redis: Arc<crate::redis_coord::RedisCoord>) -> Self {
+        Self {
+            shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
+            budget_locks: Mutex::new(HashMap::new()),
+            redis: Some(redis),
+        }
+    }
+
+    pub fn redis(&self) -> Option<&Arc<crate::redis_coord::RedisCoord>> {
+        self.redis.as_ref()
+    }
+
+    pub async fn snapshot_async(&self, id: Uuid) -> WindowSnapshot {
+        if let Some(redis) = &self.redis {
+            if let Some(snap) = redis.snapshot(id).await {
+                return snap;
+            }
+        }
+        self.snapshot(id)
+    }
+
+    pub async fn try_admit_async(
+        &self,
+        id: Uuid,
+        rpm: u32,
+        tpm: u32,
+    ) -> Result<std::result::Result<(), Cap>> {
+        self.try_admit_snapshot_async(id, rpm, tpm)
+            .await
+            .map(|res| res.map(|_| ()))
+    }
+
+    pub async fn try_admit_snapshot_async(
+        &self,
+        id: Uuid,
+        rpm: u32,
+        tpm: u32,
+    ) -> Result<std::result::Result<WindowSnapshot, Cap>> {
+        if let Some(redis) = &self.redis {
+            if let Some(outcome) = redis.try_admit(id, rpm, tpm).await? {
+                return match outcome {
+                    Ok(()) => Ok(Ok(self.snapshot_async(id).await)),
+                    Err(cap) => Ok(Err(cap)),
+                };
+            }
+        }
+        Ok(self.try_admit_snapshot(id, rpm, tpm))
+    }
+
+    fn shard(&self, id: Uuid) -> &Mutex<HashMap<Uuid, Window>> {
+        let raw = id.as_u128();
+        let folded = (raw as u64) ^ ((raw >> 64) as u64);
+        let mixed = folded ^ (folded >> 32) ^ (folded >> 16) ^ (folded >> 8);
+        &self.shards[(mixed as usize) & (KEY_COUNTER_SHARDS - 1)]
+    }
+
     pub fn snapshot(&self, id: Uuid) -> WindowSnapshot {
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let Some(window) = map.get_mut(&id) else {
             return WindowSnapshot::empty();
         };
         window.prune(now);
-        let oldest = window
-            .requests
-            .front()
-            .copied()
-            .into_iter()
-            .chain(window.tokens.front().map(|(at, _)| *at))
-            .min();
-        WindowSnapshot {
-            requests_used: window.requests.len() as u64,
-            tokens_used: window.token_total(),
-            reset_in: oldest
-                .map(|at| MINUTE.saturating_sub(now.saturating_duration_since(at)))
-                .unwrap_or(MINUTE),
-        }
+        window.snapshot(now)
     }
 
-    pub fn try_admit(&self, id: Uuid, rpm: u32, tpm: u32) -> std::result::Result<(), Cap> {
+    pub fn try_admit_snapshot(
+        &self,
+        id: Uuid,
+        rpm: u32,
+        tpm: u32,
+    ) -> std::result::Result<WindowSnapshot, Cap> {
+        if rpm == 0 && tpm == 0 {
+            return Ok(WindowSnapshot::empty());
+        }
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
         if rpm > 0 && window.requests.len() as u32 >= rpm {
@@ -1251,8 +1553,14 @@ impl KeyCounters {
         if tpm > 0 && used >= u64::from(tpm) {
             return Err(Cap::Tpm { limit: tpm, used });
         }
-        window.requests.push_back(now);
-        Ok(())
+        if rpm > 0 {
+            window.requests.push_back(now);
+        }
+        Ok(window.snapshot(now))
+    }
+
+    pub fn try_admit(&self, id: Uuid, rpm: u32, tpm: u32) -> std::result::Result<(), Cap> {
+        self.try_admit_snapshot(id, rpm, tpm).map(|_| ())
     }
 
     pub fn record_tokens(&self, id: Uuid, tokens: u64) {
@@ -1260,17 +1568,35 @@ impl KeyCounters {
             return;
         }
         let now = Instant::now();
-        let mut map = self.inner.lock().unwrap_or_else(|p| p.into_inner());
+        let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
         window.tokens.push_back((now, tokens));
+        window.tokens_total = window.tokens_total.saturating_add(tokens);
+        drop(map);
+        if let Some(redis) = &self.redis {
+            let redis = Arc::clone(redis);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    redis.record_tokens(id, tokens).await;
+                });
+            }
+        }
     }
 
     pub fn forget(&self, id: Uuid) {
-        self.inner
+        self.shard(id)
             .lock()
             .unwrap_or_else(|p| p.into_inner())
             .remove(&id);
+        if let Some(redis) = &self.redis {
+            let redis = Arc::clone(redis);
+            if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                handle.spawn(async move {
+                    redis.forget_key(id).await;
+                });
+            }
+        }
     }
 
     fn budget_lock(&self, id: Uuid) -> Arc<tokio::sync::Mutex<()>> {
@@ -1423,5 +1749,203 @@ mod tests {
             })
         );
         assert_eq!(counters.try_admit(Uuid::new_v4(), 0, 100), Ok(()));
+    }
+
+    #[test]
+    fn rtk_watermarks_freeze_prefix_across_toggles_and_reset_on_edit() {
+        let table = RtkWatermarks::with_limits(8, Duration::from_secs(60));
+        let t0 = Instant::now();
+        let turn1 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "read"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"}
+            ]
+        });
+        let (segs, tail) = table.resolve_and_update_at(42, &turn1, false, t0);
+        assert!(segs.is_empty());
+        assert!(!tail);
+
+        let turn2 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "read"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "tool", "tool_call_id": "t2", "content": "payload"}
+            ]
+        });
+        let (segs, tail) =
+            table.resolve_and_update_at(42, &turn2, true, t0 + Duration::from_secs(5));
+        assert_eq!(
+            segs,
+            vec![rrouter_rtk::PolicySegment {
+                end: 2,
+                rtk_enabled: false
+            }]
+        );
+        assert!(tail);
+
+        let turn3_edited = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "edited"},
+                {"role": "tool", "tool_call_id": "t1", "content": "payload"},
+                {"role": "assistant", "content": "ok"},
+                {"role": "tool", "tool_call_id": "t2", "content": "payload"},
+                {"role": "user", "content": "next"}
+            ]
+        });
+        let (segs, tail) =
+            table.resolve_and_update_at(42, &turn3_edited, true, t0 + Duration::from_secs(10));
+        assert!(segs.is_empty());
+        assert!(tail);
+    }
+
+    #[test]
+    fn rtk_watermarks_enforce_entry_cap_and_ttl_eviction() {
+        let table = RtkWatermarks::with_limits(2, Duration::from_secs(30));
+        let t0 = Instant::now();
+        let body = serde_json::json!({
+            "messages": [{"role": "user", "content": "hi"}]
+        });
+
+        table.resolve_and_update_at(1, &body, true, t0);
+        table.resolve_and_update_at(2, &body, true, t0 + Duration::from_secs(1));
+        assert_eq!(table.len(), 2);
+
+        table.resolve_and_update_at(3, &body, true, t0 + Duration::from_secs(2));
+        assert_eq!(table.len(), 2);
+
+        let turn2 = serde_json::json!({
+            "messages": [
+                {"role": "user", "content": "hi"},
+                {"role": "assistant", "content": "hello"}
+            ]
+        });
+        let (segs, _) = table.resolve_and_update_at(2, &turn2, false, t0 + Duration::from_secs(60));
+        assert!(segs.is_empty(), "expired watermark must reset");
+    }
+
+    #[test]
+    fn tokens_total_tracks_inserts_pruning_and_forget() {
+        let counters = KeyCounters::default();
+        let id = Uuid::new_v4();
+        counters.record_tokens(id, 15);
+        counters.record_tokens(id, 25);
+        counters.record_tokens(id, 60);
+
+        assert_eq!(counters.snapshot(id).tokens_used, 100);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get(&id).expect("window");
+            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
+            assert_eq!(window.tokens_total, sum);
+            assert_eq!(window.tokens_total, 100);
+        }
+
+        {
+            let expired = Instant::now() - MINUTE - Duration::from_secs(1);
+            let mut map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get_mut(&id).expect("window");
+            window.tokens[0].0 = expired;
+            window.tokens[1].0 = expired;
+        }
+
+        assert_eq!(counters.snapshot(id).tokens_used, 60);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            let window = map.get(&id).expect("window");
+            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
+            assert_eq!(window.tokens_total, sum);
+            assert_eq!(window.tokens_total, 60);
+        }
+
+        counters.forget(id);
+        {
+            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+            assert!(!map.contains_key(&id));
+        }
+        assert_eq!(counters.snapshot(id), WindowSnapshot::empty());
+    }
+
+    #[tokio::test]
+    async fn admit_key_skips_counter_writes_for_unrestricted_keys() {
+        let data_dir = std::env::temp_dir().join(format!("rrouter-state-test-{}", Uuid::new_v4()));
+        std::fs::create_dir_all(&data_dir).expect("temp dir");
+        let dir = data_dir.display().to_string();
+        let env = move |name: &str| match name {
+            "RROUTER_DATA_DIR" => Some(dir.clone()),
+            "RROUTER_PORT" => Some("0".into()),
+            _ => None,
+        };
+        let config = Config::resolve(&env, None).expect("config").config;
+        let http = reqwest::Client::new();
+        let state = AppState {
+            store: Arc::new(Store::open_in_memory().expect("store")),
+            catalog: Arc::new(rrouter_router::Catalog::builtin()),
+            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
+            planner: Arc::new(rrouter_router::Planner::new()),
+            dispatcher: Arc::new(dispatcher(&config)),
+            http,
+            config: ConfigSnapshot::from(config),
+            started: Instant::now(),
+            oauth: rrouter_auth::OAuthFlows::new(),
+            counters: KeyCounters::default(),
+            envelope_drops: EnvelopeDrops::default(),
+            providers: RwLock::default(),
+            concurrency: RwLock::new(None),
+            proxy_clients: ProxyClients::default(),
+            rtk_watermarks: RtkWatermarks::default(),
+            auth: crate::auth::Auth::load(&data_dir, false),
+        };
+        let (_, key) = state
+            .store
+            .create_api_key(Some("unrestricted"))
+            .await
+            .expect("key");
+        assert_eq!(key.rpm, 0);
+        assert_eq!(key.tpm, 0);
+        let caller = Caller::Key(key.clone());
+
+        let limits = state
+            .admit_key(&caller)
+            .await
+            .expect("admitted")
+            .expect("rate limits");
+        assert_eq!(limits.requests, None);
+        assert_eq!(limits.tokens, None);
+        assert_eq!(state.refused_limits(&caller), None);
+        assert_eq!(state.counters.snapshot(key.id), WindowSnapshot::empty());
+        {
+            let map = state
+                .counters
+                .shard(key.id)
+                .lock()
+                .unwrap_or_else(|p| p.into_inner());
+            assert!(!map.contains_key(&key.id));
+        }
+        let _ = std::fs::remove_dir_all(&data_dir);
+    }
+
+    #[test]
+    fn try_admit_stays_constant_time_with_large_token_window() {
+        let counters = KeyCounters::default();
+        let id = Uuid::new_v4();
+        for _ in 0..20_000 {
+            counters.record_tokens(id, 1);
+        }
+        assert_eq!(counters.snapshot(id).tokens_used, 20_000);
+
+        let started = Instant::now();
+        for _ in 0..10_000 {
+            assert_eq!(counters.try_admit(id, 0, u32::MAX), Ok(()));
+        }
+        let elapsed = started.elapsed();
+        eprintln!(
+            "try_admit 10000 calls with 20000 token entries: {:.2} ms",
+            elapsed.as_secs_f64() * 1000.0
+        );
+        assert!(
+            elapsed < Duration::from_millis(500),
+            "try_admit regressed to linear scan: {elapsed:?}"
+        );
     }
 }

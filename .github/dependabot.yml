@@ -5,11 +5,14 @@ version: 2
 # protocol behaviour (rand, reqwest, axum, vite) and a grouped major bump is a deliberate
 # migration, not a chore. Security fixes still arrive through minor/patch updates and the
 # advisory databases (`cargo audit`, `npm audit`).
+# Automatic rebases are disabled so release commits do not trigger cascading CI runs on
+# open dependency PRs; maintainers can still rebase on demand via `@dependabot rebase`.
 updates:
   - package-ecosystem: cargo
     directory: "/"
     schedule:
       interval: weekly
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       rust:
@@ -22,6 +25,7 @@ updates:
     directory: "/ui"
     schedule:
       interval: weekly
+    rebase-strategy: disabled
     open-pull-requests-limit: 5
     groups:
       dashboard:
@@ -34,11 +38,13 @@ updates:
     directory: "/"
     schedule:
       interval: monthly
+    rebase-strategy: disabled
 
   - package-ecosystem: docker
     directory: "/"
     schedule:
       interval: monthly
+    rebase-strategy: disabled
     ignore:
       - dependency-name: "node"
         update-types: ["version-update:semver-major"]

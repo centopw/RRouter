@@ -66,8 +66,13 @@ pub fn spawn(state: Arc<AppState>) {
     tokio::spawn(async move {
         tokio::time::sleep(TICK).await;
         loop {
-            if let Err(error) = tick(&state).await {
-                tracing::debug!(error = %error, "quota ping tick failed");
+            if state
+                .is_leader("quota_ping", Duration::from_secs(120))
+                .await
+            {
+                if let Err(error) = tick(&state).await {
+                    tracing::debug!(error = %error, "quota ping tick failed");
+                }
             }
             tokio::time::sleep(TICK).await;
         }
