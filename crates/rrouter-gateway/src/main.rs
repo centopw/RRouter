@@ -600,6 +600,7 @@ async fn serve(
         dispatcher: Arc::new(dispatcher_with(&config, &routing)),
         http,
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         config: rrouter_gateway::config::ConfigSnapshot::new(config.clone()).with_routing(routing),
         started: Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),

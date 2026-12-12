@@ -72,6 +72,7 @@ fn test_state() -> Arc<AppState> {
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
+        rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&std::env::temp_dir(), false),
     })
 }
