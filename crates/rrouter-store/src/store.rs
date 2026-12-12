@@ -878,10 +878,7 @@ pub type SemanticCacheRow = (i64, String, String, String, i64);
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCacheCandidate {
     pub id: i64,
-    pub prompt_hash: String,
     pub embedding: Vec<u8>,
-    pub body: String,
-    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4477,7 +4474,7 @@ impl Store {
             let conn = s.conn();
             let mut stmt = conn
                 .prepare(
-                    "SELECT id, prompt_hash, embedding, body, created_at FROM semantic_cache \
+                    "SELECT id, embedding FROM semantic_cache \
                  WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
                    AND team_id = ?4 AND expires_at > ?5 \
                  ORDER BY id DESC LIMIT ?6",
@@ -4499,10 +4496,7 @@ impl Store {
                     |r| {
                         Ok(SemanticCacheCandidate {
                             id: r.get(0)?,
-                            prompt_hash: r.get(1)?,
-                            embedding: r.get(2)?,
-                            body: r.get(3)?,
-                            created_at: r.get(4)?,
+                            embedding: r.get(1)?,
                         })
                     },
                 )
@@ -4521,6 +4515,21 @@ impl Store {
                 )
                 .map_err(migrations::db_err)?;
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn semantic_cache_claim_hit(&self, id: i64, now: i64) -> Result<Option<String>> {
+        crate::store::db(self, move |s| -> Result<Option<String>> {
+            s.conn()
+                .query_row(
+                    "UPDATE semantic_cache SET hits = hits + 1 \
+                     WHERE id = ?1 AND expires_at > ?2 RETURNING body",
+                    params![id, now],
+                    |r| r.get(0),
+                )
+                .optional()
+                .map_err(migrations::db_err)
         })
         .await
     }
