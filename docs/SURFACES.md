@@ -830,6 +830,7 @@ Page: `ui/src/pages/usage.tsx`
 | `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
 | `/api/model-presets/active` | GET | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
 | `/api/models` | GET | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `activity`, `capability/embeddings`, `capability/rerank`, `capability/search`, `free-mode`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/presets`, `settings/runtime`, `setup`, `usage` |
+| `/api/models/count` | GET | `crates/rrouter-gateway/src/routes/models.rs` | — |
 | `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/models/fetch` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `activity`, `free-mode`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/aliases`, `routing/presets`, `setup`, `usage` |
@@ -884,7 +885,7 @@ Page: `ui/src/pages/usage.tsx`
 | `/api/webhooks/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
 | `/api/webhooks/status` | GET | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
 
-Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quotas/*`, `/api/accounts/usage`, `/api/accounts/usage/*/history`, `/api/audit`, `/api/auth/invites/*`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/me/sessions/*`, `/api/auth/me/sessions/revoke-others`, `/api/auth/recover`, `/api/auth/refresh`, `/api/auth/setup`, `/api/auth/signup`, `/api/auth/state`, `/api/disabled/*`, `/api/disabled/*/enable`, `/api/egress/pool`, `/api/free-mode/discover`, `/api/free-mode/import`, `/api/free-mode/models`, `/api/free-mode/probe`, `/api/model-groups/*/access`, `/api/model-presets/active`, `/api/oauth/*/*`, `/api/oauth/*/complete`, `/api/oauth/*/start`, `/api/playground/key`, `/api/quota-pings`, `/api/quota-pings/*`, `/api/route/explain`, `/api/ui/panels`, `/api/update`, `/api/usage/*/replay`, `/api/usage/export.csv`, `/api/usage/requests/*/replay`, `/api/users`, `/api/users/*`, `/api/users/invites`, `/api/users/invites/*`
+Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quotas/*`, `/api/accounts/usage`, `/api/accounts/usage/*/history`, `/api/audit`, `/api/auth/invites/*`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/me/sessions/*`, `/api/auth/me/sessions/revoke-others`, `/api/auth/recover`, `/api/auth/refresh`, `/api/auth/setup`, `/api/auth/signup`, `/api/auth/state`, `/api/disabled/*`, `/api/disabled/*/enable`, `/api/egress/pool`, `/api/free-mode/discover`, `/api/free-mode/import`, `/api/free-mode/models`, `/api/free-mode/probe`, `/api/model-groups/*/access`, `/api/model-presets/active`, `/api/models/count`, `/api/oauth/*/*`, `/api/oauth/*/complete`, `/api/oauth/*/start`, `/api/playground/key`, `/api/quota-pings`, `/api/quota-pings/*`, `/api/route/explain`, `/api/ui/panels`, `/api/update`, `/api/usage/*/replay`, `/api/usage/export.csv`, `/api/usage/requests/*/replay`, `/api/users`, `/api/users/*`, `/api/users/invites`, `/api/users/invites/*`
 
 ## Settings keys
 

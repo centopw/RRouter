@@ -697,6 +697,16 @@
         "GET"
       ]
     },
+    "/api/models/count": {
+      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/models.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET"
+      ]
+    },
     "/api/models/custom": {
       "handler": "crates/rrouter-gateway/src/routes/models.rs",
       "handlers": [
@@ -1470,6 +1480,9 @@
     ],
     "useModels": [
       "/api/models"
+    ],
+    "useModelsCount": [
+      "/api/models/count"
     ],
     "useOAuthFlow": [],
     "useOAuthProviders": [
@@ -7975,6 +7988,7 @@
     "/api/free-mode/probe",
     "/api/model-groups/*/access",
     "/api/model-presets/active",
+    "/api/models/count",
     "/api/oauth/*/*",
     "/api/oauth/*/complete",
     "/api/oauth/*/start",

@@ -113,6 +113,7 @@ export const qk = {
   teamKeys: (id: string) => ["teams", id, "keys"] as const,
   keyModels: (id: string) => ["key-models", id] as const,
   models: ["models"] as const,
+  modelCount: ["models", "count"] as const,
   modelProviders: ["model-providers"] as const,
   capabilities: ["capabilities"] as const,
   aliases: ["aliases"] as const,
@@ -401,6 +402,15 @@ export function useModels(enabled = true) {
   return useQuery({
     queryKey: qk.models,
     queryFn: () => list<Model>("/api/models"),
+    staleTime: 30_000,
+    enabled,
+  });
+}
+
+export function useModelsCount(enabled = true) {
+  return useQuery({
+    queryKey: qk.modelCount,
+    queryFn: () => api.get<{ count: number }>("/api/models/count"),
     staleTime: 30_000,
     enabled,
   });
