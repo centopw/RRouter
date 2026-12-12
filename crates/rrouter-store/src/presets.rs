@@ -1,13 +1,13 @@
 use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use rusqlite::{params, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-use crate::migrations;
+use crate::backend::{DbRow, DbTx};
+use crate::db_params;
 use crate::store::Store;
 
 pub const LAYOUT_SCHEMA_VERSION: u32 = 1;
@@ -578,46 +578,42 @@ pub enum PresetUpdateOutcome {
 const PRESET_COLUMNS: &str = "id, name, description, scope, owner_user_id, team_id, is_default, \
      revision, layout_json, created_by, created_at, updated_at, legacy_names";
 
-fn uuid_col(index: usize, raw: String) -> rusqlite::Result<Uuid> {
-    Uuid::parse_str(&raw).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(index, rusqlite::types::Type::Text, Box::new(e))
-    })
+fn uuid_col(raw: String) -> Result<Uuid> {
+    Uuid::parse_str(&raw).map_err(|e| Error::Store(format!("invalid uuid {raw:?}: {e}")))
 }
 
-fn opt_uuid_col(index: usize, raw: Option<String>) -> rusqlite::Result<Option<Uuid>> {
-    raw.map(|value| uuid_col(index, value)).transpose()
+fn opt_uuid_col(raw: Option<String>) -> Result<Option<Uuid>> {
+    raw.map(uuid_col).transpose()
 }
 
-fn row_to_preset(r: &Row<'_>) -> rusqlite::Result<ModelPreset> {
+fn row_to_preset(r: &DbRow<'_>) -> Result<ModelPreset> {
     let raw_layout: String = r.get(8)?;
-    let layout = serde_json::from_str(&raw_layout).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(8, rusqlite::types::Type::Text, Box::new(e))
-    })?;
+    let layout = serde_json::from_str(&raw_layout)
+        .map_err(|e| Error::Store(format!("decode model preset layout: {e}")))?;
     Ok(ModelPreset {
-        id: uuid_col(0, r.get(0)?)?,
+        id: uuid_col(r.get(0)?)?,
         name: r.get(1)?,
         description: r.get(2)?,
         scope: r.get(3)?,
-        owner_user_id: opt_uuid_col(4, r.get(4)?)?,
-        team_id: opt_uuid_col(5, r.get(5)?)?,
-        is_default: r.get::<_, i64>(6)? != 0,
+        owner_user_id: opt_uuid_col(r.get(4)?)?,
+        team_id: opt_uuid_col(r.get(5)?)?,
+        is_default: r.get::<i64>(6)? != 0,
         revision: r.get(7)?,
         layout,
         created_by: r.get(9)?,
         created_at: r.get(10)?,
         updated_at: r.get(11)?,
-        legacy_names: serde_json::from_str(&r.get::<_, String>(12)?).unwrap_or_default(),
+        legacy_names: serde_json::from_str(&r.get::<String>(12)?).unwrap_or_default(),
         is_live: true,
     })
 }
 
-fn row_to_version(r: &Row<'_>) -> rusqlite::Result<ModelPresetVersion> {
+fn row_to_version(r: &DbRow<'_>) -> Result<ModelPresetVersion> {
     let raw_layout: String = r.get(2)?;
-    let layout = serde_json::from_str(&raw_layout).map_err(|e| {
-        rusqlite::Error::FromSqlConversionFailure(2, rusqlite::types::Type::Text, Box::new(e))
-    })?;
+    let layout = serde_json::from_str(&raw_layout)
+        .map_err(|e| Error::Store(format!("decode model preset version layout: {e}")))?;
     Ok(ModelPresetVersion {
-        preset_id: uuid_col(0, r.get(0)?)?,
+        preset_id: uuid_col(r.get(0)?)?,
         revision: r.get(1)?,
         layout,
         created_by: r.get(3)?,
@@ -680,12 +676,11 @@ fn encode_layout(layout: &LayoutDocument) -> Result<String> {
         .map_err(|e| Error::Store(format!("serialize model preset layout: {e}")))
 }
 
-fn prune_versions(tx: &rusqlite::Transaction<'_>, preset_id: &Uuid, revision: i64) -> Result<()> {
+fn prune_versions(tx: &mut DbTx<'_>, preset_id: &Uuid, revision: i64) -> Result<()> {
     tx.execute(
         "DELETE FROM model_preset_versions WHERE preset_id = ?1 AND revision <= ?2",
-        params![preset_id.to_string(), revision - MAX_PRESET_VERSIONS],
-    )
-    .map_err(migrations::db_err)?;
+        db_params![preset_id.to_string(), revision - MAX_PRESET_VERSIONS],
+    )?;
     Ok(())
 }
 
@@ -739,7 +734,7 @@ fn densify_positions(items: &mut [LayoutItem]) {
 }
 
 fn insert_version(
-    tx: &rusqlite::Transaction<'_>,
+    tx: &mut DbTx<'_>,
     preset_id: &Uuid,
     revision: i64,
     layout_json: &str,
@@ -750,36 +745,30 @@ fn insert_version(
         "INSERT INTO model_preset_versions \
          (preset_id, revision, layout_json, created_by, created_at) \
          VALUES (?1, ?2, ?3, ?4, ?5)",
-        params![preset_id.to_string(), revision, layout_json, actor, stamp],
-    )
-    .map_err(migrations::db_err)?;
+        db_params![preset_id.to_string(), revision, layout_json, actor, stamp],
+    )?;
     Ok(())
 }
 
-fn read_preset(tx: &rusqlite::Transaction<'_>, id: &Uuid) -> Result<Option<ModelPreset>> {
-    tx.query_row(
+fn read_preset(tx: &mut DbTx<'_>, id: &Uuid) -> Result<Option<ModelPreset>> {
+    tx.query_optional(
         &format!("SELECT {PRESET_COLUMNS} FROM model_presets WHERE id = ?1"),
-        params![id.to_string()],
+        db_params![id.to_string()],
         row_to_preset,
     )
-    .optional()
-    .map_err(migrations::db_err)
 }
 
 impl Store {
     pub async fn list_model_presets(&self) -> Result<Vec<ModelPreset>> {
-        crate::store::db(self, move |s| -> Result<Vec<ModelPreset>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(&format!(
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelPreset>> {
+            conn.query_all(
+                &format!(
                     "SELECT {PRESET_COLUMNS} FROM model_presets \
-                 ORDER BY is_default DESC, name ASC, id ASC"
-                ))
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map([], row_to_preset)
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                     ORDER BY is_default DESC, name ASC, id ASC"
+                ),
+                db_params![],
+                row_to_preset,
+            )
         })
         .await
     }
@@ -802,32 +791,26 @@ impl Store {
     }
 
     pub async fn get_model_preset(&self, id: Uuid) -> Result<Option<ModelPreset>> {
-        crate::store::db(self, move |s| -> Result<Option<ModelPreset>> {
-            s.conn()
-                .query_row(
-                    &format!("SELECT {PRESET_COLUMNS} FROM model_presets WHERE id = ?1"),
-                    params![id.to_string()],
-                    row_to_preset,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ModelPreset>> {
+            conn.query_optional(
+                &format!("SELECT {PRESET_COLUMNS} FROM model_presets WHERE id = ?1"),
+                db_params![id.to_string()],
+                row_to_preset,
+            )
         })
         .await
     }
 
     pub async fn default_model_preset(&self) -> Result<Option<ModelPreset>> {
-        crate::store::db(self, move |s| -> Result<Option<ModelPreset>> {
-            s.conn()
-                .query_row(
-                    &format!(
-                        "SELECT {PRESET_COLUMNS} FROM model_presets WHERE is_default = 1 \
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ModelPreset>> {
+            conn.query_optional(
+                &format!(
+                    "SELECT {PRESET_COLUMNS} FROM model_presets WHERE is_default = 1 \
                      ORDER BY created_at ASC, id ASC LIMIT 1"
-                    ),
-                    [],
-                    row_to_preset,
-                )
-                .optional()
-                .map_err(migrations::db_err)
+                ),
+                db_params![],
+                row_to_preset,
+            )
         })
         .await
     }
@@ -835,18 +818,14 @@ impl Store {
     pub async fn active_model_preset(&self, user: Option<Uuid>) -> Result<ModelPreset> {
         crate::store::db_async(self, move |s| async move {
             if let Some(user) = user {
-                let found = s
-                    .conn()
-                    .query_row(
-                        &format!(
-                            "SELECT {PRESET_COLUMNS} FROM model_presets WHERE id = \
+                let found = s.db_conn()?.query_optional(
+                    &format!(
+                        "SELECT {PRESET_COLUMNS} FROM model_presets WHERE id = \
                          (SELECT active_preset_id FROM user_model_preferences WHERE user_id = ?1)"
-                        ),
-                        params![user.to_string()],
-                        row_to_preset,
-                    )
-                    .optional()
-                    .map_err(migrations::db_err)?;
+                    ),
+                    db_params![user.to_string()],
+                    row_to_preset,
+                )?;
                 if let Some(preset) = found {
                     return Ok(preset);
                 }
@@ -859,18 +838,13 @@ impl Store {
     }
 
     pub async fn model_preset_versions(&self, id: Uuid) -> Result<Vec<ModelPresetVersion>> {
-        crate::store::db(self, move |s| -> Result<Vec<ModelPresetVersion>> {
-            let conn = s.conn();
-            let mut stmt = conn
-                .prepare(
-                    "SELECT preset_id, revision, layout_json, created_by, created_at \
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelPresetVersion>> {
+            conn.query_all(
+                "SELECT preset_id, revision, layout_json, created_by, created_at \
                  FROM model_preset_versions WHERE preset_id = ?1 ORDER BY revision DESC",
-                )
-                .map_err(migrations::db_err)?;
-            let rows = stmt
-                .query_map(params![id.to_string()], row_to_version)
-                .map_err(migrations::db_err)?;
-            rows.map(|r| r.map_err(migrations::db_err)).collect()
+                db_params![id.to_string()],
+                row_to_version,
+            )
         })
         .await
     }
@@ -916,40 +890,37 @@ impl Store {
                 is_live: true,
             };
 
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
             tx.execute(
                 "INSERT INTO model_presets \
-             (id, name, description, scope, owner_user_id, team_id, is_default, revision, \
-              layout_json, created_by, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-                params![
+                 (id, name, description, scope, owner_user_id, team_id, is_default, revision, \
+                  layout_json, created_by, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                db_params![
                     preset.id.to_string(),
-                    preset.name,
-                    preset.description,
-                    preset.scope,
+                    preset.name.as_str(),
+                    preset.description.as_deref(),
+                    preset.scope.as_str(),
                     preset.owner_user_id.map(|id| id.to_string()),
                     preset.team_id.map(|id| id.to_string()),
                     i64::from(preset.is_default),
                     preset.revision,
-                    layout_json,
-                    preset.created_by,
+                    layout_json.as_str(),
+                    preset.created_by.as_deref(),
                     preset.created_at,
                     preset.updated_at,
                 ],
-            )
-            .map_err(migrations::db_err)?;
+            )?;
             insert_version(
-                &tx,
+                &mut tx,
                 &preset.id,
                 preset.revision,
                 &layout_json,
                 &actor,
                 stamp,
             )?;
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(preset)
         })
         .await
@@ -965,39 +936,37 @@ impl Store {
         let name_owned = name.map(str::to_owned);
         let description_owned = description.map(|v| v.map(str::to_owned));
         let actor_owned = actor.to_string();
-        crate::store::db(self, move |s| ->Result<Option<ModelPreset>> {
+        crate::store::db(self, move |s| -> Result<Option<ModelPreset>> {
             let name = name_owned.as_deref();
             let description = description_owned.as_ref().map(|v| v.as_deref());
             let actor = actor_owned.as_str();
 
             check_actor(actor)?;
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let Some(mut preset) = read_preset(&tx, &id)? else {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let Some(mut preset) = read_preset(&mut tx, &id)? else {
                 return Ok(None);
             };
             if let Some(name) = name {
                 let name = check_name(name)?;
                 if name != preset.name {
-                    let taken: bool = tx
-                    .query_row(
-                        "SELECT EXISTS (SELECT 1 FROM model_presets WHERE name = ?1 AND id != ?2)",
-                        params![name, id.to_string()],
+                    let taken: i64 = tx.query_row(
+                        "SELECT CASE WHEN EXISTS (SELECT 1 FROM model_presets WHERE name = ?1 AND id != ?2) THEN 1 ELSE 0 END",
+                        db_params![name.as_str(), id.to_string()],
                         |r| r.get(0),
-                    )
-                    .map_err(migrations::db_err)?;
-                    if taken {
+                    )?;
+                    if taken != 0 {
                         return Err(Error::BadRequest(format!(
                             "a preset named {name:?} already exists"
                         )));
                     }
+                    preset.legacy_names.push(preset.name.clone());
+                    let legacy_json = serde_json::to_string(&preset.legacy_names)
+                        .map_err(|e| Error::Store(format!("serialize legacy_names: {e}")))?;
                     tx.execute(
-                    "UPDATE model_presets                      SET legacy_names = (SELECT json_insert(legacy_names, '$[#]', ?2) FROM model_presets WHERE id = ?1)                      WHERE id = ?1",
-                    params![id.to_string(), preset.name],
-                )
-                .map_err(migrations::db_err)?;
+                        "UPDATE model_presets SET legacy_names = ?2 WHERE id = ?1",
+                        db_params![id.to_string(), legacy_json],
+                    )?;
                 }
                 preset.name = name;
             }
@@ -1006,18 +975,18 @@ impl Store {
             }
             preset.updated_at = now();
             tx.execute(
-            "UPDATE model_presets SET name = ?2, description = ?3, updated_at = ?4 WHERE id = ?1",
-            params![
-                id.to_string(),
-                preset.name,
-                preset.description,
-                preset.updated_at
-            ],
-        )
-        .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                "UPDATE model_presets SET name = ?2, description = ?3, updated_at = ?4 WHERE id = ?1",
+                db_params![
+                    id.to_string(),
+                    preset.name.as_str(),
+                    preset.description.as_deref(),
+                    preset.updated_at
+                ],
+            )?;
+            tx.commit()?;
             Ok(Some(preset))
-        }).await
+        })
+        .await
     }
 
     pub async fn update_model_preset_layout(
@@ -1035,11 +1004,9 @@ impl Store {
 
             let actor = check_actor(actor)?;
             let stamp = now();
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let Some(current) = read_preset(&tx, &id)? else {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let Some(current) = read_preset(&mut tx, &id)? else {
                 return Ok(PresetUpdateOutcome::NotFound);
             };
             if current.revision != expected_revision {
@@ -1053,16 +1020,15 @@ impl Store {
             let revision = current.revision + 1;
             tx.execute(
                 "UPDATE model_presets SET layout_json = ?2, revision = ?3, updated_at = ?4 \
-             WHERE id = ?1",
-                params![id.to_string(), layout_json, revision, stamp],
-            )
-            .map_err(migrations::db_err)?;
-            insert_version(&tx, &id, revision, &layout_json, &actor, stamp)?;
-            prune_versions(&tx, &id, revision)?;
-            let updated = read_preset(&tx, &id)?.ok_or_else(|| {
+                 WHERE id = ?1",
+                db_params![id.to_string(), layout_json.as_str(), revision, stamp],
+            )?;
+            insert_version(&mut tx, &id, revision, &layout_json, &actor, stamp)?;
+            prune_versions(&mut tx, &id, revision)?;
+            let updated = read_preset(&mut tx, &id)?.ok_or_else(|| {
                 Error::Store(format!("model preset {id} disappeared during update"))
             })?;
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(PresetUpdateOutcome::Updated(updated))
         })
         .await
@@ -1087,23 +1053,16 @@ impl Store {
                 return Ok(Vec::new());
             }
             let stamp = now();
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let presets: Vec<ModelPreset> = {
-                let mut stmt = tx
-                    .prepare(&format!(
-                        "SELECT {PRESET_COLUMNS} FROM model_presets ORDER BY is_default DESC, \
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let presets: Vec<ModelPreset> = tx.query_all(
+                &format!(
+                    "SELECT {PRESET_COLUMNS} FROM model_presets ORDER BY is_default DESC, \
                      name ASC, id ASC"
-                    ))
-                    .map_err(migrations::db_err)?;
-                let rows = stmt
-                    .query_map([], row_to_preset)
-                    .map_err(migrations::db_err)?;
-                rows.collect::<rusqlite::Result<Vec<_>>>()
-                    .map_err(migrations::db_err)?
-            };
+                ),
+                db_params![],
+                row_to_preset,
+            )?;
             let mut changed = Vec::new();
             for mut preset in presets {
                 if !prune_layout_entries(&mut preset.layout, items, gone_providers) {
@@ -1113,15 +1072,14 @@ impl Store {
                 let revision = preset.revision + 1;
                 tx.execute(
                     "UPDATE model_presets SET layout_json = ?2, revision = ?3, updated_at = ?4 \
-                 WHERE id = ?1",
-                    params![preset.id.to_string(), layout_json, revision, stamp],
-                )
-                .map_err(migrations::db_err)?;
-                insert_version(&tx, &preset.id, revision, &layout_json, &actor, stamp)?;
-                prune_versions(&tx, &preset.id, revision)?;
+                     WHERE id = ?1",
+                    db_params![preset.id.to_string(), layout_json.as_str(), revision, stamp],
+                )?;
+                insert_version(&mut tx, &preset.id, revision, &layout_json, &actor, stamp)?;
+                prune_versions(&mut tx, &preset.id, revision)?;
                 changed.push(preset.id);
             }
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(changed)
         })
         .await
@@ -1133,42 +1091,37 @@ impl Store {
             let actor = actor_owned.as_str();
 
             check_actor(actor)?;
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let is_default: Option<i64> = tx
-                .query_row(
-                    "SELECT is_default FROM model_presets WHERE id = ?1",
-                    params![id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let is_default: Option<i64> = tx.query_optional(
+                "SELECT is_default FROM model_presets WHERE id = ?1",
+                db_params![id.to_string()],
+                |r| r.get(0),
+            )?;
             let Some(is_default) = is_default else {
                 return Ok(false);
             };
             if is_default != 0 {
                 return Err(Error::BadRequest(
                     "the default model preset cannot be deleted; make another preset the \
-                 default first"
+                     default first"
                         .into(),
                 ));
             }
             let sid = id.to_string();
             tx.execute(
                 "DELETE FROM model_preset_versions WHERE preset_id = ?1",
-                params![sid],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![sid.as_str()],
+            )?;
             tx.execute(
                 "DELETE FROM user_model_preferences WHERE active_preset_id = ?1",
-                params![sid],
-            )
-            .map_err(migrations::db_err)?;
-            tx.execute("DELETE FROM model_presets WHERE id = ?1", params![sid])
-                .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                db_params![sid.as_str()],
+            )?;
+            tx.execute(
+                "DELETE FROM model_presets WHERE id = ?1",
+                db_params![sid.as_str()],
+            )?;
+            tx.commit()?;
             Ok(true)
         })
         .await
@@ -1188,11 +1141,9 @@ impl Store {
 
             let name = check_name(name)?;
             let actor = check_actor(actor)?;
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let Some(source) = read_preset(&tx, &id)? else {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let Some(source) = read_preset(&mut tx, &id)? else {
                 return Err(Error::NotFound(format!("model preset {id}")));
             };
             let layout_json = serde_json::to_string(&source.layout)
@@ -1216,24 +1167,23 @@ impl Store {
             };
             tx.execute(
                 "INSERT INTO model_presets \
-             (id, name, description, scope, owner_user_id, team_id, is_default, revision, \
-              layout_json, created_by, created_at, updated_at) \
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1, ?7, ?8, ?9, ?9)",
-                params![
+                 (id, name, description, scope, owner_user_id, team_id, is_default, revision, \
+                  layout_json, created_by, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, 1, ?7, ?8, ?9, ?9)",
+                db_params![
                     copy.id.to_string(),
-                    copy.name,
-                    copy.description,
-                    copy.scope,
+                    copy.name.as_str(),
+                    copy.description.as_deref(),
+                    copy.scope.as_str(),
                     copy.owner_user_id.map(|id| id.to_string()),
                     copy.team_id.map(|id| id.to_string()),
-                    layout_json,
-                    copy.created_by,
+                    layout_json.as_str(),
+                    copy.created_by.as_deref(),
                     copy.created_at,
                 ],
-            )
-            .map_err(migrations::db_err)?;
-            insert_version(&tx, &copy.id, 1, &layout_json, &actor, stamp)?;
-            tx.commit().map_err(migrations::db_err)?;
+            )?;
+            insert_version(&mut tx, &copy.id, 1, &layout_json, &actor, stamp)?;
+            tx.commit()?;
             Ok(copy)
         })
         .await
@@ -1245,29 +1195,25 @@ impl Store {
             let actor = actor_owned.as_str();
 
             check_actor(actor)?;
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            if read_preset(&tx, &id)?.is_none() {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            if read_preset(&mut tx, &id)?.is_none() {
                 return Err(Error::NotFound(format!("model preset {id}")));
             }
             let stamp = now();
             let sid = id.to_string();
             tx.execute(
                 "UPDATE model_presets SET is_default = 0 WHERE is_default <> 0 AND id <> ?1",
-                params![sid],
-            )
-            .map_err(migrations::db_err)?;
+                db_params![sid.as_str()],
+            )?;
             tx.execute(
                 "UPDATE model_presets SET is_default = 1, updated_at = ?2 WHERE id = ?1",
-                params![sid, stamp],
-            )
-            .map_err(migrations::db_err)?;
-            let promoted = read_preset(&tx, &id)?.ok_or_else(|| {
+                db_params![sid.as_str(), stamp],
+            )?;
+            let promoted = read_preset(&mut tx, &id)?.ok_or_else(|| {
                 Error::Store(format!("model preset {id} disappeared during update"))
             })?;
-            tx.commit().map_err(migrations::db_err)?;
+            tx.commit()?;
             Ok(promoted)
         })
         .await
@@ -1275,30 +1221,24 @@ impl Store {
 
     pub async fn set_active_model_preset(&self, user: Uuid, id: Uuid) -> Result<()> {
         crate::store::db(self, move |s| -> Result<()> {
-            let mut conn = s.conn();
-            let tx = conn
-                .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
-                .map_err(migrations::db_err)?;
-            let exists: Option<String> = tx
-                .query_row(
-                    "SELECT id FROM model_presets WHERE id = ?1",
-                    params![id.to_string()],
-                    |r| r.get(0),
-                )
-                .optional()
-                .map_err(migrations::db_err)?;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let exists: Option<String> = tx.query_optional(
+                "SELECT id FROM model_presets WHERE id = ?1",
+                db_params![id.to_string()],
+                |r| r.get(0),
+            )?;
             if exists.is_none() {
                 return Err(Error::NotFound(format!("model preset {id}")));
             }
             tx.execute(
                 "INSERT INTO user_model_preferences (user_id, active_preset_id, updated_at) \
-             VALUES (?1, ?2, ?3) \
-             ON CONFLICT(user_id) DO UPDATE SET \
-             active_preset_id = excluded.active_preset_id, updated_at = excluded.updated_at",
-                params![user.to_string(), id.to_string(), now()],
-            )
-            .map_err(migrations::db_err)?;
-            tx.commit().map_err(migrations::db_err)?;
+                 VALUES (?1, ?2, ?3) \
+                 ON CONFLICT(user_id) DO UPDATE SET \
+                 active_preset_id = excluded.active_preset_id, updated_at = excluded.updated_at",
+                db_params![user.to_string(), id.to_string(), now()],
+            )?;
+            tx.commit()?;
             Ok(())
         })
         .await

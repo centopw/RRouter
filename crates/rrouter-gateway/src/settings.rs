@@ -672,6 +672,10 @@ fn open(state: &AppState) -> Result<rusqlite::Connection> {
 }
 
 async fn read_blob(state: &Arc<AppState>) -> Result<Option<Value>> {
+    if state.store.is_postgres() {
+        let raw = state.store.get_kv_setting("ui").await?;
+        return Ok(raw.and_then(|r| serde_json::from_str(&r).ok()));
+    }
     let state = Arc::clone(state);
     tokio::task::spawn_blocking(move || {
         let conn = open(&state)?;
@@ -689,6 +693,9 @@ async fn read_blob(state: &Arc<AppState>) -> Result<Option<Value>> {
 
 async fn write_blob(state: &Arc<AppState>, value: &Value) -> Result<()> {
     let raw = serde_json::to_string(value)?;
+    if state.store.is_postgres() {
+        return state.store.set_kv_setting("ui", &raw).await;
+    }
     let state = Arc::clone(state);
     tokio::task::spawn_blocking(move || {
         let conn = open(&state)?;
