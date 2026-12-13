@@ -4,13 +4,17 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 56;
+pub const SCHEMA_VERSION: i64 = 57;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57,
 ];
+
+const V57: &str = r#"
+CREATE INDEX IF NOT EXISTS idx_audit_kind_id ON audit_events(kind, id DESC);
+"#;
 
 const V56: &str = r#"
 DROP TABLE IF EXISTS semantic_cache;
@@ -2315,6 +2319,92 @@ mod tests {
                 .iter()
                 .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
             "unexpected temp b-tree sort in fifo plan: {fifo_plan:?}"
+        );
+
+        migrate(&mut c).expect("idempotent re-migrate");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+    }
+
+    #[test]
+    fn v57_adds_audit_kind_id_index_and_serves_kind_queries() {
+        let mut c = Connection::open_in_memory().expect("open");
+        for (i, sql) in MIGRATIONS.iter().take(56).enumerate() {
+            c.execute_batch(sql)
+                .unwrap_or_else(|e| panic!("apply v{}: {e}", i + 1));
+            c.pragma_update(None, "user_version", (i + 1) as i64)
+                .expect("set version");
+        }
+        assert_eq!(user_version(&c), 56);
+        assert!(!has_index(&c, "audit_events", "idx_audit_kind_id"));
+
+        c.execute(
+            "INSERT INTO audit_events (ts, kind, actor, ip, detail) VALUES (100, 'key_created', 'admin', '127.0.0.1', 'k1')",
+            [],
+        )
+        .expect("insert existing audit row");
+
+        migrate(&mut c).expect("upgrade to v57");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+        assert!(has_index(&c, "audit_events", "idx_audit_kind_id"));
+
+        let count: i64 = c
+            .query_row("SELECT COUNT(*) FROM audit_events", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(count, 1, "existing audit rows must be preserved");
+
+        let explain = |sql: &str| -> Vec<String> {
+            let mut stmt = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare");
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .expect("query")
+                .map(|r| r.expect("row"))
+                .collect()
+        };
+
+        let exact_kind_plan = explain(
+            "SELECT id, ts, kind, actor, ip, detail FROM audit_events \
+             WHERE kind = 'key_created' ORDER BY id DESC LIMIT 100",
+        );
+        assert!(
+            exact_kind_plan
+                .iter()
+                .any(|p| p.contains("idx_audit_kind_id")),
+            "expected idx_audit_kind_id in exact kind plan: {exact_kind_plan:?}"
+        );
+        assert!(
+            !exact_kind_plan
+                .iter()
+                .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in exact kind plan: {exact_kind_plan:?}"
+        );
+
+        let exact_kind_cursor_plan = explain(
+            "SELECT id, ts, kind, actor, ip, detail FROM audit_events \
+             WHERE kind = 'key_created' AND id < 500 ORDER BY id DESC LIMIT 100",
+        );
+        assert!(
+            exact_kind_cursor_plan
+                .iter()
+                .any(|p| p.contains("idx_audit_kind_id")),
+            "expected idx_audit_kind_id in cursor kind plan: {exact_kind_cursor_plan:?}"
+        );
+        assert!(
+            !exact_kind_cursor_plan
+                .iter()
+                .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in cursor kind plan: {exact_kind_cursor_plan:?}"
+        );
+
+        let category_cursor_plan = explain(
+            "SELECT id, ts, kind, actor, ip, detail FROM audit_events \
+             WHERE substr(kind, 1, 4) = 'key_' AND id < 500 ORDER BY id DESC LIMIT 100",
+        );
+        assert!(
+            !category_cursor_plan
+                .iter()
+                .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in category cursor plan: {category_cursor_plan:?}"
         );
 
         migrate(&mut c).expect("idempotent re-migrate");
