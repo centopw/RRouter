@@ -336,12 +336,13 @@ async fn a_stalled_request_head_is_cut_at_the_connection() {
         .await
         .expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let stop = Arc::new(tokio::sync::Notify::new());
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(rrouter_gateway::edge::serve_connections(
         listener,
         rrouter_gateway::app(Arc::clone(&gw.state)),
         gw.state.header_read_timeout(),
-        Arc::clone(&stop),
+        5,
+        stop_rx,
     ));
 
     let mut stream = TcpStream::connect(("127.0.0.1", port))
@@ -361,7 +362,7 @@ async fn a_stalled_request_head_is_cut_at_the_connection() {
     .expect("the head must be timed out, not held open");
     assert!(closed, "the server closed the stalled connection");
 
-    stop.notify_waiters();
+    let _ = stop_tx.send(true);
 }
 
 #[tokio::test]
@@ -396,12 +397,13 @@ async fn a_chunked_stream_flushes_without_nagle_delay() {
         .await
         .expect("bind");
     let port = listener.local_addr().expect("addr").port();
-    let stop = Arc::new(tokio::sync::Notify::new());
+    let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
     tokio::spawn(rrouter_gateway::edge::serve_connections(
         listener,
         router,
         Some(Duration::from_secs(5)),
-        Arc::clone(&stop),
+        5,
+        stop_rx,
     ));
 
     let mut stream = TcpStream::connect(("127.0.0.1", port))
@@ -435,5 +437,197 @@ async fn a_chunked_stream_flushes_without_nagle_delay() {
         );
     }
 
-    stop.notify_waiters();
+    let _ = stop_tx.send(true);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn sigterm_drains_in_flight_requests_within_shutdown_grace_secs() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct ChildGuard {
+        child: Option<std::process::Child>,
+        dir: std::path::PathBuf,
+    }
+
+    impl Drop for ChildGuard {
+        fn drop(&mut self) {
+            if let Some(mut child) = self.child.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    let arrived = Arc::new(AtomicUsize::new(0));
+    let all_arrived = Arc::new(tokio::sync::Notify::new());
+    let arrived_cl = Arc::clone(&arrived);
+    let all_arrived_cl = Arc::clone(&all_arrived);
+
+    let upstream_router = axum::Router::new().route(
+        "/v1/chat/completions",
+        axum::routing::post(move || {
+            let arrived = Arc::clone(&arrived_cl);
+            let all_arrived = Arc::clone(&all_arrived_cl);
+            async move {
+                if arrived.fetch_add(1, Ordering::SeqCst) + 1 >= 5 {
+                    all_arrived.notify_waiters();
+                }
+                tokio::time::sleep(Duration::from_secs(6)).await;
+                axum::Json(json!({
+                    "id": "cmpl-drain",
+                    "object": "chat.completion",
+                    "model": "gpt-4.1",
+                    "choices": [{
+                        "index": 0,
+                        "message": {"role": "assistant", "content": "drained"},
+                        "finish_reason": "stop"
+                    }],
+                    "usage": {"prompt_tokens": 3, "completion_tokens": 1, "total_tokens": 4}
+                }))
+            }
+        }),
+    );
+
+    let upstream_listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind upstream");
+    let upstream_port = upstream_listener
+        .local_addr()
+        .expect("upstream addr")
+        .port();
+    let (up_stop_tx, up_stop_rx) = tokio::sync::watch::channel(false);
+    let upstream_task = tokio::spawn(rrouter_gateway::edge::serve_connections(
+        upstream_listener,
+        upstream_router,
+        Some(Duration::from_secs(10)),
+        10,
+        up_stop_rx,
+    ));
+
+    let probe = std::net::TcpListener::bind("127.0.0.1:0").expect("free port");
+    let gw_port = probe.local_addr().expect("gw addr").port();
+    drop(probe);
+
+    let data_dir = std::env::temp_dir().join(format!("rrouter-sigterm-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir_all(&data_dir).expect("create temp dir");
+
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_rrouter"))
+        .env("RROUTER_HOST", "127.0.0.1")
+        .env("RROUTER_PORT", gw_port.to_string())
+        .env("RROUTER_DATA_DIR", &data_dir)
+        .env("RROUTER_SHUTDOWN_GRACE_SECS", "10")
+        .env("RROUTER_REQUIRE_API_KEY", "false")
+        .env("RUST_LOG", "rrouter=warn")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .expect("spawn rrouter binary");
+    let pid = child.id();
+    let mut guard = ChildGuard {
+        child: Some(child),
+        dir: data_dir,
+    };
+
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("client");
+
+    let health_url = format!("http://127.0.0.1:{gw_port}/health");
+    let mut ready = false;
+    for _ in 0..100 {
+        if let Ok(resp) = client.get(&health_url).send().await {
+            if resp.status() == reqwest::StatusCode::OK {
+                ready = true;
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    assert!(ready, "rrouter binary did not become healthy");
+
+    let conn_resp = client
+        .post(format!("http://127.0.0.1:{gw_port}/api/connections"))
+        .json(&json!({
+            "provider": "openai",
+            "auth_type": "api_key",
+            "name": "drain-upstream",
+            "priority": 10,
+            "credentials": {
+                "api_key": "test-key",
+                "base_url_override": format!("http://127.0.0.1:{upstream_port}/v1/chat/completions")
+            }
+        }))
+        .send()
+        .await
+        .expect("register connection");
+    assert!(
+        conn_resp.status().is_success(),
+        "register connection failed: {}",
+        conn_resp.status()
+    );
+
+    let mut inflight = Vec::new();
+    for _ in 0..5 {
+        let client = client.clone();
+        let url = format!("http://127.0.0.1:{gw_port}/v1/chat/completions");
+        inflight.push(tokio::spawn(async move {
+            let resp = client
+                .post(url)
+                .json(&openai_chat(false))
+                .send()
+                .await
+                .expect("chat request");
+            resp.status()
+        }));
+    }
+
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while arrived.load(Ordering::SeqCst) < 5 {
+            all_arrived.notified().await;
+        }
+    })
+    .await
+    .expect("all 5 requests reached upstream");
+
+    let kill_status = std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .expect("send SIGTERM");
+    assert!(kill_status.success(), "kill -TERM failed");
+
+    for (idx, handle) in inflight.into_iter().enumerate() {
+        let status = tokio::time::timeout(Duration::from_secs(12), handle)
+            .await
+            .expect("in-flight request finished")
+            .expect("join request");
+        assert_eq!(
+            status,
+            reqwest::StatusCode::OK,
+            "request {idx} failed during SIGTERM drain"
+        );
+    }
+
+    let mut child = guard.child.take().expect("child");
+    let exit_status = tokio::task::spawn_blocking(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(status) = child.try_wait().expect("try_wait") {
+                return status;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "rrouter did not exit cleanly after draining"
+            );
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    })
+    .await
+    .expect("wait child");
+    assert!(exit_status.success(), "rrouter exited with {exit_status}");
+
+    let _ = up_stop_tx.send(true);
+    let _ = upstream_task.await;
 }
