@@ -72,13 +72,13 @@ impl Store {
             match before {
                 Some(before) => conn.query_all(
                     "SELECT id, ts, kind, actor, ip, detail FROM audit_events \
-                     WHERE (?1 IS NULL OR kind = ?1) AND id < ?3 ORDER BY id DESC LIMIT ?2",
+                     WHERE (CAST(?1 AS TEXT) IS NULL OR kind = ?1) AND id < ?3 ORDER BY id DESC LIMIT ?2",
                     db_params![kind_owned.as_deref(), limit, before],
                     row_to_event,
                 ),
                 None => conn.query_all(
                     "SELECT id, ts, kind, actor, ip, detail FROM audit_events \
-                     WHERE (?1 IS NULL OR kind = ?1) ORDER BY id DESC LIMIT ?2",
+                     WHERE (CAST(?1 AS TEXT) IS NULL OR kind = ?1) ORDER BY id DESC LIMIT ?2",
                     db_params![kind_owned.as_deref(), limit],
                     row_to_event,
                 ),
