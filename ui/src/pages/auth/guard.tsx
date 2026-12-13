@@ -48,6 +48,6 @@ export function RequireAdmin({ children }: { children: ReactNode }) {
   const state = useAuthState();
   const admin = useIsAdmin();
   if (state.isLoading) return null;
-  if (!admin) return <Navigate to="/activity" replace state={adminRequiredState} />;
+  if (!admin) return <Navigate to="/usage/overview" replace state={adminRequiredState} />;
   return <>{children}</>;
 }

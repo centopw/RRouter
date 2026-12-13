@@ -1,12 +1,11 @@
-import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useDialogFocus } from "./use-dialog-focus";
 import * as Dialog from "@radix-ui/react-dialog";
-import { GraphIcon, MagnifyingGlassIcon, PlugsIcon, PlusIcon } from "@phosphor-icons/react";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import { cx } from "../lib/cx";
-import { useFeatureFlag } from "../lib/flags";
-import { useModels } from "../lib/queries";
-import { paletteDestinations, type Navigation } from "../app/navigation";
+import { type Navigation } from "../app/navigation";
+import { useGlobalSearch } from "../app/use-global-search";
 
 export type PaletteEntry = {
   id: string;
@@ -14,10 +13,10 @@ export type PaletteEntry = {
   label: string;
   hint?: string;
   icon?: ReactNode;
+  monoLabel?: boolean;
+  monoHint?: boolean;
   run: () => void;
 };
-
-const iconGlyph = (Icon: typeof PlusIcon) => <Icon size={17} weight="regular" aria-hidden />;
 
 export function CommandPalette({
   open,
@@ -33,9 +32,6 @@ export function CommandPalette({
   const [query, setQuery] = useState("");
   const [activeIndex, setActiveIndex] = useState(0);
   const navigate = useNavigate();
-  const models = useModels(open && query.trim().length > 0);
-  const nav = useMemo(() => paletteDestinations(groups), [groups]);
-  const showQuickActions = useFeatureFlag("commandPaletteActions");
   const listboxId = useId();
   const focus = useDialogFocus();
   const listRef = useRef<HTMLDivElement>(null);
@@ -55,108 +51,13 @@ export function CommandPalette({
     [navigate, onClose],
   );
 
-  const results = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    const actionSpecs: Array<{
-      id: string;
-      label: string;
-      hint: string;
-      keywords: string;
-      icon: ReactNode;
-      adminOnly?: boolean;
-      run: () => void;
-    }> = [
-      {
-        id: "action-create-key",
-        label: "Manage API keys",
-        hint: "/access/keys",
-        keywords: "new key token secret access",
-        icon: iconGlyph(PlusIcon),
-        adminOnly: true,
-        run: () => go("/access/keys"),
-      },
-      {
-        id: "action-add-provider",
-        label: "Manage provider connections",
-        hint: "/providers",
-        keywords: "add connect upstream account oauth",
-        adminOnly: true,
-        icon: iconGlyph(PlugsIcon),
-        run: () => go("/providers"),
-      },
-      {
-        id: "action-topology",
-        label: "Live routing topology",
-        hint: "/routing/topology",
-        keywords: "map graph live upstream traffic",
-        icon: iconGlyph(GraphIcon),
-        run: () => go("/routing/topology"),
-      },
-    ];
-
-    const actions: PaletteEntry[] = showQuickActions
-      ? actionSpecs
-          .filter((spec) => isAdmin || !spec.adminOnly)
-          .filter(
-            (spec) =>
-              !q ||
-              spec.label.toLowerCase().includes(q) ||
-              spec.keywords.toLowerCase().includes(q) ||
-              spec.hint.toLowerCase().includes(q),
-          )
-          .map(({ id, label, hint, icon, run }) => ({
-            id,
-            section: "Quick Actions",
-            label,
-            hint,
-            icon,
-            run,
-          }))
-      : [];
-
-    const pageHits = nav
-      .filter(
-        (n) =>
-          !q ||
-            n.label.toLowerCase().includes(q) ||
-            n.group.toLowerCase().includes(q) ||
-            n.to.toLowerCase().includes(q),
-      )
-      .slice(0, q ? undefined : 8);
-    const pageGroups: Array<{ title: string; items: PaletteEntry[] }> = [];
-    for (const p of pageHits) {
-      const entry: PaletteEntry = {
-        id: `page-${p.to}`,
-        section: p.group,
-        label: p.label,
-        hint: p.to,
-        icon: iconGlyph(p.icon),
-        run: () => go(p.to),
-      };
-      const group = pageGroups.find((candidate) => candidate.title === p.group);
-      if (group) group.items.push(entry);
-      else pageGroups.push({ title: p.group, items: [entry] });
-    }
-    const pages = pageGroups.flatMap((group) => group.items);
-
-    const modelHits: PaletteEntry[] = (models.data ?? [])
-      .filter(
-        (m) =>
-          q &&
-          (m.ref.toLowerCase().includes(q) || (m.display?.toLowerCase().includes(q) ?? false)),
-      )
-      .slice(0, 6)
-      .map((m) => ({
-        id: `model-${m.ref}`,
-        section: "Models",
-        label: m.ref,
-        hint: m.provider,
-        run: () => go(`/models?q=${encodeURIComponent(m.ref)}`),
-      }));
-
-    const all = [...actions, ...pages, ...modelHits];
-    return { actions, pageGroups, pages, modelHits, all };
-  }, [nav, query, models.data, isAdmin, showQuickActions, go]);
+  const results = useGlobalSearch({
+    query,
+    open,
+    groups,
+    isAdmin,
+    onNavigate: go,
+  });
 
   const clampedIndex =
     results.all.length === 0 ? -1 : Math.min(Math.max(0, activeIndex), results.all.length - 1);
@@ -209,7 +110,7 @@ export function CommandPalette({
         <Dialog.Content {...focus} className="dialog-panel fixed left-1/2 top-[14vh] z-[var(--z-command)] w-full max-w-xl -translate-x-1/2 overflow-hidden rounded-xl border border-line-strong bg-surface shadow-[var(--shadow-modal)] focus:outline-none">
           <Dialog.Title className="sr-only">Command palette</Dialog.Title>
           <Dialog.Description className="sr-only">
-            Run quick actions or jump to a dashboard page or model.
+            Run quick actions or jump to a dashboard page, model, provider, API key, or trace.
           </Dialog.Description>
           <div className="relative border-b border-line">
             <MagnifyingGlassIcon size={17} aria-hidden className="pointer-events-none absolute left-4 top-1/2 -translate-y-1/2 text-muted" />
@@ -226,7 +127,7 @@ export function CommandPalette({
               }}
               onKeyDown={onInputKeyDown}
               placeholder="Search models, providers, keys, or trace IDs..."
-              aria-label="Search actions, pages and models"
+              aria-label="Search actions, pages, models, providers, keys, and trace IDs"
               className="h-12 w-full bg-transparent pl-11 pr-4 text-base text-fg placeholder:text-faint focus:outline-none"
             />
           </div>
@@ -237,9 +138,9 @@ export function CommandPalette({
             aria-label="Command results"
             className="max-h-[50vh] overflow-y-auto p-2"
           >
-            {results.actions.length > 0 ? (
-              <PaletteSection title="Quick Actions">
-                {results.actions.map((item) => {
+            {results.sections.map((section) => (
+              <PaletteSection key={section.title} title={section.title}>
+                {section.items.map((item) => {
                   const idx = runningIndex++;
                   return (
                     <PaletteResultItem
@@ -247,25 +148,8 @@ export function CommandPalette({
                       id={optionId(item.id)}
                       item={item}
                       active={idx === clampedIndex}
-                      monoHint
-                      onHover={() => setActiveIndex(idx)}
-                      onSelect={item.run}
-                    />
-                  );
-                })}
-              </PaletteSection>
-            ) : null}
-            {results.pageGroups.map((group) => (
-              <PaletteSection key={group.title} title={group.title}>
-                {group.items.map((item) => {
-                  const idx = runningIndex++;
-                  return (
-                    <PaletteResultItem
-                      key={item.id}
-                      id={optionId(item.id)}
-                      item={item}
-                      active={idx === clampedIndex}
-                      monoHint
+                      monoLabel={item.monoLabel}
+                      monoHint={item.monoHint}
                       onHover={() => setActiveIndex(idx)}
                       onSelect={item.run}
                     />
@@ -273,24 +157,6 @@ export function CommandPalette({
                 })}
               </PaletteSection>
             ))}
-            {results.modelHits.length > 0 ? (
-              <PaletteSection title="Models">
-                {results.modelHits.map((item) => {
-                  const idx = runningIndex++;
-                  return (
-                    <PaletteResultItem
-                      key={item.id}
-                      id={optionId(item.id)}
-                      item={item}
-                      active={idx === clampedIndex}
-                      monoLabel
-                      onHover={() => setActiveIndex(idx)}
-                      onSelect={item.run}
-                    />
-                  );
-                })}
-              </PaletteSection>
-            ) : null}
             {results.all.length === 0 ? (
               <div className="px-3 py-6 text-center text-sm text-muted">No matches</div>
             ) : null}

@@ -13,6 +13,7 @@ import { Button, ConfirmDialog } from "../components/ui";
 import { useCopy } from "../components/atoms/useCopy";
 import { CreateKeyModal } from "../components/create-key-modal";
 import { qk, useKeys, useSystem, useTeams } from "../lib/queries";
+import { useUrlFilterState } from "../lib/url-state";
 import { api, type KeyResult } from "../lib/api";
 import { when } from "../lib/format";
 import { KeySettingsDrawer, PlaygroundKeyModal } from "./keys/key-settings-drawer";
@@ -110,13 +111,17 @@ export default function Keys() {
   const [creating, setCreating] = useState(false);
   const [deleting, setDeleting] = useState<KeyResult | null>(null);
   const [revealing, setRevealing] = useState(false);
-  const [query, setQuery] = useState("");
+  const { searchDraft: query, setSearchDraft: setQuery, appliedSearch, resetFilters } =
+    useUrlFilterState({
+      defaults: { q: "" },
+      searchKey: "q",
+    });
   const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
 
   const origin = window.location.origin;
   const allRows = useMemo(() => keys.data ?? [], [keys.data]);
   const visibleRows = useMemo(() => {
-    const needle = query.trim().toLowerCase();
+    const needle = appliedSearch.trim().toLowerCase();
     return allRows.filter((row) => {
       const status = statusOf(row).label;
       if (statusFilter === "active" && status !== "active") return false;
@@ -134,13 +139,13 @@ export default function Keys() {
         .toLowerCase();
       return haystack.includes(needle);
     });
-  }, [allRows, query, statusFilter, teamName]);
+  }, [allRows, appliedSearch, statusFilter, teamName]);
 
   const configured = allRows.filter((row) => row.kind !== "playground").length;
   const activeCount = allRows.filter((row) => statusOf(row).label === "active").length;
   const filtering = query.trim().length > 0 || statusFilter !== "all";
   const clearFilters = () => {
-    setQuery("");
+    resetFilters(["q"], true);
     setStatusFilter("all");
   };
 
