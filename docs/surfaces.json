@@ -7715,6 +7715,7 @@
     "crates/rrouter-gateway/tests/webhooks.rs",
     "crates/rrouter-router/tests/integration/free_mode.rs",
     "crates/rrouter-router/tests/integration/health.rs",
+    "crates/rrouter-router/tests/integration/peek.rs",
     "crates/rrouter-router/tests/integration/planning.rs",
     "crates/rrouter-router/tests/integration/retry_policy.rs",
     "crates/rrouter-router/tests/integration/routing.rs",
