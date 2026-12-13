@@ -200,6 +200,30 @@ pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response 
         Ok(tier) => tier,
         Err(e) => return admin_error(&e),
     };
+    let aliases = match state.store.list_aliases().await {
+        Ok(list) => list,
+        Err(e) => return admin_error(&e),
+    };
+    let mut combos = match state.store.list_combos().await {
+        Ok(list) => list,
+        Err(e) => return admin_error(&e),
+    };
+    let canonical_name = rrouter_store::canonical_name(&name);
+    combos.retain(|item| item.name != canonical_name && item.name != name);
+    combos.push(rrouter_store::Combo {
+        id: uuid::Uuid::nil(),
+        name: canonical_name.clone(),
+        stored_name: name.clone(),
+        models: models.clone(),
+        strategy,
+        router_model: router_model.map(str::to_string),
+        tier: None,
+        cursor: 0,
+        created_at: 0,
+    });
+    if let Err(e) = rrouter_router::validate_route_graph(&canonical_name, &aliases, &combos) {
+        return admin_error(&e);
+    }
     match state
         .store
         .upsert_combo_with(&name, &models, strategy, router_model)

@@ -31,6 +31,11 @@ pub async fn explain(
         .get("stream")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let default_group = value
+        .get("default_group")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
     let policy = match crate::proxy::provider_policy(&value, &headers) {
         Ok(policy) => policy,
         Err(error) => return admin_error(&error),
@@ -53,7 +58,7 @@ pub async fn explain(
                 canary: config.canary.as_ref(),
                 canary_seed: 0,
                 combo_start: None,
-                default_group: None,
+                default_group,
             },
             Some(&capacity),
             f64::from(config.subscription_reserve_percent),
@@ -63,6 +68,8 @@ pub async fn explain(
         Ok(plan) => plan,
         Err(error) => return admin_error(&error),
     };
+
+    let route: Vec<Value> = plan.route.iter().map(route_step_json).collect();
 
     let candidates: Vec<Value> = plan
         .candidates
@@ -88,7 +95,43 @@ pub async fn explain(
             "strategy": config.strategy.as_str(),
             "subscription_reserve_percent": config.subscription_reserve_percent,
             "capacity_hints": capacity.len(),
+            "route": route,
             "candidates": candidates,
         }
     }))
+}
+
+fn route_step_json(step: &rrouter_router::RouteStep) -> Value {
+    match step {
+        rrouter_router::RouteStep::Combo {
+            name,
+            strategy,
+            models,
+        } => json!({
+            "kind": "combo",
+            "name": name,
+            "strategy": strategy,
+            "models": models,
+            "summary": step.summary(),
+        }),
+        rrouter_router::RouteStep::Alias { name, target } => json!({
+            "kind": "alias",
+            "name": name,
+            "target": target,
+            "summary": step.summary(),
+        }),
+        rrouter_router::RouteStep::Fallback { from, to, reason } => json!({
+            "kind": "fallback",
+            "from": from,
+            "to": to,
+            "reason": reason,
+            "summary": step.summary(),
+        }),
+        rrouter_router::RouteStep::FreePool { reference, models } => json!({
+            "kind": "free_pool",
+            "reference": reference,
+            "models": models,
+            "summary": step.summary(),
+        }),
+    }
 }

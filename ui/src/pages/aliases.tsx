@@ -1,5 +1,5 @@
 import { QueryContent } from "../components/query-content";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { PencilSimple, Plus, Trash } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -11,16 +11,21 @@ import {
   Input,
   Modal,
   PageHeader,
+  cx,
 } from "../components/ui";
 import { IconButton } from "../components/atoms";
 import { DataTable, type Column } from "../components/table";
-import { ModelSelect } from "../components/model-select";
-import { qk, useAliases } from "../lib/queries";
+import { RoutePreview } from "../components/route-preview";
+import { TargetPicker, classifyTarget } from "../components/target-picker";
+import { qk, useAliases, useCombos, useFreeMode, useModels } from "../lib/queries";
 import { api, type Alias } from "../lib/api";
 import { canonicalSlug, normalisedPreview } from "../lib/model-name";
 
 export default function Aliases() {
   const aliases = useAliases();
+  const combos = useCombos();
+  const models = useModels();
+  const freeMode = useFreeMode();
   const client = useQueryClient();
   const [params, setParams] = useSearchParams();
   const formRef = useRef<HTMLFormElement>(null);
@@ -95,6 +100,16 @@ export default function Aliases() {
   });
 
   const aliasList = aliases.data ?? [];
+  const comboList = combos.data ?? [];
+  const comboSlugs = useMemo(
+    () => new Set(comboList.map((combo) => canonicalSlug(combo.name))),
+    [comboList],
+  );
+  const aliasSlugs = useMemo(
+    () => new Set(aliasList.map((row) => canonicalSlug(row.alias))),
+    [aliasList],
+  );
+  const targetInfo = target.trim() ? classifyTarget(target, comboSlugs, aliasSlugs) : null;
   const dirty = name !== opened.name || target !== opened.target;
   const canonical = canonicalSlug(name.trim());
   const clash =
@@ -197,9 +212,10 @@ export default function Aliases() {
           if (!save.isPending) reset();
         }}
         dirty={dirty}
-        title={editing ? `Edit alias · ${name}` : "Create alias"}
-        description="Point a stable model name at any model this gateway serves."
-        width="md"
+        title={editing ? `Edit alias: ${name}` : "Create alias"}
+        variant="dialog"
+        width="xl"
+        bodyClassName="p-0"
         footer={({ requestClose }) => (
           <>
             <Button variant="quiet" onClick={requestClose} disabled={save.isPending}>
@@ -210,60 +226,103 @@ export default function Aliases() {
               onClick={() => formRef.current?.requestSubmit()}
               disabled={blocked}
             >
-              {save.isPending ? "Saving…" : editing ? "Update alias" : "Save alias"}
+              {save.isPending ? "Saving…" : editing ? "Save alias" : "Save alias"}
             </Button>
           </>
         )}
       >
-        <form
-          ref={formRef}
-          className="flex flex-col gap-4"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (!blocked) save.mutate();
-          }}
-        >
-          {namesFailed ? (
-            <ErrorNote
-              title="Could not load existing aliases to check names"
-              error={aliases.error}
-              onRetry={() => void aliases.refetch()}
-            />
-          ) : null}
-          <Field
-            label="Alias"
-            hint={
-              editing
-                ? "The name is the alias's key. To rename it, delete this alias and create the new one."
-                : namesChecking
-                  ? "Checking the saved aliases for this name…"
-                  : "The name clients send"
-            }
-            error={nameError}
+        <div className="grid min-h-0 grid-cols-1 lg:grid-cols-12">
+          <form
+            ref={formRef}
+            className="flex min-w-0 flex-col gap-4 p-5 min-[560px]:p-6 lg:col-span-7"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!blocked) save.mutate();
+            }}
           >
-            <Input
-              value={name}
-              onChange={setName}
-              placeholder="fast"
-              ariaLabel="alias name"
-              autoFocus
+            {namesFailed ? (
+              <ErrorNote
+                title="Could not load existing aliases to check names"
+                error={aliases.error}
+                onRetry={() => void aliases.refetch()}
+              />
+            ) : null}
+            <Field
+              label="Alias"
+              hint={
+                editing
+                  ? "The name is the alias's key. To rename it, delete this alias and create the new one."
+                  : namesChecking
+                    ? "Checking the saved aliases for this name…"
+                    : "The name clients send"
+              }
+              error={nameError}
+            >
+              <Input
+                value={name}
+                onChange={setName}
+                placeholder="fast"
+                ariaLabel="alias name"
+                autoFocus
+                disabled={save.isPending}
+                readOnly={editing}
+                className={editing ? "bg-surface-2 text-muted" : undefined}
+              />
+              <NamePreviewHint name={editing ? "" : name} />
+            </Field>
+
+            <Field
+              label="Target"
+              hint="Point at a provider model, combo, another alias, or free pool reference."
+            >
+              <div className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    value={target}
+                    onChange={setTarget}
+                    placeholder="anthropic/claude-sonnet-4, combo:prod-chat, or free"
+                    ariaLabel="alias target model"
+                    disabled={save.isPending}
+                  />
+                </div>
+                {targetInfo ? (
+                  <span
+                    className={cx(
+                      "shrink-0 rounded-md px-2 py-1 font-mono text-[10px] font-medium",
+                      targetInfo.kind === "free"
+                        ? "bg-bgw-sage-soft text-bgw-sage"
+                        : "border border-bgw-border bg-bgw-elevated text-bgw-muted",
+                    )}
+                  >
+                    {targetInfo.label}
+                  </span>
+                ) : null}
+              </div>
+            </Field>
+
+            <TargetPicker
+              mode="single"
+              selected={target.trim() ? [target.trim()] : []}
+              onSelect={setTarget}
+              models={models.data ?? []}
+              combos={comboList}
+              aliases={aliasList}
+              freeModels={freeMode.data?.models ?? []}
+              excludeAlias={editing ? opened.name : name}
+              triggerLabel="Browse targets"
+              defaultOpen={true}
               disabled={save.isPending}
-              readOnly={editing}
-              className={editing ? "bg-surface-2 text-muted" : undefined}
             />
-            <NamePreviewHint name={editing ? "" : name} />
-          </Field>
-          <Field label="Target" hint="Any model listed in this gateway">
-            <ModelSelect
-              value={target}
-              onChange={setTarget}
-              ariaLabel="alias target model"
-              allowEmpty="Choose a model"
-              disabled={save.isPending}
-            />
-          </Field>
-          {save.isError ? <ErrorNote error={save.error} /> : null}
-        </form>
+
+            {save.isError ? <ErrorNote error={save.error} /> : null}
+          </form>
+
+          <RoutePreview
+            targets={target.trim() ? [target.trim()] : []}
+            emptyMessage="Choose a target on the left to preview the resolved multi-hop route."
+            className="border-t border-bgw-border lg:col-span-5 lg:border-t-0 lg:border-l"
+          />
+        </div>
       </Modal>
 
       <QueryContent query={aliases} label="aliases">

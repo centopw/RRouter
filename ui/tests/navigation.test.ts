@@ -47,6 +47,14 @@ test("a section opens the same first accessible page from its index and its navi
   );
   assert.equal(sectionHome("settings", false), "/settings/profile");
   assert.equal(sectionHome("settings", true), "/settings/general");
+  assert.deepEqual(
+    sectionTabs("routing", true).map((tab) => tab.to),
+    ["/routing/presets", "/routing/combos", "/routing/aliases", "/routing/free-mode", "/routing/topology"],
+  );
+  assert.deepEqual(
+    sectionTabs("routing", false).map((tab) => tab.to),
+    ["/routing/topology"],
+  );
 });
 
 test("members can search all their settings and playground pages and go directly to topology", () => {
@@ -57,7 +65,7 @@ test("members can search all their settings and playground pages and go directly
   for (const path of ["/settings/profile", "/settings/security", "/settings/sessions", "/settings/appearance", "/playground/templates", "/playground/evals", "/routing/topology"]) {
     assert.ok(paths.includes(path), path);
   }
-  for (const path of ["/access/keys", "/settings/runtime", "/settings/general", "/playground/chat", "/routing/combos"]) {
+  for (const path of ["/access/keys", "/settings/runtime", "/settings/general", "/playground/chat", "/routing/combos", "/routing/free-mode"]) {
     assert.ok(!paths.includes(path), path);
   }
 });
@@ -116,9 +124,10 @@ test("the rail organizes primary routes under Workspace and secondary routes und
   const adminByLabel = new Map(
     navigationFor(true).map((group) => [group.label, group.leaves.map((leaf) => leaf.prefix)]),
   );
-  for (const path of ["/quickstart", "/playground", "/routing", "/free-mode", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings"]) {
+  for (const path of ["/quickstart", "/playground", "/routing", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings"]) {
     assert.ok(adminByLabel.get(ROUTING_GROUP)?.includes(path), path);
   }
+  assert.ok(!adminByLabel.get(ROUTING_GROUP)?.includes("/free-mode"));
   for (const path of ["/access/teams", "/access/users", "/access/audit"]) {
     assert.ok(adminByLabel.get(ACCESS_GROUP)?.includes(path), path);
   }
@@ -283,21 +292,21 @@ test("RBAC strips preferences that name routes the current groups do not permit"
       [WORKSPACE_GROUP]: ["/providers", "/access/keys", "/system/logs"],
       [SYSTEM_GROUP]: ["/settings/general", "/quickstart"],
     },
-    hidden: ["/free-mode", "/usage"],
+    hidden: ["/compression", "/usage"],
   };
   const member = applySidebarPrefs(navigationFor(false), prefs);
   const visible = prefixes(member.groups);
-  for (const prefix of ["/access/keys", "/system/logs", "/settings/general", "/free-mode"]) {
+  for (const prefix of ["/access/keys", "/system/logs", "/settings/general", "/compression"]) {
     assert.ok(!visible.includes(prefix), prefix);
   }
   assert.deepEqual(member.groups[0]!.leaves.map((leaf) => leaf.prefix), ["/providers", "/models"]);
   assert.ok(visible.includes("/quickstart"));
   assert.ok(member.hidden.some((leaf) => leaf.prefix === "/usage"));
-  assert.ok(!member.hidden.some((leaf) => leaf.prefix === "/free-mode"));
+  assert.ok(!member.hidden.some((leaf) => leaf.prefix === "/compression"));
 
   const admin = applySidebarPrefs(navigationFor(true), prefs);
   const adminVisible = prefixes(admin.groups);
-  for (const prefix of ["/access/keys", "/system/logs", "/free-mode"]) {
+  for (const prefix of ["/access/keys", "/system/logs", "/compression"]) {
     assert.ok(adminVisible.includes(prefix) || admin.hidden.some((leaf) => leaf.prefix === prefix), prefix);
   }
   assert.ok(!adminVisible.includes("/settings/general"));

@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use rrouter_router::catalog::core_of;
-use rrouter_store::{Combo, ComboStrategy, LayoutDocument, LayoutGroup, ModelAlias};
+use rrouter_router::MAX_RESOLUTION_DEPTH;
+use rrouter_store::{Combo, ComboStrategy, FreeModel, LayoutDocument, LayoutGroup, ModelAlias};
 use serde_json::{json, Map, Value};
 
 use crate::models_registry::{self, Capabilities, ModelItem};
@@ -270,6 +271,8 @@ pub struct RegistryIndex<'a> {
     segments: HashMap<&'a str, &'a str>,
     groups: &'a [LayoutGroup],
     aliases: &'a [ModelAlias],
+    combos: &'a [Combo],
+    free_models: &'a [FreeModel],
 }
 
 impl<'a> RegistryIndex<'a> {
@@ -278,6 +281,17 @@ impl<'a> RegistryIndex<'a> {
         providers: &'a [(String, String)],
         groups: &'a [LayoutGroup],
         aliases: &'a [ModelAlias],
+    ) -> Self {
+        Self::with_routing(items, providers, groups, aliases, &[], &[])
+    }
+
+    pub fn with_routing(
+        items: &'a [ModelItem],
+        providers: &'a [(String, String)],
+        groups: &'a [LayoutGroup],
+        aliases: &'a [ModelAlias],
+        combos: &'a [Combo],
+        free_models: &'a [FreeModel],
     ) -> Self {
         let mut sorted: Vec<&'a ModelItem> = items.iter().collect();
         sorted.sort_by(|a, b| {
@@ -320,6 +334,8 @@ impl<'a> RegistryIndex<'a> {
             segments,
             groups,
             aliases,
+            combos,
+            free_models,
         }
     }
 
@@ -335,21 +351,13 @@ impl<'a> RegistryIndex<'a> {
     }
 
     pub fn resolve_member(&self, entry: &str) -> Member {
-        let mut current = entry;
-        let mut via_alias = None;
-        if let Some(alias) = self.aliases.iter().find(|alias| alias.alias == entry) {
-            via_alias = Some(entry.to_string());
-            current = alias.target.as_str();
-        }
-
-        let (indices, path) = match self.resolve_targets(current) {
-            Some((indices, path)) => (indices, path),
-            None => (Vec::new(), ResolutionPath::Bare),
-        };
-        let targets: Vec<ModelItem> = indices
-            .into_iter()
-            .map(|index| self.items[index].clone())
-            .collect();
+        let mut visited = Vec::new();
+        let via_alias = self
+            .aliases
+            .iter()
+            .find(|alias| alias.alias == entry)
+            .map(|_| entry.to_string());
+        let (targets, path) = self.resolve_recursive(entry, 0, &mut visited);
         let state = if targets.is_empty() {
             MemberState::Unknown
         } else if targets.iter().all(|target| !target.enabled) {
@@ -358,8 +366,10 @@ impl<'a> RegistryIndex<'a> {
             match path {
                 ResolutionPath::Core => MemberState::Core,
                 ResolutionPath::Explicit => MemberState::Exact,
-                ResolutionPath::Bare if targets.len() > 1 => MemberState::Fanout,
-                ResolutionPath::Bare => MemberState::Exact,
+                ResolutionPath::Bare | ResolutionPath::Composite if targets.len() > 1 => {
+                    MemberState::Fanout
+                }
+                ResolutionPath::Bare | ResolutionPath::Composite => MemberState::Exact,
             }
         };
         Member {
@@ -368,6 +378,142 @@ impl<'a> RegistryIndex<'a> {
             via_alias,
             targets,
         }
+    }
+
+    fn resolve_recursive(
+        &self,
+        entry: &str,
+        depth: usize,
+        visited: &mut Vec<String>,
+    ) -> (Vec<ModelItem>, ResolutionPath) {
+        if depth >= MAX_RESOLUTION_DEPTH {
+            return (Vec::new(), ResolutionPath::Bare);
+        }
+        if entry == "free" || entry.starts_with("free:") || entry.starts_with("free/") {
+            return (self.resolve_free_ref(entry), ResolutionPath::Composite);
+        }
+        if let Some(alias) = self.aliases.iter().find(|alias| alias.alias == entry) {
+            if visited.iter().any(|seen| seen == &alias.alias) {
+                return (Vec::new(), ResolutionPath::Bare);
+            }
+            visited.push(alias.alias.clone());
+            let resolved = self.resolve_recursive(&alias.target, depth + 1, visited);
+            visited.pop();
+            return resolved;
+        }
+        let combo_name = entry.strip_prefix("combo:").unwrap_or(entry);
+        if let Some(combo) = self.combos.iter().find(|combo| combo.name == combo_name) {
+            if visited.iter().any(|seen| seen == &combo.name) {
+                return (Vec::new(), ResolutionPath::Bare);
+            }
+            visited.push(combo.name.clone());
+            let mut targets = Vec::new();
+            for member in &combo.models {
+                let (resolved, _) = self.resolve_recursive(member, depth + 1, visited);
+                for item in resolved {
+                    if !targets.iter().any(|existing: &ModelItem| {
+                        existing.provider == item.provider && existing.id == item.id
+                    }) {
+                        targets.push(item);
+                    }
+                }
+            }
+            visited.pop();
+            return (targets, ResolutionPath::Composite);
+        }
+        if entry.starts_with("combo:") {
+            return (Vec::new(), ResolutionPath::Explicit);
+        }
+
+        match self.resolve_targets(entry) {
+            Some((indices, path)) => (
+                indices
+                    .into_iter()
+                    .map(|index| self.items[index].clone())
+                    .collect(),
+                path,
+            ),
+            None => (Vec::new(), ResolutionPath::Bare),
+        }
+    }
+
+    fn resolve_free_ref(&self, entry: &str) -> Vec<ModelItem> {
+        let (raw_provider, raw_model) = if entry == "free" {
+            (None, None)
+        } else if let Some(rest) = entry.strip_prefix("free:") {
+            match rest.split_once('/') {
+                Some((provider, model_id)) => (Some(provider), Some(model_id)),
+                None => (Some(rest), None),
+            }
+        } else if let Some(rest) = entry.strip_prefix("free/") {
+            (None, Some(rest))
+        } else {
+            return Vec::new();
+        };
+        if matches!(raw_provider, Some("")) || matches!(raw_model, Some("")) {
+            return Vec::new();
+        }
+        let wanted_provider = match raw_provider {
+            Some(raw) => match self.provider_for(raw) {
+                Some(provider) => Some(provider),
+                None => return Vec::new(),
+            },
+            None => None,
+        };
+        let mut out = Vec::new();
+        for row in self.free_models.iter().filter(|row| row.free) {
+            if wanted_provider.is_some_and(|wanted| row.provider != wanted) {
+                continue;
+            }
+            if let Some(wanted) = raw_model {
+                let matches = row.model == wanted
+                    || wanted
+                        .strip_prefix(&row.provider)
+                        .and_then(|rest| rest.strip_prefix('/'))
+                        .is_some_and(|rest| rest == row.model);
+                if !matches {
+                    continue;
+                }
+            }
+            if out.iter().any(|existing: &ModelItem| {
+                existing.provider == row.provider && existing.id == row.model
+            }) {
+                continue;
+            }
+            if let Some(index) = self.row(&row.provider, &row.model) {
+                out.push(self.items[index].clone());
+            } else {
+                out.push(ModelItem {
+                    reference: format!("{}/{}", row.provider, row.model),
+                    provider: row.provider.clone(),
+                    code: crate::provider_catalog::default_code(&row.provider),
+                    id: row.model.clone(),
+                    display: None,
+                    context: None,
+                    max_output: None,
+                    capabilities: Capabilities::default(),
+                    capabilities_extra: None,
+                    effort: None,
+                    api_capabilities: None,
+                    reasoning: None,
+                    cost: Some(models_registry::Cost {
+                        input: 0.0,
+                        output: 0.0,
+                        cache_read: None,
+                        cache_write: None,
+                        request: None,
+                        min_request: None,
+                        default_tier: None,
+                        tiers: None,
+                    }),
+                    source: "free_mode".to_string(),
+                    enabled: true,
+                    available: true,
+                    deprecated: false,
+                });
+            }
+        }
+        out
     }
 
     fn resolve_targets(&self, entry: &str) -> Option<(Vec<usize>, ResolutionPath)> {
@@ -411,6 +557,7 @@ enum ResolutionPath {
     Explicit,
     Bare,
     Core,
+    Composite,
 }
 
 pub fn aggregate(
@@ -580,6 +727,8 @@ pub fn combo_metadata(index: &RegistryIndex<'_>, combo: &Combo) -> ComboMetadata
 pub struct RegistrySnapshot {
     pub items: Vec<ModelItem>,
     pub aliases: Vec<ModelAlias>,
+    pub combos: Vec<Combo>,
+    pub free_models: Vec<FreeModel>,
     pub layout: Option<LayoutDocument>,
     pub providers: Vec<(String, String)>,
 }
@@ -588,6 +737,8 @@ impl RegistrySnapshot {
     pub async fn load(state: &AppState) -> rrouter_core::Result<Self> {
         let items = models_registry::list(state).await?;
         let aliases = state.store.list_aliases().await.unwrap_or_default();
+        let combos = state.store.list_combos().await.unwrap_or_default();
+        let free_models = state.store.list_free_models().await.unwrap_or_default();
         let layout = state
             .store
             .default_model_preset()
@@ -595,7 +746,7 @@ impl RegistrySnapshot {
             .ok()
             .flatten()
             .map(|preset| preset.layout);
-        Ok(Self::new(items, aliases, layout))
+        Ok(Self::new(items, aliases, layout).with_routing(combos, free_models))
     }
 
     pub fn new(
@@ -617,13 +768,21 @@ impl RegistrySnapshot {
         Self {
             items,
             aliases,
+            combos: Vec::new(),
+            free_models: Vec::new(),
             layout,
             providers: providers.into_iter().collect(),
         }
     }
 
+    pub fn with_routing(mut self, combos: Vec<Combo>, free_models: Vec<FreeModel>) -> Self {
+        self.combos = combos;
+        self.free_models = free_models;
+        self
+    }
+
     pub fn index(&self) -> RegistryIndex<'_> {
-        RegistryIndex::new(
+        RegistryIndex::with_routing(
             &self.items,
             &self.providers,
             self.layout
@@ -631,6 +790,8 @@ impl RegistrySnapshot {
                 .map(|layout| layout.groups.as_slice())
                 .unwrap_or(&[]),
             &self.aliases,
+            &self.combos,
+            &self.free_models,
         )
     }
 }
@@ -879,5 +1040,38 @@ mod tests {
         assert_eq!(pricing.total, 2);
         assert_eq!(pricing.input.min, Some(2.0));
         assert_eq!(pricing.input.max, Some(2.0));
+    }
+
+    #[test]
+    fn nested_combo_and_free_ref_resolve_accurately() {
+        let items = vec![
+            item("openai", "gpt-5", 1_048_576, 393_216),
+            item("anthropic", "claude-sonnet-4", 200_000, 64_000),
+        ];
+        let mut inner = combo(&["openai/gpt-5", "anthropic/claude-sonnet-4"]);
+        inner.name = "eu-backup".to_string();
+        inner.stored_name = "eu-backup".to_string();
+        let combos = vec![inner];
+        let free_models = vec![FreeModel {
+            provider: "groq".to_string(),
+            model: "llama-3.3-70b".to_string(),
+            free: true,
+            price: Some(0.0),
+            source: "provider-list".to_string(),
+            connection_id: None,
+            discovered_at: 0,
+        }];
+        let index =
+            RegistryIndex::with_routing(&items, providers(), &[], &[], &combos, &free_models);
+
+        let nested = index.resolve_member("combo:eu-backup");
+        assert_eq!(nested.state, MemberState::Fanout);
+        assert_eq!(nested.targets.len(), 2);
+
+        let free_member = index.resolve_member("free/llama-3.3-70b");
+        assert_eq!(free_member.state, MemberState::Exact);
+        assert_eq!(free_member.targets.len(), 1);
+        assert_eq!(free_member.targets[0].provider, "groq");
+        assert_eq!(free_member.targets[0].id, "llama-3.3-70b");
     }
 }
