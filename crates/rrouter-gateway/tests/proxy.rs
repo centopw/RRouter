@@ -1062,6 +1062,51 @@ async fn disabled_effort_reaches_a_responses_provider_as_none() {
 }
 
 #[tokio::test]
+async fn disabled_effort_with_a_custom_tool_omits_the_effort() {
+    let wire = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.3-astra\"}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n",
+    );
+    let mock = Mock::start(vec![MockReply::Sse(vec![SseStep {
+        wire: wire.to_string(),
+        await_gate: None,
+    }])])
+    .await;
+    let h = harness(false);
+    h.connect("codex", &mock).await;
+
+    let tools = json!([{
+        "type": "namespace",
+        "name": "functions",
+        "tools": [{"type": "custom", "name": "exec"}],
+    }]);
+    let (status, body) = h
+        .post(
+            "/v1/responses",
+            json!({
+                "model": "codex/gpt-6.3-astra",
+                "stream": true,
+                "reasoning": {"effort": "disabled", "context": "all_turns"},
+                "input": [
+                    {"type": "additional_tools", "id": "at_1", "role": "developer", "tools": tools},
+                    {"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]},
+                ],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let sent = &mock.seen()[0];
+    assert!(
+        sent.pointer("/reasoning/effort").is_none(),
+        "a custom tool rejects effort none: {sent}"
+    );
+    assert_eq!(sent["reasoning"]["context"], "all_turns", "sent: {sent}");
+    assert_eq!(sent["input"][0]["tools"], tools, "sent: {sent}");
+}
+
+#[tokio::test]
 async fn anthropic_cache_markers_survive_the_gateway() {
     let reply = MockReply::Json(
         200,

@@ -67,11 +67,11 @@ curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | s
 Pin a release or choose a directory:
 
 ```sh
-RROUTER_VERSION=v0.45.0 RROUTER_INSTALL_DIR="$HOME/bin" \
+RROUTER_VERSION=v0.45.1 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`v0.45.0` is the newest published release. From source:
+`v0.45.1` is the newest published release. From source:
 
 ```sh
 git clone https://github.com/centopw/RRouter && cd RRouter
@@ -179,7 +179,8 @@ python3 scripts/oauth_smoke.py
 
 See [Development](docs/DEVELOPMENT.md) for dashboard dev, load tests and the offline
 acceptance harnesses. README screenshots and the preview are regenerated with
-`ui/tests/browser/readme-shots.spec.ts` and `readme-video.spec.ts`.
+`RROUTER_README_SHOTS=1` and `ui/tests/browser/readme-shots.spec.ts` / `readme-video.spec.ts`;
+the normal browser suite skips them.
 
 ## License
 

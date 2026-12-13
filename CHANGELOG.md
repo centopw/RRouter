@@ -2,6 +2,20 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.45.1 — 2026-12-13
+
+### Bug Fixes
+
+- fix(translate): omit an off reasoning effort when the request carries a custom tool ([`7f425f5`](https://github.com/centopw/RRouter/commit/7f425f5d93df6685de83255a8700f8e35af99841))
+
+### Build & CI
+
+- build(ui): regenerate ui/dist from the current dashboard source ([`b9a5982`](https://github.com/centopw/RRouter/commit/b9a5982d9fedf6998b33c214f5c160ca9e14643e))
+
+### Other Changes
+
+- test(ui): keep the README capture specs out of the default browser suite ([`712e842`](https://github.com/centopw/RRouter/commit/712e842c90e6e3ff539c963cbd36d7f7f87ce225))
+
 ## 0.45.0 — 2026-12-13
 
 ### Features
