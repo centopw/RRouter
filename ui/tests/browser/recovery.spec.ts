@@ -45,7 +45,7 @@ test("usage keeps independent panels available when a trend request fails", asyn
   await operator.goto("/app/usage");
   const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage trend" });
   await expect(alert).toBeVisible();
-  await expect(operator.getByText("Recent Activity", { exact: true })).toBeVisible();
+  await expect(operator.getByText("Quota Alerts", { exact: true })).toBeVisible();
   fail = false;
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(alert).toHaveCount(0);

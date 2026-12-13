@@ -1,8 +1,8 @@
 import { DndContext, KeyboardSensor, PointerSensor, closestCenter, useSensor, useSensors, type DragEndEvent } from "@dnd-kit/core";
-import { SortableContext, arrayMove, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
+import { SortableContext, sortableKeyboardCoordinates, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
 import {
-  ArrowDownIcon, ArrowUpIcon, CaretDownIcon, CheckIcon, DotsSixVerticalIcon, GearSixIcon, PlusIcon, PushPinIcon,
+  ArrowDownIcon, ArrowUpIcon, CaretRightIcon, CheckIcon, DotsSixVerticalIcon, GearSixIcon, PlusIcon, PushPinIcon,
   SidebarSimpleIcon, SlidersHorizontalIcon, SquaresFourIcon, XIcon, type Icon as PhosphorIcon,
 } from "@phosphor-icons/react";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
@@ -10,8 +10,28 @@ import { Link, useLocation } from "react-router-dom";
 import { BrandLogo, BrandMark } from "../components/brand-mark";
 import { cx } from "../lib/cx";
 import { useAppearance } from "../lib/appearance";
-import { isActivePath, MORE_GROUP, type Navigation, type NavigationGroup, type NavigationLeaf } from "./navigation";
-import { applySidebarPrefs, emptySidebarPrefs, loadSidebarPrefs, PINNED_PREFIX, pinnedLeaf, resetSidebarPrefs, saveSidebarPrefs, sidebarPrefsFrom, withoutPinned, type SidebarPrefs } from "./sidebar-prefs";
+import {
+  defaultGroupFor,
+  isActivePath,
+  ROUTING_GROUP,
+  WORKSPACE_GROUP,
+  type Navigation,
+  type NavigationGroup,
+  type NavigationLeaf,
+} from "./navigation";
+import {
+  applySidebarPrefs,
+  emptySidebarPrefs,
+  loadSidebarPrefs,
+  moveSidebarItem,
+  PINNED_PREFIX,
+  pinnedLeaf,
+  resetSidebarPrefs,
+  saveSidebarPrefs,
+  sidebarPrefsFrom,
+  withoutPinned,
+  type SidebarPrefs,
+} from "./sidebar-prefs";
 import { SessionFooter, StarLink, UpdateMarker, type GatewayStatus } from "./sidebar-footer";
 
 export type NavCounts = {
@@ -56,8 +76,11 @@ export function DesktopSidebar({
   const resolution = useMemo(() => applySidebarPrefs(groups, prefs), [groups, prefs]);
   const editable = useMemo(() => withoutPinned(resolution.groups), [resolution]);
   const pinned = useMemo(() => pinnedLeaf(groups), [groups]);
-  const [primary, ...rest] = editable;
-  const more = rest.find((group) => group.label === MORE_GROUP) ?? rest[0];
+  const [primary, ...secondary] = editable;
+  const editableGroupLabels = useMemo(
+    () => withoutPinned(groups).map((group) => group.label),
+    [groups],
+  );
   const up = counts.up !== undefined && counts.total !== undefined ? `${counts.up}/${counts.total} up` : undefined;
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 4 } }),
@@ -73,10 +96,16 @@ export function DesktopSidebar({
     for (const group of groups) for (const leaf of group.leaves) if (!map.has(leaf.prefix)) map.set(leaf.prefix, leaf);
     return map;
   }, [groups]);
-  const workspaceLeaves = prefs.workspace.map((prefix) => leaves.get(prefix)).filter((leaf): leaf is NavigationLeaf => Boolean(leaf));
-  const moreLeaves = prefs.more.map((prefix) => leaves.get(prefix)).filter((leaf): leaf is NavigationLeaf => Boolean(leaf));
 
-  const setLists = (workspace: string[], moreList: string[]) => setPrefs({ workspace, more: moreList, hidden: prefs.hidden });
+  const workspaceLabel = primary?.label ?? WORKSPACE_GROUP;
+  const fallbackSecondaryLabel =
+    editableGroupLabels.find((label) => label !== workspaceLabel) ?? ROUTING_GROUP;
+
+  const secondaryTargetFor = (prefix: string): string => {
+    const preferred = defaultGroupFor(prefix);
+    if (preferred !== workspaceLabel && editableGroupLabels.includes(preferred)) return preferred;
+    return fallbackSecondaryLabel;
+  };
 
   const beginCustomize = () => {
     setPrefs(sidebarPrefsFrom(resolution.groups, resolution.hidden));
@@ -94,64 +123,55 @@ export function DesktopSidebar({
     setPrefs(sidebarPrefsFrom(defaults.groups, defaults.hidden));
   };
 
-  const shift = (prefix: string, delta: -1 | 1) => {
-    const container = prefs.workspace.includes(prefix) ? "workspace" : prefs.more.includes(prefix) ? "more" : null;
-    if (!container) return;
-    const list = [...prefs[container]];
+  const shift = (groupLabel: string, prefix: string, delta: -1 | 1) => {
+    const list = [...(prefs.groups[groupLabel] ?? [])];
     const from = list.indexOf(prefix);
     const to = from + delta;
     if (from < 0 || to < 0 || to >= list.length) return;
     list.splice(to, 0, ...list.splice(from, 1));
-    if (container === "workspace") setLists(list, prefs.more);
-    else setLists(prefs.workspace, list);
+    setPrefs({ ...prefs, groups: { ...prefs.groups, [groupLabel]: list } });
   };
 
-  const placeIn = (prefix: string, target: "workspace" | "more") => {
-    const source = target === "workspace" ? "more" : "workspace";
-    if (!prefs[source].includes(prefix)) return;
-    if (source === "workspace" && prefs.workspace.length <= 1) return;
-    if (target === "workspace") setLists([...prefs.workspace, prefix], prefs.more.filter((item) => item !== prefix));
-    else setLists(prefs.workspace.filter((item) => item !== prefix), [...prefs.more, prefix]);
+  const placeIn = (fromLabel: string, prefix: string, targetLabel: string) => {
+    if (fromLabel === targetLabel) return;
+    const sourceList = prefs.groups[fromLabel] ?? [];
+    if (!sourceList.includes(prefix)) return;
+    if (fromLabel === workspaceLabel && sourceList.length <= 1) return;
+    const nextSource = sourceList.filter((item) => item !== prefix);
+    const nextTarget = [...(prefs.groups[targetLabel] ?? []).filter((item) => item !== prefix), prefix];
+    const nextGroups: Record<string, string[]> = { ...prefs.groups, [targetLabel]: nextTarget };
+    if (nextSource.length > 0) nextGroups[fromLabel] = nextSource;
+    else delete nextGroups[fromLabel];
+    setPrefs({ ...prefs, groups: nextGroups });
   };
 
-  const hideLeaf = (prefix: string) => {
-    if (prefs.workspace.includes(prefix) && prefs.workspace.length <= 1) return;
+  const hideLeaf = (groupLabel: string, prefix: string) => {
+    if (groupLabel === workspaceLabel && (prefs.groups[workspaceLabel]?.length ?? 0) <= 1) return;
+    const nextGroups: Record<string, string[]> = {};
+    for (const [label, list] of Object.entries(prefs.groups)) {
+      const filtered = list.filter((item) => item !== prefix);
+      if (filtered.length > 0) nextGroups[label] = filtered;
+    }
     setPrefs({
-      workspace: prefs.workspace.filter((item) => item !== prefix),
-      more: prefs.more.filter((item) => item !== prefix),
+      groups: nextGroups,
       hidden: [...prefs.hidden.filter((item) => item !== prefix), prefix],
     });
   };
 
   const showLeaf = (prefix: string) => {
+    const targetLabel = secondaryTargetFor(prefix);
+    const nextTarget = [...(prefs.groups[targetLabel] ?? []).filter((item) => item !== prefix), prefix];
     setPrefs({
-      workspace: prefs.workspace,
-      more: [...prefs.more.filter((item) => item !== prefix), prefix],
+      groups: { ...prefs.groups, [targetLabel]: nextTarget },
       hidden: prefs.hidden.filter((item) => item !== prefix),
     });
   };
 
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     if (!over || active.id === over.id) return;
-    const moved = String(active.id);
-    const target = String(over.id);
-    const from = prefs.workspace.includes(moved) ? "workspace" : prefs.more.includes(moved) ? "more" : null;
-    const to = prefs.workspace.includes(target) ? "workspace" : prefs.more.includes(target) ? "more" : null;
-    if (!from || !to) return;
-    if (from === to) {
-      const list = from === "workspace" ? prefs.workspace : prefs.more;
-      const reordered = arrayMove(list, list.indexOf(moved), list.indexOf(target));
-      if (from === "workspace") setLists(reordered, prefs.more);
-      else setLists(prefs.workspace, reordered);
-      return;
-    }
-    if (from === "workspace" && prefs.workspace.length <= 1) return;
-    const source = from === "workspace" ? prefs.workspace : prefs.more;
-    const destination = [...(to === "workspace" ? prefs.workspace : prefs.more)];
-    const index = destination.indexOf(target);
-    destination.splice(index < 0 ? destination.length : index, 0, moved);
-    if (to === "workspace") setLists(destination, source);
-    else setLists(source, destination);
+    setPrefs((current) =>
+      moveSidebarItem(current, String(active.id), String(over.id), editableGroupLabels),
+    );
   };
 
   return (
@@ -268,58 +288,45 @@ export function DesktopSidebar({
               </div>
               <DndContext sensors={sensors} collisionDetection={closestCenter} onDragEnd={onDragEnd}>
                 <div className="flex flex-col gap-3">
-                  <div>
-                    <div className="flex items-center justify-between px-3 pb-1.5">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-bgw-muted">{primary?.label ?? "Workspace"}</span>
-                      <span className="font-mono text-[10px] tabular-nums text-faint">{workspaceLeaves.length}</span>
-                    </div>
-                    <SortableContext items={prefs.workspace} strategy={verticalListSortingStrategy}>
-                      <ul aria-label="Customize Workspace" className="flex flex-col gap-1">
-                        {workspaceLeaves.map((leaf, index) => (
-                          <CustomizeRow
-                            key={leaf.prefix}
-                            leaf={leaf}
-                            counts={counts}
-                            canShiftUp={index > 0}
-                            canShiftDown={index < workspaceLeaves.length - 1}
-                            canHide={prefs.workspace.length > 1}
-                            toggleLabel="Move to More"
-                            toggleIcon={SquaresFourIcon}
-                            onShiftUp={() => shift(leaf.prefix, -1)}
-                            onShiftDown={() => shift(leaf.prefix, 1)}
-                            onToggle={() => placeIn(leaf.prefix, "more")}
-                            onHide={() => hideLeaf(leaf.prefix)}
-                          />
-                        ))}
-                      </ul>
-                    </SortableContext>
-                  </div>
-                  <div className="border-t border-bgw-border pt-3">
-                    <div className="flex items-center justify-between px-3 pb-1.5">
-                      <span className="font-mono text-[10px] uppercase tracking-wider text-bgw-muted">{more?.label ?? MORE_GROUP}</span>
-                      <span className="font-mono text-[10px] tabular-nums text-faint">{moreLeaves.length}</span>
-                    </div>
-                    <SortableContext items={prefs.more} strategy={verticalListSortingStrategy}>
-                      <ul aria-label="Customize More" className="flex flex-col gap-1">
-                        {moreLeaves.map((leaf, index) => (
-                          <CustomizeRow
-                            key={leaf.prefix}
-                            leaf={leaf}
-                            counts={counts}
-                            canShiftUp={index > 0}
-                            canShiftDown={index < moreLeaves.length - 1}
-                            canHide
-                            toggleLabel="Pin to Workspace"
-                            toggleIcon={PushPinIcon}
-                            onShiftUp={() => shift(leaf.prefix, -1)}
-                            onShiftDown={() => shift(leaf.prefix, 1)}
-                            onToggle={() => placeIn(leaf.prefix, "workspace")}
-                            onHide={() => hideLeaf(leaf.prefix)}
-                          />
-                        ))}
-                      </ul>
-                    </SortableContext>
-                  </div>
+                  {editableGroupLabels.map((groupLabel, groupIndex) => {
+                    const groupPrefixes = prefs.groups[groupLabel] ?? [];
+                    const groupLeaves = groupPrefixes
+                      .map((prefix) => leaves.get(prefix))
+                      .filter((leaf): leaf is NavigationLeaf => Boolean(leaf));
+                    if (groupLeaves.length === 0) return null;
+                    const isWorkspace = groupLabel === workspaceLabel;
+                    return (
+                      <div key={groupLabel} className={groupIndex > 0 ? "border-t border-bgw-border pt-3" : undefined}>
+                        <div className="flex items-center justify-between px-3 pb-1.5">
+                          <span className="font-mono text-[10px] uppercase tracking-wider text-bgw-muted">{groupLabel}</span>
+                          <span className="font-mono text-[10px] tabular-nums text-faint">{groupLeaves.length}</span>
+                        </div>
+                        <SortableContext items={groupPrefixes} strategy={verticalListSortingStrategy}>
+                          <ul aria-label={`Customize ${groupLabel}`} className="flex flex-col gap-1">
+                            {groupLeaves.map((leaf, index) => {
+                              const moveTarget = isWorkspace ? secondaryTargetFor(leaf.prefix) : workspaceLabel;
+                              return (
+                                <CustomizeRow
+                                  key={leaf.prefix}
+                                  leaf={leaf}
+                                  counts={counts}
+                                  canShiftUp={index > 0}
+                                  canShiftDown={index < groupLeaves.length - 1}
+                                  canHide={!isWorkspace || groupLeaves.length > 1}
+                                  toggleLabel={isWorkspace ? `Move to ${moveTarget}` : `Pin to ${workspaceLabel}`}
+                                  toggleIcon={isWorkspace ? SquaresFourIcon : PushPinIcon}
+                                  onShiftUp={() => shift(groupLabel, leaf.prefix, -1)}
+                                  onShiftDown={() => shift(groupLabel, leaf.prefix, 1)}
+                                  onToggle={() => placeIn(groupLabel, leaf.prefix, moveTarget)}
+                                  onHide={() => hideLeaf(groupLabel, leaf.prefix)}
+                                />
+                              );
+                            })}
+                          </ul>
+                        </SortableContext>
+                      </div>
+                    );
+                  })}
                   {resolution.hidden.length > 0 ? (
                     <div className="border-t border-bgw-border pt-3">
                       <div className="px-3 pb-1.5 font-mono text-[10px] uppercase tracking-wider text-bgw-muted">
@@ -369,7 +376,13 @@ export function DesktopSidebar({
                   <PrimaryLink key={leaf.prefix} leaf={leaf} active={isActivePath(pathname, leaf.prefix)} counts={counts} isAdmin={isAdmin} />
                 ))}
               </ul>
-              {more ? <MoreMenu group={more} pathname={pathname} counts={counts} isAdmin={isAdmin} /> : null}
+              {secondary.length > 0 ? (
+                <div className="mt-3 flex flex-col gap-1 border-t border-bgw-border pt-3">
+                  {secondary.map((group) => (
+                    <DomainGroupMenu key={group.label} group={group} pathname={pathname} counts={counts} isAdmin={isAdmin} />
+                  ))}
+                </div>
+              ) : null}
             </>
           )}
         </nav>
@@ -475,28 +488,29 @@ function PrimaryLink({ leaf, active, counts, isAdmin }: { leaf: NavigationLeaf; 
   );
 }
 
-function MoreMenu({ group, pathname, counts, isAdmin }: { group: NavigationGroup; pathname: string; counts: NavCounts; isAdmin: boolean }) {
+function DomainGroupMenu({ group, pathname, counts, isAdmin }: { group: NavigationGroup; pathname: string; counts: NavCounts; isAdmin: boolean }) {
   const contains = group.leaves.some((leaf) => isActivePath(pathname, leaf.prefix));
   const [open, setOpen] = useState(contains);
+  const GroupIcon = group.icon ?? SquaresFourIcon;
   useEffect(() => {
     if (contains) setOpen(true);
   }, [contains]);
   return (
-    <div className="mt-3 border-t border-bgw-border pt-3">
+    <div>
       <button
         type="button"
         aria-expanded={open}
         onClick={() => setOpen((value) => !value)}
         className="flex w-full items-center justify-between gap-2 rounded-xl px-3 py-2 text-xs font-medium text-bgw-muted transition-colors hover:bg-bgw-elevated hover:text-bgw-ink"
       >
-        <span className="flex items-center gap-2.5">
-          <SquaresFourIcon size={16} aria-hidden />
-          <span>{group.label}</span>
+        <span className="flex min-w-0 items-center gap-2.5">
+          <GroupIcon size={16} aria-hidden className="shrink-0" />
+          <span className="truncate">{group.label}</span>
         </span>
-        <CaretDownIcon size={14} aria-hidden className={cx("transition-transform", open && "rotate-180")} />
+        <CaretRightIcon size={14} aria-hidden className={cx("shrink-0 transition-transform", open && "rotate-90")} />
       </button>
       {open ? (
-        <ul aria-label={group.label} className="mt-1.5 flex flex-col gap-0.5 pl-2">
+        <ul aria-label={group.label} className="mt-1 flex flex-col gap-0.5 pl-2">
           {group.leaves.map((leaf) => {
             const active = isActivePath(pathname, leaf.prefix);
             const Icon = leaf.icon;

@@ -1,12 +1,16 @@
 import {
   ArrowsSplit, ChartLineUp, ChatCircleText, Cube, Funnel, GearSix, Heartbeat,
-  Key, Lightning, ListBullets, MagnifyingGlass, Plugs, Pulse, RocketLaunch,
-  Scroll, SortAscending, SquaresFour, User, UsersThree, WebhooksLogo, type Icon,
+  Key, Lightning, ListBullets, MagnifyingGlass, Plugs, RocketLaunch,
+  Scroll, Shield, SlidersHorizontal, SortAscending, SquaresFour, User, UsersThree, WebhooksLogo, type Icon,
 } from "@phosphor-icons/react";
 
 type Destination = { to: string; label: string; adminOnly?: boolean };
 
 const SECTIONS = {
+  usage: [
+    { to: "/usage/overview", label: "Overview" },
+    { to: "/usage/requests", label: "Requests" },
+  ],
   playground: [
     { to: "/playground/chat", label: "Chat", adminOnly: true },
     { to: "/playground/templates", label: "Templates" },
@@ -39,10 +43,13 @@ export function sectionHome(section: Section, isAdmin: boolean) {
 }
 
 type NavLeaf = Destination & { icon: Icon; section?: Section };
-type NavGroup = { label: string; leaves: NavLeaf[] };
+type NavGroup = { label: string; icon?: Icon; leaves: NavLeaf[] };
 
 export const WORKSPACE_GROUP = "Workspace";
-export const MORE_GROUP = "More";
+export const ROUTING_GROUP = "Routing & Capabilities";
+export const ACCESS_GROUP = "Access";
+export const SYSTEM_GROUP = "System";
+export const DOMAIN_GROUPS = [WORKSPACE_GROUP, ROUTING_GROUP, ACCESS_GROUP, SYSTEM_GROUP] as const;
 
 const GROUPS: NavGroup[] = [
   {
@@ -50,15 +57,15 @@ const GROUPS: NavGroup[] = [
     leaves: [
       { to: "/providers", label: "Providers", icon: Plugs },
       { to: "/models", label: "Models", icon: SquaresFour },
-      { to: "/usage", label: "Usage & Activity", icon: ChartLineUp },
+      { to: "/usage", label: "Usage & Activity", icon: ChartLineUp, section: "usage" },
       { to: "/access/keys", label: "API keys", icon: Key, adminOnly: true },
     ],
   },
   {
-    label: MORE_GROUP,
+    label: ROUTING_GROUP,
+    icon: ArrowsSplit,
     leaves: [
       { to: "/quickstart", label: "Quick start", icon: RocketLaunch },
-      { to: "/activity", label: "Activity", icon: Pulse },
       { to: "/playground", label: "Playground", icon: ChatCircleText, section: "playground" },
       { to: "/free-mode", label: "Free mode", icon: Lightning, adminOnly: true },
       { to: "/routing", label: "Presets & combos", icon: ArrowsSplit, section: "routing" },
@@ -66,9 +73,21 @@ const GROUPS: NavGroup[] = [
       { to: "/capability/search", label: "Search", icon: MagnifyingGlass, adminOnly: true },
       { to: "/capability/rerank", label: "Rerank", icon: SortAscending, adminOnly: true },
       { to: "/capability/embeddings", label: "Embeddings", icon: Cube, adminOnly: true },
+    ],
+  },
+  {
+    label: ACCESS_GROUP,
+    icon: Shield,
+    leaves: [
       { to: "/access/teams", label: "Teams", icon: UsersThree },
       { to: "/access/users", label: "Users", icon: User, adminOnly: true },
       { to: "/access/audit", label: "Audit", icon: Scroll, adminOnly: true },
+    ],
+  },
+  {
+    label: SYSTEM_GROUP,
+    icon: SlidersHorizontal,
+    leaves: [
       { to: "/system/health", label: "Health", icon: Heartbeat, adminOnly: true },
       { to: "/system/logs", label: "Logs", icon: ListBullets, adminOnly: true },
       { to: "/system/webhooks", label: "Webhooks", icon: WebhooksLogo, adminOnly: true },
@@ -76,6 +95,14 @@ const GROUPS: NavGroup[] = [
     ],
   },
 ];
+
+const DEFAULT_GROUP_BY_PREFIX = new Map<string, string>(
+  GROUPS.flatMap((group) => group.leaves.map((leaf) => [leaf.to, group.label] as const)),
+);
+
+export function defaultGroupFor(prefix: string): string {
+  return DEFAULT_GROUP_BY_PREFIX.get(prefix) ?? ROUTING_GROUP;
+}
 
 export type NavigationLeaf = {
   label: string;
@@ -85,13 +112,14 @@ export type NavigationLeaf = {
   tabs: Destination[];
 };
 
-export type NavigationGroup = { label: string; leaves: NavigationLeaf[] };
+export type NavigationGroup = { label: string; icon?: Icon; leaves: NavigationLeaf[] };
 
 export type Navigation = NavigationGroup[];
 
 export function navigationFor(isAdmin: boolean): Navigation {
-  return GROUPS.map(({ label, leaves }) => ({
+  return GROUPS.map(({ label, icon, leaves }) => ({
     label,
+    icon,
     leaves: leaves.filter((leaf) => isAdmin || !leaf.adminOnly).map((leaf) => {
       const tabs = leaf.section ? sectionTabs(leaf.section, isAdmin) : [];
       const home = tabs[0];

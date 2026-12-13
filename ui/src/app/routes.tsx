@@ -91,16 +91,24 @@ export const router = createBrowserRouter(
         {
           errorElement: <RouteError />,
           children: [
-            { index: true, element: <Legacy to="/activity" /> },
+            { index: true, element: <Legacy to="/usage/overview" /> },
             {
               path: "activity",
               children: [
-                { index: true, element: <Activity /> },
+                { index: true, element: <Legacy to="/usage/requests" /> },
                 { path: "logs", element: <Legacy to="/system/logs" /> },
                 { path: "audit", element: <Legacy to="/access/audit" /> },
               ],
             },
-            { path: "usage", element: <Usage /> },
+            {
+              path: "usage",
+              element: <SectionLayout surface="usage" />,
+              children: [
+                { index: true, element: <TabHome surface="usage" /> },
+                { path: "overview", element: <Usage /> },
+                { path: "requests", element: <Activity /> },
+              ],
+            },
             { path: "compression", element: <RequireAdmin><Compression /></RequireAdmin> },
             { path: "capability/search", element: <RequireAdmin><CapabilitySearch /></RequireAdmin> },
             { path: "capability/rerank", element: <RequireAdmin><CapabilityRerank /></RequireAdmin> },
