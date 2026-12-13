@@ -49,6 +49,7 @@ export default function Providers() {
 
   const teamFilter = params.get("team") ?? params.get("team_id") ?? undefined;
   const inspectId = params.get("inspect");
+  const searchQuery = params.get("q")?.trim() ?? "";
 
   const connections = useConnections(true, teamFilter);
   const providers = useModelProviders();
@@ -109,7 +110,35 @@ export default function Providers() {
     [accounts, providers.data, quotas.data, subscriptions.data],
   );
 
-  const filteredGroups = useMemo(() => filterProviderGroups(groups, filter), [groups, filter]);
+  const filteredGroups = useMemo(() => {
+    const byState = filterProviderGroups(groups, filter);
+    const needle = searchQuery.toLowerCase();
+    if (!needle) return byState;
+    return byState.filter((group) => {
+      if (
+        group.label.toLowerCase().includes(needle) ||
+        (group.provider?.toLowerCase().includes(needle) ?? false) ||
+        (group.code?.toLowerCase().includes(needle) ?? false)
+      ) {
+        return true;
+      }
+      return group.connections.some((connection) =>
+        [
+          connection.id,
+          connection.name,
+          connection.email,
+          connection.provider,
+          connection.base_url_override,
+        ].some((value) => value?.toLowerCase().includes(needle) ?? false),
+      );
+    });
+  }, [groups, filter, searchQuery]);
+
+  const clearSearchQuery = useCallback(() => {
+    const next = new URLSearchParams(params);
+    next.delete("q");
+    setParams(next, { replace: true });
+  }, [params, setParams]);
 
   const trafficById = useMemo(
     () => buildTrafficByConnection(usage24h.data),
@@ -469,6 +498,19 @@ export default function Providers() {
               onAddProvider={openAdd}
               onQuickApiKey={openApiKeyEndpoint}
             />
+          ) : null}
+          {searchQuery ? (
+            <div className="mb-3 flex flex-wrap items-center gap-2 text-small">
+              <span className="text-faint">Filtered by</span>
+              <Button
+                variant="quiet"
+                size="sm"
+                onClick={clearSearchQuery}
+                ariaLabel={`Clear the ${searchQuery} filter`}
+              >
+                {searchQuery} <span aria-hidden>×</span>
+              </Button>
+            </div>
           ) : null}
           <ProviderInventory
             groups={filteredGroups}

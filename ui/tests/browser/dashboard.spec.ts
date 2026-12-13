@@ -4,6 +4,7 @@ import type { UpdateStatus } from "../../src/lib/api";
 
 const pages = [
   ["activity", "Activity"], ["quickstart", "Quick start"], ["usage", "Usage Overview"],
+  ["usage/overview", "Usage Overview"], ["usage/requests", "Activity"],
   ["providers", "Providers"], ["models", "Models"], ["free-mode", "Free mode"],
   ["compression", "Compression"], ["capability/search", "Search"],
   ["capability/rerank", "Rerank"], ["capability/embeddings", "Embeddings"],

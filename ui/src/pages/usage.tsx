@@ -1,4 +1,5 @@
 import { QueryContent } from "../components/query-content";
+import { LiveStamp } from "../components/live-stamp";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
 import { Button, Card, ErrorNote, PageHeader, Segmented, cx } from "../components/ui";
@@ -9,9 +10,7 @@ import {
   useAccountSubscriptions,
   useConnections,
   useIsAdmin,
-  useKeys,
   useModelProviders,
-  useUsage,
   useUsageByModel,
 } from "../lib/queries";
 import {
@@ -35,23 +34,20 @@ import {
 import {
   OverviewKpiRow,
   QuotaAlertsCard,
-  RecentActivityCard,
   TrackedProvidersTable,
 } from "./usage/overview-panels";
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
 import { UsageTable, type AccountInfo } from "./usage/table";
-import { RecentRequestsCard } from "./usage/recent-requests";
 import { UsageAttributionCard } from "./usage/attribution";
 import { UnroutedDisclosure } from "./usage/unrouted";
 import { buildUnroutedSummary } from "./usage/unrouted-model";
 
-const DEFAULT_RANGE: RangeId = "30d";
-const RECENT_EVENTS_LIMIT = 200;
+const DEFAULT_RANGE: RangeId = "7d";
 
 export default function UsagePage() {
   const isAdmin = useIsAdmin();
-  const { values, setFilter } = useUrlFilterState({
+  const { params, values, setFilter } = useUrlFilterState({
     defaults: { range: DEFAULT_RANGE, provider: "" },
     sanitize: {
       range: (raw) => (RANGES.some((item) => item.id === raw) ? (raw as RangeId) : DEFAULT_RANGE),
@@ -62,14 +58,11 @@ export default function UsagePage() {
 
   const summary = useUsageSummaryWithUnrouted(range.hours);
   const summaryRows = summary.data?.rows;
-  const recentEvents = useUsage(RECENT_EVENTS_LIMIT, range.hours);
   const trendQuery = useUsageByModel(range.hours, range.bucket);
   const connections = useConnections();
   const modelProviders = useModelProviders();
   const quotas = useAccountQuotas(isAdmin);
   const subscriptions = useAccountSubscriptions(isAdmin);
-  const keys = useKeys();
-  const baseUrl = `${window.location.origin}/v1`;
 
   const quotaLoaded = isAdmin && quotas.isSuccess && subscriptions.isSuccess;
   const quotaError = isAdmin && (quotas.isError || subscriptions.isError);
@@ -95,10 +88,13 @@ export default function UsagePage() {
     return map;
   }, [modelProviders.data]);
 
-  const keyNames = useMemo(
-    () => new Map((keys.data ?? []).map((k) => [k.id, k.name ?? "—"] as const)),
-    [keys.data],
-  );
+  const requestsHref = useMemo(() => {
+    const next = new URLSearchParams();
+    if (range.id !== DEFAULT_RANGE || params.has("range")) next.set("range", range.id);
+    if (providerFilter) next.set("provider", providerFilter);
+    const qs = next.toString();
+    return qs ? `/usage/requests?${qs}` : "/usage/requests";
+  }, [range.id, params, providerFilter]);
 
   const providersWithQuota = useMemo(() => {
     const inactive = new Set(
@@ -157,7 +153,6 @@ export default function UsagePage() {
         subscriptions: subscriptions.data ?? [],
         quotas: quotas.data ?? [],
         summaryRows: summaryRows ?? [],
-        recentEvents: recentEvents.data ?? [],
         providerDisplayMap,
         providerFilter,
         isAdmin,
@@ -170,7 +165,6 @@ export default function UsagePage() {
       subscriptions.data,
       quotas.data,
       summaryRows,
-      recentEvents.data,
       providerDisplayMap,
       providerFilter,
       isAdmin,
@@ -205,14 +199,6 @@ export default function UsagePage() {
     [providers, providerDisplayMap],
   );
 
-  const colorByProvider = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const slice of usageBreakdown.slices) {
-      if (slice.id !== "__others__") map.set(slice.id, slice.color);
-    }
-    return map;
-  }, [usageBreakdown.slices]);
-
   const filteredTrendBuckets = useMemo(() => {
     const rows = trendQuery.data ?? [];
     if (!providerFilter) return rows;
@@ -224,20 +210,13 @@ export default function UsagePage() {
     [filteredTrendBuckets, range, snapshotNow, providerDisplayMap],
   );
 
-  const filteredRecentEvents = useMemo(() => {
-    const rows = recentEvents.data ?? [];
-    if (!providerFilter) return rows;
-    return rows.filter((ev) => ev.provider === providerFilter);
-  }, [recentEvents.data, providerFilter]);
-
   const unroutedSummary = useMemo(
     () =>
       buildUnroutedSummary({
         summaryRows: summaryRows ?? [],
-        recentEvents: recentEvents.data ?? [],
         breakdown: summary.data?.unrouted ?? null,
       }),
-    [summaryRows, recentEvents.data, summary.data?.unrouted],
+    [summaryRows, summary.data?.unrouted],
   );
 
   const accountsByProvider = useMemo(() => {
@@ -335,10 +314,11 @@ export default function UsagePage() {
         subtitle="Monitor your quota across tracked providers"
         actions={
           <>
-            <span className="inline-flex items-center gap-1.5 font-mono text-caption text-bgw-sage">
-              <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
-              Live · just now
-            </span>
+            <LiveStamp
+              at={Math.max(summary.dataUpdatedAt, trendQuery.dataUpdatedAt)}
+              error={summary.isError || trendQuery.isError}
+              errorLabel="Usage data unavailable"
+            />
             <Segmented
               options={RANGES.map((item) => ({ id: item.id, label: item.id }))}
               value={range.id}
@@ -399,34 +379,18 @@ export default function UsagePage() {
         </div>
       </div>
 
-      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
+      <div className="mb-4">
         {trendQuery.isError ? (
           <ErrorNote title="Could not load usage trend" error={trendQuery.error} onRetry={() => void trendQuery.refetch()} />
-        ) : <UsageTrendCard
-          trend={usageTrend}
-          range={range}
-          now={snapshotNow}
-          loading={trendQuery.isLoading}
-        />}
-        {recentEvents.isError ? (
-          <ErrorNote title="Could not load recent activity" error={recentEvents.error} onRetry={() => void recentEvents.refetch()} />
-        ) : <RecentActivityCard
-          events={filteredRecentEvents}
-          providerDisplayMap={providerDisplayMap}
-          colorByProvider={colorByProvider}
-          loading={recentEvents.isLoading}
-        />}
-      </div>
-
-      <div className="mb-4">
-        <RecentRequestsCard
-          events={filteredRecentEvents}
-          providerDisplayMap={providerDisplayMap}
-          keyNames={keyNames}
-          baseUrl={baseUrl}
-          loading={recentEvents.isLoading}
-          rangeLabel={range.id}
-        />
+        ) : (
+          <UsageTrendCard
+            trend={usageTrend}
+            range={range}
+            now={snapshotNow}
+            loading={trendQuery.isLoading}
+            requestsHref={requestsHref}
+          />
+        )}
       </div>
 
       <UsageAttributionCard hours={range.hours} rangeLabel={range.id} />
