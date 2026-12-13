@@ -107,6 +107,9 @@ struct FileConfig {
     cache_breakpoint_ttl: Option<String>,
     health_probe_interval_secs: Option<u64>,
     session_header: Option<String>,
+    session_lease_ttl_secs: Option<u64>,
+    session_lease_max_entries: Option<usize>,
+    headroom_hysteresis_delta: Option<f64>,
     budget_diversion_percent: Option<u8>,
     budget_diversion_model: Option<String>,
     rules: Option<rrouter_router::rules::RuleFile>,
@@ -253,6 +256,21 @@ impl FileLayer {
             &mut values,
             "health_probe_interval_secs",
             file.health_probe_interval_secs,
+        );
+        insert_num(
+            &mut values,
+            "session_lease_ttl_secs",
+            file.session_lease_ttl_secs,
+        );
+        insert_num(
+            &mut values,
+            "session_lease_max_entries",
+            file.session_lease_max_entries,
+        );
+        insert_num(
+            &mut values,
+            "headroom_hysteresis_delta",
+            file.headroom_hysteresis_delta,
         );
         if let Some(origins) = file.cors_origins {
             values.insert("cors_origins", origins.join(","));
