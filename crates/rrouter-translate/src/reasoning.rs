@@ -13,13 +13,53 @@ fn off(value: &Value) -> bool {
         .is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "disabled" | "off"))
 }
 
-pub fn normalize_off_effort(body: &mut Value) {
-    for pointer in ["/reasoning_effort", "/reasoning/effort"] {
-        if let Some(slot) = body.pointer_mut(pointer) {
-            if off(slot) {
-                *slot = Value::String("none".to_string());
-            }
+fn none(value: &Value) -> bool {
+    value
+        .as_str()
+        .is_some_and(|raw| raw.trim().eq_ignore_ascii_case("none"))
+}
+
+fn custom_tool(value: &Value) -> bool {
+    match value {
+        Value::Object(object) => {
+            object.get("type").and_then(Value::as_str) == Some("custom")
+                || object.values().any(custom_tool)
         }
+        Value::Array(items) => items.iter().any(custom_tool),
+        _ => false,
+    }
+}
+
+pub fn normalize_off_effort(body: &mut Value) {
+    let custom = custom_tool(body);
+    let Some(object) = body.as_object_mut() else {
+        return;
+    };
+    if object
+        .get("reasoning_effort")
+        .is_some_and(|slot| off(slot) || (custom && none(slot)))
+    {
+        if custom {
+            object.remove("reasoning_effort");
+        } else if let Some(slot) = object.get_mut("reasoning_effort") {
+            *slot = Value::String("none".to_string());
+        }
+    }
+    let Some(reasoning) = object.get_mut("reasoning").and_then(Value::as_object_mut) else {
+        return;
+    };
+    if reasoning
+        .get("effort")
+        .is_some_and(|slot| off(slot) || (custom && none(slot)))
+    {
+        if custom {
+            reasoning.remove("effort");
+        } else if let Some(slot) = reasoning.get_mut("effort") {
+            *slot = Value::String("none".to_string());
+        }
+    }
+    if reasoning.is_empty() {
+        object.remove("reasoning");
     }
 }
 
@@ -272,6 +312,50 @@ mod tests {
         normalize_off_effort(&mut kept);
         assert_eq!(kept["reasoning"]["effort"], "high");
         assert_eq!(kept["reasoning_effort"], "low");
+    }
+
+    #[test]
+    fn a_custom_tool_drops_an_off_effort_instead_of_sending_none() {
+        let mut nested = json!({
+            "reasoning": {"effort": "disabled", "context": "all_turns"},
+            "input": [{
+                "type": "additional_tools",
+                "role": "developer",
+                "tools": [{
+                    "type": "namespace",
+                    "name": "functions",
+                    "tools": [{"type": "custom", "name": "exec"}],
+                }],
+            }],
+        });
+        normalize_off_effort(&mut nested);
+        assert!(nested.pointer("/reasoning/effort").is_none(), "{nested}");
+        assert_eq!(nested["reasoning"]["context"], "all_turns");
+
+        let mut explicit = json!({
+            "reasoning": {"effort": " none "},
+            "tools": [{"type": "custom", "name": "exec"}],
+        });
+        normalize_off_effort(&mut explicit);
+        assert!(explicit.get("reasoning").is_none(), "{explicit}");
+
+        let mut chat = json!({
+            "reasoning_effort": "off",
+            "tools": [{"type": "custom", "name": "exec"}],
+        });
+        normalize_off_effort(&mut chat);
+        assert!(chat.get("reasoning_effort").is_none(), "{chat}");
+
+        let mut kept = json!({
+            "reasoning": {"effort": "high"},
+            "tools": [{"type": "custom", "name": "exec"}],
+        });
+        normalize_off_effort(&mut kept);
+        assert_eq!(kept["reasoning"]["effort"], "high");
+
+        let mut plain = json!({"reasoning": {"effort": "disabled"}});
+        normalize_off_effort(&mut plain);
+        assert_eq!(plain["reasoning"]["effort"], "none");
     }
 
     #[test]
