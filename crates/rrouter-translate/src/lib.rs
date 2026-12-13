@@ -129,6 +129,10 @@ impl StreamDecoder {
         }
     }
 
+    pub fn custom_call_started(&self) -> bool {
+        matches!(&self.kind, DecoderKind::Responses(decoder) if decoder.custom_call_started())
+    }
+
     pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<StreamEvent>> {
         if let Some(error) = self.pending.take() {
             return Err(error);
