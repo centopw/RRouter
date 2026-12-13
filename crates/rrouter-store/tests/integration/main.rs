@@ -2,6 +2,7 @@ mod attribution;
 mod contention;
 mod evals;
 mod free_mode;
+mod pg_params;
 mod presets;
 mod read_pool;
 mod store;

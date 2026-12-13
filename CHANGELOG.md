@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.45.2 — 2026-12-13
+
+### Bug Fixes
+
+- fix(store): type optional filter parameters so Postgres can plan them ([`4a3e275`](https://github.com/centopw/RRouter/commit/4a3e275b6b7a5196a155b9929cf60e71b4622012))
+
 ## 0.45.1 — 2026-12-13
 
 ### Bug Fixes
