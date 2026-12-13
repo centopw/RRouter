@@ -148,8 +148,10 @@ export async function listAudit(
   kind?: string,
   before?: number,
   limit: number = AUDIT_PAGE_SIZE,
+  category?: string,
 ): Promise<AuditEvent[]> {
   const params = new URLSearchParams({ limit: String(limit) });
+  if (category && category !== "all") params.set("category", category);
   if (kind) params.set("kind", kind);
   if (before) params.set("before", String(before));
   const body = await api.get<{ data?: AuditEvent[] }>(`/api/audit?${params}`);

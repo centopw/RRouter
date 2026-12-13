@@ -92,7 +92,7 @@ export const qk = {
   quotaPings: ["quota-pings"] as const,
   authState: ["auth", "state"] as const,
   me: ["auth", "me"] as const,
-  auditPages: (kind: string) => ["audit", "pages", kind] as const,
+  auditPages: (category: string, kind: string) => ["audit", "pages", category, kind] as const,
   users: ["users"] as const,
   invites: ["users", "invites"] as const,
   keys: ["keys"] as const,

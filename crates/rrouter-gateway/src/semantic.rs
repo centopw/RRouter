@@ -58,10 +58,21 @@ pub fn prompt_hash(text: &str) -> String {
 }
 
 pub(crate) fn write_canonical_json(value: &Value, out: &mut String) {
+    write_canonical_json_skipping(value, &[], out);
+}
+
+pub(crate) fn write_canonical_json_skipping(
+    value: &Value,
+    skip_top_level: &[&str],
+    out: &mut String,
+) {
     match value {
         Value::Object(map) => {
             out.push('{');
-            let mut keys: Vec<&String> = map.keys().collect();
+            let mut keys: Vec<&String> = map
+                .keys()
+                .filter(|key| !skip_top_level.contains(&key.as_str()))
+                .collect();
             keys.sort_unstable();
             for (index, key) in keys.into_iter().enumerate() {
                 if index > 0 {
@@ -554,5 +565,40 @@ mod tests {
         let mut op_b = request("hello");
         op_b.messages[0].parts.push(Part::Opaque(json!({"k": 2})));
         assert_ne!(constraint_hash(&op_a), constraint_hash(&op_b));
+    }
+
+    #[test]
+    fn write_canonical_json_skipping_only_omits_top_level_keys() {
+        let value = json!({
+            "model": "gpt-4.1",
+            "user": "u-1",
+            "metadata": {"user": "nested-keep", "trace": "t-1"},
+            "prompt_cache_key": "k-1",
+            "stream": true,
+            "stream_options": {"include_usage": true},
+            "messages": [{"role": "user", "content": "hi", "user": "nested-user"}]
+        });
+        let skip = [
+            "user",
+            "metadata",
+            "prompt_cache_key",
+            "stream",
+            "stream_options",
+        ];
+
+        let mut skipped = String::new();
+        write_canonical_json_skipping(&value, &skip, &mut skipped);
+
+        let mut mutated = value.clone();
+        if let Some(obj) = mutated.as_object_mut() {
+            for key in skip {
+                obj.remove(key);
+            }
+        }
+        let mut expected = String::new();
+        write_canonical_json(&mutated, &mut expected);
+
+        assert_eq!(skipped, expected);
+        assert!(skipped.contains("\"nested-user\""));
     }
 }

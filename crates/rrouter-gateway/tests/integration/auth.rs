@@ -1115,3 +1115,257 @@ async fn sessions_are_scoped_to_the_signed_in_user() {
     assert_eq!(owner_sessions[0]["current"], true);
     assert_eq!(reader_sessions[0]["current"], true);
 }
+
+#[tokio::test]
+async fn audit_category_filtering_and_validation() {
+    let h = harness();
+    let (owner, _) = h.setup().await;
+    let headers = auth_headers(&owner);
+
+    let seeded = [
+        "sign_in",
+        "sign_in_failed",
+        "key_created",
+        "key_updated",
+        "key_deleted",
+        "connection_created",
+        "provider_created",
+        "preset_created",
+        "group_access_saved",
+        "alias_created",
+        "combo_updated",
+        "model_disabled",
+        "user_updated",
+        "keys",
+    ];
+    for kind in seeded {
+        h.state
+            .store
+            .record_audit(kind, Some("ada@example.com"), Some("127.0.0.1"), Some(kind))
+            .await
+            .expect("record audit");
+    }
+
+    let (status, _, all_body) = h
+        .call(Method::GET, "/api/audit?limit=200", None, &headers)
+        .await;
+    assert_eq!(status, StatusCode::OK, "all: {all_body}");
+    let all_rows = all_body["data"].as_array().expect("all rows");
+
+    let (status, _, explicit_all) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=all&limit=200",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(explicit_all["data"], all_body["data"]);
+
+    let (status, _, empty_cat) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=&limit=200",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(empty_cat["data"], all_body["data"]);
+
+    let (status, _, bad_cat) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=unknown&limit=100",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "bad category: {bad_cat}");
+
+    for (name, expected_cat) in [
+        ("auth", rrouter_store::AuditCategory::Auth),
+        ("keys", rrouter_store::AuditCategory::Keys),
+        ("providers", rrouter_store::AuditCategory::Providers),
+        ("routing", rrouter_store::AuditCategory::Routing),
+    ] {
+        let (status, _, body) = h
+            .call(
+                Method::GET,
+                &format!("/api/audit?category={name}&limit=200"),
+                None,
+                &headers,
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "category={name}: {body}");
+        let got_ids: Vec<i64> = body["data"]
+            .as_array()
+            .expect("rows")
+            .iter()
+            .filter_map(|r| r["id"].as_i64())
+            .collect();
+        let expected_ids: Vec<i64> = all_rows
+            .iter()
+            .filter(|r| {
+                r["kind"]
+                    .as_str()
+                    .map(|k| rrouter_store::AuditCategory::of_kind(k) == expected_cat)
+                    .unwrap_or(false)
+            })
+            .filter_map(|r| r["id"].as_i64())
+            .collect();
+        assert_eq!(got_ids, expected_ids, "category={name} mismatch");
+    }
+
+    let (status, _, consistent) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=keys&kind=key_created&limit=100",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(consistent["data"].as_array().expect("rows").len(), 1);
+    assert_eq!(consistent["data"][0]["kind"], "key_created");
+
+    let (status, _, inconsistent) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=routing&kind=key_created&limit=100",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(inconsistent["data"].as_array().expect("rows").is_empty());
+
+    let (status, _, page1) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=routing&limit=2",
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let p1_rows = page1["data"].as_array().expect("p1");
+    assert_eq!(p1_rows.len(), 2);
+    let cursor = p1_rows[1]["id"].as_i64().expect("cursor");
+
+    let (status, _, page2) = h
+        .call(
+            Method::GET,
+            &format!("/api/audit?category=routing&limit=2&before={cursor}"),
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let p2_rows = page2["data"].as_array().expect("p2");
+    assert_eq!(p2_rows.len(), 2);
+    assert!(p2_rows
+        .iter()
+        .all(|r| r["id"].as_i64().expect("id") < cursor));
+}
+
+#[tokio::test]
+async fn audit_category_benchmark_5000_rows_single_request() {
+    let h = harness();
+    let (owner, _) = h.setup().await;
+    let headers = auth_headers(&owner);
+
+    for i in 0..120 {
+        h.state
+            .store
+            .record_audit(
+                "key_created",
+                Some("ada@example.com"),
+                None,
+                Some(&format!("k-{i}")),
+            )
+            .await
+            .expect("seed key event");
+    }
+    for i in 0..4880 {
+        let kind = match i % 3 {
+            0 => "sign_in",
+            1 => "connection_updated",
+            _ => "preset_activated",
+        };
+        h.state
+            .store
+            .record_audit(kind, Some("ada@example.com"), None, None)
+            .await
+            .expect("seed filler event");
+    }
+
+    let before_start = std::time::Instant::now();
+    let mut legacy_requests = 0usize;
+    let mut legacy_rows_fetched = 0usize;
+    let mut legacy_matches = 0usize;
+    let mut before_cursor: Option<i64> = None;
+    for _ in 0..20 {
+        let uri = match before_cursor {
+            Some(id) => format!("/api/audit?limit=100&before={id}"),
+            None => "/api/audit?limit=100".to_string(),
+        };
+        let (status, _, body) = h.call(Method::GET, &uri, None, &headers).await;
+        assert_eq!(status, StatusCode::OK);
+        legacy_requests += 1;
+        let rows = body["data"].as_array().expect("rows");
+        legacy_rows_fetched += rows.len();
+        legacy_matches += rows
+            .iter()
+            .filter(|r| r["kind"].as_str().unwrap_or("").starts_with("key_"))
+            .count();
+        if rows.len() < 100 {
+            break;
+        }
+        before_cursor = rows.last().and_then(|r| r["id"].as_i64());
+    }
+    let before_elapsed = before_start.elapsed();
+    assert_eq!(legacy_requests, 20);
+    assert_eq!(legacy_rows_fetched, 2000);
+    assert_eq!(legacy_matches, 0);
+
+    let after_start = std::time::Instant::now();
+    let (status, _, page1_body) = h
+        .call(
+            Method::GET,
+            "/api/audit?category=keys&limit=100",
+            None,
+            &headers,
+        )
+        .await;
+    let after_elapsed = after_start.elapsed();
+    assert_eq!(status, StatusCode::OK);
+    let page1 = page1_body["data"].as_array().expect("page1");
+    assert_eq!(page1.len(), 100);
+    assert!(page1.iter().all(|r| r["kind"] == "key_created"));
+
+    let cursor = page1.last().and_then(|r| r["id"].as_i64()).expect("cursor");
+    let (status, _, page2_body) = h
+        .call(
+            Method::GET,
+            &format!("/api/audit?category=keys&limit=100&before={cursor}"),
+            None,
+            &headers,
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let page2 = page2_body["data"].as_array().expect("page2");
+    assert_eq!(page2.len(), 20);
+    assert!(page2.iter().all(|r| r["kind"] == "key_created"));
+
+    eprintln!(
+        "audit 5000-row benchmark: legacy={} reqs ({} rows, {} matches) in {:?} vs server-side=1 req ({} rows) in {:?}",
+        legacy_requests,
+        legacy_rows_fetched,
+        legacy_matches,
+        before_elapsed,
+        page1.len(),
+        after_elapsed
+    );
+}
