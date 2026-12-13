@@ -765,7 +765,13 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(state, trace.request_id, kind.dialect(), &parts.headers, &raw);
+    capture_request(
+        state,
+        trace.request_id,
+        kind.dialect(),
+        &parts.headers,
+        &raw,
+    );
     match special_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
@@ -1050,7 +1056,13 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(state, trace.request_id, kind.dialect(), &parts.headers, &raw);
+    capture_request(
+        state,
+        trace.request_id,
+        kind.dialect(),
+        &parts.headers,
+        &raw,
+    );
     match passthrough_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(
             state,
