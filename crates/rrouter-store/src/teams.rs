@@ -305,6 +305,7 @@ impl Store {
             )?;
             tx.commit()?;
             s.bump_config();
+            s.clear_credential_cache();
             Ok(true)
         })
         .await
