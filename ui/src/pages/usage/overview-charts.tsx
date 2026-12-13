@@ -227,11 +227,13 @@ export function UsageTrendCard({
   range,
   now,
   loading,
+  requestsHref = "/usage/requests",
 }: {
   trend: UsageTrend;
   range: RangeSpec;
   now: number;
   loading: boolean;
+  requestsHref?: string;
 }) {
   const [ref, width] = useContainerWidth();
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
@@ -361,7 +363,7 @@ export function UsageTrendCard({
               />
             ))}
             <Link
-              to="/activity"
+              to={requestsHref}
               className="text-accent-text underline-offset-2 hover:underline focus-visible:underline"
             >
               View details →
@@ -594,10 +596,10 @@ export function UsageTrendCard({
               </span>
             ))}
             <Link
-              to="/activity"
+              to={requestsHref}
               className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
             >
-              View in Activity →
+              View in Requests →
             </Link>
             <button
               type="button"
@@ -611,6 +613,14 @@ export function UsageTrendCard({
         ) : null}
         </>
       )}
+      <div className="mt-1 flex justify-end border-t border-rule pt-3">
+        <Link
+          to={requestsHref}
+          className="text-caption font-medium text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+        >
+          View recent requests in Requests →
+        </Link>
+      </div>
     </Card>
   );
 }

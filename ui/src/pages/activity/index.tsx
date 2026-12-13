@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { MagnifyingGlassIcon } from "@phosphor-icons/react";
+import { LiveStamp } from "../../components/live-stamp";
 import {
   AlertBanner,
   Badge,
@@ -13,7 +15,6 @@ import {
   PageHeader,
   Segmented,
   Select,
-  cx,
   statusText,
 } from "../../components/ui";
 import { compact, pct } from "../../lib/format";
@@ -24,6 +25,7 @@ import {
   sameAsRef,
 } from "../../lib/model-ref";
 import { RANGES, incidentOf, rangeOf, type Incident, type RangeId } from "../../lib/activity";
+import { useUrlFilterState } from "../../lib/url-state";
 import {
   useAccountQuotas,
   useCompressionStats,
@@ -70,10 +72,27 @@ function rememberDismissed(ref: string): string[] {
   return next;
 }
 
+const DEFAULT_RANGE: RangeId = "7d";
+
 export default function Activity() {
   const navigate = useNavigate();
-  const [rangeId, setRangeId] = useState<RangeId>("7d");
-  const [providerFilter, setProviderFilter] = useState<string>("");
+  const {
+    values: urlValues,
+    searchDraft,
+    setSearchDraft,
+    appliedSearch,
+    setFilter,
+    setFilters,
+  } = useUrlFilterState({
+    defaults: { range: DEFAULT_RANGE, q: "", provider: "" },
+    searchKey: "q",
+    sanitize: {
+      range: (raw) => (RANGES.some((item) => item.id === raw) ? (raw as RangeId) : DEFAULT_RANGE),
+    },
+  });
+  const rangeId = urlValues.range as RangeId;
+  const providerFilter = urlValues.provider;
+  const queryFilter = appliedSearch.trim().toLowerCase();
   const [modelFilter, setModelFilter] = useState<string>("");
   const [keyFilter, setKeyFilter] = useState<string>("");
   const [teamFilter, setTeamFilter] = useState<string | null>(null);
@@ -83,6 +102,7 @@ export default function Activity() {
   const [pageSize, setPageSize] = useState(25);
   const [dismissedIncidents, setDismissedIncidents] = useState<string[]>(readDismissed);
   const logRef = useRef<HTMLDivElement>(null);
+  const autoOpenedQuery = useRef<string>("");
 
   const spec = rangeOf(rangeId);
 
@@ -136,15 +156,41 @@ export default function Activity() {
       enriched.filter(
         (e) =>
           (!errorsOnly || isFailure(e)) &&
-          (!providerFilter || providerOf(e) === providerFilter) &&
+          (!providerFilter || providerOf(e) === providerFilter || e.provider === providerFilter) &&
           (!modelFilter ||
             e.requested === modelFilter ||
             e.routedTo === modelFilter ||
             modelRefFor(e.provider, e.model, models.data) === modelFilter) &&
-          (!keyFilter || e.key_id === keyFilter),
+          (!keyFilter || e.key_id === keyFilter) &&
+          (!queryFilter ||
+            [
+              e.request_id ?? "",
+              e.model,
+              e.requested,
+              e.routedTo,
+              e.provider,
+              providerOf(e),
+              e.error ?? "",
+              e.key_id ?? "",
+            ].some((field) => field.toLowerCase().includes(queryFilter))),
       ),
-    [enriched, errorsOnly, providerFilter, providerOf, modelFilter, models.data, keyFilter],
+    [enriched, errorsOnly, providerFilter, providerOf, modelFilter, models.data, keyFilter, queryFilter],
   );
+  useEffect(() => {
+    const exactQuery = urlValues.q.trim().toLowerCase();
+    if (!exactQuery) {
+      autoOpenedQuery.current = "";
+      return;
+    }
+    if (autoOpenedQuery.current === exactQuery) return;
+    const exact = logRows.find(
+      (row) => row.id !== null && row.request_id?.toLowerCase() === exactQuery,
+    );
+    if (exact && exact.id !== null) {
+      autoOpenedQuery.current = exactQuery;
+      setSelectedId(exact.id);
+    }
+  }, [urlValues.q, logRows]);
   const selectedRow = logRows.find((e) => e.id !== null && e.id === selectedId) ?? null;
   const selectedIndex =
     selectedId === null ? -1 : logRows.findIndex((row) => row.id !== null && row.id === selectedId);
@@ -226,16 +272,21 @@ export default function Activity() {
   const baseUrl = `${window.location.origin}/v1`;
 
   const filtersActive =
-    errorsOnly || providerFilter !== "" || modelFilter !== "" || keyFilter !== "" || teamFilter !== null;
+    errorsOnly ||
+    providerFilter !== "" ||
+    modelFilter !== "" ||
+    keyFilter !== "" ||
+    teamFilter !== null ||
+    searchDraft.trim() !== "";
 
   useEffect(
     () => setPage(1),
-    [rangeId, errorsOnly, providerFilter, modelFilter, keyFilter, teamFilter, pageSize],
+    [rangeId, errorsOnly, providerFilter, modelFilter, keyFilter, teamFilter, queryFilter, pageSize],
   );
 
   const showFailures = () => {
     setErrorsOnly(true);
-    setProviderFilter("");
+    setFilter("provider", null, { replace: true });
     setModelFilter(incidentRef ?? "");
     setKeyFilter("");
     setSelectedId(null);
@@ -244,7 +295,8 @@ export default function Activity() {
   const clearFilters = () => {
     setTeamFilter(null);
     setErrorsOnly(false);
-    setProviderFilter("");
+    setSearchDraft("");
+    setFilters({ provider: null, q: null }, true);
     setModelFilter("");
     setKeyFilter("");
     setSelectedId(null);
@@ -257,12 +309,17 @@ export default function Activity() {
         subtitle="Inspect recent requests and trace how each one reached its provider."
         actions={
           <>
-            {usage.isError ? <span className="text-small text-warn">Request log unavailable</span> : <LiveStamp at={usage.dataUpdatedAt} waiting={onboard} />}
+            <LiveStamp
+              at={usage.dataUpdatedAt}
+              waiting={onboard}
+              error={usage.isError}
+              errorLabel="Request log unavailable"
+            />
             <Segmented
               options={RANGES.map((r) => ({ id: r.id, label: r.id }))}
               value={rangeId}
               onChange={(id) => {
-                setRangeId(id);
+                setFilter("range", id, { replace: true });
                 setSelectedId(null);
               }}
               ariaLabel="time range"
@@ -419,18 +476,40 @@ export default function Activity() {
               </div>
               <Divider vertical className="hidden min-[1100px]:block" />
               <div className="flex min-w-0 flex-1 flex-wrap gap-2">
-                {providerOptions.length > 1 ? (
+                <div className="relative w-[220px] max-[520px]:w-full">
+                  <MagnifyingGlassIcon
+                    size={14}
+                    aria-hidden
+                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
+                  />
+                  <input
+                    data-search-input
+                    type="search"
+                    value={searchDraft}
+                    onChange={(e) => {
+                      setSearchDraft(e.target.value);
+                      setSelectedId(null);
+                    }}
+                    placeholder="Filter by trace ID, model…"
+                    aria-label="Filter requests by trace ID, model, or provider"
+                    className="h-9 w-full rounded-[var(--radius-control)] border border-line bg-surface pl-8 pr-3 text-small text-fg placeholder:text-faint focus:border-[var(--color-accent)] focus:outline-none"
+                  />
+                </div>
+                {providerOptions.length > 1 || providerFilter ? (
                   <div className="w-[168px] max-[520px]:w-full">
                     <Select
                       ariaLabel="filter by provider"
                       value={providerFilter}
                       onChange={(v) => {
-                        setProviderFilter(v);
+                        setFilter("provider", v || null, { replace: true });
                         setSelectedId(null);
                       }}
                       className="w-full"
                     >
                       <option value="">All providers</option>
+                      {providerFilter && !providerOptions.includes(providerFilter) ? (
+                        <option value={providerFilter}>{providerFilter}</option>
+                      ) : null}
                       {providerOptions.map((provider) => (
                         <option key={provider} value={provider}>
                           {provider}
@@ -533,7 +612,7 @@ export default function Activity() {
                   No requests in this window.
                   {rangeId !== "30d" ? (
                     <div className="mt-3">
-                      <Button variant="quiet" onClick={() => setRangeId("30d")}>
+                      <Button variant="quiet" onClick={() => setFilter("range", "30d", { replace: true })}>
                         Widen to 30d
                       </Button>
                     </div>
@@ -629,34 +708,4 @@ function dominantStatus(rows: UsageEvent[]): number | null {
     }
   }
   return best && best >= 400 ? best : null;
-}
-
-function LiveStamp({ at, waiting }: { at: number; waiting: boolean }) {
-  const [, setTick] = useState(0);
-  useEffect(() => {
-    const id = window.setInterval(() => setTick((n) => n + 1), 1000);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const secs = at > 0 ? Math.max(0, Math.floor((Date.now() - at) / 1000)) : 0;
-  const text = waiting
-    ? "Waiting for the first request"
-    : at === 0
-      ? "Live · connecting"
-      : secs < 5
-        ? "Live · updated just now"
-        : `Live · updated ${secs}s ago`;
-
-  return (
-    <span className="inline-flex items-center gap-2 text-small text-muted tnum">
-      <span
-        aria-hidden
-        className={cx(
-          "h-2 w-2 rounded-full",
-          waiting || at === 0 ? "bg-faint" : "bg-accent pulse",
-        )}
-      />
-      <span>{text}</span>
-    </span>
-  );
 }

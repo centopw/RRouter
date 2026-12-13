@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { afterEach, test } from "node:test";
-import { api, ApiError, download, SIGN_IN_REQUIRED_EVENT } from "../src/lib/http.ts";
+import {
+  ADMIN_REQUIRED_EVENT,
+  adminToken,
+  api,
+  ApiError,
+  download,
+  setAdminToken,
+  SIGN_IN_REQUIRED_EVENT,
+  verifyAdminToken,
+} from "../src/lib/http.ts";
 
 const originalFetch = globalThis.fetch;
 const originalWindow = Object.getOwnPropertyDescriptor(globalThis, "window");
@@ -12,8 +21,13 @@ afterEach(() => {
 
 function dashboard() {
   const events = new EventTarget();
+  const storage = new Map<string, string>();
   Object.defineProperty(globalThis, "window", { configurable: true, value: Object.assign(events, {
-    sessionStorage: { getItem: () => null },
+    sessionStorage: {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => { storage.set(key, value); },
+      removeItem: (key: string) => { storage.delete(key); },
+    },
   }) });
   return events;
 }
@@ -85,4 +99,49 @@ test("an HTML response from a proxy reaches query error handling", async () => {
   dashboard();
   globalThis.fetch = async () => new Response("<html>Unexpected login page</html>");
   await assert.rejects(api.get("/api/models"), /unreadable response/);
+});
+
+test("fetchResponse clears a rejected admin token on 401 and dispatches admin-required", async () => {
+  const events = dashboard();
+  const seen: string[] = [];
+  events.addEventListener(ADMIN_REQUIRED_EVENT, () => seen.push("admin-required"));
+  events.addEventListener(SIGN_IN_REQUIRED_EVENT, () => seen.push("sign-in-required"));
+  setAdminToken("stale-token");
+  globalThis.fetch = async (url, init) => {
+    seen.push(String(url));
+    assert.equal(new Headers(init?.headers).get("x-admin-token"), "stale-token");
+    return unauthorized();
+  };
+  await assert.rejects(api.get("/api/system"), (error: unknown) =>
+    error instanceof ApiError && error.status === 401);
+  assert.equal(adminToken(), null);
+  assert.deepEqual(seen, ["/api/system", "admin-required"]);
+});
+
+test("verifyAdminToken rejects invalid tokens without storing them or dispatching auth events", async () => {
+  const events = dashboard();
+  const seen: string[] = [];
+  events.addEventListener(ADMIN_REQUIRED_EVENT, () => seen.push("admin-required"));
+  events.addEventListener(SIGN_IN_REQUIRED_EVENT, () => seen.push("sign-in-required"));
+  globalThis.fetch = async (url, init) => {
+    seen.push(String(url));
+    assert.equal(init?.method, "GET");
+    assert.equal(new Headers(init?.headers).get("x-admin-token"), "bad-token");
+    return unauthorized();
+  };
+  await assert.rejects(verifyAdminToken("bad-token"), (error: unknown) =>
+    error instanceof ApiError && error.status === 401);
+  assert.equal(adminToken(), null);
+  assert.deepEqual(seen, ["/api/system"]);
+});
+
+test("verifyAdminToken resolves on 200 without storing the token", async () => {
+  dashboard();
+  globalThis.fetch = async (url, init) => {
+    assert.equal(url, "/api/system");
+    assert.equal(new Headers(init?.headers).get("x-admin-token"), "good-token");
+    return Response.json({ ok: true });
+  };
+  await verifyAdminToken("good-token");
+  assert.equal(adminToken(), null);
 });

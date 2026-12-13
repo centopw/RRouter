@@ -45,7 +45,7 @@ test("usage keeps independent panels available when a trend request fails", asyn
   await operator.goto("/app/usage");
   const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage trend" });
   await expect(alert).toBeVisible();
-  await expect(operator.getByText("Recent Activity", { exact: true })).toBeVisible();
+  await expect(operator.getByText("Quota Alerts", { exact: true })).toBeVisible();
   fail = false;
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(alert).toHaveCount(0);
@@ -108,4 +108,58 @@ test("audit category tabs issue one request per selection and paginate with befo
   await expect.poll(() => requests.length).toBe(beforeLoadOlder + 1);
   expect(requests[requests.length - 1]).toBe("/api/audit?limit=100&category=keys&before=101");
   await expect(operator.getByText("101 matching events loaded · that is the whole log")).toBeVisible();
+});
+
+test("token sign-in validates the admin token before storing it or leaving the form", async ({ page, gateway }) => {
+  const setup = await page.request.post("/api/auth/setup", { data: {
+    setup_code: gateway.setupCode, name: "Operator", email: "token-check@example.test",
+    password: "test-only-dashboard-password",
+  } });
+  expect(setup.status()).toBe(201);
+  await page.context().clearCookies();
+  await page.addInitScript(() => localStorage.setItem("rrouter:setup-dismissed", "1"));
+
+  await page.goto("/app/sign-in/token");
+  const input = page.getByLabel("Admin token");
+  await input.fill("wrong-token");
+  await page.getByRole("button", { name: "Use token" }).click();
+
+  const alert = page.getByRole("alert");
+  await expect(alert).toContainText("Invalid admin token");
+  await expect(page).toHaveURL(/\/app\/sign-in\/token$/);
+  await expect(input).toHaveAttribute("aria-invalid", "true");
+  await expect(input).toHaveValue("wrong-token");
+  expect(await page.evaluate(() => sessionStorage.getItem("rrouter:admin-token"))).toBeNull();
+
+  await input.fill("browser-fixture");
+  await page.getByRole("button", { name: "Use token" }).click();
+  await expect(page).toHaveURL(/\/app\/usage\/overview$/);
+  expect(await page.evaluate(() => sessionStorage.getItem("rrouter:admin-token"))).toBe("browser-fixture");
+});
+
+test("admin gate shows a rejection notice, clears the stale token, and links back to sign-in", async ({ page, gateway }) => {
+  const setup = await page.request.post("/api/auth/setup", { data: {
+    setup_code: gateway.setupCode, name: "Operator", email: "gate-recovery@example.test",
+    password: "test-only-dashboard-password",
+  } });
+  expect(setup.status()).toBe(201);
+  await page.context().clearCookies();
+  await page.addInitScript(() => localStorage.setItem("rrouter:setup-dismissed", "1"));
+
+  await page.goto("/app/sign-in/token");
+  await page.getByLabel("Admin token").fill("browser-fixture");
+  await page.getByRole("button", { name: "Use token" }).click();
+  await expect(page).toHaveURL(/\/app\/usage\/overview$/);
+
+  await page.route("**/api/connections", (route) =>
+    route.fulfill({ status: 401, json: { error: { message: "Admin token required" } } }));
+  await page.getByRole("link", { name: "Providers" }).first().click();
+
+  await expect(page.getByText("Admin token required", { exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("rejected or has expired");
+  expect(await page.evaluate(() => sessionStorage.getItem("rrouter:admin-token"))).toBeNull();
+
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await expect(page).toHaveURL(/\/app\/sign-in$/);
+  await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
