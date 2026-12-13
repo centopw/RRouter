@@ -7907,6 +7907,7 @@
     "crates/rrouter-store/tests/integration/contention.rs",
     "crates/rrouter-store/tests/integration/evals.rs",
     "crates/rrouter-store/tests/integration/free_mode.rs",
+    "crates/rrouter-store/tests/integration/pg_params.rs",
     "crates/rrouter-store/tests/integration/presets.rs",
     "crates/rrouter-store/tests/integration/read_pool.rs",
     "crates/rrouter-store/tests/integration/store.rs",
