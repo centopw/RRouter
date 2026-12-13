@@ -1,1 +1,0 @@
-import{t as e}from"./shared-ht-e5igw.js";import{_t as t}from"./ui-BdepBbhb.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`})}export{r as default};
