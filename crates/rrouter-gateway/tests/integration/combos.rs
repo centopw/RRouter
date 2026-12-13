@@ -389,7 +389,7 @@ async fn combo_tier_round_trips_and_never_changes_routing() {
 }
 
 #[tokio::test]
-async fn circular_aliases_and_combos_are_rejected_on_write() {
+async fn revisited_aliases_and_combos_are_accepted_on_write() {
     let h = harness();
     let owner = h.setup().await;
     h.connect(&owner, "openai", "oai").await;
@@ -401,14 +401,16 @@ async fn circular_aliases_and_combos_are_rejected_on_write() {
             &csrf(&owner),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("circular"),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, body) = h
+        .post(
+            "/api/combos",
+            json!({"name": "gpt-x", "models": ["gpt-x", "openai/gpt-x"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let (status, _) = h
         .post(
@@ -435,14 +437,7 @@ async fn circular_aliases_and_combos_are_rejected_on_write() {
             &csrf(&owner),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("chain-a -> chain-b -> chain-a"),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
 
     let (status, _) = h
         .post(
@@ -460,14 +455,7 @@ async fn circular_aliases_and_combos_are_rejected_on_write() {
             &csrf(&owner),
         )
         .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-    assert!(
-        body["error"]["message"]
-            .as_str()
-            .unwrap_or_default()
-            .contains("circular"),
-        "{body}"
-    );
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 #[tokio::test]

@@ -279,12 +279,7 @@ fn validate_route_node(
     }
     if let Some(alias) = aliases.iter().find(|a| a.alias == entry) {
         if visited.iter().any(|seen| seen == &alias.alias) {
-            let mut path = visited.clone();
-            path.push(alias.alias.clone());
-            return Err(Error::BadRequest(format!(
-                "circular route reference: {}",
-                path.join(" -> ")
-            )));
+            return Ok(());
         }
         if depth >= MAX_RESOLUTION_DEPTH {
             let mut path = visited.clone();
@@ -302,12 +297,7 @@ fn validate_route_node(
     let combo_name = entry.strip_prefix(COMBO_PREFIX).unwrap_or(entry);
     if let Some(combo) = combos.iter().find(|c| c.name == combo_name) {
         if visited.iter().any(|seen| seen == &combo.name) {
-            let mut path = visited.clone();
-            path.push(combo.name.clone());
-            return Err(Error::BadRequest(format!(
-                "circular route reference: {}",
-                path.join(" -> ")
-            )));
+            return Ok(());
         }
         if depth >= MAX_RESOLUTION_DEPTH {
             let mut path = visited.clone();
@@ -2158,55 +2148,45 @@ impl Planner {
             }
 
             if let Some(alias) = aliases.iter().find(|a| a.alias == entry) {
-                if state.visited.iter().any(|seen| seen == &alias.alias) {
-                    let mut path = state.visited.clone();
-                    path.push(alias.alias.clone());
-                    return Err(Error::BadRequest(format!(
-                        "circular route reference: {}",
-                        path.join(" -> ")
-                    )));
+                if !state.visited.iter().any(|seen| seen == &alias.alias) {
+                    if depth >= MAX_RESOLUTION_DEPTH {
+                        let mut path = state.visited.clone();
+                        path.push(alias.alias.clone());
+                        return Err(Error::BadRequest(format!(
+                            "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
+                            path.join(" -> ")
+                        )));
+                    }
+                    state.route.push(RouteStep::Alias {
+                        name: alias.alias.clone(),
+                        target: alias.target.clone(),
+                    });
+                    state.visited.push(alias.alias.clone());
+                    let result = self
+                        .resolve_ref(
+                            catalog,
+                            store,
+                            config,
+                            connections,
+                            &alias.target,
+                            aliases,
+                            providers,
+                            default_group,
+                            depth + 1,
+                            state,
+                        )
+                        .await;
+                    state.visited.pop();
+                    return result;
                 }
-                if depth >= MAX_RESOLUTION_DEPTH {
-                    let mut path = state.visited.clone();
-                    path.push(alias.alias.clone());
-                    return Err(Error::BadRequest(format!(
-                        "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
-                        path.join(" -> ")
-                    )));
-                }
-                state.route.push(RouteStep::Alias {
-                    name: alias.alias.clone(),
-                    target: alias.target.clone(),
-                });
-                state.visited.push(alias.alias.clone());
-                let result = self
-                    .resolve_ref(
-                        catalog,
-                        store,
-                        config,
-                        connections,
-                        &alias.target,
-                        aliases,
-                        providers,
-                        default_group,
-                        depth + 1,
-                        state,
-                    )
-                    .await;
-                state.visited.pop();
-                return result;
             }
 
             let combo_name = entry.strip_prefix(COMBO_PREFIX).unwrap_or(entry);
-            if let Some(combo) = config.combo(store, combo_name).await? {
-                if state.visited.iter().any(|seen| seen == &combo.name) {
-                    let mut path = state.visited.clone();
-                    path.push(combo.name.clone());
-                    return Err(Error::BadRequest(format!(
-                        "circular route reference: {}",
-                        path.join(" -> ")
-                    )));
-                }
+            let combo = config.combo(store, combo_name).await?;
+            let revisited_combo = combo
+                .as_ref()
+                .is_some_and(|combo| state.visited.iter().any(|seen| seen == &combo.name));
+            if let Some(combo) = combo.filter(|_| !revisited_combo) {
                 if depth >= MAX_RESOLUTION_DEPTH {
                     let mut path = state.visited.clone();
                     path.push(combo.name.clone());
@@ -2263,7 +2243,7 @@ impl Planner {
                 state.visited.pop();
                 return Ok(out);
             }
-            if entry.starts_with(COMBO_PREFIX) {
+            if entry.starts_with(COMBO_PREFIX) && !revisited_combo {
                 return Err(Error::NotFound(format!("combo {}", combo_name)));
             }
 

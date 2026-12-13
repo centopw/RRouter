@@ -263,35 +263,100 @@ async fn no_route_error_names_the_combo_and_alias_it_resolved_through() {
 }
 
 #[tokio::test]
-async fn self_referential_alias_returns_cycle_error() {
+async fn self_referential_alias_resolves_as_model_reference() {
     let store = Store::open_in_memory().unwrap();
-    let _ = conn(&store, "openai", "loop", 0).await;
+    let id = conn(&store, "openai", "loop", 0).await;
     store.upsert_alias("loop", "loop").await.unwrap();
     let planner = Planner::new();
-    let err = planner
-        .plan(
-            &Catalog::builtin(),
-            &store,
-            PlanRequest {
-                model: "loop",
-                stream: false,
-                affinity: None,
-                strategy: Strategy::Priority,
-                policy: None,
-                allowed_models: None,
-                team_id: None,
-                canary: None,
-                canary_seed: 0,
-                combo_start: None,
-                default_group: None,
-            },
+    let plan = planner
+        .plan(&Catalog::builtin(), &store, PlanRequest::new("loop"))
+        .await
+        .expect("a revisited alias name resolves as a plain model");
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].provider, "openai");
+    assert_eq!(plan.candidates[0].model, "loop");
+    assert_eq!(plan.candidates[0].connection, id);
+    assert_eq!(
+        plan.route,
+        vec![RouteStep::Alias {
+            name: "loop".to_string(),
+            target: "loop".to_string(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn alias_target_equal_to_its_name_does_not_reenter_same_named_combo() {
+    let store = Store::open_in_memory().unwrap();
+    let id = conn(&store, "openai", "oai", 0).await;
+    store.upsert_alias("gpt-x", "gpt-x").await.unwrap();
+    store
+        .upsert_combo("gpt-x", &["openai/gpt-x".to_string()])
+        .await
+        .unwrap();
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, PlanRequest::new("gpt-x"))
+        .await
+        .expect("alias targeting its own name resolves as a plain model");
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].provider, "openai");
+    assert_eq!(plan.candidates[0].model, "gpt-x");
+    assert_eq!(plan.candidates[0].connection, id);
+    assert_eq!(
+        plan.route,
+        vec![RouteStep::Alias {
+            name: "gpt-x".to_string(),
+            target: "gpt-x".to_string(),
+        }]
+    );
+}
+
+#[tokio::test]
+async fn self_named_combo_member_resolves_model_on_every_provider() {
+    let store = Store::open_in_memory().unwrap();
+    let oai = conn(&store, "openai", "oai", 0).await;
+    let orouter = conn(&store, "openrouter", "or", 0).await;
+    store
+        .upsert_combo(
+            "gpt-x",
+            &["gpt-x".to_string(), "openrouter/gpt-x".to_string()],
         )
         .await
-        .expect_err("self-referential alias must return cycle error");
-    assert!(
-        matches!(err, rrouter_core::Error::BadRequest(ref msg) if msg.contains("loop -> loop")),
-        "unexpected error: {err:?}"
-    );
+        .unwrap();
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, PlanRequest::new("gpt-x"))
+        .await
+        .expect("a combo member naming its own combo resolves as a plain model");
+    let models: Vec<String> = plan
+        .candidates
+        .iter()
+        .map(|c| format!("{}/{}", c.provider, c.model))
+        .collect();
+    assert_eq!(models, vec!["openai/gpt-x", "openrouter/gpt-x"]);
+    assert_eq!(plan.candidates[0].connection, oai);
+    assert_eq!(plan.candidates[1].connection, orouter);
+}
+
+#[tokio::test]
+async fn combo_chain_revisiting_an_ancestor_resolves_it_as_model() {
+    let store = Store::open_in_memory().unwrap();
+    let id = conn(&store, "openai", "oai", 0).await;
+    store
+        .upsert_combo("chain-a", &["combo:chain-b".to_string()])
+        .await
+        .unwrap();
+    store
+        .upsert_combo("chain-b", &["chain-a".to_string()])
+        .await
+        .unwrap();
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, PlanRequest::new("chain-a"))
+        .await
+        .expect("A -> B -> A terminates as model A");
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].provider, "openai");
+    assert_eq!(plan.candidates[0].model, "chain-a");
+    assert_eq!(plan.candidates[0].connection, id);
 }
 
 async fn free_conn(store: &Store, provider: &str, name: &str) -> Uuid {
@@ -399,7 +464,7 @@ async fn mixed_paid_and_free_combo_preserves_paid_candidate_without_free_filter(
 }
 
 #[tokio::test]
-async fn nested_combos_expand_in_order_and_cycles_error() {
+async fn nested_combos_expand_in_order() {
     let store = Store::open_in_memory().unwrap();
     let _c1 = conn(&store, "claude", "p1", 0).await;
     let _c2 = conn(&store, "openai", "p2", 0).await;
@@ -439,23 +504,6 @@ async fn nested_combos_expand_in_order_and_cycles_error() {
             "openai/gpt-5",
             "groq/llama-3.3-70b",
         ]
-    );
-
-    store
-        .upsert_combo("cycle-a", &["combo:cycle-b".to_string()])
-        .await
-        .unwrap();
-    store
-        .upsert_combo("cycle-b", &["combo:cycle-a".to_string()])
-        .await
-        .unwrap();
-    let err = planner
-        .plan(&Catalog::builtin(), &store, PlanRequest::new("cycle-a"))
-        .await
-        .expect_err("circular combo must error");
-    assert!(
-        matches!(err, rrouter_core::Error::BadRequest(ref msg) if msg.contains("cycle-a -> cycle-b -> cycle-a")),
-        "unexpected error: {err:?}"
     );
 }
 
