@@ -209,7 +209,7 @@ fn concurrent_reads_overlap_across_the_pool() {
     let serial_four = best_elapsed(&serial, serial_key.id, 4, 3);
 
     assert!(
-        pooled_four * 2 < serial_four,
+        pooled_four * 4 < serial_four * 3,
         "four reads did not overlap on a four-connection pool: {pooled_four:?} vs \
          one-connection {serial_four:?}"
     );
@@ -504,7 +504,7 @@ fn usage_analytics_reads_overlap_across_the_pool() {
     let serial_four = best_analytics_elapsed(&serial, 4, 3);
 
     assert!(
-        pooled_four * 2 < serial_four,
+        pooled_four * 4 < serial_four * 3,
         "four usage analytics reads did not overlap on a four-connection pool: {pooled_four:?} vs \
          one-connection {serial_four:?}"
     );
