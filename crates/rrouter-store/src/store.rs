@@ -907,6 +907,7 @@ pub struct CaptureRecord {
     pub response_bytes: u64,
     pub request_truncated: bool,
     pub response_truncated: bool,
+    pub request_anatomy: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4554,6 +4555,7 @@ impl Store {
         .await
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub async fn record_capture_request(
         &self,
         request_id: Uuid,
@@ -4562,24 +4564,28 @@ impl Store {
         body: &str,
         bytes: u64,
         truncated: bool,
+        anatomy: Option<&str>,
     ) -> Result<()> {
         let headers_owned = headers.map(str::to_owned);
         let body_owned = body.to_string();
+        let anatomy_owned = anatomy.map(str::to_owned);
         crate::store::db(self, move |s| -> Result<()> {
             let headers = headers_owned.as_deref();
             let body = body_owned.as_str();
+            let anatomy = anatomy_owned.as_deref();
 
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO request_captures \
                  (request_id, ts, request_headers, request_body, request_bytes, \
-                  request_truncated, created_at, updated_at) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?2, ?2) \
+                  request_truncated, request_anatomy, created_at, updated_at) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?2, ?2) \
                  ON CONFLICT(request_id) DO UPDATE SET \
                    ts = excluded.ts, request_headers = excluded.request_headers, \
                    request_body = excluded.request_body, \
                    request_bytes = excluded.request_bytes, \
                    request_truncated = excluded.request_truncated, \
+                   request_anatomy = excluded.request_anatomy, \
                    updated_at = excluded.updated_at",
                 db_params![
                     request_id.to_string(),
@@ -4587,7 +4593,8 @@ impl Store {
                     headers,
                     body,
                     sql_u64(bytes),
-                    truncated as i64
+                    truncated as i64,
+                    anatomy
                 ],
             )?;
             Ok(())
@@ -4636,7 +4643,8 @@ impl Store {
             let mut conn = s.db_conn()?;
             conn.query_optional(
                 "SELECT request_id, ts, request_headers, request_body, response_body, \
-                        request_bytes, response_bytes, request_truncated, response_truncated \
+                        request_bytes, response_bytes, request_truncated, response_truncated, \
+                        request_anatomy \
                  FROM request_captures WHERE request_id = ?1",
                 db_params![request_id.to_string()],
                 |r| {
@@ -4650,6 +4658,7 @@ impl Store {
                         response_bytes: r.get_u64(6)?,
                         request_truncated: r.get::<i64>(7)? != 0,
                         response_truncated: r.get::<i64>(8)? != 0,
+                        request_anatomy: r.get(9)?,
                     })
                 },
             )
@@ -6605,10 +6614,19 @@ mod capture_tests {
             r#"{"messages":[]}"#,
             15,
             false,
+            None,
         ))
         .expect("request half");
-        block(store.record_capture_request(rid, ts, None, r#"{"messages":[1]}"#, 16, true))
-            .expect("retry");
+        block(store.record_capture_request(
+            rid,
+            ts,
+            None,
+            r#"{"messages":[1]}"#,
+            16,
+            true,
+            Some(r#"{"total":{"bytes":16}}"#),
+        ))
+        .expect("retry");
         block(store.record_capture_response(rid, "data: {}\n\n", 10, false))
             .expect("response half");
 
@@ -6621,6 +6639,10 @@ mod capture_tests {
         assert!(!captured.response_truncated);
         assert_eq!(captured.request_bytes, 16);
         assert_eq!(captured.response_bytes, 10);
+        assert_eq!(
+            captured.request_anatomy.as_deref(),
+            Some(r#"{"total":{"bytes":16}}"#)
+        );
 
         let rows: i64 = store
             .conn()
@@ -6648,7 +6670,8 @@ mod capture_tests {
         let ts = 1_700_000_000;
         block(store.record_usage(&usage(rid, ts))).expect("usage");
         block(store.record_attempt(&attempt(rid, ts))).expect("attempt");
-        block(store.record_capture_request(rid, ts, None, "prompt", 6, false)).expect("capture");
+        block(store.record_capture_request(rid, ts, None, "prompt", 6, false, None))
+            .expect("capture");
         let id = block(store.usage_by_request(rid))
             .expect("read usage")
             .expect("row")
@@ -6671,7 +6694,8 @@ mod capture_tests {
         let kept = Uuid::new_v4();
         for (rid, ts) in [(old, 100), (kept, 10_000)] {
             block(store.record_usage(&usage(rid, ts))).expect("usage");
-            block(store.record_capture_request(rid, ts, None, "body", 4, false)).expect("capture");
+            block(store.record_capture_request(rid, ts, None, "body", 4, false, None))
+                .expect("capture");
         }
         let usage = block(store.prune_usage(500)).expect("prune");
         assert_eq!(usage, 1);

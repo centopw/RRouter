@@ -114,18 +114,44 @@ fn capture_headers(headers: &HeaderMap) -> String {
     Value::Object(map).to_string()
 }
 
-fn capture_request(state: &Arc<AppState>, request_id: Uuid, headers: &HeaderMap, raw: &[u8]) {
+fn request_anatomy_text(dialect: Dialect, raw: &[u8]) -> Option<String> {
+    if !matches!(
+        dialect,
+        Dialect::OpenAiChat | Dialect::OpenAiResponses | Dialect::AnthropicMessages
+    ) {
+        return None;
+    }
+    let body: Value = serde_json::from_slice(raw).ok()?;
+    serde_json::to_string(&rrouter_translate::request_anatomy(dialect, &body)).ok()
+}
+
+fn capture_request(
+    state: &Arc<AppState>,
+    request_id: Uuid,
+    dialect: Dialect,
+    headers: &HeaderMap,
+    raw: &[u8],
+) {
     if !crate::settings::capture_bodies() {
         return;
     }
     let (body, truncated) = capture_text(raw, raw.len());
+    let anatomy = request_anatomy_text(dialect, raw);
     let headers = capture_headers(headers);
     let bytes = raw.len() as u64;
     let ts = crate::now_unix();
     let store = Arc::clone(&state.store);
     tokio::spawn(async move {
         if let Err(e) = store
-            .record_capture_request(request_id, ts, Some(&headers), &body, bytes, truncated)
+            .record_capture_request(
+                request_id,
+                ts,
+                Some(&headers),
+                &body,
+                bytes,
+                truncated,
+                anatomy.as_deref(),
+            )
             .await
         {
             tracing::warn!(error = %e, "request capture failed");
@@ -620,7 +646,7 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
         Err(_) => return trace.respond(started, overloaded_response(inbound)),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(&state, trace.request_id, &parts.headers, &raw);
+    capture_request(&state, trace.request_id, inbound, &parts.headers, &raw);
     match handle(
         &state,
         inbound,
@@ -656,7 +682,13 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
         Err(_) => return trace.respond(started, overloaded_response(Dialect::OpenAiEmbeddings)),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(&state, trace.request_id, &parts.headers, &raw);
+    capture_request(
+        &state,
+        trace.request_id,
+        Dialect::OpenAiEmbeddings,
+        &parts.headers,
+        &raw,
+    );
     match embeddings_inner(&state, &parts.headers, &raw, &trace, caller).await {
         Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail(&state, started, Dialect::OpenAiEmbeddings, &e),
@@ -733,7 +765,7 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(state, trace.request_id, &parts.headers, &raw);
+    capture_request(state, trace.request_id, kind.dialect(), &parts.headers, &raw);
     match special_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
@@ -1018,7 +1050,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(state, trace.request_id, &parts.headers, &raw);
+    capture_request(state, trace.request_id, kind.dialect(), &parts.headers, &raw);
     match passthrough_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(
             state,

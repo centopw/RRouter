@@ -4,13 +4,17 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 57;
+pub const SCHEMA_VERSION: i64 = 58;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58,
 ];
+
+const V58: &str = r#"
+ALTER TABLE request_captures ADD COLUMN request_anatomy TEXT;
+"#;
 
 const V57: &str = r#"
 CREATE INDEX IF NOT EXISTS idx_audit_kind_id ON audit_events(kind, id DESC);
@@ -728,7 +732,11 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
             continue;
         }
         let tx = conn.transaction().map_err(db_err)?;
-        tx.execute_batch(sql).map_err(db_err)?;
+        if target == 58 {
+            ensure_column(&tx, "request_captures", "request_anatomy", V58)?;
+        } else {
+            tx.execute_batch(sql).map_err(db_err)?;
+        }
         match target {
             46 => backfill_preset_group_slugs(&tx)?,
             49 => backfill_canonical_names(&tx)?,
@@ -737,6 +745,25 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
         tx.execute_batch(&format!("PRAGMA user_version = {target}"))
             .map_err(db_err)?;
         tx.commit().map_err(db_err)?;
+    }
+    Ok(())
+}
+
+fn ensure_column(
+    tx: &rusqlite::Transaction<'_>,
+    table: &str,
+    column: &str,
+    add: &str,
+) -> Result<()> {
+    let present: bool = tx
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+            rusqlite::params![table, column],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if !present {
+        tx.execute_batch(add).map_err(db_err)?;
     }
     Ok(())
 }

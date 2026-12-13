@@ -1,3 +1,4 @@
+pub mod anatomy;
 pub mod anthropic;
 pub mod cache;
 pub mod error;
@@ -10,6 +11,7 @@ mod responses;
 pub mod search;
 mod wire;
 
+pub use anatomy::request_anatomy;
 pub use anthropic::{AnthropicDecoder, AnthropicEncoder};
 pub use error::{parse_provider_error, upstream_error_body, ProviderError};
 pub use openai_chat::{OpenAiChatDecoder, OpenAiChatEncoder};
