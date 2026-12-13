@@ -21,7 +21,8 @@ Usage:
   python3 scripts/release.py --major          # next major
   python3 scripts/release.py --breaking       # alias for --major
   python3 scripts/release.py                  # derive the type from commits
-  python3 scripts/release.py --check          # CI gate: carriers + notes
+  python3 scripts/release.py --check          # strict release gate: carriers + notes + bump
+  python3 scripts/release.py --check --allow-unreleased  # PR CI gate: carriers + notes + no regression
   python3 scripts/release.py --publish        # verify, commit, tag, push
   python3 scripts/release.py --patch --publish
 
@@ -382,7 +383,7 @@ def expected_files(version: str) -> dict[str, str]:
     }
 
 
-def check(root: Path, version: str) -> list[str]:
+def check(root: Path, version: str, require_bump: bool = True) -> list[str]:
     problems: list[str] = []
     actual = read_version(root)
     if actual != version:
@@ -408,7 +409,7 @@ def check(root: Path, version: str) -> list[str]:
     tag = last_tag(root)
     if tag:
         if version == tag[1]:
-            if required_kind(commits_since(root, tag[0])) is not None:
+            if require_bump and required_kind(commits_since(root, tag[0])) is not None:
                 problems.append(
                     f"Cargo.toml is still {tag[1]}; bump the release version before tagging"
                 )
@@ -417,6 +418,11 @@ def check(root: Path, version: str) -> list[str]:
                 f"{version} is not newer than the last tag {tag[1]}; "
                 "choose the next forward SemVer version"
             )
+    elif git_text(root, "rev-parse", "--is-shallow-repository", check=False).strip() == "true":
+        problems.append(
+            "repository is a shallow clone; fetch full history and tags "
+            "(fetch-depth: 0) before running release checks"
+        )
     return problems
 
 
@@ -544,6 +550,11 @@ def main() -> int:
     )
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
     parser.add_argument("--check", action="store_true", help="validate only; write nothing")
+    parser.add_argument(
+        "--allow-unreleased",
+        action="store_true",
+        help="with --check, allow Cargo.toml to match the latest tag when unreleased commits exist",
+    )
     parser.add_argument("--publish", action="store_true", help="verify, commit, tag and push")
     parser.add_argument("--no-verify", action="store_true", help="skip scripts/verify.sh")
     args = parser.parse_args()
@@ -554,7 +565,7 @@ def main() -> int:
         except ValueError as error:
             print(f"release: {error}", file=sys.stderr)
             return 1
-        problems = check(root, version)
+        problems = check(root, version, require_bump=not args.allow_unreleased)
         if problems:
             print("release: metadata is stale:", file=sys.stderr)
             for problem in problems:

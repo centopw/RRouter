@@ -26,8 +26,12 @@ failed prepare safe to rerun.
 Release commits themselves use `chore(release): vX.Y.Z` and are ignored by the bump
 calculation. The CHANGELOG section is generated in the same conventional style
 (`### Features`, `### Bug Fixes`, `### Breaking Changes`, …) with commit links; it is not
-hand-invented. `scripts/release.py --check` runs in CI and fails when a carrier drifts or
-the version is not newer than the latest tag.
+hand-invented. In CI (`ci.yml`), `scripts/release.py --check --allow-unreleased` runs on a
+full-history checkout (`fetch-depth: 0`): it refuses shallow clones, carrier drift, missing
+CHANGELOG notes, and SemVer regressions below the latest tag without blocking unbumped
+development commits. Strict `scripts/release.py --check` (run by `release.yml` and
+`scripts/release.py --publish`) additionally requires a forward SemVer bump whenever
+unreleased commits exist since the latest tag.
 
 ## 1. What a release contains
 
@@ -230,8 +234,10 @@ Notes:
   tag push is the authoritative path; prefer re-pushing the tag for a clean provenance.
   The job's tooling comes from the checked-out tag, so a tag created before
   `scripts/sbom.py` existed cannot be re-published by this workflow without re-tagging.
-- **Local checks for the tooling:** `./scripts/test-release-tools.sh` (no network, no tag)
-  exercises SBOM determinism and the verifier's checks and failure modes.
+- **Release tooling checks:** `./scripts/test-release-tools.sh` (no network, no tag) runs
+  in CI and `scripts/verify.sh`, exercising SBOM determinism, the verifier's checks and
+  failure modes, carrier drift, shallow-clone refusal, and `--allow-unreleased` vs strict
+  bump enforcement.
 - A failing `verify` job means the published release is not what the workflow intended —
   fix the release, do not silence the job.
 
