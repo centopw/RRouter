@@ -51,3 +51,61 @@ test("usage keeps independent panels available when a trend request fails", asyn
   await expect(alert).toHaveCount(0);
   await expect(operator.getByText("Usage Trend", { exact: true })).toBeVisible();
 });
+
+test("audit category tabs issue one request per selection and paginate with before cursor", async ({ operator }) => {
+  const requests: string[] = [];
+  await operator.route(/\/api\/audit(?:\?|$)/, async (route) => {
+    const url = new URL(route.request().url());
+    requests.push(`${url.pathname}${url.search}`);
+    const category = url.searchParams.get("category");
+    const before = url.searchParams.get("before");
+    if (category === "keys") {
+      if (before) {
+        await route.fulfill({
+          status: 200,
+          json: {
+            data: [
+              { id: 10, ts: 1700000010, kind: "key_deleted", actor: "Operator", ip: "127.0.0.1", detail: "older key" },
+            ],
+          },
+        });
+        return;
+      }
+      const page = Array.from({ length: 100 }, (_, i) => ({
+        id: 200 - i,
+        ts: 1700000200 - i,
+        kind: "key_created",
+        actor: "Operator",
+        ip: "127.0.0.1",
+        detail: `key-${200 - i}`,
+      }));
+      await route.fulfill({ status: 200, json: { data: page } });
+      return;
+    }
+    await route.continue();
+  });
+
+  await operator.goto("/app/access/audit");
+  await expect(operator.getByRole("table")).toBeVisible();
+  expect(requests).toEqual(["/api/audit?limit=100"]);
+
+  for (const [label, expected] of [
+    ["Auth", "/api/audit?limit=100&category=auth"],
+    ["Keys", "/api/audit?limit=100&category=keys"],
+    ["Providers", "/api/audit?limit=100&category=providers"],
+    ["Routing", "/api/audit?limit=100&category=routing"],
+  ] as const) {
+    const beforeCount = requests.length;
+    await operator.getByRole("radio", { name: label, exact: true }).click();
+    await expect.poll(() => requests.length).toBe(beforeCount + 1);
+    expect(requests[requests.length - 1]).toBe(expected);
+  }
+
+  await operator.getByRole("radio", { name: "Keys", exact: true }).click();
+  await expect(operator.getByText("100 matching events loaded · older events are not loaded")).toBeVisible();
+  const beforeLoadOlder = requests.length;
+  await operator.getByRole("button", { name: "Load older events" }).click();
+  await expect.poll(() => requests.length).toBe(beforeLoadOlder + 1);
+  expect(requests[requests.length - 1]).toBe("/api/audit?limit=100&category=keys&before=101");
+  await expect(operator.getByText("101 matching events loaded · that is the whole log")).toBeVisible();
+});
