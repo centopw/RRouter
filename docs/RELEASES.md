@@ -135,21 +135,26 @@ release-binary pipeline:
 
 1. `ui` runs `npm ci`, `npm run typecheck`, `npm test`, and `npm run build:vite` once, then
    uploads `ui/dist` as the `ui-dist` artifact (7-day retention).
-2. `build-linux` downloads `ui-dist` and compiles `cargo build --release --locked --bin rrouter`
-   once per Linux architecture inside `rust:1-slim-bookworm` (Debian 12, glibc 2.36 — matching
+2. `build-linux` downloads `ui-dist` and compiles `rrouter` once per Linux architecture
+   inside `rust:1.100.1-slim-bookworm` (Debian 12, glibc 2.36 — matching
    `gcr.io/distroless/cc-debian12:nonroot`, rather than the runner's Ubuntu 24.04 glibc 2.39).
-   Pull requests build `linux-amd64` only; pushes to `main` build `linux-amd64` (`ubuntu-24.04`)
-   and `linux-arm64` (`ubuntu-24.04-arm`) natively. `Swatinem/rust-cache` runs with
-   `cache-targets: "false"` so no untrusted PR `target/` cache can ever reach a published
-   binary. Each leg uploads `rrouter-linux-<arch>` (7-day retention).
+   Pull requests build `linux-amd64` only with the fast non-LTO `ci-e2e` profile and an
+   isolated PR-scoped `Swatinem/rust-cache` (`shared-key: build-linux-pr-amd64`,
+   `cache-targets: "true"`). Pushes to `main` (and `workflow_dispatch`) build `linux-amd64`
+   (`ubuntu-24.04`) and `linux-arm64` (`ubuntu-24.04-arm`) natively with
+   `cargo build --release --locked --bin rrouter` (`[profile.release]`) and
+   `Swatinem/rust-cache` set to `cache-targets: "false"` (`shared-key: build-linux-<arch>`),
+   so no PR `target/` cache can ever reach a published binary. Each leg uploads
+   `rrouter-linux-<arch>` (7-day retention).
 3. `e2e` runs in parallel with `build-linux`: it downloads `ui-dist`, compiles
    `cargo build --profile ci-e2e --locked` with a cached Playwright Chromium binary, and runs all
    five smoke suites (`e2e_smoke.py`, dashboard Playwright workflows, `free_mode_smoke.py`,
    `oauth_smoke.py`, and `backup_restore_smoke.py`) with `RR` pointing at
    `target/ci-e2e/rrouter`. On failure, it uploads `ui/test-results/` and `ui/playwright-report/`.
 4. `image` downloads the matching `rrouter-linux-<arch>` binary, packages the thin `prebuilt`
-   target in `Dockerfile` (without recompiling Rust or Node), pushes by digest on `main`, and
-   runs `scripts/image_smoke.sh`.
+   target in `Dockerfile` (without recompiling Rust or Node or using registry buildcache layers),
+   pushes by digest in a single buildx pass on `main`, pulls that exact digest, and runs
+   `scripts/image_smoke.sh`.
 5. On `main`, `publish` needs all gates and moves `sha-<short>`, `main`, and `latest` to the
    multi-arch image.
 
@@ -160,7 +165,7 @@ release-binary pipeline:
 | `prepare` | `contents: read` | validate the tag is `v*`; resolve the tagged commit |
 | `gate` | `contents: read`, `actions: read` | wait for `ci.yml` to finish on the tagged commit (`scripts/wait_for_ci.sh`); fail unless it passed, and output the passed CI run ID |
 | `ui` (after `gate`) | `contents: read`, `actions: read` | download `ui-dist` from the passed CI run; if the CI artifact has expired (e.g. a `workflow_dispatch` re-run for an older tag), fall back to `npm ci && npm run build` |
-| `binaries` (matrix, 4 targets, after `gate` and `ui`) | `contents: read`, `actions: read` | Linux legs download `rrouter-linux-<arch>` from the passed CI run (falling back to a clean `rust:1-slim-bookworm` build with `--bin rrouter` and no `target/` cache if CI artifacts expired); macOS legs compile `darwin-arm64` and `darwin-amd64` with `--bin rrouter`; any leg that compiles restores the `main`-populated crates-only cache (`cargo-crates-v1-*`); every leg packages `.tar.gz`, `.sha256`, and CycloneDX SBOM |
+| `binaries` (matrix, 4 targets, after `gate` and `ui`) | `contents: read`, `actions: read` | Linux legs download `rrouter-linux-<arch>` from the passed CI run (falling back to a clean `rust:1.100.1-slim-bookworm` build with `--bin rrouter` and no `target/` cache if CI artifacts expired); macOS legs compile `darwin-arm64` and `darwin-amd64` with `--bin rrouter`; any leg that compiles restores the `main`-populated crates-only cache (`cargo-crates-v1-*`); every leg packages `.tar.gz`, `.sha256`, and CycloneDX SBOM |
 | `image` (after `gate`) | `packages: write` | re-tag CI's `sha-<short>` image as `X.Y.Z` and `X.Y` (a manifest copy, no rebuild) |
 | `publish` (after `binaries` and `gate`) | `contents: write`, `id-token: write`, `attestations: write` | validate metadata and notes → render the body → attest the tarballs → create/update the release with `generate_release_notes: false` and attach every asset |
 | `verify` (after `publish` and `image`) | `contents: read`, `attestations: read` | download the published assets → completeness, checksums, SBOM shape, SBOM reproducibility, provenance |
@@ -193,15 +198,16 @@ line count/byte summary instead of the body, so it is safe in CI and locally.
 
 The `image` job in `ci.yml` packages each architecture on its own runner: `linux/amd64` on
 `ubuntu-24.04`, `linux/arm64` on `ubuntu-24.04-arm`. Each leg downloads the Bookworm-compiled
-`rrouter` binary from `build-linux`, builds the thin `prebuilt` target in `Dockerfile` (no
-second Rust or Node compile), pushes the image **by digest** (`provenance: false`), and then
-starts that exact image and runs `scripts/image_smoke.sh` against it, so both architectures
-are proven runnable. Pull requests build amd64 only, never push, and smoke the loaded image.
-Pushing a digest moves no tag.
+`rrouter` binary from `build-linux`, builds the thin `prebuilt` target in `Dockerfile` in a
+single `docker/build-push-action` pass (no second Rust or Node compile and no registry
+buildcache layers), pushes the image **by digest** (`provenance: false`), pulls that exact
+pushed digest with `docker pull`, and runs `scripts/image_smoke.sh` against it, so both
+architectures are proven runnable. Pull requests build amd64 only, never push, and smoke the
+loaded image. Pushing a digest moves no tag.
 
 Local `docker build .` still uses the default multi-stage `runtime` target (Node dashboard
 build + `cargo-chef` dependency layer + `cargo build --release --locked --bin rrouter` inside
-`rust:1-slim-bookworm` + `gcr.io/distroless/cc-debian12:nonroot`) with zero extra flags.
+`rust:1.100.1-slim-bookworm` + `gcr.io/distroless/cc-debian12:nonroot`) with zero extra flags.
 
 Measured vs expected:
 
@@ -216,15 +222,18 @@ Workflow files are linted by `actionlint` in CI (`.github/workflows/ci.yml`, pin
 
 Notes:
 
-- **No compiled-artifact cache.** Release builds never restore compiled `target/` output
-  into a job that produces a signed artifact. In `ci.yml`, `build-linux` runs
-  `Swatinem/rust-cache` with `cache-targets: "false"`, and `test` on `main` populates an
-  OS-independent crates-only cache (`cargo-crates-v1-<Cargo.lock hash>`) containing only
-  `~/.cargo/registry/index`, `~/.cargo/registry/cache`, and `~/.cargo/git/db`. In
-  `release.yml`, source-build legs restore that cache read-only via
-  `actions/cache/restore@v4`, and `cargo build --release --locked` verifies every cached
-  `.crate` tarball checksum against `Cargo.lock` before compiling. A poisoned build cache
-  cannot reach a release.
+- **No compiled-artifact cache on release builds.** Release builds never restore compiled
+  `target/` output into a job that produces a signed artifact. In `ci.yml`, `build-linux` on
+  `main` (and `workflow_dispatch`) runs `Swatinem/rust-cache` with `cache-targets: "false"`
+  and `shared-key: build-linux-<arch>` inside `rust:1.100.1-slim-bookworm`, while pull
+  requests use an isolated PR-scoped cache (`shared-key: build-linux-pr-<arch>`,
+  `cache-targets: "true"`) with the fast non-LTO `ci-e2e` profile (PR builds are never
+  published or attested). On `main`, `test` populates an OS-independent crates-only cache
+  (`cargo-crates-v1-<Cargo.lock hash>`) containing only `~/.cargo/registry/index`,
+  `~/.cargo/registry/cache`, and `~/.cargo/git/db`. In `release.yml`, source-build legs
+  restore that cache read-only via `actions/cache/restore@v6`, and
+  `cargo build --release --locked` verifies every cached `.crate` tarball checksum against
+  `Cargo.lock` before compiling. A poisoned build cache cannot reach a release.
 - **Actions are pinned to major tags** (`@v7`, `@v2`, …) like the rest of this repository;
   Dependabot updates `github-actions` monthly. If you tighten that policy further, use
   commit SHAs and update Dependabot accordingly.

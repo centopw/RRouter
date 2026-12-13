@@ -252,8 +252,9 @@ jobs:
 
   # Compile `rrouter` once per Linux architecture inside Debian 12 Bookworm (glibc 2.36) so
   # the binary runs identically in `gcr.io/distroless/cc-debian12:nonroot` and
-  # GitHub Releases. Pull requests build amd64 only; pushes to main build both amd64 and
-  # arm64 natively.
+  # GitHub Releases. Pull requests build amd64 only using an isolated PR `target/` cache and
+  # the fast non-LTO `ci-e2e` profile; pushes to main and workflow_dispatch build cleanly
+  # for amd64 and arm64 with `cache-targets: "false"` and `[profile.release]`.
   build-linux:
     needs: [ui]
     timeout-minutes: 45
@@ -262,7 +263,7 @@ jobs:
       matrix: ${{ fromJSON(github.event_name == 'pull_request' && '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"}]}' || '{"include":[{"runner":"ubuntu-24.04","arch":"amd64","asset":"linux-amd64"},{"runner":"ubuntu-24.04-arm","arch":"arm64","asset":"linux-arm64"}]}') }}
     runs-on: ${{ matrix.runner }}
     container:
-      image: rust:1-slim-bookworm
+      image: rust:1.100.1-slim-bookworm
     steps:
       - uses: actions/checkout@v7
       - name: Clean committed dashboard bundle
@@ -277,20 +278,32 @@ jobs:
           apt-get update
           apt-get install -y --no-install-recommends pkg-config cmake make
           rm -rf /var/lib/apt/lists/*
-      - uses: Swatinem/rust-cache@v2
+      - name: Rust cache (pull request)
+        if: github.event_name == 'pull_request'
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: build-linux-pr-${{ matrix.arch }}
+          cache-targets: "true"
+      - name: Rust cache (release)
+        if: github.event_name != 'pull_request'
+        uses: Swatinem/rust-cache@v2
         with:
           shared-key: build-linux-${{ matrix.arch }}
           # Cache downloaded crates only. Restoring compiled `target/` output would let a
           # poisoned cache reach a signed release artifact.
           cache-targets: "false"
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Build rrouter
+      - name: Build rrouter (pull request)
+        if: github.event_name == 'pull_request'
+        run: cargo build --profile ci-e2e --locked --bin rrouter
+      - name: Build rrouter (release)
+        if: github.event_name != 'pull_request'
         run: cargo build --release --locked --bin rrouter
       - name: Upload Linux binary
         uses: actions/upload-artifact@v7
         with:
           name: rrouter-${{ matrix.asset }}
-          path: target/release/rrouter
+          path: ${{ github.event_name == 'pull_request' && 'target/ci-e2e/rrouter' || 'target/release/rrouter' }}
           if-no-files-found: error
           retention-days: 7
 
@@ -446,7 +459,6 @@ jobs:
           load: true
           tags: rrouter:pr
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-${{ matrix.arch }}
           provenance: false
 
       - name: Build and push by digest
@@ -460,21 +472,6 @@ jobs:
           platforms: ${{ matrix.platform }}
           outputs: >-
             type=image,name=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }},push-by-digest=true,name-canonical=true,push=true
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-${{ matrix.arch }}
-          cache-to: type=registry,ref=${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:buildcache-${{ matrix.arch }},mode=max,image-manifest=true,oci-mediatypes=true
-          provenance: false
-
-      - name: Load built image for smoke test
-        if: github.event_name != 'pull_request'
-        uses: docker/build-push-action@v7
-        with:
-          context: .
-          target: prebuilt
-          build-args: RROUTER_BIN=prebuilt/rrouter
-          platforms: ${{ matrix.platform }}
-          load: true
-          tags: rrouter:smoke
           labels: ${{ steps.meta.outputs.labels }}
           provenance: false
 
@@ -490,7 +487,8 @@ jobs:
             ref=rrouter:pr
           else
             [ -n "$PUSHED_DIGEST" ] || { echo "buildx returned no digest" >&2; exit 1; }
-            ref=rrouter:smoke
+            ref="${REGISTRY}/${IMAGE_NAME}@${PUSHED_DIGEST}"
+            docker pull "$ref"
           fi
           sh scripts/image_smoke.sh "$ref"
 
