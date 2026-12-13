@@ -690,6 +690,10 @@ async fn serve(
     let providers = rrouter_gateway::provider_catalog::ProviderCatalog::load(&store)
         .await
         .map_err(|e| format!("load providers: {e}"))?;
+    let planner = Arc::new(rrouter_router::Planner::with_free_rotation(
+        rrouter_router::FreeRotation::new(),
+    ));
+    planner.set_lease_config(routing.lease_config());
     let dispatcher = Arc::new(dispatcher_with(&config, &routing));
     let refresher = match &redis {
         Some(coord) => Arc::new(rrouter_auth::Refresher::with_lock_provider(
@@ -712,9 +716,7 @@ async fn serve(
         store,
         catalog: Arc::new(Catalog::builtin()),
         refresher,
-        planner: Arc::new(rrouter_router::Planner::with_free_rotation(
-            rrouter_router::FreeRotation::new(),
-        )),
+        planner,
         dispatcher,
         http,
         proxy_clients: Default::default(),
