@@ -8,8 +8,7 @@ type Destination = { to: string; label: string; adminOnly?: boolean };
 
 const SECTIONS = {
   usage: [
-    { to: "/usage/overview", label: "Overview" },
-    { to: "/usage/requests", label: "Requests" },
+    { to: "/usage/overview", label: "Usage & Activity" },
   ],
   playground: [
     { to: "/playground/chat", label: "Chat", adminOnly: true },

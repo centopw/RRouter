@@ -12,7 +12,7 @@ async function capture(operator: Page, width: number, height: number, [file, rou
 }
 
 const DESKTOP: readonly (readonly [string, string, string])[] = [
-  ["activity", "usage/requests", "Requests"],
+  ["activity", "usage/overview", "Requests"],
   ["models", "models", "Models"],
   ["providers", "providers", "Providers"],
   ["keys", "access/keys", "Development clients"],

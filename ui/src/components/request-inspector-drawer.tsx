@@ -215,11 +215,11 @@ function RequestInspectorBody({
   return (
     <div
       role="dialog"
-      aria-modal="true"
       aria-label={`Request ${row.request_id ? row.request_id.slice(0, 8) : requestedRef}`}
-      className="fixed inset-0 z-50 overflow-y-auto bg-bgw-bg"
+      className="pointer-events-none fixed bottom-0 right-0 top-14 z-40 flex w-full justify-end"
     >
-      <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-6 p-6 pb-16 lg:p-8">
+      <div className="drawer-panel pointer-events-auto flex h-full w-full min-w-0 flex-col overflow-y-auto border-l border-line bg-bgw-bg shadow-[var(--shadow-modal)] lg:max-w-[min(1120px,calc(100vw_-_var(--app-sidebar-width,256px)))]">
+        <div className="mx-auto flex w-full max-w-[1360px] flex-col gap-6 p-6 pb-16 lg:p-8">
         <header className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
@@ -677,6 +677,7 @@ function RequestInspectorBody({
             ) : null}
           </div>
         </section>
+        </div>
       </div>
     </div>
   );
