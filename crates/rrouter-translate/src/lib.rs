@@ -13,7 +13,7 @@ mod wire;
 pub use anthropic::{AnthropicDecoder, AnthropicEncoder};
 pub use error::{parse_provider_error, upstream_error_body, ProviderError};
 pub use openai_chat::{OpenAiChatDecoder, OpenAiChatEncoder};
-pub use reasoning::published_effort;
+pub use reasoning::{normalize_off_effort, published_effort};
 pub use responses::{ResponsesDecoder, ResponsesEncoder};
 pub use wire::{MaxTokensKey, WireProfile, DEFAULT_MAX_TOKENS};
 
