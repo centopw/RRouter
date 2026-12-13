@@ -160,7 +160,7 @@ export function Shell() {
   useEffect(() => {
     const from = previousPath.current;
     previousPath.current = pathname;
-    if (isAdmin || pathname !== "/activity") {
+    if (isAdmin || pathname !== "/usage/overview") {
       setBounced(false);
       return;
     }

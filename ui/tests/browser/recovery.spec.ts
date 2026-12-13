@@ -45,7 +45,7 @@ test("usage keeps independent panels available when a trend request fails", asyn
   await operator.goto("/app/usage");
   const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage trend" });
   await expect(alert).toBeVisible();
-  await expect(operator.getByText("Recent Activity", { exact: true })).toBeVisible();
+  await expect(operator.getByText("Quota Alerts", { exact: true })).toBeVisible();
   fail = false;
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(alert).toHaveCount(0);
@@ -75,7 +75,7 @@ test("token sign-in validates the admin token before storing it or leaving the f
 
   await input.fill("browser-fixture");
   await page.getByRole("button", { name: "Use token" }).click();
-  await expect(page).toHaveURL(/\/app\/activity$/);
+  await expect(page).toHaveURL(/\/app\/usage\/overview$/);
   expect(await page.evaluate(() => sessionStorage.getItem("rrouter:admin-token"))).toBe("browser-fixture");
 });
 
@@ -91,7 +91,7 @@ test("admin gate shows a rejection notice, clears the stale token, and links bac
   await page.goto("/app/sign-in/token");
   await page.getByLabel("Admin token").fill("browser-fixture");
   await page.getByRole("button", { name: "Use token" }).click();
-  await expect(page).toHaveURL(/\/app\/activity$/);
+  await expect(page).toHaveURL(/\/app\/usage\/overview$/);
 
   await page.route("**/api/connections", (route) =>
     route.fulfill({ status: 401, json: { error: { message: "Admin token required" } } }));

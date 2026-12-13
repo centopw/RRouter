@@ -67,8 +67,8 @@ check(
 
 # The pages: every page file exists, and the known shared component stays listed.
 pages = sm.ui_pages()
-check(pages.get("activity") == "ui/src/pages/activity/index.tsx", "parent route with an index page")
-check(sm.nav_entries().get("activity") == "Activity", "navigation labels use the same keys as pages")
+check(pages.get("usage/requests") == "ui/src/pages/activity/index.tsx", "parent route with an index page")
+check(sm.nav_entries().get("usage/requests") == "Requests", "navigation labels use the same keys as pages")
 check(len(pages) > 20, f"ui_pages() found only {len(pages)} routes")
 check(pages.get("providers") == "ui/src/pages/providers.tsx", "providers route -> page")
 check(all(sm.is_file(p) for p in pages.values()), "a route points at a missing page")
@@ -100,19 +100,19 @@ if "activity" in source:
     raise SystemExit(f"FAIL {TEST} still spells 'activity'; the case proves nothing")
 
 data = sm.build()
-if TEST not in data["pages"]["activity"]["tests"]:
-    raise SystemExit(f"FAIL {TEST} did not reach the activity page by its endpoint")
+if TEST not in data["pages"]["usage/requests"]["tests"]:
+    raise SystemExit(f"FAIL {TEST} did not reach the usage/requests page by its endpoint")
 
 endpoints = sm.endpoints_in(source)
 if "/api/usage/*/capture" not in endpoints:
     raise SystemExit(f"FAIL the capture endpoint was not parsed: {sorted(endpoints)}")
 
-if "activity" not in data["endpoints"]["/api/usage/*/capture"]["pages"]:
-    raise SystemExit("FAIL /api/usage/*/capture did not resolve to activity")
+if "usage/requests" not in data["endpoints"]["/api/usage/*/capture"]["pages"]:
+    raise SystemExit("FAIL /api/usage/*/capture did not resolve to usage/requests")
 
 print("ok")
 PY
-pass "capture.rs -> activity, through /api/usage/*/capture alone"
+pass "capture.rs -> usage/requests, through /api/usage/*/capture alone"
 
 step "the committed map matches the tree"
 out=$(python3 scripts/surface-map.py --check)
