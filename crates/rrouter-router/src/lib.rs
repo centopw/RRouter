@@ -19,8 +19,9 @@ pub use dispatch::{AttemptOutcome, Dispatcher, DEFAULT_MAX_ATTEMPTS};
 pub use free_mode::FreeRotation;
 pub use planner::{
     canary_seed, estimate_prompt_tokens, request_models, requested_max_tokens, retain_by_context,
-    BusyGuard, CanaryRule, ContextFit, ContextLengthExceeded, PlanRequest, Planner, Strategy,
-    CONTEXT_LENGTH_EXCEEDED,
+    BusyGuard, CanaryRule, ContextFit, ContextLengthExceeded, LeaseConfig, PlanRequest, Planner,
+    Strategy, CONTEXT_LENGTH_EXCEEDED, DEFAULT_HEADROOM_HYSTERESIS_DELTA,
+    DEFAULT_LEASE_MAX_ENTRIES, DEFAULT_LEASE_TTL_SECS,
 };
 pub use policy::{candidate_allowed, model_allowed, DataCollection, ProviderPolicy, ProviderSort};
 pub use retry::{
