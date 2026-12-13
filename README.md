@@ -179,7 +179,8 @@ python3 scripts/oauth_smoke.py
 
 See [Development](docs/DEVELOPMENT.md) for dashboard dev, load tests and the offline
 acceptance harnesses. README screenshots and the preview are regenerated with
-`ui/tests/browser/readme-shots.spec.ts` and `readme-video.spec.ts`.
+`RROUTER_README_SHOTS=1` and `ui/tests/browser/readme-shots.spec.ts` / `readme-video.spec.ts`;
+the normal browser suite skips them.
 
 ## License
 

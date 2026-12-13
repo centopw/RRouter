@@ -2,6 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./tests/browser",
+  testIgnore: process.env.RROUTER_README_SHOTS ? [] : ["**/readme-*.spec.ts"],
   workers: 2,
   timeout: 60_000,
   retries: process.env.CI ? 2 : 0,
