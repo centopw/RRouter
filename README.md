@@ -47,9 +47,9 @@ Postgres + Redis backend.
 
 <p align="center"><img src="docs/assets/readme/features.png" alt="Protocol translation, failover, encrypted secrets, quota auto-ping"></p>
 
-| Activity | Model registry |
+| Usage overview | Model registry |
 | --- | --- |
-| [![Activity dashboard](docs/screenshots/activity.png)](docs/screenshots/activity.png) | [![Models registry](docs/screenshots/models.png)](docs/screenshots/models.png) |
+| [![Usage overview with the request log](docs/screenshots/activity.png)](docs/screenshots/activity.png) | [![Models registry](docs/screenshots/models.png)](docs/screenshots/models.png) |
 | **Provider accounts** | **API keys** |
 | [![Providers](docs/screenshots/providers.png)](docs/screenshots/providers.png) | [![API keys](docs/screenshots/keys.png)](docs/screenshots/keys.png) |
 

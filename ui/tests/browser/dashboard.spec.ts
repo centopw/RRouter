@@ -1,10 +1,11 @@
 import { readFile } from "node:fs/promises";
 import { test, expect } from "./gateway";
+import { seed } from "./readme-fixtures";
 import type { UpdateStatus } from "../../src/lib/api";
 
 const pages = [
-  ["activity", "Activity"], ["quickstart", "Quick start"], ["usage", "Usage Overview"],
-  ["usage/overview", "Usage Overview"], ["usage/requests", "Activity"],
+  ["activity", "Usage Overview"], ["quickstart", "Quick start"], ["usage", "Usage Overview"],
+  ["usage/overview", "Usage Overview"], ["usage/requests", "Usage Overview"],
   ["providers", "Providers"], ["models", "Models"], ["free-mode", "Free mode"],
   ["compression", "Compression"], ["capability/search", "Search"],
   ["capability/rerank", "Rerank"], ["capability/embeddings", "Embeddings"],
@@ -167,4 +168,49 @@ test("Runtime fits phone width after a long deployment command loads", async ({ 
   }));
   expect(mainScroll).toBeLessThanOrEqual(mainWidth + 1);
   expect(documentScroll).toBeLessThanOrEqual(viewportWidth + 1);
+});
+
+test("the old Requests route lands on the overview log without attribution", async ({ operator }) => {
+  await operator.goto("/app/usage/requests?range=7d&provider=openai");
+  await expect(operator).toHaveURL(/\/app\/usage\/overview\?range=7d&provider=openai$/);
+  await expect(operator.getByRole("heading", { level: 2, name: "Requests", exact: true })).toBeVisible();
+  await expect(operator.getByRole("heading", { name: /Attribution/ })).toHaveCount(0);
+});
+
+test("the overview request log pages, opens the inspector, and leaves the shell usable", async ({ operator }) => {
+  const done = await seed(operator);
+  try {
+    await operator.goto("/app/usage/overview");
+    await expect(operator.getByRole("heading", { level: 2, name: "Requests", exact: true })).toBeVisible();
+    await expect(operator.getByText(/1–10 of 16 requests/).filter({ visible: true })).toBeVisible();
+    await operator.getByRole("button", { name: "Next page" }).filter({ visible: true }).click();
+    await expect(operator.getByText(/11–16 of 16 requests/).filter({ visible: true })).toBeVisible();
+
+    await operator.locator("tbody tr").first().click();
+    await expect(operator.getByRole("dialog")).toBeVisible();
+    const nav = operator.locator("aside").getByRole("link", { name: "Models", exact: true });
+    await expect(nav).toBeVisible();
+    await nav.click();
+    await expect(operator).toHaveURL(/\/app\/models$/);
+    await expect(operator.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await done();
+  }
+});
+
+test("the request inspector keeps the phone header and navigation toggle visible", async ({ operator }) => {
+  const done = await seed(operator);
+  try {
+    await operator.setViewportSize({ width: 390, height: 844 });
+    await operator.goto("/app/usage/overview");
+    await operator.locator('ul[aria-label="request log"] li button').first().click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    const box = await dialog.boundingBox();
+    expect(box?.width).toBe(390);
+    expect(box?.y).toBe(56);
+    await expect(operator.getByRole("button", { name: "Open navigation" })).toBeVisible();
+  } finally {
+    await done();
+  }
 });

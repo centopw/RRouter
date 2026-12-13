@@ -1,1 +1,0 @@
-import{t as e}from"./shared-5a2QtgVY.js";import{vt as t}from"./ui-DXcBzixr.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`rerank`,title:`Rerank`,endpoint:`POST /v1/rerank`})}export{r as default};

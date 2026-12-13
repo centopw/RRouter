@@ -23,12 +23,12 @@ test("record a dashboard walkthrough for the README preview", async ({ browser, 
       data: { email: "operator@example.test", password: "test-only-dashboard-password" },
     });
     expect(login.ok()).toBeTruthy();
-    for (const route of ["usage/requests", "models", "providers"]) {
+    for (const route of ["usage/overview", "models", "providers"]) {
       await page.goto("/app/" + route);
       await expect(page.locator("main")).toBeVisible();
       await page.waitForTimeout(2600);
     }
-    await page.goto("/app/usage/requests");
+    await page.goto("/app/usage/overview");
     await page.waitForTimeout(600);
     await page.locator("[data-topbar-search]").click();
     await page.keyboard.type("gpt", { delay: 140 });

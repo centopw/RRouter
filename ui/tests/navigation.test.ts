@@ -43,7 +43,7 @@ test("a section opens the same first accessible page from its index and its navi
   assert.equal(sectionHome("usage", true), "/usage/overview");
   assert.deepEqual(
     sectionTabs("usage", true).map((tab) => tab.to),
-    ["/usage/overview", "/usage/requests"],
+    ["/usage/overview"],
   );
   assert.equal(sectionHome("settings", false), "/settings/profile");
   assert.equal(sectionHome("settings", true), "/settings/general");
@@ -147,7 +147,7 @@ test("the rail lists every accessible leaf exactly once", () => {
     const palette = paletteDestinations(navigationFor(admin)).map((entry) => entry.to);
     assert.ok(palette.includes("/settings/profile"));
     assert.ok(palette.includes("/usage/overview"));
-    assert.ok(palette.includes("/usage/requests"));
+    assert.ok(!palette.includes("/usage/requests"));
   }
 });
 

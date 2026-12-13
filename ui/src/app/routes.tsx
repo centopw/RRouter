@@ -9,7 +9,6 @@ import { legacyDestination, type LegacyRewrite } from "./redirects";
 import { NotFound, RouteError } from "./route-feedback";
 import { SectionLayout } from "./section-layout";
 
-const Activity = page(() => import("../pages/activity"));
 const Health = page(() => import("../pages/health"));
 const SystemLogs = page(() => import("../pages/system-logs"));
 const Webhooks = page(() => import("../pages/webhooks"));
@@ -106,7 +105,7 @@ export const router = createBrowserRouter(
               children: [
                 { index: true, element: <TabHome surface="usage" /> },
                 { path: "overview", element: <Usage /> },
-                { path: "requests", element: <Activity /> },
+                { path: "requests", element: <Legacy to="/usage/overview" /> },
               ],
             },
             { path: "compression", element: <RequireAdmin><Compression /></RequireAdmin> },

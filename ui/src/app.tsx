@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
 import {
@@ -247,6 +247,7 @@ export function Shell() {
         <MobileNavigation name={name} logo={logo} page={page} status={status} groups={groups} onSearch={() => setPaletteOpen(true)} />
         <TopBar isAdmin={isAdmin} groups={groups} />
         <main ref={mainRef} id="main-content" tabIndex={-1}
+          style={{ "--app-sidebar-width": collapsed ? "68px" : "256px" } as CSSProperties}
           className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-6 focus:outline-none lg:p-8">
           <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6">
             {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}

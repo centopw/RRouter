@@ -227,7 +227,7 @@ export function UsageTrendCard({
   range,
   now,
   loading,
-  requestsHref = "/usage/requests",
+  requestsHref = "/usage/overview#requests",
 }: {
   trend: UsageTrend;
   range: RangeSpec;
@@ -599,7 +599,7 @@ export function UsageTrendCard({
               to={requestsHref}
               className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
             >
-              View in Requests →
+              View request log →
             </Link>
             <button
               type="button"

@@ -93,8 +93,11 @@ test("buildGlobalSearchResults returns connections, API keys, models, and trace 
   });
   const traceSection = traceResults.sections.find((s) => s.title === "Trace");
   assert.ok(traceSection);
-  assert.equal(traceSection.items[0]?.path, `/usage/requests?q=${encodeURIComponent(traceId)}`);
-  assert.equal(traceSection.items[0]?.hint, "Open in Requests");
+  assert.equal(
+    traceSection.items[0]?.path,
+    `/usage/overview?q=${encodeURIComponent(traceId)}#requests`,
+  );
+  assert.equal(traceSection.items[0]?.hint, "Open in Overview");
   assert.equal(traceSection.items[0]?.monoLabel, true);
 });
 

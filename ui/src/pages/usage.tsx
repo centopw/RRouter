@@ -39,7 +39,7 @@ import {
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
 import { UsageTable, type AccountInfo } from "./usage/table";
-import { UsageAttributionCard } from "./usage/attribution";
+import { OverviewRequestLog } from "./usage/request-log-card";
 import { UnroutedDisclosure } from "./usage/unrouted";
 import { buildUnroutedSummary } from "./usage/unrouted-model";
 
@@ -47,8 +47,16 @@ const DEFAULT_RANGE: RangeId = "7d";
 
 export default function UsagePage() {
   const isAdmin = useIsAdmin();
-  const { params, values, setFilter } = useUrlFilterState({
-    defaults: { range: DEFAULT_RANGE, provider: "" },
+  const {
+    params,
+    values,
+    setFilter,
+    searchDraft,
+    setSearchDraft,
+    appliedSearch,
+  } = useUrlFilterState({
+    defaults: { range: DEFAULT_RANGE, provider: "", q: "" },
+    searchKey: "q",
     sanitize: {
       range: (raw) => (RANGES.some((item) => item.id === raw) ? (raw as RangeId) : DEFAULT_RANGE),
     },
@@ -92,9 +100,10 @@ export default function UsagePage() {
     const next = new URLSearchParams();
     if (range.id !== DEFAULT_RANGE || params.has("range")) next.set("range", range.id);
     if (providerFilter) next.set("provider", providerFilter);
+    if (appliedSearch.trim()) next.set("q", appliedSearch.trim());
     const qs = next.toString();
-    return qs ? `/usage/requests?${qs}` : "/usage/requests";
-  }, [range.id, params, providerFilter]);
+    return qs ? `/usage/overview?${qs}#requests` : "/usage/overview#requests";
+  }, [range.id, params, providerFilter, appliedSearch]);
 
   const providersWithQuota = useMemo(() => {
     const inactive = new Set(
@@ -393,7 +402,17 @@ export default function UsagePage() {
         )}
       </div>
 
-      <UsageAttributionCard hours={range.hours} rangeLabel={range.id} />
+      <div id="requests" className="scroll-mt-4">
+        <OverviewRequestLog
+          hours={range.hours}
+          rangeLabel={range.id}
+          providerFilter={providerFilter}
+          query={appliedSearch}
+          searchDraft={searchDraft}
+          onSearch={setSearchDraft}
+          onWidenRange={() => setFilter("range", "30d")}
+        />
+      </div>
 
       {summary.isSuccess && <div className="flex flex-col gap-3">
         {!providerFilter ? (
