@@ -4,13 +4,41 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 55;
+pub const SCHEMA_VERSION: i64 = 56;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56,
 ];
+
+const V56: &str = r#"
+DROP TABLE IF EXISTS semantic_cache;
+CREATE TABLE semantic_cache (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  prompt_hash     TEXT NOT NULL,
+  embedding_model TEXT NOT NULL,
+  provider        TEXT NOT NULL,
+  model           TEXT NOT NULL,
+  team_id         TEXT NOT NULL DEFAULT '',
+  scope_key       TEXT NOT NULL DEFAULT '',
+  constraint_hash TEXT NOT NULL DEFAULT '',
+  body_format     TEXT NOT NULL DEFAULT 'canonical_v1',
+  embedding       BLOB NOT NULL,
+  body            TEXT NOT NULL,
+  created_at      INTEGER NOT NULL,
+  expires_at      INTEGER NOT NULL,
+  hits            INTEGER NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_semantic_cache_prompt
+  ON semantic_cache(embedding_model, provider, model, scope_key, constraint_hash, prompt_hash);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_scan
+  ON semantic_cache(embedding_model, provider, model, scope_key, constraint_hash, id DESC, expires_at);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_expires
+  ON semantic_cache(expires_at);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_fifo
+  ON semantic_cache(created_at, id);
+"#;
 
 const V55: &str = r#"
 DROP INDEX IF EXISTS idx_semantic_cache_scan;
@@ -2149,8 +2177,10 @@ mod tests {
         assert_eq!(user_version(&c), 54);
         assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_scan"));
 
-        migrate(&mut c).expect("upgrade to v55");
-        assert_eq!(user_version(&c), SCHEMA_VERSION);
+        c.execute_batch(V55).expect("apply v55");
+        c.execute_batch("PRAGMA user_version = 55")
+            .expect("bump version");
+        assert_eq!(user_version(&c), 55);
         assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_scan"));
 
         let plan: Vec<String> = {
@@ -2185,6 +2215,106 @@ mod tests {
         assert!(
             !plan.iter().any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
             "unexpected temp b-tree sort in plan: {plan:?}"
+        );
+    }
+
+    #[test]
+    fn upgrades_from_v55_landing_v56_scoped_canonical_semantic_cache() {
+        let mut c = Connection::open_in_memory().expect("open");
+        at_version(&mut c, 55);
+        assert_eq!(user_version(&c), 55);
+        c.execute(
+            "INSERT INTO semantic_cache \
+             (prompt_hash, embedding_model, provider, model, team_id, embedding, body, created_at, expires_at, hits) \
+             VALUES ('h1', 'emb', 'openai', 'gpt-4.1', '', X'0000803F', '{\"choices\":[]}', 10, 200, 0)",
+            [],
+        )
+        .expect("insert legacy row");
+
+        migrate(&mut c).expect("upgrade to v56");
+        assert_eq!(user_version(&c), SCHEMA_VERSION);
+
+        let remaining: i64 = c
+            .query_row("SELECT COUNT(*) FROM semantic_cache", [], |r| r.get(0))
+            .expect("count");
+        assert_eq!(remaining, 0, "legacy incompatible rows must be cleared");
+        assert!(has_column(&c, "semantic_cache", "scope_key"));
+        assert!(has_column(&c, "semantic_cache", "constraint_hash"));
+        assert!(has_column(&c, "semantic_cache", "body_format"));
+        assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_prompt"));
+        assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_scan"));
+        assert!(has_index(
+            &c,
+            "semantic_cache",
+            "idx_semantic_cache_expires"
+        ));
+        assert!(has_index(&c, "semantic_cache", "idx_semantic_cache_fifo"));
+
+        let explain = |sql: &str| -> Vec<String> {
+            let mut stmt = c
+                .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+                .expect("prepare");
+            stmt.query_map([], |r| r.get::<_, String>(3))
+                .expect("query")
+                .map(|r| r.expect("row"))
+                .collect()
+        };
+
+        let scan_plan = explain(
+            "SELECT id, embedding FROM semantic_cache \
+             WHERE embedding_model = 'e' AND provider = 'p' AND model = 'm' \
+               AND scope_key = 'k' AND constraint_hash = 'c' AND expires_at > 100 \
+             ORDER BY id DESC LIMIT 512",
+        );
+        assert!(
+            scan_plan
+                .iter()
+                .any(|p| p.contains("idx_semantic_cache_scan")),
+            "expected idx_semantic_cache_scan in scan plan: {scan_plan:?}"
+        );
+        assert!(
+            !scan_plan
+                .iter()
+                .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in scan plan: {scan_plan:?}"
+        );
+
+        let live_plan = explain(
+            "SELECT 1 FROM semantic_cache \
+             WHERE embedding_model = 'e' AND provider = 'p' AND model = 'm' \
+               AND scope_key = 'k' AND constraint_hash = 'c' AND expires_at > 100 \
+             LIMIT 1",
+        );
+        assert!(
+            live_plan
+                .iter()
+                .any(|p| p.contains("idx_semantic_cache_scan")),
+            "expected idx_semantic_cache_scan in live check plan: {live_plan:?}"
+        );
+
+        let expire_plan = explain("DELETE FROM semantic_cache WHERE expires_at <= 100");
+        assert!(
+            expire_plan
+                .iter()
+                .any(|p| p.contains("idx_semantic_cache_expires")),
+            "expected idx_semantic_cache_expires in expire plan: {expire_plan:?}"
+        );
+
+        let fifo_plan = explain(
+            "DELETE FROM semantic_cache WHERE id IN ( \
+             SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC LIMIT 5)",
+        );
+        assert!(
+            fifo_plan
+                .iter()
+                .any(|p| p.contains("idx_semantic_cache_fifo")),
+            "expected idx_semantic_cache_fifo in fifo plan: {fifo_plan:?}"
+        );
+        assert!(
+            !fifo_plan
+                .iter()
+                .any(|p| p.contains("TEMP B-TREE FOR ORDER BY")),
+            "unexpected temp b-tree sort in fifo plan: {fifo_plan:?}"
         );
 
         migrate(&mut c).expect("idempotent re-migrate");
