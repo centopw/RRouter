@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
-import { setAdminToken } from "../../lib/api";
+import { ApiError, setAdminToken, verifyAdminToken } from "../../lib/api";
 import { AuthActions, AuthCard, AuthField, AuthInput, AuthNotice, AuthPrimary, AuthShell, AuthTitle } from "../../components/auth-form";
 import { Button } from "../../components/ui";
 import { safeNext } from "./sign-in";
@@ -10,15 +10,28 @@ export default function TokenSignIn() {
   const [params] = useSearchParams();
   const next = safeNext(params.get("next"));
   const [token, setToken] = useState("");
+  const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
-  const submit = (event: FormEvent) => {
+  const submit = async (event: FormEvent) => {
     event.preventDefault();
     const value = token.trim();
-    if (!value) return;
-    setAdminToken(value);
+    if (!value || busy) return;
+    setBusy(true);
     setFailure(null);
-    navigate(next, { replace: true });
+    try {
+      await verifyAdminToken(value);
+      setAdminToken(value);
+      navigate(next, { replace: true });
+    } catch (error: unknown) {
+      setFailure(
+        error instanceof ApiError && (error.status === 401 || error.status === 403)
+          ? "Invalid admin token. Check RROUTER_ADMIN_TOKEN or sign in as a user."
+          : "Could not verify the admin token. Check the gateway connection and try again.",
+      );
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -34,7 +47,15 @@ export default function TokenSignIn() {
             htmlFor="admin-token"
             hint="The value of RROUTER_ADMIN_TOKEN on this gateway."
           >
-            <AuthInput id="admin-token" type="password" value={token} onChange={setToken} autoComplete="off" />
+            <AuthInput
+              id="admin-token"
+              type="password"
+              value={token}
+              onChange={setToken}
+              autoComplete="off"
+              disabled={busy}
+              invalid={Boolean(failure)}
+            />
           </AuthField>
           {failure ? <AuthNotice>{failure}</AuthNotice> : null}
           <AuthActions
@@ -44,7 +65,9 @@ export default function TokenSignIn() {
               </Button>
             }
           >
-            <AuthPrimary disabled={token.trim() === ""}>Use token</AuthPrimary>
+            <AuthPrimary disabled={busy || token.trim() === ""}>
+              {busy ? "Checking…" : "Use token"}
+            </AuthPrimary>
           </AuthActions>
         </form>
         <p className="mt-5 text-center text-caption text-faint">

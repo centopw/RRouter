@@ -75,11 +75,20 @@ async function fetchResponse(path: string, init?: RequestInit): Promise<Response
   if (res.status === 401 && needsSession(path)) {
     if (!token && (sentAt !== sessionVersion || await rotateSession())) res = await send();
     if (res.status === 401) {
+      if (token) setAdminToken(null);
       window.dispatchEvent(new Event(token ? ADMIN_REQUIRED_EVENT : SIGN_IN_REQUIRED_EVENT));
     }
   }
   if (!res.ok) throw await responseError(res);
   return res;
+}
+
+export async function verifyAdminToken(token: string): Promise<void> {
+  const res = await fetch("/api/system", {
+    method: "GET",
+    headers: { "x-admin-token": token },
+  });
+  if (!res.ok) throw await responseError(res);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

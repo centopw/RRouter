@@ -99,6 +99,7 @@ export function Shell() {
   const previousPath = useRef(pathname);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [adminRequired, setAdminRequired] = useState(false);
+  const [adminGateError, setAdminGateError] = useState<string | null>(null);
   const [bounced, setBounced] = useState(false);
   const [collapsed, setCollapsed] = useState(() => savedFlag(SIDEBAR_COLLAPSED));
   const groups = useMemo(() => navigationFor(isAdmin), [isAdmin]);
@@ -130,7 +131,10 @@ export function Shell() {
   }, [color, palette]);
 
   useEffect(() => {
-    const requireToken = () => setAdminRequired(true);
+    const requireToken = () => {
+      setAdminGateError("Your admin token was rejected or has expired. Enter a valid token or sign in.");
+      setAdminRequired(true);
+    };
     window.addEventListener(ADMIN_REQUIRED_EVENT, requireToken);
     return () => window.removeEventListener(ADMIN_REQUIRED_EVENT, requireToken);
   }, []);
@@ -216,7 +220,21 @@ export function Shell() {
     setCollapsed(!collapsed);
   }
 
-  if (adminRequired) return <AdminGate onUnlock={() => setAdminRequired(false)} />;
+  if (adminRequired) {
+    return (
+      <AdminGate
+        initialError={adminGateError}
+        onUnlock={() => {
+          setAdminRequired(false);
+          setAdminGateError(null);
+        }}
+        onSignIn={() => {
+          setAdminRequired(false);
+          setAdminGateError(null);
+        }}
+      />
+    );
+  }
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden min-[1024px]:flex-row">
       <a href="#main-content"

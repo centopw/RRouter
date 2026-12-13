@@ -6885,6 +6885,7 @@
         "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/http.test.ts"
       ]
     },
