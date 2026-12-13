@@ -13,6 +13,16 @@ fn off(value: &Value) -> bool {
         .is_some_and(|raw| matches!(raw.trim().to_ascii_lowercase().as_str(), "disabled" | "off"))
 }
 
+pub fn normalize_off_effort(body: &mut Value) {
+    for pointer in ["/reasoning_effort", "/reasoning/effort"] {
+        if let Some(slot) = body.pointer_mut(pointer) {
+            if off(slot) {
+                *slot = Value::String("none".to_string());
+            }
+        }
+    }
+}
+
 fn effort(value: &Value, dialect: Dialect) -> Result<Option<String>> {
     let Some(raw) = value.as_str() else {
         return Err(parse_err(dialect, "reasoning effort must be a string"));
@@ -248,6 +258,21 @@ pub(crate) fn google_thinking(reasoning: &Reasoning, model: &str) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn off_efforts_become_none_on_the_wire_and_others_are_kept() {
+        let mut responses = json!({"reasoning":{"effort":" Disabled ","context":"all_turns"}});
+        normalize_off_effort(&mut responses);
+        assert_eq!(responses["reasoning"]["effort"], "none");
+        assert_eq!(responses["reasoning"]["context"], "all_turns");
+        let mut chat = json!({"reasoning_effort":"off"});
+        normalize_off_effort(&mut chat);
+        assert_eq!(chat["reasoning_effort"], "none");
+        let mut kept = json!({"reasoning":{"effort":"high"},"reasoning_effort":"low"});
+        normalize_off_effort(&mut kept);
+        assert_eq!(kept["reasoning"]["effort"], "high");
+        assert_eq!(kept["reasoning_effort"], "low");
+    }
 
     #[test]
     fn object_parses_all_four_controls_and_rejects_unknown_effort() {

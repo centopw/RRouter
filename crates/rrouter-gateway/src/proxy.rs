@@ -3459,6 +3459,7 @@ fn same_dialect_body(
     strip_provider: bool,
 ) -> Value {
     let mut out = raw.clone();
+    rrouter_translate::normalize_off_effort(&mut out);
     let Some(obj) = out.as_object_mut() else {
         return out;
     };

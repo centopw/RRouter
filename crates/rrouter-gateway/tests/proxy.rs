@@ -1029,6 +1029,39 @@ async fn additional_tools_reach_a_responses_provider_verbatim() {
 }
 
 #[tokio::test]
+async fn disabled_effort_reaches_a_responses_provider_as_none() {
+    let wire = concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.3-astra\"}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"delta\":\"pong\"}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":4,\"output_tokens\":1}}}\n\n",
+    );
+    let mock = Mock::start(vec![MockReply::Sse(vec![SseStep {
+        wire: wire.to_string(),
+        await_gate: None,
+    }])])
+    .await;
+    let h = harness(false);
+    h.connect("codex", &mock).await;
+
+    let (status, body) = h
+        .post(
+            "/v1/responses",
+            json!({
+                "model": "codex/gpt-6.3-astra",
+                "stream": true,
+                "reasoning": {"effort": "disabled", "context": "all_turns"},
+                "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hi"}]}],
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+
+    let sent = &mock.seen()[0];
+    assert_eq!(sent["reasoning"]["effort"], "none", "sent: {sent}");
+    assert_eq!(sent["reasoning"]["context"], "all_turns", "sent: {sent}");
+}
+
+#[tokio::test]
 async fn anthropic_cache_markers_survive_the_gateway() {
     let reply = MockReply::Json(
         200,

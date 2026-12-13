@@ -160,6 +160,7 @@ cat >"$RELROOT/docs/deploy/helm.md" <<'EOF'
 helm upgrade rrouter --set image.tag=0.9.0
 EOF
 git -C "$RELROOT" init -q
+git -C "$RELROOT" config core.excludesFile /dev/null
 git -C "$RELROOT" config user.email test@example.test
 git -C "$RELROOT" config user.name Test
 git -C "$RELROOT" add -A

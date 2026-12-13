@@ -2,6 +2,60 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.45.0 — 2026-12-13
+
+### Features
+
+- feat: add pluggable Postgres + Redis high availability backend (#41) ([`2557c96`](https://github.com/centopw/RRouter/commit/2557c9666a090d0c0717bdd757ed6f119f3fbc67))
+- feat: unify post-build Anthropic cache policy and preserve OpenAI prompt_cache_retention (#44) ([`fefa1fd`](https://github.com/centopw/RRouter/commit/fefa1fd531553d247ea9f0bb4a35a7a0eea44931))
+- feat(rtk): session-pinned RTK policy with prefix-watermark deduplication (#46) ([`9de7124`](https://github.com/centopw/RRouter/commit/9de71244e815d3fc0c6a0be6b5e54216414d543b))
+- feat(gateway): unify canonical response cache with SSE synthesis (#45) ([`e6bfcf8`](https://github.com/centopw/RRouter/commit/e6bfcf858faf6168042b47ae0e0731577764ac71))
+
+### Bug Fixes
+
+- fix(translate): send reasoning effort "none" when a client asks for "disabled" ([`b0d96c0`](https://github.com/centopw/RRouter/commit/b0d96c0e68bfb5aef0b60feabb31dd837a52a959))
+- fix(ui): validate admin token before navigation and add gate recovery (#57) ([`22f404f`](https://github.com/centopw/RRouter/commit/22f404fdefa500b33dd537313deaaa6880a7425f))
+- fix(rtk): gate dedup-log, keep tails, emit find basenames, and deduplicate build logs in O(N) (#39) ([`04412d2`](https://github.com/centopw/RRouter/commit/04412d2642b1c6dde1b9dbf0f2c9809dfff5fb81))
+- fix(ui): advance paused system log cursor and gate hidden tab polling (#28) ([`52be5e3`](https://github.com/centopw/RRouter/commit/52be5e3e00ce11efa5de3396f9d2fbbc4694e3f3))
+
+### Performance
+
+- perf(models): add lightweight /api/models/count endpoint and index registry_list (#30) ([`527cea8`](https://github.com/centopw/RRouter/commit/527cea87ebdfed4161c2642ff2269cb3aa14f89c))
+- perf(gateway): maintain O(1) token totals and shard KeyCounters (#34) ([`e671d3d`](https://github.com/centopw/RRouter/commit/e671d3dd31fc1bd54891428e146dcea9b5b9a61d))
+- perf(semantic-cache): defer body reads and score embeddings in place (#35) ([`36293e3`](https://github.com/centopw/RRouter/commit/36293e37782d482e6bc586c8ad4ab131ee878477))
+- perf(store,gateway): route connection latency writes through batched Writer queue (#33) ([`fb1af29`](https://github.com/centopw/RRouter/commit/fb1af29aeda637fb8c2ad5cf04f5a0e41bc6d9dc))
+- perf(gateway): enable TCP_NODELAY on accepted client sockets (#32) ([`5c548d5`](https://github.com/centopw/RRouter/commit/5c548d51a2646323faf95e7ce61395d46d29a07b))
+- perf(rrouter-rtk): index unique lines with HashMap in build_output (#27) ([`66a26f8`](https://github.com/centopw/RRouter/commit/66a26f8bed9950acabe39d2257c260aa866d6a54))
+- perf(store,gateway): batch team and eval queries on SQLite read pool (#31) ([`0cb3582`](https://github.com/centopw/RRouter/commit/0cb35822477f349d7a662ec701f9bf3fbec89e58))
+
+### Documentation
+
+- docs(readme): bring the README up to 0.44.5 with fresh screenshots and a preview GIF ([`1db5b97`](https://github.com/centopw/RRouter/commit/1db5b97f029521381988c3093d4748cf55b936e2))
+
+### Build & CI
+
+- ci: split cached PR builds from clean main releases (#59) ([`575dfae`](https://github.com/centopw/RRouter/commit/575dfaec62117d50e8e9658ff082970f67df592f))
+- ci: harden checkout depth and run missing release, edge, and hardening tests (#56) ([`e417a71`](https://github.com/centopw/RRouter/commit/e417a713023b57a4435fee7a2d807422bbe2924e))
+- ci(docker): normalize cargo-chef recipes, pin base images, and use GHCR registry cache (#54) ([`562961b`](https://github.com/centopw/RRouter/commit/562961bfc578a9eed4d42ef9ee703ac49f56b935))
+- ci: add fast ci-e2e profile, Playwright caching, and failure diagnostics (#52) ([`19189a9`](https://github.com/centopw/RRouter/commit/19189a9e52771d06e36437973b31b4199358ee50))
+- build(deps): bump actions/cache from 4 to 6 (#51) ([`be1d7d9`](https://github.com/centopw/RRouter/commit/be1d7d9abdc6b2932c94cc87ab369a3a3d40623b))
+- ci: disable Dependabot auto-rebase and add job-level path filters (#49) ([`db7c1ae`](https://github.com/centopw/RRouter/commit/db7c1ae52f08c53f544b7279ab87b0b6b10603d6))
+- ci: cache Cargo crates from main for release builds (#38) ([`d26881e`](https://github.com/centopw/RRouter/commit/d26881e1d4475041e6d51e4522c40879db9dca2a))
+- ci: build Linux binaries once and reuse across e2e, Docker, and release (#37) ([`9a5612d`](https://github.com/centopw/RRouter/commit/9a5612dcf2339346ed4c5ccc6b272c0f9ef06878))
+
+### Other Changes
+
+- Organize sidebar into domain groups, unify observability tabs, and share global search (#58) ([`0137fb4`](https://github.com/centopw/RRouter/commit/0137fb413bbf242e9cab0030d06dd895fffbdc9a))
+- Scope-partition semantic cache with canonical response storage (#50) ([`71e1246`](https://github.com/centopw/RRouter/commit/71e12462ba56554f8f29c1dda833474d5632aee2))
+- Eliminate duplicate planning and cache quotas and credentials by generation (#36) ([`dcea828`](https://github.com/centopw/RRouter/commit/dcea8288de4f97bcabd78a2841b0eaabfaf0fa15))
+- Add TTL session leases with Rendezvous hashing fallback (#43) ([`8ad99d5`](https://github.com/centopw/RRouter/commit/8ad99d535efc619df10dd6fae3fc35c57c7a90e1))
+- Consolidate integration test binaries with mold and argon2 optimization (#53) ([`010ba41`](https://github.com/centopw/RRouter/commit/010ba41717eba158b9a0950dda9c0fbe11585740))
+- Match developer role in Caveman and compute affinity before injection (#47) ([`2f4d12a`](https://github.com/centopw/RRouter/commit/2f4d12a67eaff4b73eaabb03fda4501dd5bf9b11))
+- Normalize cached token counts and cache-aware price ranking (#42) ([`6e415a5`](https://github.com/centopw/RRouter/commit/6e415a54f9e576d24cf38dfc7d7767bbe64487b4))
+- Route hot cache, session, and usage reads through db_read (#29) ([`d75f579`](https://github.com/centopw/RRouter/commit/d75f5795efe38e571e71e771a50a41a192918cc4))
+- chore(ci): harden smoke scripts and workflow guardrails (#48) ([`1d6474e`](https://github.com/centopw/RRouter/commit/1d6474e892b2aadd35c0c42dcc72814b3c6f3644))
+- Copy community providers into Docker build and enforce build checks (#40) ([`58965c0`](https://github.com/centopw/RRouter/commit/58965c05678344b6c354e11a740787d24549ec52))
+
 ## 0.44.5 — 2026-12-13
 
 ### Bug Fixes
