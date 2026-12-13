@@ -698,7 +698,7 @@ Page: `ui/src/pages/auth/sign-in.tsx`
 - Query hooks: —
 - Endpoints: —
 - Docs: `docs/CONFIG.md`, `docs/DEPLOY.md`, `docs/EVENTS.md`, `docs/PROVIDERS.md`, `docs/SECURITY.md`, `docs/redesign/DESIGN.md`
-- Tests: `ui/tests/http.test.ts`
+- Tests: `ui/tests/browser/recovery.spec.ts`, `ui/tests/http.test.ts`
 - Screenshots: —
 
 ### `sign-in/token`

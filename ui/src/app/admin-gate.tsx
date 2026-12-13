@@ -1,11 +1,20 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { api, setAdminToken } from "../lib/api";
+import { Link } from "react-router-dom";
+import { ApiError, setAdminToken, verifyAdminToken } from "../lib/api";
 
-export function AdminGate({ onUnlock }: { onUnlock: () => void }) {
+export function AdminGate({
+  onUnlock,
+  onSignIn,
+  initialError = null,
+}: {
+  onUnlock: () => void;
+  onSignIn?: () => void;
+  initialError?: string | null;
+}) {
   const client = useQueryClient();
   const [token, setToken] = useState("");
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError);
   const [busy, setBusy] = useState(false);
 
   const submit = async () => {
@@ -13,14 +22,20 @@ export function AdminGate({ onUnlock }: { onUnlock: () => void }) {
     if (!value || busy) return;
     setBusy(true);
     setError(null);
-    setAdminToken(value);
     try {
-      await api.get("/api/system");
+      await verifyAdminToken(value);
+      setAdminToken(value);
       await client.invalidateQueries();
       onUnlock();
     } catch (e) {
       setAdminToken(null);
-      setError(e instanceof Error ? e.message : String(e));
+      setError(
+        e instanceof ApiError && (e.status === 401 || e.status === 403)
+          ? "Invalid admin token. Check RROUTER_ADMIN_TOKEN or sign in as a user."
+          : e instanceof Error
+            ? e.message
+            : String(e),
+      );
     } finally {
       setBusy(false);
     }
@@ -57,16 +72,29 @@ export function AdminGate({ onUnlock }: { onUnlock: () => void }) {
             value={token}
             onChange={(e) => setToken(e.target.value)}
             autoFocus
+            disabled={busy}
             aria-label="admin token"
             className="h-9 w-full rounded-lg border border-line bg-surface-2 px-2.5 font-mono text-body text-fg placeholder:text-faint focus:border-[var(--color-accent)]/60 focus:outline-none"
             placeholder="the value of RROUTER_ADMIN_TOKEN"
           />
         </label>
-        {error ? <p className="mt-3 text-small text-neg">{error}</p> : null}
+        {error ? <p role="alert" className="mt-3 text-small text-neg">{error}</p> : null}
         <div className="mt-5 flex items-center justify-between gap-3">
-          <a href="/health" className="text-small text-faint underline underline-offset-4 hover:text-fg">
-            gateway health
-          </a>
+          <div className="flex items-center gap-3">
+            <Link
+              to="/sign-in"
+              onClick={() => {
+                setAdminToken(null);
+                onSignIn?.();
+              }}
+              className="text-small font-medium text-accent-text underline underline-offset-4 hover:text-fg"
+            >
+              Sign in
+            </Link>
+            <a href="/health" className="text-small text-faint underline underline-offset-4 hover:text-fg">
+              gateway health
+            </a>
+          </div>
           <button
             type="submit"
             disabled={busy || token.trim().length === 0}

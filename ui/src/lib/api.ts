@@ -1,6 +1,6 @@
 import { adminToken, api, ApiError, isObject, responseError } from "./http.ts";
 export {
-  ADMIN_REQUIRED_EVENT, SIGN_IN_REQUIRED_EVENT, adminToken, api, ApiError, download, saveBlob, setAdminToken,
+  ADMIN_REQUIRED_EVENT, SIGN_IN_REQUIRED_EVENT, adminToken, api, ApiError, download, saveBlob, setAdminToken, verifyAdminToken,
 } from "./http.ts";
 
 export async function getAccountSubscriptions(): Promise<AccountSubscription[]> {
