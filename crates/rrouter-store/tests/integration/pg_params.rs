@@ -255,5 +255,37 @@ async fn usage_and_audit_queries_bind_nullable_filters_on_postgres() {
         .await
         .expect("audit kind before");
 
+    let capture_id = request_ids[0];
+    store
+        .record_capture_request(capture_id, 1_700_000_000, None, "body", 4, false, None)
+        .await
+        .expect("capture without anatomy");
+    let plain = store
+        .capture_by_request(capture_id)
+        .await
+        .expect("read capture")
+        .expect("capture row");
+    assert!(plain.request_anatomy.is_none());
+
+    let anatomy = r#"{"total":{"bytes":4,"tokens":1,"count":1}}"#;
+    store
+        .record_capture_request(
+            capture_id,
+            1_700_000_000,
+            None,
+            "body",
+            4,
+            false,
+            Some(anatomy),
+        )
+        .await
+        .expect("capture with anatomy");
+    let captured = store
+        .capture_by_request(capture_id)
+        .await
+        .expect("read capture")
+        .expect("capture row");
+    assert_eq!(captured.request_anatomy.as_deref(), Some(anatomy));
+
     cleanup(&store, &request_ids, key.id, team.id).await;
 }

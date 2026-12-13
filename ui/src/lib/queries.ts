@@ -594,6 +594,37 @@ export function useUsageDetail(requestId: string | null) {
   });
 }
 
+export type AnatomySection = {
+  bytes: number;
+  tokens: number;
+  count: number;
+};
+
+export type AnatomyTool = {
+  name: string;
+  bytes: number;
+  tokens: number;
+};
+
+export type AnatomyGroup = AnatomySection & {
+  name: string;
+  top?: AnatomyTool[];
+};
+
+export type RequestAnatomy = {
+  dialect: string;
+  total: AnatomySection;
+  system: AnatomySection;
+  tools: AnatomySection & { groups: AnatomyGroup[] };
+  messages: AnatomySection & {
+    by_role: Record<"user" | "assistant" | "tool", AnatomySection>;
+  };
+  tool_calls: AnatomySection;
+  tool_results: AnatomySection & { groups: AnatomyGroup[] };
+  images: AnatomySection;
+  files: AnatomySection;
+};
+
 export type RequestCapture = {
   request_id: string;
   captured: boolean;
@@ -606,6 +637,7 @@ export type RequestCapture = {
   response_bytes?: number;
   request_truncated?: boolean;
   response_truncated?: boolean;
+  request_anatomy?: RequestAnatomy | null;
 };
 
 export function useRequestCapture(requestId: string | null) {

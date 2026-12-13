@@ -510,6 +510,10 @@ pub async fn capture(
             "response_bytes": capture.response_bytes,
             "request_truncated": capture.request_truncated,
             "response_truncated": capture.response_truncated,
+            "request_anatomy": capture
+                .request_anatomy
+                .as_deref()
+                .and_then(|raw| serde_json::from_str::<Value>(raw).ok()),
         })),
         Ok(None) => ok_json(json!({
             "request_id": id.to_string(),

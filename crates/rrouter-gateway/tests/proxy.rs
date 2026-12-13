@@ -11769,3 +11769,91 @@ async fn one_hour_cache_ttl_emits_ttl_and_merges_beta_header_without_duplication
         "no beta token when zero automatic breakpoints were added"
     );
 }
+
+#[tokio::test]
+async fn a_oversized_request_keeps_a_truncated_capture_and_a_complete_anatomy() {
+    let mock = Mock::start(vec![openai_reply("ok")]).await;
+    let h = harness(false);
+    h.connect("openai", &mock).await;
+    rrouter_gateway::settings::merge(&h.state, json!({"capture_bodies": true}))
+        .await
+        .expect("capture on");
+
+    let body = json!({
+        "model": "gpt-4.1",
+        "messages": [{"role": "user", "content": "hello"}],
+        "tools": [
+            {
+                "type": "function",
+                "function": {
+                    "name": "mcp__filesystem__read",
+                    "description": "x".repeat(72 * 1024),
+                    "parameters": {"type": "object"}
+                }
+            },
+            {
+                "type": "function",
+                "function": {
+                    "name": "shell",
+                    "description": "run a command",
+                    "parameters": {"type": "object"}
+                }
+            }
+        ]
+    });
+    let full_len = body.to_string().len();
+    assert!(full_len > 64 * 1024, "body must exceed the capture cap");
+
+    let (status, headers, response) = h
+        .post_headers("/v1/chat/completions", body.clone(), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{response}");
+    let request_id = request_id_of(&headers);
+
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let captured = loop {
+        if let Some(row) = h
+            .state
+            .store
+            .capture_by_request(request_id)
+            .await
+            .expect("capture lookup")
+        {
+            break row;
+        }
+        assert!(Instant::now() < deadline, "no capture row for {request_id}");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
+    rrouter_gateway::settings::merge(&h.state, json!({"capture_bodies": false}))
+        .await
+        .expect("capture off");
+
+    assert_eq!(captured.request_bytes, full_len as u64);
+    assert!(captured.request_truncated, "the stored body must truncate");
+    assert!(
+        captured.request_body.len() < full_len,
+        "stored body {} vs full {full_len}",
+        captured.request_body.len()
+    );
+    assert!(captured.request_body.contains("captured body truncated"));
+
+    let anatomy: Value = serde_json::from_str(
+        captured
+            .request_anatomy
+            .as_deref()
+            .expect("anatomy is stored beside the capture"),
+    )
+    .expect("anatomy json");
+    assert_eq!(anatomy["total"]["bytes"].as_u64(), Some(full_len as u64));
+    assert_eq!(anatomy["tools"]["count"], 2);
+    let groups = anatomy["tools"]["groups"].as_array().expect("groups");
+    let filesystem = groups
+        .iter()
+        .find(|group| group["name"] == "filesystem")
+        .expect("mcp tool grouped by server");
+    assert!(
+        filesystem["bytes"].as_u64().unwrap_or(0) > 72 * 1024,
+        "the full tool definition must be measured: {filesystem}"
+    );
+    assert!(groups.iter().any(|group| group["name"] == "builtin"));
+}

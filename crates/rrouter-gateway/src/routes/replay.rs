@@ -259,6 +259,7 @@ mod tests {
             response_bytes: 0,
             request_truncated: false,
             response_truncated: false,
+            request_anatomy: None,
         }
     }
 

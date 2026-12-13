@@ -424,6 +424,7 @@ async fn replay_refuses_missing_truncated_and_redacted_captures() {
             r#"{"model":"gpt-4.1","messages":[{"role":"user","content":"[email]"}]}"#,
             80,
             false,
+            None,
         )
         .await
         .expect("capture row");
@@ -447,6 +448,7 @@ async fn replay_refuses_missing_truncated_and_redacted_captures() {
             r#"{"model":"gpt-4.1","messages":["#,
             70_000,
             true,
+            None,
         )
         .await
         .expect("capture row");
@@ -500,6 +502,7 @@ async fn replay_requires_an_admin_caller() {
             r#"{"model":"gpt-4.1","messages":[]}"#,
             37,
             false,
+            None,
         )
         .await
         .expect("capture row");
