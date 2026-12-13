@@ -4732,16 +4732,16 @@ impl Store {
                 &format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
                      WHERE {} \
-                     AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
-                     AND (?5 IS NULL OR provider = ?5) \
-                     AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
-                     AND (?8 IS NULL OR key_id = ?8) \
-                     AND (?9 IS NULL \
+                     AND (CAST(?3 AS BIGINT) IS NULL OR ts < ?3 OR (CAST(?4 AS BIGINT) IS NOT NULL AND ts = ?3 AND id < ?4)) \
+                     AND (CAST(?5 AS TEXT) IS NULL OR provider = ?5) \
+                     AND (CAST(?6 AS TEXT) IS NULL OR model = ?6 OR (CAST(?7 AS TEXT) IS NOT NULL AND model = ?7)) \
+                     AND (CAST(?8 AS TEXT) IS NULL OR key_id = ?8) \
+                     AND (CAST(?9 AS TEXT) IS NULL \
                           OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
                           OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
-                     AND (?10 IS NULL OR session_id = ?10) \
-                     AND (?11 IS NULL OR end_user = ?11) \
-                     AND (?12 IS NULL OR tag = ?12) \
+                     AND (CAST(?10 AS TEXT) IS NULL OR session_id = ?10) \
+                     AND (CAST(?11 AS TEXT) IS NULL OR end_user = ?11) \
+                     AND (CAST(?12 AS TEXT) IS NULL OR tag = ?12) \
                      ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)
                 ),
@@ -4839,10 +4839,10 @@ impl Store {
                                 CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
                                 CAST(avg(latency_ms) AS DOUBLE PRECISION) \
                          FROM usage WHERE ts >= coalesce(?1, -9223372036854775808) \
-                         AND (?2 IS NULL OR ts < ?2) \
-                         AND (?3 IS NULL OR session_id = ?3) \
-                         AND (?4 IS NULL OR end_user = ?4) \
-                         AND (?5 IS NULL OR tag = ?5) {team_sql} \
+                         AND (CAST(?2 AS BIGINT) IS NULL OR ts < ?2) \
+                         AND (CAST(?3 AS TEXT) IS NULL OR session_id = ?3) \
+                         AND (CAST(?4 AS TEXT) IS NULL OR end_user = ?4) \
+                         AND (CAST(?5 AS TEXT) IS NULL OR tag = ?5) {team_sql} \
                          GROUP BY {group} ORDER BY sum(cost_micros) DESC, count(*) DESC LIMIT ?6"
                     ),
                     &args,
@@ -5073,16 +5073,16 @@ impl Store {
                 &format!(
                     "SELECT {USAGE_COLUMNS} FROM usage \
                      WHERE {} \
-                     AND (?3 IS NULL OR ts < ?3 OR (?4 IS NOT NULL AND ts = ?3 AND id < ?4)) \
-                     AND (?5 IS NULL OR provider = ?5) \
-                     AND (?6 IS NULL OR model = ?6 OR (?7 IS NOT NULL AND model = ?7)) \
-                     AND (?8 IS NULL OR key_id = ?8) \
-                     AND (?9 IS NULL \
+                     AND (CAST(?3 AS BIGINT) IS NULL OR ts < ?3 OR (CAST(?4 AS BIGINT) IS NOT NULL AND ts = ?3 AND id < ?4)) \
+                     AND (CAST(?5 AS TEXT) IS NULL OR provider = ?5) \
+                     AND (CAST(?6 AS TEXT) IS NULL OR model = ?6 OR (CAST(?7 AS TEXT) IS NOT NULL AND model = ?7)) \
+                     AND (CAST(?8 AS TEXT) IS NULL OR key_id = ?8) \
+                     AND (CAST(?9 AS TEXT) IS NULL \
                           OR (?9 = 'success' AND status BETWEEN 200 AND 299 AND error IS NULL) \
                           OR (?9 = 'error' AND (status >= 400 OR error IS NOT NULL))) \
-                     AND (?10 IS NULL OR session_id = ?10) \
-                     AND (?11 IS NULL OR end_user = ?11) \
-                     AND (?12 IS NULL OR tag = ?12) \
+                     AND (CAST(?10 AS TEXT) IS NULL OR session_id = ?10) \
+                     AND (CAST(?11 AS TEXT) IS NULL OR end_user = ?11) \
+                     AND (CAST(?12 AS TEXT) IS NULL OR tag = ?12) \
                      {team_sql} \
                      ORDER BY ts DESC, id DESC LIMIT ?1",
                     since_filter(2)
@@ -5258,7 +5258,7 @@ impl Store {
                             CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
                             CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
                             CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
-                     FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
+                     FROM usage WHERE ts >= ?2 AND (CAST(?3 AS TEXT) IS NULL OR connection_id = ?3) {team_sql} \
                      GROUP BY bucket ORDER BY bucket ASC"
                 ),
                 &args,
@@ -5310,7 +5310,7 @@ impl Store {
                             CAST(COALESCE(sum(cache_write_tokens), 0) AS BIGINT), \
                             CAST(COALESCE(sum(cost_micros), 0) AS BIGINT), \
                             CAST(COALESCE(avg(latency_ms), 0) AS DOUBLE PRECISION) \
-                     FROM usage WHERE ts >= ?2 AND (?3 IS NULL OR connection_id = ?3) {team_sql} \
+                     FROM usage WHERE ts >= ?2 AND (CAST(?3 AS TEXT) IS NULL OR connection_id = ?3) {team_sql} \
                      GROUP BY bucket, provider, model ORDER BY bucket ASC, provider ASC, model ASC"
                 ),
                 &args,
