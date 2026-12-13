@@ -25,6 +25,7 @@
     "docs/TELEMETRY.md",
     "docs/UPDATES.md",
     "docs/decisions/0001-no-prepaid-credits.md",
+    "docs/decisions/0100-request-anatomy.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -2763,7 +2764,8 @@
         "ui/tests/http.test.ts",
         "ui/tests/model-probe.test.ts",
         "ui/tests/model-ref.test.ts",
-        "ui/tests/navigation.test.ts"
+        "ui/tests/navigation.test.ts",
+        "ui/tests/payload-model.test.ts"
       ]
     },
     "compression": {
@@ -7287,6 +7289,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/payload-inspector.tsx": 4,
         "ui/src/components/provider-icon.tsx": 3,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/request-inspector-drawer.tsx": 3,
@@ -7336,6 +7339,7 @@
         "docs/OBSERVABILITY.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
+        "docs/decisions/0100-request-anatomy.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -7442,6 +7446,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/payload-inspector.tsx",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/request-inspector-drawer.tsx",
@@ -7504,6 +7509,7 @@
         "scripts/test-surface-map.sh",
         "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/providers/providers.test.ts",
+        "ui/tests/anatomy-model.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/onboarding.spec.ts",
         "ui/tests/browser/operations.spec.ts",
@@ -7516,6 +7522,7 @@
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts",
         "ui/tests/pace.test.ts",
+        "ui/tests/payload-model.test.ts",
         "ui/tests/replay.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
@@ -7738,6 +7745,7 @@
     "ui/src/pages/free-mode/egress.test.ts",
     "ui/src/pages/models/models.test.ts",
     "ui/src/pages/providers/providers.test.ts",
+    "ui/tests/anatomy-model.test.ts",
     "ui/tests/appearance.test.ts",
     "ui/tests/audit.test.ts",
     "ui/tests/brand-mark.test.ts",
@@ -7758,6 +7766,7 @@
     "ui/tests/navigation.test.ts",
     "ui/tests/onboarding.test.ts",
     "ui/tests/pace.test.ts",
+    "ui/tests/payload-model.test.ts",
     "ui/tests/provider-currency.test.ts",
     "ui/tests/recipes.test.ts",
     "ui/tests/refusal.test.ts",

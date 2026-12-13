@@ -1,6 +1,7 @@
-import { readFile } from "node:fs/promises";
+import { mkdir, readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { test, expect } from "./gateway";
-import { seed } from "./readme-fixtures";
+import { seed, swarmShots } from "./readme-fixtures";
 import type { UpdateStatus } from "../../src/lib/api";
 
 const pages = [
@@ -193,6 +194,127 @@ test("the overview request log pages, opens the inspector, and leaves the shell 
     await nav.click();
     await expect(operator).toHaveURL(/\/app\/models$/);
     await expect(operator.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await done();
+  }
+});
+
+test("the request inspector renders a structured payload with a context breakdown", async ({ operator }) => {
+  test.setTimeout(120_000);
+  const done = await seed(operator);
+  try {
+    await operator.request.put("/api/settings", {
+      data: { capture_bodies: true },
+      headers: { "x-rrouter-csrf": "1" },
+    });
+    const keyResponse = await operator.request.post("/api/keys", {
+      data: { name: "Inspector fixture" },
+      headers: { "x-rrouter-csrf": "1" },
+    });
+    const key = (await keyResponse.json()) as { key: string };
+
+    const tools = [
+      ...Array.from({ length: 14 }, (_, index) => ({
+        type: "function",
+        function: {
+          name: `mcp__github__operation_${index}`,
+          description: `GitHub operation ${index} — ${"Reads and updates repository state. ".repeat(6)}`,
+          parameters: { type: "object", properties: { query: { type: "string" } } },
+        },
+      })),
+      ...Array.from({ length: 8 }, (_, index) => ({
+        type: "function",
+        function: {
+          name: `mcp__linear__action_${index}`,
+          description: `Linear action ${index} — ${"Manages issues and projects. ".repeat(5)}`,
+          parameters: { type: "object" },
+        },
+      })),
+      {
+        type: "function",
+        function: { name: "bash", description: "Run a shell command", parameters: { type: "object" } },
+      },
+    ];
+    const system = `You are omp, a coding agent. ${"Follow the operator's instructions precisely. ".repeat(90)}`;
+    const body = {
+      model: "openai/gpt-4.1",
+      stream: false,
+      temperature: 0.3,
+      max_tokens: 2048,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: "Summarize the repository and list open issues." },
+        {
+          role: "assistant",
+          content: "",
+          tool_calls: [
+            {
+              id: "call-1",
+              type: "function",
+              function: { name: "mcp__github__operation_0", arguments: '{"query":"repo state"}' },
+            },
+          ],
+        },
+        { role: "tool", tool_call_id: "call-1", content: "Repository is healthy; 3 open issues." },
+        { role: "user", content: "Now open the first issue and summarize it." },
+      ],
+      tools,
+    };
+    const sent = await operator.request.post("/v1/chat/completions", {
+      headers: { authorization: `Bearer ${key.key}` },
+      data: body,
+    });
+    expect(sent.status()).toBe(200);
+    const requestId = sent.headers()["x-request-id"];
+    if (!requestId) throw new Error("response carried no x-request-id header");
+
+    let captured = false;
+    for (let attempt = 0; attempt < 50 && !captured; attempt += 1) {
+      const res = await operator.request.get(`/api/usage/${requestId}/capture`);
+      if (res.ok()) {
+        const capture = (await res.json()) as { captured?: boolean; request_anatomy?: unknown };
+        captured = capture.captured === true && capture.request_anatomy !== null;
+      }
+      if (!captured) await operator.waitForTimeout(100);
+    }
+    expect(captured, "capture with anatomy recorded").toBe(true);
+
+    await operator.setViewportSize({ width: 1440, height: 900 });
+    await operator.goto("/app/usage/overview");
+    await operator
+      .getByLabel("Filter requests by trace ID, model, or provider")
+      .fill(requestId);
+    await expect(operator.locator("tbody tr")).toHaveCount(1);
+    await operator.locator("tbody tr").first().click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    await expect(dialog.getByRole("heading", { name: "Context", exact: true })).toBeVisible();
+    await expect(
+      dialog.getByRole("img", { name: /Context breakdown by estimated tokens/ }),
+    ).toBeVisible();
+    await expect(dialog.getByRole("cell", { name: "github", exact: true })).toBeVisible();
+
+    const systemToggle = dialog.getByRole("button", { name: /System & instructions/ });
+    await expect(systemToggle).toHaveAttribute("aria-expanded", "false");
+    await expect(systemToggle).toContainText("KB");
+
+    await expect(
+      dialog.getByRole("article", { name: "user message" }).first(),
+    ).toContainText("Summarize the repository");
+    await expect(dialog.getByRole("button", { name: /^Tools/ })).toContainText("23");
+
+    await dialog
+      .getByRole("heading", { name: "Context", exact: true })
+      .scrollIntoViewIfNeeded();
+    await mkdir(swarmShots, { recursive: true });
+    await operator.screenshot({ path: join(swarmShots, "payload-view.png") });
+
+    await systemToggle.scrollIntoViewIfNeeded();
+    await operator.screenshot({ path: join(swarmShots, "payload-view-structured.png") });
+
+    await dialog.getByRole("tab", { name: "Response Body" }).click();
+    await expect(dialog.getByText("Hello from the gateway.").first()).toBeVisible();
   } finally {
     await done();
   }

@@ -13,12 +13,14 @@ import {
   Trash,
 } from "@phosphor-icons/react";
 import { useMutation } from "@tanstack/react-query";
-import { CaptureViewer, useCaptureText } from "./capture-viewer";
+import { useCaptureText } from "./capture-viewer";
+import { RequestPayloadPanel, ResponsePayloadPanel } from "./payload-inspector";
 import { ModelSelect } from "./model-select";
 import { ErrorNote, cx, statusText, useCopy } from "./ui";
 import { ms, splitRef, usd, when } from "../lib/format";
 import {
   canonicalEventRef,
+  findModelRef,
   requestedRefOf,
   routedTargetOf,
   sameAsRef,
@@ -166,6 +168,8 @@ function RequestInspectorBody({
     .map((step) => step.trim())
     .filter(Boolean);
   const sameAs = sameAsRef(row, registry.data);
+  const contextWindow =
+    findModelRef(registry.data, routedTo || requestedRef || row.model)?.context ?? null;
   const modelRef = canonicalEventRef(row, registry.data) || requestedRef;
   const inspectConnectionId =
     row.connection_id ?? attempts.find((attempt) => attempt.connection_id)?.connection_id ?? null;
@@ -600,7 +604,13 @@ function RequestInspectorBody({
           <div className="p-4 sm:p-5">
             {tab === "request" ? (
               row.request_id ? (
-                <CaptureViewer requestId={row.request_id} part="request" />
+                <RequestPayloadPanel
+                  requestId={row.request_id}
+                  endpoint={endpoint}
+                  contextWindow={contextWindow}
+                  inputTokens={row.input_tokens}
+                  cachedTokens={row.cache_read_tokens}
+                />
               ) : (
                 <TraceCallout
                   title="No captured request payload"
@@ -611,7 +621,7 @@ function RequestInspectorBody({
 
             {tab === "response" ? (
               row.request_id ? (
-                <CaptureViewer requestId={row.request_id} part="response" />
+                <ResponsePayloadPanel requestId={row.request_id} endpoint={endpoint} />
               ) : (
                 <TraceCallout
                   title="No captured response body"
