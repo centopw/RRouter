@@ -8,7 +8,7 @@ import { IconButton } from "../atoms/IconButton";
 import { Text } from "../atoms/Text";
 import { ConfirmDialog } from "./ConfirmDialog";
 
-export type ModalWidth = "sm" | "md" | "lg" | "xl";
+export type ModalWidth = "sm" | "md" | "lg" | "xl" | "2xl";
 
 export type ModalFooterApi = {
   requestClose: () => void;
@@ -21,6 +21,7 @@ const DIALOG_WIDTHS: Record<ModalWidth, string> = {
   md: "max-w-[560px]",
   lg: "max-w-[720px]",
   xl: "max-w-[900px]",
+  "2xl": "max-w-[1060px]",
 };
 
 const DRAWER_WIDTHS: Record<ModalWidth, string> = {
@@ -28,6 +29,7 @@ const DRAWER_WIDTHS: Record<ModalWidth, string> = {
   md: "max-w-[520px]",
   lg: "max-w-[700px]",
   xl: "max-w-[880px]",
+  "2xl": "max-w-[1040px]",
 };
 
 export function Modal({
@@ -44,6 +46,7 @@ export function Modal({
   restoreFocus = true,
   dirty = false,
   onEscapeKeyDown,
+  bodyClassName,
 }: {
   title: string;
   open: boolean;
@@ -58,6 +61,7 @@ export function Modal({
   restoreFocus?: boolean;
   dirty?: boolean;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
+  bodyClassName?: string;
 }) {
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   useEffect(() => {
@@ -149,7 +153,7 @@ export function Modal({
             {subHeader ? (
               <div className="shrink-0 border-b border-line bg-surface px-5 py-3.5 min-[560px]:px-6">{subHeader}</div>
             ) : null}
-            <div className="min-h-0 flex-1 overflow-auto px-5 py-5 min-[560px]:px-6">{children}</div>
+            <div className={cx("min-h-0 flex-1 overflow-auto px-5 py-5 min-[560px]:px-6", bodyClassName)}>{children}</div>
             {footer ? (
               <footer className="flex flex-wrap items-center justify-end gap-2 border-t border-line px-5 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] min-[560px]:px-6">
                 {typeof footer === "function" ? footer({ requestClose, dirty }) : footer}

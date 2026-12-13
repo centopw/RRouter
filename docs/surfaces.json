@@ -83,7 +83,8 @@
       ],
       "pages": [
         "models",
-        "routing/aliases"
+        "routing/aliases",
+        "routing/combos"
       ],
       "verbs": [
         "DELETE",
@@ -234,6 +235,7 @@
       ],
       "pages": [
         "models",
+        "routing/aliases",
         "routing/combos"
       ],
       "verbs": [
@@ -329,7 +331,7 @@
         "crates/rrouter-gateway/src/routes/egress.rs"
       ],
       "pages": [
-        "free-mode"
+        "routing/free-mode"
       ],
       "verbs": [
         "GET",
@@ -342,7 +344,7 @@
         "crates/rrouter-gateway/src/routes/egress.rs"
       ],
       "pages": [
-        "free-mode"
+        "routing/free-mode"
       ],
       "verbs": [
         "DELETE",
@@ -356,7 +358,7 @@
         "crates/rrouter-gateway/src/egress_deploy.rs"
       ],
       "pages": [
-        "free-mode"
+        "routing/free-mode"
       ],
       "verbs": [
         "POST"
@@ -368,7 +370,7 @@
         "crates/rrouter-gateway/src/routes/egress.rs"
       ],
       "pages": [
-        "free-mode"
+        "routing/free-mode"
       ],
       "verbs": [
         "POST"
@@ -380,7 +382,7 @@
         "crates/rrouter-gateway/src/routes/egress.rs"
       ],
       "pages": [
-        "free-mode"
+        "routing/free-mode"
       ],
       "verbs": [
         "POST"
@@ -586,6 +588,8 @@
       ],
       "pages": [
         "models",
+        "routing/aliases",
+        "routing/combos",
         "routing/presets"
       ],
       "verbs": [
@@ -600,6 +604,8 @@
       ],
       "pages": [
         "models",
+        "routing/aliases",
+        "routing/combos",
         "routing/presets"
       ],
       "verbs": [
@@ -678,7 +684,6 @@
         "capability/embeddings",
         "capability/rerank",
         "capability/search",
-        "free-mode",
         "models",
         "playground/chat",
         "playground/evals",
@@ -686,6 +691,7 @@
         "quickstart",
         "routing/aliases",
         "routing/combos",
+        "routing/free-mode",
         "routing/presets",
         "settings/runtime",
         "setup",
@@ -739,12 +745,11 @@
       ],
       "pages": [
         "access/keys",
-        "free-mode",
         "models",
         "playground/chat",
         "providers",
         "quickstart",
-        "routing/aliases",
+        "routing/free-mode",
         "routing/presets",
         "setup",
         "usage/overview",
@@ -3022,183 +3027,6 @@
       ],
       "tests": []
     },
-    "free-mode": {
-      "components": {
-        "ui/src/components/atoms/Badge.tsx": 2,
-        "ui/src/components/atoms/Button.tsx": 2,
-        "ui/src/components/atoms/Checkbox.tsx": 3,
-        "ui/src/components/atoms/CopyButton.tsx": 2,
-        "ui/src/components/atoms/CopyChip.tsx": 2,
-        "ui/src/components/atoms/CopyIconButton.tsx": 2,
-        "ui/src/components/atoms/Divider.tsx": 2,
-        "ui/src/components/atoms/Dot.tsx": 2,
-        "ui/src/components/atoms/FilterChip.tsx": 2,
-        "ui/src/components/atoms/Grid.tsx": 2,
-        "ui/src/components/atoms/Heading.tsx": 2,
-        "ui/src/components/atoms/IconButton.tsx": 2,
-        "ui/src/components/atoms/Inline.tsx": 2,
-        "ui/src/components/atoms/Input.tsx": 2,
-        "ui/src/components/atoms/Meter.tsx": 2,
-        "ui/src/components/atoms/SectionLabel.tsx": 2,
-        "ui/src/components/atoms/Segmented.tsx": 2,
-        "ui/src/components/atoms/Select.tsx": 2,
-        "ui/src/components/atoms/Stack.tsx": 2,
-        "ui/src/components/atoms/StatusPill.tsx": 2,
-        "ui/src/components/atoms/TabStrip.tsx": 2,
-        "ui/src/components/atoms/Text.tsx": 2,
-        "ui/src/components/atoms/Textarea.tsx": 2,
-        "ui/src/components/atoms/Toggle.tsx": 2,
-        "ui/src/components/atoms/layout.ts": 2,
-        "ui/src/components/atoms/typography.ts": 2,
-        "ui/src/components/atoms/useCopy.ts": 2,
-        "ui/src/components/molecules/AlertBanner.tsx": 2,
-        "ui/src/components/molecules/Card.tsx": 2,
-        "ui/src/components/molecules/CardFooter.tsx": 2,
-        "ui/src/components/molecules/CardHeader.tsx": 2,
-        "ui/src/components/molecules/ConfirmDialog.tsx": 2,
-        "ui/src/components/molecules/Disclosure.tsx": 2,
-        "ui/src/components/molecules/EmptyState.tsx": 2,
-        "ui/src/components/molecules/ErrorNote.tsx": 2,
-        "ui/src/components/molecules/Field.tsx": 2,
-        "ui/src/components/molecules/KpiTile.tsx": 1,
-        "ui/src/components/molecules/Modal.tsx": 2,
-        "ui/src/components/molecules/PageHeader.tsx": 2,
-        "ui/src/components/molecules/PageLayout.tsx": 2,
-        "ui/src/components/provider-icon.tsx": 2,
-        "ui/src/components/table.tsx": 2,
-        "ui/src/components/toast.tsx": 3,
-        "ui/src/components/ui.tsx": 1,
-        "ui/src/components/use-dialog-focus.ts": 3,
-        "ui/src/lib/api.ts": 2,
-        "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 4,
-        "ui/src/lib/format.ts": 2,
-        "ui/src/lib/free-mode-document.ts": 2,
-        "ui/src/lib/free-mode.ts": 2,
-        "ui/src/lib/http.ts": 3,
-        "ui/src/lib/model-ref.ts": 3,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/advanced-section.tsx": 1,
-        "ui/src/pages/free-mode/egress-section.tsx": 1,
-        "ui/src/pages/free-mode/fallback-card.tsx": 1,
-        "ui/src/pages/free-mode/hooks.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 1,
-        "ui/src/pages/free-mode/models-section.tsx": 1,
-        "ui/src/pages/free-mode/status-hero.tsx": 1,
-        "ui/src/pages/models/provider-labels.ts": 2
-      },
-      "docs": [
-        "docs/API.md",
-        "docs/CONFIG.md",
-        "docs/FREE_MODE.md",
-        "docs/ROUTING.md",
-        "docs/deploy/EGRESS.md"
-      ],
-      "endpoints": [
-        "/api/models/providers"
-      ],
-      "hooks": {
-        "useDiscoverFreeMode": [
-          "ui/src/pages/free-mode/advanced-section.tsx"
-        ],
-        "useFreeMode": [
-          "ui/src/pages/free-mode.tsx"
-        ],
-        "useImportFreeMode": [
-          "ui/src/pages/free-mode/advanced-section.tsx"
-        ],
-        "useIsAdmin": [
-          "ui/src/pages/free-mode/egress-section.tsx"
-        ],
-        "useModelProviders": [
-          "ui/src/pages/free-mode/models-section.tsx"
-        ],
-        "useTeardownFreeMode": [
-          "ui/src/pages/free-mode/advanced-section.tsx"
-        ]
-      },
-      "nav": "Free mode",
-      "page": "ui/src/pages/free-mode.tsx",
-      "route": "free-mode",
-      "screenshots": [],
-      "shared": [
-        "ui/src/components/atoms/Badge.tsx",
-        "ui/src/components/atoms/Button.tsx",
-        "ui/src/components/atoms/Checkbox.tsx",
-        "ui/src/components/atoms/CopyButton.tsx",
-        "ui/src/components/atoms/CopyChip.tsx",
-        "ui/src/components/atoms/CopyIconButton.tsx",
-        "ui/src/components/atoms/Divider.tsx",
-        "ui/src/components/atoms/Dot.tsx",
-        "ui/src/components/atoms/FilterChip.tsx",
-        "ui/src/components/atoms/Grid.tsx",
-        "ui/src/components/atoms/Heading.tsx",
-        "ui/src/components/atoms/IconButton.tsx",
-        "ui/src/components/atoms/Inline.tsx",
-        "ui/src/components/atoms/Input.tsx",
-        "ui/src/components/atoms/Meter.tsx",
-        "ui/src/components/atoms/SectionLabel.tsx",
-        "ui/src/components/atoms/Segmented.tsx",
-        "ui/src/components/atoms/Select.tsx",
-        "ui/src/components/atoms/Stack.tsx",
-        "ui/src/components/atoms/StatusPill.tsx",
-        "ui/src/components/atoms/TabStrip.tsx",
-        "ui/src/components/atoms/Text.tsx",
-        "ui/src/components/atoms/Textarea.tsx",
-        "ui/src/components/atoms/Toggle.tsx",
-        "ui/src/components/atoms/layout.ts",
-        "ui/src/components/atoms/typography.ts",
-        "ui/src/components/atoms/useCopy.ts",
-        "ui/src/components/molecules/AlertBanner.tsx",
-        "ui/src/components/molecules/Card.tsx",
-        "ui/src/components/molecules/CardFooter.tsx",
-        "ui/src/components/molecules/CardHeader.tsx",
-        "ui/src/components/molecules/ConfirmDialog.tsx",
-        "ui/src/components/molecules/Disclosure.tsx",
-        "ui/src/components/molecules/EmptyState.tsx",
-        "ui/src/components/molecules/ErrorNote.tsx",
-        "ui/src/components/molecules/Field.tsx",
-        "ui/src/components/molecules/KpiTile.tsx",
-        "ui/src/components/molecules/Modal.tsx",
-        "ui/src/components/molecules/PageHeader.tsx",
-        "ui/src/components/molecules/PageLayout.tsx",
-        "ui/src/components/provider-icon.tsx",
-        "ui/src/components/table.tsx",
-        "ui/src/components/toast.tsx",
-        "ui/src/components/ui.tsx",
-        "ui/src/components/use-dialog-focus.ts",
-        "ui/src/lib/api.ts",
-        "ui/src/lib/auth.ts",
-        "ui/src/lib/cx.ts",
-        "ui/src/lib/format.ts",
-        "ui/src/lib/free-mode-document.ts",
-        "ui/src/lib/free-mode.ts",
-        "ui/src/lib/http.ts",
-        "ui/src/lib/model-ref.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/advanced-section.tsx",
-        "ui/src/pages/free-mode/egress-section.tsx",
-        "ui/src/pages/free-mode/fallback-card.tsx",
-        "ui/src/pages/free-mode/hooks.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/free-mode/models-section.tsx",
-        "ui/src/pages/free-mode/status-hero.tsx",
-        "ui/src/pages/models/provider-labels.ts"
-      ],
-      "tests": [
-        "crates/rrouter-gateway/tests/egress_deploy.rs",
-        "crates/rrouter-gateway/tests/integration/auth.rs",
-        "crates/rrouter-gateway/tests/integration/combos.rs",
-        "crates/rrouter-gateway/tests/integration/connection_scope.rs",
-        "crates/rrouter-gateway/tests/integration/egress.rs",
-        "crates/rrouter-gateway/tests/integration/model_presets.rs",
-        "crates/rrouter-gateway/tests/integration/models.rs",
-        "ui/src/pages/free-mode/egress.test.ts",
-        "ui/tests/browser/dashboard.spec.ts",
-        "ui/tests/free-mode-document.test.ts",
-        "ui/tests/navigation.test.ts"
-      ]
-    },
     "invite/:token": {
       "components": {
         "ui/src/components/atoms/Badge.tsx": 2,
@@ -4773,7 +4601,6 @@
         "ui/src/components/atoms/layout.ts": 2,
         "ui/src/components/atoms/typography.ts": 2,
         "ui/src/components/atoms/useCopy.ts": 2,
-        "ui/src/components/model-select.tsx": 1,
         "ui/src/components/molecules/AlertBanner.tsx": 2,
         "ui/src/components/molecules/Card.tsx": 2,
         "ui/src/components/molecules/CardFooter.tsx": 2,
@@ -4787,46 +4614,53 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/route-preview.tsx": 1,
         "ui/src/components/table.tsx": 1,
+        "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/api.ts": 1,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 3,
+        "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/media.ts": 2,
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/price.ts": 2,
         "ui/src/pages/models/provider-labels.ts": 4
       },
       "docs": [
-        "docs/API.md",
-        "docs/FREE_MODE.md",
+        "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROUTING.md"
       ],
       "endpoints": [
         "/api/aliases",
-        "/api/models",
-        "/api/models/providers"
+        "/api/combos",
+        "/api/model-presets",
+        "/api/model-presets/*",
+        "/api/models"
       ],
       "hooks": {
         "useAliases": [
           "ui/src/pages/aliases.tsx"
         ],
-        "useModelProviders": [
-          "ui/src/components/model-select.tsx"
+        "useCombos": [
+          "ui/src/pages/aliases.tsx"
+        ],
+        "useFreeMode": [
+          "ui/src/pages/aliases.tsx"
         ],
         "useModels": [
-          "ui/src/components/model-select.tsx"
+          "ui/src/pages/aliases.tsx"
         ],
-        "useReducedMotion": [
-          "ui/src/components/model-select.tsx"
+        "usePresetIndex": [
+          "ui/src/components/route-preview.tsx"
+        ],
+        "usePresetLayout": [
+          "ui/src/components/route-preview.tsx"
         ]
       },
       "nav": "Aliases",
@@ -4862,7 +4696,6 @@
         "ui/src/components/atoms/layout.ts",
         "ui/src/components/atoms/typography.ts",
         "ui/src/components/atoms/useCopy.ts",
-        "ui/src/components/model-select.tsx",
         "ui/src/components/molecules/AlertBanner.tsx",
         "ui/src/components/molecules/Card.tsx",
         "ui/src/components/molecules/CardFooter.tsx",
@@ -4876,7 +4709,9 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/route-preview.tsx",
         "ui/src/components/table.tsx",
+        "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -4886,24 +4721,25 @@
         "ui/src/lib/free-mode-document.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/media.ts",
         "ui/src/lib/model-name.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/price.ts",
         "ui/src/pages/models/provider-labels.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
-        "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
+        "crates/rrouter-gateway/tests/proxy.rs",
+        "scripts/combo_smoke.py",
+        "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
-        "ui/tests/http.test.ts"
+        "ui/tests/http.test.ts",
+        "ui/tests/navigation.test.ts"
       ]
     },
     "routing/combos": {
@@ -4949,6 +4785,8 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/route-preview.tsx": 1,
+        "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -4969,15 +4807,30 @@
         "docs/ROUTING.md"
       ],
       "endpoints": [
+        "/api/aliases",
         "/api/combos",
+        "/api/model-presets",
+        "/api/model-presets/*",
         "/api/models"
       ],
       "hooks": {
+        "useAliases": [
+          "ui/src/pages/combos.tsx"
+        ],
         "useCombos": [
+          "ui/src/pages/combos.tsx"
+        ],
+        "useFreeMode": [
           "ui/src/pages/combos.tsx"
         ],
         "useModels": [
           "ui/src/pages/combos.tsx"
+        ],
+        "usePresetIndex": [
+          "ui/src/components/route-preview.tsx"
+        ],
+        "usePresetLayout": [
+          "ui/src/components/route-preview.tsx"
         ]
       },
       "nav": "Combos",
@@ -5026,6 +4879,8 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/route-preview.tsx",
+        "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -5043,14 +4898,190 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
+        "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
+        "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/http.test.ts",
+        "ui/tests/navigation.test.ts"
+      ]
+    },
+    "routing/free-mode": {
+      "components": {
+        "ui/src/components/atoms/Badge.tsx": 2,
+        "ui/src/components/atoms/Button.tsx": 2,
+        "ui/src/components/atoms/Checkbox.tsx": 3,
+        "ui/src/components/atoms/CopyButton.tsx": 2,
+        "ui/src/components/atoms/CopyChip.tsx": 2,
+        "ui/src/components/atoms/CopyIconButton.tsx": 2,
+        "ui/src/components/atoms/Divider.tsx": 2,
+        "ui/src/components/atoms/Dot.tsx": 2,
+        "ui/src/components/atoms/FilterChip.tsx": 2,
+        "ui/src/components/atoms/Grid.tsx": 2,
+        "ui/src/components/atoms/Heading.tsx": 2,
+        "ui/src/components/atoms/IconButton.tsx": 2,
+        "ui/src/components/atoms/Inline.tsx": 2,
+        "ui/src/components/atoms/Input.tsx": 2,
+        "ui/src/components/atoms/Meter.tsx": 2,
+        "ui/src/components/atoms/SectionLabel.tsx": 2,
+        "ui/src/components/atoms/Segmented.tsx": 2,
+        "ui/src/components/atoms/Select.tsx": 2,
+        "ui/src/components/atoms/Stack.tsx": 2,
+        "ui/src/components/atoms/StatusPill.tsx": 2,
+        "ui/src/components/atoms/TabStrip.tsx": 2,
+        "ui/src/components/atoms/Text.tsx": 2,
+        "ui/src/components/atoms/Textarea.tsx": 2,
+        "ui/src/components/atoms/Toggle.tsx": 2,
+        "ui/src/components/atoms/layout.ts": 2,
+        "ui/src/components/atoms/typography.ts": 2,
+        "ui/src/components/atoms/useCopy.ts": 2,
+        "ui/src/components/molecules/AlertBanner.tsx": 2,
+        "ui/src/components/molecules/Card.tsx": 2,
+        "ui/src/components/molecules/CardFooter.tsx": 2,
+        "ui/src/components/molecules/CardHeader.tsx": 2,
+        "ui/src/components/molecules/ConfirmDialog.tsx": 2,
+        "ui/src/components/molecules/Disclosure.tsx": 2,
+        "ui/src/components/molecules/EmptyState.tsx": 2,
+        "ui/src/components/molecules/ErrorNote.tsx": 2,
+        "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/KpiTile.tsx": 1,
+        "ui/src/components/molecules/Modal.tsx": 2,
+        "ui/src/components/molecules/PageHeader.tsx": 2,
+        "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/provider-icon.tsx": 2,
+        "ui/src/components/table.tsx": 2,
+        "ui/src/components/toast.tsx": 3,
+        "ui/src/components/ui.tsx": 1,
+        "ui/src/components/use-dialog-focus.ts": 3,
+        "ui/src/lib/api.ts": 2,
+        "ui/src/lib/auth.ts": 2,
+        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/format.ts": 2,
+        "ui/src/lib/free-mode-document.ts": 2,
+        "ui/src/lib/free-mode.ts": 2,
+        "ui/src/lib/http.ts": 3,
+        "ui/src/lib/model-ref.ts": 3,
+        "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/free-mode/advanced-section.tsx": 1,
+        "ui/src/pages/free-mode/egress-section.tsx": 1,
+        "ui/src/pages/free-mode/fallback-card.tsx": 1,
+        "ui/src/pages/free-mode/hooks.ts": 1,
+        "ui/src/pages/free-mode/model.ts": 1,
+        "ui/src/pages/free-mode/models-section.tsx": 1,
+        "ui/src/pages/free-mode/status-hero.tsx": 1,
+        "ui/src/pages/models/provider-labels.ts": 2
+      },
+      "docs": [
+        "docs/API.md",
+        "docs/FREE_MODE.md"
+      ],
+      "endpoints": [
+        "/api/models/providers"
+      ],
+      "hooks": {
+        "useDiscoverFreeMode": [
+          "ui/src/pages/free-mode/advanced-section.tsx"
+        ],
+        "useFreeMode": [
+          "ui/src/pages/free-mode.tsx"
+        ],
+        "useImportFreeMode": [
+          "ui/src/pages/free-mode/advanced-section.tsx"
+        ],
+        "useIsAdmin": [
+          "ui/src/pages/free-mode/egress-section.tsx"
+        ],
+        "useModelProviders": [
+          "ui/src/pages/free-mode/models-section.tsx"
+        ],
+        "useTeardownFreeMode": [
+          "ui/src/pages/free-mode/advanced-section.tsx"
+        ]
+      },
+      "nav": "Free mode",
+      "page": "ui/src/pages/free-mode.tsx",
+      "route": "routing/free-mode",
+      "screenshots": [],
+      "shared": [
+        "ui/src/components/atoms/Badge.tsx",
+        "ui/src/components/atoms/Button.tsx",
+        "ui/src/components/atoms/Checkbox.tsx",
+        "ui/src/components/atoms/CopyButton.tsx",
+        "ui/src/components/atoms/CopyChip.tsx",
+        "ui/src/components/atoms/CopyIconButton.tsx",
+        "ui/src/components/atoms/Divider.tsx",
+        "ui/src/components/atoms/Dot.tsx",
+        "ui/src/components/atoms/FilterChip.tsx",
+        "ui/src/components/atoms/Grid.tsx",
+        "ui/src/components/atoms/Heading.tsx",
+        "ui/src/components/atoms/IconButton.tsx",
+        "ui/src/components/atoms/Inline.tsx",
+        "ui/src/components/atoms/Input.tsx",
+        "ui/src/components/atoms/Meter.tsx",
+        "ui/src/components/atoms/SectionLabel.tsx",
+        "ui/src/components/atoms/Segmented.tsx",
+        "ui/src/components/atoms/Select.tsx",
+        "ui/src/components/atoms/Stack.tsx",
+        "ui/src/components/atoms/StatusPill.tsx",
+        "ui/src/components/atoms/TabStrip.tsx",
+        "ui/src/components/atoms/Text.tsx",
+        "ui/src/components/atoms/Textarea.tsx",
+        "ui/src/components/atoms/Toggle.tsx",
+        "ui/src/components/atoms/layout.ts",
+        "ui/src/components/atoms/typography.ts",
+        "ui/src/components/atoms/useCopy.ts",
+        "ui/src/components/molecules/AlertBanner.tsx",
+        "ui/src/components/molecules/Card.tsx",
+        "ui/src/components/molecules/CardFooter.tsx",
+        "ui/src/components/molecules/CardHeader.tsx",
+        "ui/src/components/molecules/ConfirmDialog.tsx",
+        "ui/src/components/molecules/Disclosure.tsx",
+        "ui/src/components/molecules/EmptyState.tsx",
+        "ui/src/components/molecules/ErrorNote.tsx",
+        "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/KpiTile.tsx",
+        "ui/src/components/molecules/Modal.tsx",
+        "ui/src/components/molecules/PageHeader.tsx",
+        "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/provider-icon.tsx",
+        "ui/src/components/table.tsx",
+        "ui/src/components/toast.tsx",
+        "ui/src/components/ui.tsx",
+        "ui/src/components/use-dialog-focus.ts",
+        "ui/src/lib/api.ts",
+        "ui/src/lib/auth.ts",
+        "ui/src/lib/cx.ts",
+        "ui/src/lib/format.ts",
+        "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode.ts",
+        "ui/src/lib/http.ts",
+        "ui/src/lib/model-ref.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/free-mode/advanced-section.tsx",
+        "ui/src/pages/free-mode/egress-section.tsx",
+        "ui/src/pages/free-mode/fallback-card.tsx",
+        "ui/src/pages/free-mode/hooks.ts",
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/free-mode/models-section.tsx",
+        "ui/src/pages/free-mode/status-hero.tsx",
+        "ui/src/pages/models/provider-labels.ts"
+      ],
+      "tests": [
+        "crates/rrouter-gateway/tests/egress_deploy.rs",
+        "crates/rrouter-gateway/tests/integration/auth.rs",
+        "crates/rrouter-gateway/tests/integration/combos.rs",
+        "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/egress.rs",
+        "crates/rrouter-gateway/tests/integration/model_presets.rs",
+        "crates/rrouter-gateway/tests/integration/models.rs",
+        "ui/src/pages/free-mode/egress.test.ts",
+        "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/free-mode-document.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -5244,6 +5275,7 @@
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/http.test.ts",
+        "ui/tests/navigation.test.ts",
         "ui/tests/provider-currency.test.ts"
       ]
     },

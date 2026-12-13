@@ -36,6 +36,10 @@ pub enum RouteStep {
         to: String,
         reason: &'static str,
     },
+    FreePool {
+        reference: String,
+        models: Vec<String>,
+    },
 }
 
 impl RouteStep {
@@ -49,6 +53,9 @@ impl RouteStep {
             Self::Alias { name, target } => format!("alias {name} -> {target}"),
             Self::Fallback { from, to, reason } => {
                 format!("fallback {from} -> {to} ({reason})")
+            }
+            Self::FreePool { reference, models } => {
+                format!("free pool {reference}: {}", models.join(", "))
             }
         }
     }

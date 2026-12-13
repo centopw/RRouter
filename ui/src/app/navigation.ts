@@ -1,6 +1,6 @@
 import {
   ArrowsSplit, ChartLineUp, ChatCircleText, Cube, Funnel, GearSix, Heartbeat,
-  Key, Lightning, ListBullets, MagnifyingGlass, Plugs, RocketLaunch,
+  Key, ListBullets, MagnifyingGlass, Plugs, RocketLaunch,
   Scroll, Shield, SlidersHorizontal, SortAscending, SquaresFour, User, UsersThree, WebhooksLogo, type Icon,
 } from "@phosphor-icons/react";
 
@@ -20,6 +20,7 @@ const SECTIONS = {
     { to: "/routing/presets", label: "Presets", adminOnly: true },
     { to: "/routing/combos", label: "Combos", adminOnly: true },
     { to: "/routing/aliases", label: "Aliases", adminOnly: true },
+    { to: "/routing/free-mode", label: "Free mode", adminOnly: true },
     { to: "/routing/topology", label: "Topology" },
   ],
   settings: [
@@ -67,7 +68,6 @@ const GROUPS: NavGroup[] = [
     leaves: [
       { to: "/quickstart", label: "Quick start", icon: RocketLaunch },
       { to: "/playground", label: "Playground", icon: ChatCircleText, section: "playground" },
-      { to: "/free-mode", label: "Free mode", icon: Lightning, adminOnly: true },
       { to: "/routing", label: "Presets & combos", icon: ArrowsSplit, section: "routing" },
       { to: "/compression", label: "Compression", icon: Funnel, adminOnly: true },
       { to: "/capability/search", label: "Search", icon: MagnifyingGlass, adminOnly: true },

@@ -131,7 +131,7 @@ export const router = createBrowserRouter(
             },
             { path: "models", element: <Models /> },
             { path: "providers", element: <Providers /> },
-            { path: "free-mode", element: <RequireAdmin><FreeMode /></RequireAdmin> },
+            { path: "free-mode", element: <Legacy to="/routing/free-mode" /> },
             { path: "quickstart", element: <QuickStart /> },
             {
               path: "routing",
@@ -144,6 +144,7 @@ export const router = createBrowserRouter(
                 { path: "presets", element: <RequireAdmin><Presets /></RequireAdmin> },
                 { path: "aliases", element: <RequireAdmin><Aliases /></RequireAdmin> },
                 { path: "combos", element: <RequireAdmin><Combos /></RequireAdmin> },
+                { path: "free-mode", element: <RequireAdmin><FreeMode /></RequireAdmin> },
                 { path: "topology", element: <Topology /> },
               ],
             },

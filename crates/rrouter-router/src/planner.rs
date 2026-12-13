@@ -1,5 +1,7 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::hash::Hash;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::{Duration, Instant};
@@ -76,6 +78,8 @@ const COMBO_PREFIX: &str = "combo:";
 const FREE_REF: &str = "free";
 const FREE_PREFIX: &str = "free:";
 const FREE_MODEL_PREFIX: &str = "free/";
+
+pub const MAX_RESOLUTION_DEPTH: usize = 8;
 
 const DEFAULT_FREE_ATTEMPTS: usize = 8;
 
@@ -223,6 +227,104 @@ struct FreeTarget {
 struct FreePlan {
     targets: Vec<FreeTarget>,
     knobs: FreeKnobs,
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedTarget {
+    provider: String,
+    model: String,
+    explicit: bool,
+    free: bool,
+    public_catalog: bool,
+}
+
+struct ResolutionState {
+    route: Vec<RouteStep>,
+    dispatched: String,
+    free_knobs: Option<FreeKnobs>,
+    free_targets: Vec<FreeTarget>,
+    top_combo_start: Option<usize>,
+    top_combo_assigned: bool,
+    visited: Vec<String>,
+}
+
+fn is_free_ref(entry: &str) -> bool {
+    entry == FREE_REF || entry.starts_with(FREE_PREFIX) || entry.starts_with(FREE_MODEL_PREFIX)
+}
+
+fn has_explicit_routing_prefix(entry: &str) -> bool {
+    entry.starts_with(FREE_PREFIX)
+        || entry.starts_with(FREE_MODEL_PREFIX)
+        || entry.starts_with(COMBO_PREFIX)
+}
+
+pub fn validate_route_graph(
+    start: &str,
+    aliases: &[rrouter_store::ModelAlias],
+    combos: &[rrouter_store::Combo],
+) -> Result<()> {
+    let mut visited = Vec::new();
+    validate_route_node(start, aliases, combos, 0, &mut visited)
+}
+
+fn validate_route_node(
+    entry: &str,
+    aliases: &[rrouter_store::ModelAlias],
+    combos: &[rrouter_store::Combo],
+    depth: usize,
+    visited: &mut Vec<String>,
+) -> Result<()> {
+    if is_free_ref(entry) {
+        return Ok(());
+    }
+    if let Some(alias) = aliases.iter().find(|a| a.alias == entry) {
+        if visited.iter().any(|seen| seen == &alias.alias) {
+            return Ok(());
+        }
+        if depth >= MAX_RESOLUTION_DEPTH {
+            let mut path = visited.clone();
+            path.push(alias.alias.clone());
+            return Err(Error::BadRequest(format!(
+                "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
+                path.join(" -> ")
+            )));
+        }
+        visited.push(alias.alias.clone());
+        let result = validate_route_node(&alias.target, aliases, combos, depth + 1, visited);
+        visited.pop();
+        return result;
+    }
+    let combo_name = entry.strip_prefix(COMBO_PREFIX).unwrap_or(entry);
+    if let Some(combo) = combos.iter().find(|c| c.name == combo_name) {
+        if visited.iter().any(|seen| seen == &combo.name) {
+            return Ok(());
+        }
+        if depth >= MAX_RESOLUTION_DEPTH {
+            let mut path = visited.clone();
+            path.push(combo.name.clone());
+            return Err(Error::BadRequest(format!(
+                "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
+                path.join(" -> ")
+            )));
+        }
+        visited.push(combo.name.clone());
+        for member in &combo.models {
+            if let Err(err) = validate_route_node(member, aliases, combos, depth + 1, visited) {
+                visited.pop();
+                return Err(err);
+            }
+        }
+        if combo.strategy == rrouter_store::ComboStrategy::Smart {
+            if let Some(router) = combo.router_model.as_deref() {
+                if let Err(err) = validate_route_node(router, aliases, combos, depth + 1, visited) {
+                    visited.pop();
+                    return Err(err);
+                }
+            }
+        }
+        visited.pop();
+    }
+    Ok(())
 }
 
 fn no_route(model: &str, detail: impl Into<String>) -> Error {
@@ -1178,35 +1280,31 @@ impl Planner {
             }
         }
 
-        let free = self
-            .free_targets(store, &connections, model, providers)
-            .await?;
-        let pool = free.as_ref().map(|plan| {
-            plan.targets
-                .iter()
-                .map(|target| (target.provider.clone(), target.model.clone(), true))
-                .collect::<Vec<(String, String, bool)>>()
-        });
-        let mut route: Vec<RouteStep> = Vec::new();
-        let mut dispatched = model.to_string();
-        let targets = match pool {
-            Some(targets) => targets,
-            None => {
-                self.targets(
-                    catalog,
-                    store,
-                    &config,
-                    model,
-                    aliases,
-                    req.combo_start,
-                    providers,
-                    req.default_group,
-                    &mut route,
-                    &mut dispatched,
-                )
-                .await?
-            }
+        let mut state = ResolutionState {
+            route: Vec::new(),
+            dispatched: model.to_string(),
+            free_knobs: None,
+            free_targets: Vec::new(),
+            top_combo_start: req.combo_start,
+            top_combo_assigned: false,
+            visited: Vec::new(),
         };
+        let targets = self
+            .resolve_ref(
+                catalog,
+                store,
+                &config,
+                &connections,
+                model,
+                aliases,
+                providers,
+                req.default_group,
+                0,
+                &mut state,
+            )
+            .await?;
+        let route = state.route;
+        let dispatched = state.dispatched;
         if targets.is_empty() {
             let trail = route_summary(&route);
             return Err(Error::NoRoute {
@@ -1224,10 +1322,10 @@ impl Planner {
 
         let active: Vec<&Connection> = connections.iter().filter(|c| c.is_active).collect();
 
-        let mut expanded: Vec<(String, String)> = Vec::with_capacity(targets.len());
-        for (provider, model_id, explicit) in targets {
-            if explicit || catalog.is_known(&model_id) {
-                expanded.push((provider, model_id));
+        let mut expanded: Vec<ResolvedTarget> = Vec::with_capacity(targets.len());
+        for target in targets {
+            if target.explicit || target.free || catalog.is_known(&target.model) {
+                expanded.push(target);
                 continue;
             }
             let mut seen_providers: Vec<&str> = Vec::with_capacity(active.len());
@@ -1236,27 +1334,37 @@ impl Planner {
                     seen_providers.push(conn.provider.as_str());
                 }
             }
-            expanded.extend(
-                seen_providers
-                    .into_iter()
-                    .map(|p| (p.to_string(), model_id.clone())),
-            );
+            expanded.extend(seen_providers.into_iter().map(|p| ResolvedTarget {
+                provider: p.to_string(),
+                model: target.model.clone(),
+                explicit: false,
+                free: false,
+                public_catalog: false,
+            }));
         }
         let targets = expanded;
         let disabled: std::collections::HashSet<&str> =
             disabled.iter().map(String::as_str).collect();
 
-        let mut seen_pairs: Vec<(&str, &str)> = Vec::with_capacity(targets.len());
-        for (provider, model_id) in &targets {
-            let pair = (provider.as_str(), model_id.as_str());
-            if !seen_pairs.contains(&pair) {
-                seen_pairs.push(pair);
+        let mut seen_pairs: Vec<(&str, &str, bool, bool)> = Vec::with_capacity(targets.len());
+        for target in &targets {
+            if let Some(existing) = seen_pairs.iter_mut().find(|(p, m, f, _)| {
+                *p == target.provider.as_str() && *m == target.model.as_str() && *f == target.free
+            }) {
+                existing.3 |= target.public_catalog;
+            } else {
+                seen_pairs.push((
+                    target.provider.as_str(),
+                    target.model.as_str(),
+                    target.free,
+                    target.public_catalog,
+                ));
             }
         }
 
         let mut excluded: Vec<String> = Vec::new();
-        let mut admitted: Vec<(&str, &str)> = Vec::with_capacity(seen_pairs.len());
-        for (provider, model_id) in seen_pairs {
+        let mut admitted: Vec<(&str, &str, bool, bool)> = Vec::with_capacity(seen_pairs.len());
+        for (provider, model_id, is_free, is_public_catalog) in seen_pairs {
             if let Some(reason) =
                 policy_reason(store, &config, req.policy, provider, model_id).await
             {
@@ -1271,7 +1379,7 @@ impl Planner {
                     continue;
                 }
             }
-            admitted.push((provider, model_id));
+            admitted.push((provider, model_id, is_free, is_public_catalog));
         }
         if admitted.is_empty() {
             if req.allowed_models.is_some() {
@@ -1294,16 +1402,15 @@ impl Planner {
         }
         let seen_pairs = admitted;
 
-        let seen_pairs = if free.is_none()
-            && seen_pairs
-                .iter()
-                .any(|(provider, _)| *provider == "opencode-go")
+        let seen_pairs = if seen_pairs
+            .iter()
+            .any(|(provider, _, is_free, _)| !*is_free && *provider == "opencode-go")
         {
             let free_rows = store.list_free_models().await?;
             let mut filtered = Vec::with_capacity(seen_pairs.len());
             let mut zen_only_rejected: Vec<String> = Vec::new();
-            for (provider, model_id) in seen_pairs {
-                if provider == "opencode-go" {
+            for (provider, model_id, is_free, is_public_catalog) in seen_pairs {
+                if !is_free && provider == "opencode-go" {
                     let is_zen_free = free_rows.iter().any(|row| {
                         row.provider == "opencode"
                             && row.model == model_id
@@ -1322,7 +1429,7 @@ impl Planner {
                         continue;
                     }
                 }
-                filtered.push((provider, model_id));
+                filtered.push((provider, model_id, is_free, is_public_catalog));
             }
             if filtered.is_empty() && !zen_only_rejected.is_empty() {
                 return Err(Error::NoRoute {
@@ -1353,25 +1460,19 @@ impl Planner {
         };
         let busy = self.busy.snapshot();
         let mut candidates = Vec::with_capacity(active.len());
+        let mut free_keys: HashSet<(String, String, Uuid)> = HashSet::new();
         let offset = affinity.unwrap_or_else(|| self.next_offset());
         let target_count = seen_pairs.len();
-        let free_accounts = free.is_some();
-        let default_rpm = free.as_ref().and_then(|plan| plan.knobs.per_account_rpm);
-        let public_pairs: HashSet<(&str, &str)> = free
+        let all_free = !seen_pairs.is_empty() && seen_pairs.iter().all(|(_, _, f, _)| *f);
+        let default_rpm = state
+            .free_knobs
             .as_ref()
-            .map(|plan| {
-                plan.targets
-                    .iter()
-                    .filter(|target| target.public_catalog)
-                    .map(|target| (target.provider.as_str(), target.model.as_str()))
-                    .collect()
-            })
-            .unwrap_or_default();
-        for &(provider, model_id) in &seen_pairs {
+            .and_then(|knobs| knobs.per_account_rpm);
+        for &(provider, model_id, free_accounts, public_catalog) in &seen_pairs {
             if disabled.contains(model_id) {
                 continue;
             }
-            let is_public_free = free_accounts && public_pairs.contains(&(provider, model_id));
+            let is_public_free = free_accounts && public_catalog;
             let mut matching: Vec<&Connection> = active
                 .iter()
                 .copied()
@@ -1388,6 +1489,11 @@ impl Planner {
             };
             if matching.is_empty() && normal_public.is_empty() {
                 if is_public_free && supports_anonymous_free(provider) {
+                    free_keys.insert((
+                        provider.to_string(),
+                        model_id.to_string(),
+                        ANONYMOUS_CONNECTION,
+                    ));
                     candidates.push(Candidate {
                         provider: provider.to_string(),
                         model: model_id.to_string(),
@@ -1431,6 +1537,9 @@ impl Planner {
             order_group(&mut matching);
             order_group(&mut normal_public);
             for conn in matching.into_iter().chain(normal_public) {
+                if free_accounts {
+                    free_keys.insert((provider.to_string(), model_id.to_string(), conn.id));
+                }
                 candidates.push(Candidate {
                     provider: provider.to_string(),
                     model: model_id.to_string(),
@@ -1441,9 +1550,13 @@ impl Planner {
             }
         }
 
-        let price_first = match &free {
-            Some(plan) => plan.knobs.prefer == FreePrefer::Cheapest,
-            None => strategy == Strategy::Cheapest,
+        let price_first = if all_free {
+            state
+                .free_knobs
+                .as_ref()
+                .is_some_and(|knobs| knobs.prefer == FreePrefer::Cheapest)
+        } else {
+            strategy == Strategy::Cheapest
         };
         if price_first {
             candidates = cheapest_order(store, &config, candidates).await;
@@ -1457,9 +1570,9 @@ impl Planner {
             };
             let via = route_summary(&route).map(|trail| format!(" (resolved through {trail})"));
             let via = via.as_deref().unwrap_or("");
-            let detail = if let Some(plan) = &free {
-                let resolved: Vec<String> = plan
-                    .targets
+            let detail = if all_free && !state.free_targets.is_empty() {
+                let resolved: Vec<String> = state
+                    .free_targets
                     .iter()
                     .map(|target| format!("{}/{}", target.provider, target.model))
                     .collect();
@@ -1473,7 +1586,7 @@ impl Planner {
             } else if let Some(team) = team {
                 let resolved: Vec<String> = seen_pairs
                     .iter()
-                    .map(|(provider, model_id)| format!("{provider}/{model_id}"))
+                    .map(|(provider, model_id, _, _)| format!("{provider}/{model_id}"))
                     .collect();
                 format!(
                     "team {team} has no eligible connection for {model}: resolved to {} \
@@ -1555,19 +1668,23 @@ impl Planner {
                 }
             }
         }
-        let leased = match &free {
-            Some(plan) if plan.knobs.prefer == FreePrefer::Spread => None,
-            Some(plan) => affinity
-                .and_then(|aff| self.lookup_lease(aff, &dispatched, team))
-                .filter(|id| {
-                    let rpm = connections
-                        .iter()
-                        .find(|c| c.id == *id)
-                        .and_then(|c| c.credentials.free_rpm)
-                        .or(plan.knobs.per_account_rpm);
-                    self.free.admit(*id, rpm)
-                }),
-            None => affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team)),
+        let leased = if all_free {
+            match &state.free_knobs {
+                Some(knobs) if knobs.prefer == FreePrefer::Spread => None,
+                Some(knobs) => affinity
+                    .and_then(|aff| self.lookup_lease(aff, &dispatched, team))
+                    .filter(|id| {
+                        let rpm = connections
+                            .iter()
+                            .find(|c| c.id == *id)
+                            .and_then(|c| c.credentials.free_rpm)
+                            .or(knobs.per_account_rpm);
+                        self.free.admit(*id, rpm)
+                    }),
+                None => affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team)),
+            }
+        } else {
+            affinity.and_then(|aff| self.lookup_lease(aff, &dispatched, team))
         };
         if let Some(leased_id) = leased {
             promote_leased(&mut candidates, leased_id);
@@ -1603,10 +1720,31 @@ impl Planner {
             }
         }
 
-        if let Some(plan) = &free {
-            candidates.truncate(plan.knobs.max_attempts);
+        if let Some(knobs) = &state.free_knobs {
+            let mut free_seen = 0usize;
+            candidates.retain(|candidate| {
+                let is_free = free_keys.contains(&(
+                    candidate.provider.clone(),
+                    candidate.model.clone(),
+                    candidate.connection,
+                ));
+                if !is_free {
+                    return true;
+                }
+                if free_seen < knobs.max_attempts {
+                    free_seen += 1;
+                    true
+                } else {
+                    false
+                }
+            });
             if let Some(head) = candidates.first() {
-                if !is_anonymous_connection(head.connection) {
+                let head_is_free = free_keys.contains(&(
+                    head.provider.clone(),
+                    head.model.clone(),
+                    head.connection,
+                ));
+                if head_is_free && !is_anonymous_connection(head.connection) {
                     self.free.note(head.connection);
                 }
             }
@@ -1959,66 +2097,170 @@ impl Planner {
     }
 
     #[allow(clippy::too_many_arguments)]
-    async fn targets(
-        &self,
-        catalog: &Catalog,
-        store: &Store,
-        config: &ConfigSnapshot,
-        model: &str,
-        aliases: &[rrouter_store::ModelAlias],
-        combo_start: Option<usize>,
-        providers: &RuntimeProviders,
-        default_group: Option<&str>,
-        route: &mut Vec<RouteStep>,
-        dispatched: &mut String,
-    ) -> Result<Vec<(String, String, bool)>> {
-        let mut current = model.to_string();
-
-        if let Some(alias) = aliases.iter().find(|a| a.alias == current) {
-            route.push(RouteStep::Alias {
-                name: alias.alias.clone(),
-                target: alias.target.clone(),
-            });
-            current = alias.target.clone();
-        }
-
-        let combo_name = current.strip_prefix(COMBO_PREFIX).unwrap_or(&current);
-        if let Some(combo) = config.combo(store, combo_name).await? {
-            current = combo.name.clone();
-            dispatched.clone_from(&current);
-            route.push(RouteStep::Combo {
-                name: combo.name.clone(),
-                strategy: combo.strategy.as_str(),
-                models: combo.models.clone(),
-            });
-            let mut out = Vec::with_capacity(combo.models.len());
-            let mut inner_aliases: HashMap<&str, &str> = HashMap::with_capacity(aliases.len());
-            for a in aliases {
-                inner_aliases.insert(a.alias.as_str(), a.target.as_str());
+    fn resolve_ref<'a>(
+        &'a self,
+        catalog: &'a Catalog,
+        store: &'a Store,
+        config: &'a ConfigSnapshot,
+        connections: &'a [Connection],
+        entry: &'a str,
+        aliases: &'a [rrouter_store::ModelAlias],
+        providers: &'a RuntimeProviders,
+        default_group: Option<&'a str>,
+        depth: usize,
+        state: &'a mut ResolutionState,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<ResolvedTarget>>> + Send + 'a>> {
+        Box::pin(async move {
+            if is_free_ref(entry) {
+                let Some(plan) = self
+                    .free_targets(store, connections, entry, providers)
+                    .await?
+                else {
+                    return Err(no_route(
+                        entry,
+                        format!("free reference {entry} could not be resolved"),
+                    ));
+                };
+                state.route.push(RouteStep::FreePool {
+                    reference: entry.to_string(),
+                    models: plan
+                        .targets
+                        .iter()
+                        .map(|target| format!("{}/{}", target.provider, target.model))
+                        .collect(),
+                });
+                if state.free_knobs.is_none() {
+                    state.free_knobs = Some(plan.knobs);
+                }
+                let out = plan
+                    .targets
+                    .iter()
+                    .map(|target| ResolvedTarget {
+                        provider: target.provider.clone(),
+                        model: target.model.clone(),
+                        explicit: true,
+                        free: true,
+                        public_catalog: target.public_catalog,
+                    })
+                    .collect();
+                state.free_targets.extend(plan.targets);
+                return Ok(out);
             }
-            let mut models = combo.models.clone();
-            if !models.is_empty() {
-                let start = combo_start.unwrap_or(0) % models.len();
-                models.rotate_left(start);
-            }
-            for entry in &models {
-                let resolved = inner_aliases
-                    .get(entry.as_str())
-                    .copied()
-                    .unwrap_or(entry.as_str());
-                out.extend(
-                    self.expand_entry_resolved(catalog, store, resolved, providers, None)
-                        .await?,
-                );
-            }
-            return Ok(out);
-        }
-        if current.starts_with(COMBO_PREFIX) {
-            return Err(Error::NotFound(format!("combo {}", combo_name)));
-        }
 
-        self.expand_entry_resolved(catalog, store, &current, providers, default_group)
-            .await
+            if let Some(alias) = aliases.iter().find(|a| a.alias == entry) {
+                if !state.visited.iter().any(|seen| seen == &alias.alias) {
+                    if depth >= MAX_RESOLUTION_DEPTH {
+                        let mut path = state.visited.clone();
+                        path.push(alias.alias.clone());
+                        return Err(Error::BadRequest(format!(
+                            "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
+                            path.join(" -> ")
+                        )));
+                    }
+                    state.route.push(RouteStep::Alias {
+                        name: alias.alias.clone(),
+                        target: alias.target.clone(),
+                    });
+                    state.visited.push(alias.alias.clone());
+                    let result = self
+                        .resolve_ref(
+                            catalog,
+                            store,
+                            config,
+                            connections,
+                            &alias.target,
+                            aliases,
+                            providers,
+                            default_group,
+                            depth + 1,
+                            state,
+                        )
+                        .await;
+                    state.visited.pop();
+                    return result;
+                }
+            }
+
+            let combo_name = entry.strip_prefix(COMBO_PREFIX).unwrap_or(entry);
+            let combo = config.combo(store, combo_name).await?;
+            let revisited_combo = combo
+                .as_ref()
+                .is_some_and(|combo| state.visited.iter().any(|seen| seen == &combo.name));
+            if let Some(combo) = combo.filter(|_| !revisited_combo) {
+                if depth >= MAX_RESOLUTION_DEPTH {
+                    let mut path = state.visited.clone();
+                    path.push(combo.name.clone());
+                    return Err(Error::BadRequest(format!(
+                        "route resolution exceeded maximum depth of {MAX_RESOLUTION_DEPTH} hops: {}",
+                        path.join(" -> ")
+                    )));
+                }
+                let is_top_combo = !state.top_combo_assigned;
+                if is_top_combo {
+                    state.top_combo_assigned = true;
+                    state.dispatched.clone_from(&combo.name);
+                }
+                state.route.push(RouteStep::Combo {
+                    name: combo.name.clone(),
+                    strategy: combo.strategy.as_str(),
+                    models: combo.models.clone(),
+                });
+                let mut models = combo.models.clone();
+                let start = if is_top_combo {
+                    state.top_combo_start.take()
+                } else {
+                    None
+                };
+                if !models.is_empty() {
+                    let rotate_by = start.unwrap_or(0) % models.len();
+                    models.rotate_left(rotate_by);
+                }
+                state.visited.push(combo.name.clone());
+                let mut out = Vec::with_capacity(models.len());
+                for member in &models {
+                    match self
+                        .resolve_ref(
+                            catalog,
+                            store,
+                            config,
+                            connections,
+                            member,
+                            aliases,
+                            providers,
+                            default_group,
+                            depth + 1,
+                            state,
+                        )
+                        .await
+                    {
+                        Ok(resolved) => out.extend(resolved),
+                        Err(err) => {
+                            state.visited.pop();
+                            return Err(err);
+                        }
+                    }
+                }
+                state.visited.pop();
+                return Ok(out);
+            }
+            if entry.starts_with(COMBO_PREFIX) && !revisited_combo {
+                return Err(Error::NotFound(format!("combo {}", combo_name)));
+            }
+
+            let expanded = self
+                .expand_entry_resolved(catalog, store, entry, providers, default_group)
+                .await?;
+            Ok(expanded
+                .into_iter()
+                .map(|(provider, model, explicit)| ResolvedTarget {
+                    provider,
+                    model,
+                    explicit,
+                    free: false,
+                    public_catalog: false,
+                })
+                .collect())
+        })
     }
 
     async fn expand_entry_resolved(
@@ -2114,6 +2356,10 @@ impl Planner {
                 .into_iter()
                 .map(|m| (m.provider, m.id, false))
                 .collect();
+        }
+
+        if has_explicit_routing_prefix(entry) {
+            return Vec::new();
         }
 
         ["openrouter", "ollama", "together", "groq", "cerebras"]
