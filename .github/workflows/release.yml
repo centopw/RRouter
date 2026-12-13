@@ -226,7 +226,7 @@ jobs:
             -v "$HOME/.cargo:/cargo" \
             -v "$PWD:/src" \
             -w /src \
-            rust:1-slim-bookworm \
+            rust:1.100.1-slim-bookworm \
             sh -eu -c '
               apt-get update
               apt-get install -y --no-install-recommends pkg-config cmake make
