@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.46.1 — 2026-12-13
+
+### Bug Fixes
+
+- fix(gateway): commit a Responses stream once a custom tool call starts ([`6f14591`](https://github.com/centopw/RRouter/commit/6f14591682db1923fcf650e2ed45186f4c448e8b))
+
 ## 0.46.0 — 2026-12-13
 
 ### Features
