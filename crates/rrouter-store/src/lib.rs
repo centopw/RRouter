@@ -15,7 +15,7 @@ mod users;
 mod webhooks;
 mod writer;
 
-pub use audit::AuditEvent;
+pub use audit::{AuditCategory, AuditEvent};
 pub use backend::StoreBackendKind;
 pub use crypto::KEY_FILE_NAME;
 pub use evals::{

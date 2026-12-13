@@ -1,5 +1,5 @@
 import { QueryContent } from "../components/query-content";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   Badge,
@@ -20,7 +20,7 @@ import { AUDIT_PAGE_SIZE, listAudit, type AuditEvent } from "../lib/auth";
 import { qk } from "../lib/queries";
 import { when } from "../lib/format";
 
-const CATEGORIES = [
+export const CATEGORIES = [
   { id: "all", label: "All" },
   { id: "auth", label: "Auth" },
   { id: "keys", label: "Keys" },
@@ -28,13 +28,9 @@ const CATEGORIES = [
   { id: "routing", label: "Routing" },
 ] as const;
 
-type Category = (typeof CATEGORIES)[number]["id"];
+export type Category = (typeof CATEGORIES)[number]["id"];
 
-const MAX_SEARCH_PAGES = 20;
-
-type WalkStop = "capped" | "full" | "end" | "manual" | null;
-
-const KINDS = [
+export const KINDS = [
   "sign_in",
   "sign_in_failed",
   "sign_out",
@@ -73,7 +69,7 @@ const KINDS = [
   "user_removed",
 ];
 
-function categoryOf(kind: string): Exclude<Category, "all"> {
+export function categoryOf(kind: string): Exclude<Category, "all"> {
   if (kind.startsWith("key_")) return "keys";
   if (kind.startsWith("connection_") || kind.startsWith("provider_")) return "providers";
   if (
@@ -153,67 +149,30 @@ export default function Audit() {
   const [category, setCategory] = useState<Category>("all");
   const [kind, setKind] = useState("");
   const [selected, setSelected] = useState<AuditEvent | null>(null);
-  const [walkStop, setWalkStop] = useState<WalkStop>(null);
 
   const audit = useInfiniteQuery({
-    queryKey: qk.auditPages(kind),
-    queryFn: ({ pageParam }) => listAudit(kind || undefined, pageParam ?? undefined),
+    queryKey: qk.auditPages(category, kind),
+    queryFn: ({ pageParam }) =>
+      listAudit(
+        kind || undefined,
+        pageParam ?? undefined,
+        AUDIT_PAGE_SIZE,
+        category === "all" ? undefined : category,
+      ),
     initialPageParam: null as number | null,
     getNextPageParam: (last) =>
       last.length < AUDIT_PAGE_SIZE ? undefined : (last[last.length - 1]?.id ?? undefined),
   });
 
-  const loaded = useMemo(() => audit.data?.pages.flat() ?? [], [audit.data]);
-  const pageCount = audit.data?.pages.length ?? 0;
-  const capped = walkStop === "capped" && pageCount === MAX_SEARCH_PAGES;
-  const { fetchNextPage, hasNextPage, isFetching, isFetchingNextPage } = audit;
+  const rows = useMemo(() => audit.data?.pages.flat() ?? [], [audit.data]);
+  const { fetchNextPage, isFetching } = audit;
   const failedPage = audit.isError || audit.isFetchNextPageError;
-  const showFirstPageError = failedPage && loaded.length === 0;
+  const showFirstPageError = failedPage && rows.length === 0;
 
   const filteredKinds = useMemo(
     () => (category === "all" ? KINDS : KINDS.filter((k) => categoryOf(k) === category)),
     [category],
   );
-  const rows = useMemo(
-    () =>
-      category === "all"
-        ? loaded
-        : loaded.filter((event) => categoryOf(event.kind) === category),
-    [loaded, category],
-  );
-
-  useEffect(() => {
-    setWalkStop(null);
-  }, [category, kind]);
-
-  useEffect(() => {
-    if (category === "all") return;
-    if (walkStop !== null) return;
-    if (isFetching) return;
-    if (failedPage) return;
-    if (rows.length >= AUDIT_PAGE_SIZE) {
-      setWalkStop("full");
-      return;
-    }
-    if (!hasNextPage) {
-      setWalkStop("end");
-      return;
-    }
-    if (pageCount >= MAX_SEARCH_PAGES) {
-      setWalkStop("capped");
-      return;
-    }
-    void fetchNextPage();
-  }, [
-    category,
-    walkStop,
-    rows.length,
-    pageCount,
-    hasNextPage,
-    isFetching,
-    failedPage,
-    fetchNextPage,
-  ]);
 
   const onCategoryChange = (next: Category) => {
     setCategory(next);
@@ -224,14 +183,11 @@ export default function Audit() {
 
   const dirty = category !== "all" || kind !== "";
   const categoryLabel = CATEGORIES.find((entry) => entry.id === category)?.label ?? "";
-  const searching = category !== "all" && isFetchingNextPage;
-  const walking = category !== "all" && walkStop === null;
-  const searchSettled = category !== "all" && !walking && !isFetchingNextPage;
 
   const queryView = {
     status: showFirstPageError
       ? ("error" as const)
-      : loaded.length > 0
+      : rows.length > 0
         ? ("success" as const)
         : audit.status,
     error: audit.error,
@@ -283,7 +239,6 @@ export default function Audit() {
   };
 
   const loadOlder = () => {
-    setWalkStop((current) => current ?? "manual");
     void fetchNextPage();
   };
 
@@ -293,8 +248,8 @@ export default function Audit() {
         title="Audit"
         subtitle="Security events for this gateway: sign-ins, invitations, role changes, API key changes, provider updates, routing presets, and session revocations."
         actions={
-          <Button variant="quiet" onClick={() => void audit.refetch()} disabled={audit.isFetching}>
-            {audit.isFetching ? "Refreshing…" : "Refresh"}
+          <Button variant="quiet" onClick={() => void audit.refetch()} disabled={isFetching}>
+            {isFetching ? "Refreshing…" : "Refresh"}
           </Button>
         }
       />
@@ -302,8 +257,8 @@ export default function Audit() {
       <QueryContent query={queryView} label="audit events">
         <Card>
           <span role="status" aria-live="polite" className="sr-only">
-            {searchSettled
-              ? `Searched the newest ${loaded.length.toLocaleString()} events: ${rows.length.toLocaleString()} matching${capped ? "; the search limit stopped it there" : ""}.`
+            {category !== "all" && !isFetching
+              ? `${rows.length.toLocaleString()} matching events loaded.`
               : ""}
           </span>
           <CardHeader
@@ -338,7 +293,7 @@ export default function Audit() {
               </div>
             }
           />
-          {failedPage && loaded.length > 0 ? (
+          {failedPage && rows.length > 0 ? (
             <div className="px-4 pb-4">
               <ErrorNote
                 title="Could not load older events"
@@ -351,71 +306,28 @@ export default function Audit() {
           ) : null}
           {rows.length === 0 ? (
             <EmptyState>
-              {loaded.length === 0 ? (
-                kind !== "" ? (
-                  <>
-                    <div>
-                      No {kind.replaceAll("_", " ")} events recorded on this gateway.
-                    </div>
-                    <div className="mt-3">
-                      <Button variant="quiet" onClick={clearFilters}>
-                        Clear filters
-                      </Button>
-                    </div>
-                  </>
-                ) : dirty ? (
-                  <>
-                    <div>No audit events match the active filters.</div>
-                    <div className="mt-3">
-                      <Button variant="quiet" onClick={clearFilters}>
-                        Clear filters
-                      </Button>
-                    </div>
-                  </>
-                ) : (
-                  "No audit events yet. Signing in or inviting someone writes the first one."
-                )
-              ) : category !== "all" ? (
+              {kind !== "" ? (
                 <>
                   <div>
-                    No events in {categoryLabel} among the newest{" "}
-                    <span className="tnum">{loaded.length.toLocaleString()}</span>{" "}
-                    {loaded.length === 1 ? "event" : "events"}.
+                    No {kind.replaceAll("_", " ")} events recorded on this gateway.
                   </div>
-                  <div className="mt-1 text-muted">
-                    {audit.hasNextPage
-                      ? capped
-                        ? `Older events were not searched: the automatic search stops after ${(
-                            MAX_SEARCH_PAGES * AUDIT_PAGE_SIZE
-                          ).toLocaleString()} events.`
-                        : "Older events were not searched yet."
-                      : "That is the whole log."}
-                  </div>
-                  <div className="mt-3 flex flex-wrap items-center gap-2">
-                    {audit.hasNextPage ? (
-                      <Button
-                        variant="primary"
-                        loading={audit.isFetchingNextPage}
-                        pendingLabel="Loading older events…"
-                        onClick={loadOlder}
-                      >
-                        Load older events
-                      </Button>
-                    ) : null}
-                    <Button variant="quiet" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <div>No audit events match the active filters.</div>
                   <div className="mt-3">
                     <Button variant="quiet" onClick={clearFilters}>
                       Clear filters
                     </Button>
                   </div>
                 </>
+              ) : category !== "all" ? (
+                <>
+                  <div>No {categoryLabel} events recorded on this gateway.</div>
+                  <div className="mt-3">
+                    <Button variant="quiet" onClick={clearFilters}>
+                      Clear filters
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                "No audit events yet. Signing in or inviting someone writes the first one."
               )}
             </EmptyState>
           ) : (
@@ -431,13 +343,9 @@ export default function Audit() {
               <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
                 <p className="text-caption text-muted tnum">
                   {category === "all"
-                    ? `${loaded.length.toLocaleString()} events loaded`
-                    : `Searched the newest ${loaded.length.toLocaleString()} events`}
+                    ? `${rows.length.toLocaleString()} events loaded`
+                    : `${rows.length.toLocaleString()} matching events loaded`}
                   {audit.hasNextPage ? " · older events are not loaded" : " · that is the whole log"}
-                  {capped && audit.hasNextPage
-                    ? ` · search stopped at ${(MAX_SEARCH_PAGES * AUDIT_PAGE_SIZE).toLocaleString()} events`
-                    : null}
-                  {searching ? " · searching older events…" : null}
                 </p>
                 {audit.hasNextPage ? (
                   <Button

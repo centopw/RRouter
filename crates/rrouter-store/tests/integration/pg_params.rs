@@ -1,6 +1,6 @@
 use rrouter_store::{
-    BudgetWindow, StatusFilter, Store, UsageAttributionQuery, UsageDimension, UsageQuery,
-    UsageRecord,
+    AuditCategory, BudgetWindow, StatusFilter, Store, UsageAttributionQuery, UsageDimension,
+    UsageQuery, UsageRecord,
 };
 use uuid::Uuid;
 
@@ -232,21 +232,26 @@ async fn usage_and_audit_queries_bind_nullable_filters_on_postgres() {
         .await
         .expect("record audit");
     let all_events = store
-        .audit_events(None, 20, None)
+        .audit_events(None, None, 20, None)
         .await
         .expect("audit bare");
     assert!(!all_events.is_empty());
     let filtered_events = store
-        .audit_events(Some("pg-params-test"), 20, None)
+        .audit_events(Some("pg-params-test"), None, 20, None)
         .await
         .expect("audit kind");
     assert!(!filtered_events.is_empty());
+    let category_events = store
+        .audit_events(None, Some(AuditCategory::Auth), 20, None)
+        .await
+        .expect("audit category");
+    assert!(!category_events.is_empty());
     store
-        .audit_events(None, 5, Some(i64::MAX))
+        .audit_events(None, None, 5, Some(i64::MAX))
         .await
         .expect("audit before");
     store
-        .audit_events(Some("pg-params-test"), 5, Some(i64::MAX))
+        .audit_events(Some("pg-params-test"), None, 5, Some(i64::MAX))
         .await
         .expect("audit kind before");
 
