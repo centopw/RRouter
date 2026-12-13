@@ -12,8 +12,36 @@ const MIGRATION_LOCK_KEY: i64 = 7_276_757_465_720;
 const PG_MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56,
 ];
+
+const V56: &str = r#"
+DROP TABLE IF EXISTS semantic_cache;
+CREATE TABLE semantic_cache (
+  id              BIGSERIAL PRIMARY KEY,
+  prompt_hash     TEXT NOT NULL,
+  embedding_model TEXT NOT NULL,
+  provider        TEXT NOT NULL,
+  model           TEXT NOT NULL,
+  team_id         TEXT NOT NULL DEFAULT '',
+  scope_key       TEXT NOT NULL DEFAULT '',
+  constraint_hash TEXT NOT NULL DEFAULT '',
+  body_format     TEXT NOT NULL DEFAULT 'canonical_v1',
+  embedding       BYTEA NOT NULL,
+  body            TEXT NOT NULL,
+  created_at      BIGINT NOT NULL,
+  expires_at      BIGINT NOT NULL,
+  hits            BIGINT NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_semantic_cache_prompt
+  ON semantic_cache(embedding_model, provider, model, scope_key, constraint_hash, prompt_hash);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_scan
+  ON semantic_cache(embedding_model, provider, model, scope_key, constraint_hash, id DESC, expires_at);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_expires
+  ON semantic_cache(expires_at);
+CREATE INDEX IF NOT EXISTS idx_semantic_cache_fifo
+  ON semantic_cache(created_at, id);
+"#;
 
 const V55: &str = r#"
 DROP INDEX IF EXISTS idx_semantic_cache_scan;

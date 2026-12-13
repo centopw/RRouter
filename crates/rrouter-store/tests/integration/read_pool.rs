@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use rrouter_store::{
     BudgetWindow, ModelRow, SemanticCacheEntry, SemanticCacheScope, Store, UsageAttributionQuery,
-    UsageQuery, UsageRecord, UserRole,
+    UsageQuery, UsageRecord, UserRole, SEMANTIC_BODY_FORMAT_CANONICAL,
 };
 use tokio::runtime::Runtime;
 use uuid::Uuid;
@@ -306,7 +306,9 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
             embedding_model: "emb".into(),
             provider: "seed".into(),
             model: "seed".into(),
-            team_id: None,
+            scope_key: "scope-1".into(),
+            constraint_hash: "c1".into(),
+            body_format: SEMANTIC_BODY_FORMAT_CANONICAL.into(),
             embedding: vec![0, 0, 128, 63],
             body: "{\"ok\":true}".into(),
             created_at: 100,
@@ -341,7 +343,8 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
         embedding_model: "emb",
         provider: "seed",
         model: "seed",
-        team_id: None,
+        scope_key: "scope-1",
+        constraint_hash: "c1",
     };
 
     let start = Instant::now();
@@ -350,6 +353,10 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
             store.cache_get("cache-k", 200).await.expect("cache_get"),
             Some("{\"ok\":true}".to_string())
         );
+        assert!(store
+            .semantic_cache_has_live(&scope, 200)
+            .await
+            .expect("semantic_cache_has_live"));
         assert_eq!(
             store
                 .semantic_cache_scan(&scope, 200, 10)
@@ -606,7 +613,9 @@ fn in_memory_store_runs_cache_session_and_usage_reads() {
             embedding_model: "emb".into(),
             provider: "p".into(),
             model: "m".into(),
-            team_id: None,
+            scope_key: "scope-mem".into(),
+            constraint_hash: "c-mem".into(),
+            body_format: SEMANTIC_BODY_FORMAT_CANONICAL.into(),
             embedding: vec![0, 0, 128, 63],
             body: "val".into(),
             created_at: 100,
@@ -631,13 +640,18 @@ fn in_memory_store_runs_cache_session_and_usage_reads() {
         embedding_model: "emb",
         provider: "p",
         model: "m",
-        team_id: None,
+        scope_key: "scope-mem",
+        constraint_hash: "c-mem",
     };
     rt().block_on(async {
         assert_eq!(
             store.cache_get("mem-k", 200).await.expect("cache_get"),
             Some("val".to_string())
         );
+        assert!(store
+            .semantic_cache_has_live(&scope, 200)
+            .await
+            .expect("has_live"));
         assert_eq!(
             store
                 .semantic_cache_scan(&scope, 200, 10)

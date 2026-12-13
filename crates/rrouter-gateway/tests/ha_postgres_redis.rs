@@ -314,7 +314,9 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
         embedding_model: "openai/text-embedding-3-small".to_string(),
         provider: "openai".to_string(),
         model: "gpt-4o".to_string(),
-        team_id: None,
+        scope_key: String::new(),
+        constraint_hash: "c-hash-1".to_string(),
+        body_format: rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL.to_string(),
         embedding: rrouter_gateway::semantic::encode_embedding(&[1.0, 0.0, 0.0]),
         body: r#"{"cached":"semantic"}"#.to_string(),
         created_at: now,
@@ -328,7 +330,8 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
         embedding_model: "openai/text-embedding-3-small",
         provider: "openai",
         model: "gpt-4o",
-        team_id: None,
+        scope_key: "",
+        constraint_hash: "c-hash-1",
     };
     let scanned = coord_b
         .semantic_cache_scan(&scope, now, 10)

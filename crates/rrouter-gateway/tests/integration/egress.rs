@@ -225,6 +225,7 @@ fn config_at_with_token(data_dir: &Path, admin_token: Option<&str>) -> Config {
         semantic_embedding_model: None,
         semantic_cache_ttl_secs: 3600,
         semantic_cache_max_entries: 1000,
+        semantic_embedding_timeout_ms: 1500,
     }
 }
 

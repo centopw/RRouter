@@ -134,6 +134,8 @@ struct BreakerEnvelope {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct RedisSemanticRecord {
     prompt_hash: String,
+    #[serde(default)]
+    body_format: String,
     embedding: Vec<f32>,
     body: String,
     created_at: i64,
@@ -503,14 +505,31 @@ impl RedisCoord {
     }
 
     fn semantic_scope_key(&self, scope: &SemanticCacheScope<'_>) -> String {
-        let team = scope
-            .team_id
-            .map(|id| id.to_string())
-            .unwrap_or_else(|| "global".to_string());
         self.key(&format!(
-            "cache:sem:{}:{}:{}:{team}",
-            scope.embedding_model, scope.provider, scope.model
+            "cache:sem:{}:{}:{}:{}:{}",
+            scope.embedding_model,
+            scope.provider,
+            scope.model,
+            scope.scope_key,
+            scope.constraint_hash
         ))
+    }
+
+    pub async fn semantic_cache_has_live(&self, scope: &SemanticCacheScope<'_>) -> Result<bool> {
+        let key = self.semantic_scope_key(scope);
+        let mut conn = self.manager.clone();
+        match conn.hlen::<_, usize>(&key).await {
+            Ok(len) => Ok(len > 0),
+            Err(e) => match self.failure_policy {
+                RedisFailurePolicy::FailOpen => {
+                    tracing::warn!(error = %e, "redis semantic cache live check failed; treating as empty");
+                    Ok(false)
+                }
+                RedisFailurePolicy::FailClosed => {
+                    Err(redis_unavailable("semantic_cache_has_live", e))
+                }
+            },
+        }
     }
 
     pub async fn semantic_cache_scan(
@@ -539,7 +558,12 @@ impl RedisCoord {
         let mut live = Vec::new();
         for (field, payload) in raw {
             match serde_json::from_str::<RedisSemanticRecord>(&payload) {
-                Ok(rec) if rec.expires_at > now => live.push(rec),
+                Ok(rec)
+                    if rec.expires_at > now
+                        && rec.body_format == rrouter_store::SEMANTIC_BODY_FORMAT_CANONICAL =>
+                {
+                    live.push(rec)
+                }
                 _ => expired.push(field),
             }
         }
@@ -568,11 +592,13 @@ impl RedisCoord {
             embedding_model: &entry.embedding_model,
             provider: &entry.provider,
             model: &entry.model,
-            team_id: entry.team_id,
+            scope_key: &entry.scope_key,
+            constraint_hash: &entry.constraint_hash,
         };
         let key = self.semantic_scope_key(&scope);
         let record = RedisSemanticRecord {
             prompt_hash: entry.prompt_hash.clone(),
+            body_format: entry.body_format.clone(),
             embedding: crate::semantic::decode_embedding(&entry.embedding),
             body: entry.body.clone(),
             created_at: entry.created_at,

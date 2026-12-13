@@ -856,13 +856,17 @@ pub struct CacheEntry {
     pub hits: u32,
 }
 
+pub const SEMANTIC_BODY_FORMAT_CANONICAL: &str = "canonical_v1";
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SemanticCacheEntry {
     pub prompt_hash: String,
     pub embedding_model: String,
     pub provider: String,
     pub model: String,
-    pub team_id: Option<Uuid>,
+    pub scope_key: String,
+    pub constraint_hash: String,
+    pub body_format: String,
     pub embedding: Vec<u8>,
     pub body: String,
     pub created_at: i64,
@@ -874,7 +878,14 @@ pub struct SemanticCacheScope<'a> {
     pub embedding_model: &'a str,
     pub provider: &'a str,
     pub model: &'a str,
-    pub team_id: Option<Uuid>,
+    pub scope_key: &'a str,
+    pub constraint_hash: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SemanticCacheHit {
+    pub body: String,
+    pub body_format: String,
 }
 
 pub type SemanticCacheRow = (i64, String, String, String, i64);
@@ -1068,6 +1079,7 @@ pub struct Store {
     credentials: Arc<CredentialCache>,
     read_queries: Arc<AtomicU64>,
     write_queries: Arc<AtomicU64>,
+    semantic_puts: Arc<AtomicU64>,
 }
 
 impl std::fmt::Debug for Store {
@@ -1129,6 +1141,7 @@ impl Store {
             credentials: Arc::new(CredentialCache::default()),
             read_queries: Arc::new(AtomicU64::new(0)),
             write_queries: Arc::new(AtomicU64::new(0)),
+            semantic_puts: Arc::new(AtomicU64::new(0)),
         })
     }
 
@@ -1154,6 +1167,7 @@ impl Store {
             credentials: Arc::new(CredentialCache::default()),
             read_queries: Arc::new(AtomicU64::new(0)),
             write_queries: Arc::new(AtomicU64::new(0)),
+            semantic_puts: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -4310,6 +4324,9 @@ impl Store {
         max_entries: usize,
     ) -> Result<()> {
         let entry_owned = entry.clone();
+        let evict_interval = (max_entries / 16).clamp(1, 64) as u64;
+        let put_seq = self.semantic_puts.fetch_add(1, Ordering::Relaxed) + 1;
+        let run_eviction = put_seq.is_multiple_of(evict_interval);
         crate::store::db(self, move |s| -> Result<()> {
             let entry = &entry_owned;
 
@@ -4317,39 +4334,81 @@ impl Store {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO semantic_cache \
-                 (prompt_hash, embedding_model, provider, model, team_id, embedding, body, \
-                  created_at, expires_at, hits) \
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 0) \
-                 ON CONFLICT(embedding_model, provider, model, team_id, prompt_hash) DO UPDATE SET \
-                   embedding = excluded.embedding, body = excluded.body, \
-                   created_at = excluded.created_at, expires_at = excluded.expires_at, hits = 0",
+                 (prompt_hash, embedding_model, provider, model, scope_key, constraint_hash, \
+                  body_format, embedding, body, created_at, expires_at, hits) \
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0) \
+                 ON CONFLICT(embedding_model, provider, model, scope_key, constraint_hash, prompt_hash) \
+                 DO UPDATE SET \
+                   body_format = excluded.body_format, embedding = excluded.embedding, \
+                   body = excluded.body, created_at = excluded.created_at, \
+                   expires_at = excluded.expires_at, hits = 0",
                 db_params![
                     entry.prompt_hash.as_str(),
                     entry.embedding_model.as_str(),
                     entry.provider.as_str(),
                     entry.model.as_str(),
-                    entry
-                        .team_id
-                        .map(|team| team.to_string())
-                        .unwrap_or_default(),
+                    entry.scope_key.as_str(),
+                    entry.constraint_hash.as_str(),
+                    entry.body_format.as_str(),
                     entry.embedding.as_slice(),
                     entry.body.as_str(),
                     entry.created_at,
                     entry.expires_at,
                 ],
             )?;
-            conn.execute(
-                "DELETE FROM semantic_cache WHERE expires_at <= ?1",
-                db_params![entry.created_at],
-            )?;
-            conn.execute(
-                "DELETE FROM semantic_cache WHERE id IN ( \
-                   SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC \
-                   LIMIT CASE WHEN (SELECT count(*) FROM semantic_cache) > ?1 \
-                     THEN (SELECT count(*) FROM semantic_cache) - ?1 ELSE 0 END)",
-                db_params![max_entries],
-            )?;
+            if run_eviction {
+                conn.execute(
+                    "DELETE FROM semantic_cache WHERE expires_at <= ?1",
+                    db_params![entry.created_at],
+                )?;
+                let total: i64 = conn.query_row(
+                    "SELECT count(*) FROM semantic_cache",
+                    db_params![],
+                    |r| r.get(0),
+                )?;
+                let excess = total.saturating_sub(max_entries);
+                if excess > 0 {
+                    conn.execute(
+                        "DELETE FROM semantic_cache WHERE id IN ( \
+                           SELECT id FROM semantic_cache ORDER BY created_at ASC, id ASC LIMIT ?1)",
+                        db_params![excess],
+                    )?;
+                }
+            }
             Ok(())
+        })
+        .await
+    }
+
+    pub async fn semantic_cache_has_live(
+        &self,
+        scope: &SemanticCacheScope<'_>,
+        now: i64,
+    ) -> Result<bool> {
+        let scope_owned = (
+            scope.embedding_model.to_string(),
+            scope.provider.to_string(),
+            scope.model.to_string(),
+            scope.scope_key.to_string(),
+            scope.constraint_hash.to_string(),
+        );
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<bool> {
+            let found: Option<i64> = conn.query_optional(
+                "SELECT 1 FROM semantic_cache \
+                 WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
+                   AND scope_key = ?4 AND constraint_hash = ?5 AND expires_at > ?6 \
+                 LIMIT 1",
+                db_params![
+                    scope_owned.0.as_str(),
+                    scope_owned.1.as_str(),
+                    scope_owned.2.as_str(),
+                    scope_owned.3.as_str(),
+                    scope_owned.4.as_str(),
+                    now
+                ],
+                |r| r.get(0),
+            )?;
+            Ok(found.is_some())
         })
         .await
     }
@@ -4364,32 +4423,24 @@ impl Store {
             scope.embedding_model.to_string(),
             scope.provider.to_string(),
             scope.model.to_string(),
-            scope.team_id,
+            scope.scope_key.to_string(),
+            scope.constraint_hash.to_string(),
         );
         crate::store::db_read_conn(
             self,
             move |_s, conn| -> Result<Vec<SemanticCacheCandidate>> {
-                let scope = &SemanticCacheScope {
-                    embedding_model: &scope_owned.0,
-                    provider: &scope_owned.1,
-                    model: &scope_owned.2,
-                    team_id: scope_owned.3,
-                };
-
                 let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
                 conn.query_all(
                     "SELECT id, embedding FROM semantic_cache \
                      WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
-                       AND team_id = ?4 AND expires_at > ?5 \
-                     ORDER BY id DESC LIMIT ?6",
+                       AND scope_key = ?4 AND constraint_hash = ?5 AND expires_at > ?6 \
+                     ORDER BY id DESC LIMIT ?7",
                     db_params![
-                        scope.embedding_model,
-                        scope.provider,
-                        scope.model,
-                        scope
-                            .team_id
-                            .map(|team| team.to_string())
-                            .unwrap_or_default(),
+                        scope_owned.0.as_str(),
+                        scope_owned.1.as_str(),
+                        scope_owned.2.as_str(),
+                        scope_owned.3.as_str(),
+                        scope_owned.4.as_str(),
                         now,
                         limit
                     ],
@@ -4417,13 +4468,22 @@ impl Store {
         .await
     }
 
-    pub async fn semantic_cache_claim_hit(&self, id: i64, now: i64) -> Result<Option<String>> {
-        crate::store::db(self, move |s| -> Result<Option<String>> {
+    pub async fn semantic_cache_claim_hit(
+        &self,
+        id: i64,
+        now: i64,
+    ) -> Result<Option<SemanticCacheHit>> {
+        crate::store::db(self, move |s| -> Result<Option<SemanticCacheHit>> {
             s.db_conn()?.query_optional(
                 "UPDATE semantic_cache SET hits = hits + 1 \
-                 WHERE id = ?1 AND expires_at > ?2 RETURNING body",
+                 WHERE id = ?1 AND expires_at > ?2 RETURNING body, body_format",
                 db_params![id, now],
-                |r| r.get(0),
+                |r| {
+                    Ok(SemanticCacheHit {
+                        body: r.get(0)?,
+                        body_format: r.get(1)?,
+                    })
+                },
             )
         })
         .await
