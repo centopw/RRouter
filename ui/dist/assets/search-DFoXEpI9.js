@@ -1,0 +1,1 @@
+import{t as e}from"./shared-DRdygFYP.js";import{vt as t}from"./ui-DXcBzixr.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`})}export{r as default};

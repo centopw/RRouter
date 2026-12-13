@@ -38,6 +38,7 @@ pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap)
     };
     let aliases = state.store.list_aliases().await.unwrap_or_default();
     let combos = state.store.list_combos().await.unwrap_or_default();
+    let free_models = state.store.list_free_models().await.unwrap_or_default();
     let layout = state
         .store
         .default_model_preset()
@@ -45,7 +46,8 @@ pub async fn list_models(State(state): State<Arc<AppState>>, headers: HeaderMap)
         .ok()
         .flatten()
         .map(|preset| preset.layout);
-    let snapshot = RegistrySnapshot::new(registry, aliases, layout);
+    let snapshot =
+        RegistrySnapshot::new(registry, aliases, layout).with_routing(combos.clone(), free_models);
     let index = snapshot.index();
     let known_ids: BTreeSet<&str> = snapshot
         .items
@@ -664,6 +666,22 @@ async fn upsert_alias(state: &AppState, body: Body) -> Response {
             Ok(None) => {}
             Err(e) => return admin_error(&e),
         }
+    }
+    let mut aliases = match state.store.list_aliases().await {
+        Ok(list) => list,
+        Err(e) => return admin_error(&e),
+    };
+    let combos = match state.store.list_combos().await {
+        Ok(list) => list,
+        Err(e) => return admin_error(&e),
+    };
+    aliases.retain(|item| item.alias != alias);
+    aliases.push(rrouter_store::ModelAlias {
+        alias: alias.clone(),
+        target: target.clone(),
+    });
+    if let Err(e) = rrouter_router::validate_route_graph(&alias, &aliases, &combos) {
+        return admin_error(&e);
     }
     match state.store.upsert_alias(&alias, &target).await {
         Ok(()) => {

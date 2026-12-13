@@ -941,3 +941,68 @@ export function getUpdateStatus(): Promise<UpdateStatus> {
 export function checkForUpdate(): Promise<UpdateStatus> {
   return api.post<UpdateStatus>("/api/update/check");
 }
+
+export type ExplainRouteStep =
+  | {
+      kind: "combo";
+      name: string;
+      strategy: string;
+      models: string[];
+      summary: string;
+    }
+  | {
+      kind: "alias";
+      name: string;
+      target: string;
+      summary: string;
+    }
+  | {
+      kind: "fallback";
+      from: string;
+      to: string;
+      reason: string;
+      summary: string;
+    }
+  | {
+      kind: "free_pool";
+      reference: string;
+      models: string[];
+      summary: string;
+    };
+
+export type ExplainCandidate = {
+  provider: string;
+  model: string;
+  connection_id: string | null;
+  priority: number;
+  dialect: string;
+  subscription_used_percent: number | null;
+  subscription_resets_at: number | null;
+};
+
+export type ExplainRouteResponse = {
+  model: string;
+  stream: boolean;
+  strategy: string;
+  subscription_reserve_percent: number;
+  capacity_hints: number;
+  route: ExplainRouteStep[];
+  candidates: ExplainCandidate[];
+};
+
+export async function explainRoute(input: {
+  model: string;
+  default_group?: string;
+  stream?: boolean;
+}): Promise<ExplainRouteResponse> {
+  const payload: Record<string, unknown> = { model: input.model };
+  if (input.default_group && input.default_group.trim() !== "") {
+    payload.default_group = input.default_group.trim();
+  }
+  if (input.stream !== undefined) {
+    payload.stream = input.stream;
+  }
+  const body = await api.post<{ data: ExplainRouteResponse }>("/api/route/explain", payload);
+  return body.data;
+}
+

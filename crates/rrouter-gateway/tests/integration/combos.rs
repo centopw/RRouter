@@ -387,3 +387,168 @@ async fn combo_tier_round_trips_and_never_changes_routing() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn circular_aliases_and_combos_are_rejected_on_write() {
+    let h = harness();
+    let owner = h.setup().await;
+    h.connect(&owner, "openai", "oai").await;
+
+    let (status, body) = h
+        .post(
+            "/api/aliases",
+            json!({"alias": "self-loop", "target": "self-loop"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("circular"),
+        "{body}"
+    );
+
+    let (status, _) = h
+        .post(
+            "/api/combos",
+            json!({"name": "chain-a", "models": ["openai/gpt-4.1"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, _) = h
+        .post(
+            "/api/combos",
+            json!({"name": "chain-b", "models": ["combo:chain-a"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = h
+        .post(
+            "/api/combos",
+            json!({"name": "chain-a", "models": ["combo:chain-b"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("chain-a -> chain-b -> chain-a"),
+        "{body}"
+    );
+
+    let (status, _) = h
+        .post(
+            "/api/aliases",
+            json!({"alias": "alias-to-b", "target": "combo:chain-b"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = h
+        .post(
+            "/api/combos",
+            json!({"name": "chain-a", "models": ["alias-to-b"]}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("circular"),
+        "{body}"
+    );
+}
+
+#[tokio::test]
+async fn explain_route_returns_ordered_trail_and_honors_default_group() {
+    let h = harness();
+    let owner = h.setup().await;
+    h.connect(&owner, "openai", "oai").await;
+    h.connect(&owner, "claude", "ant").await;
+
+    let layout = rrouter_store::LayoutDocument {
+        schema_version: rrouter_store::LAYOUT_SCHEMA_VERSION,
+        auto_include_new: true,
+        groups: vec![rrouter_store::LayoutGroup {
+            id: "grp-team".to_string(),
+            name: "Team Default".to_string(),
+            slug: Some("team-default".to_string()),
+            provider: None,
+            visible: true,
+            access: None,
+        }],
+        items: vec![rrouter_store::LayoutItem {
+            provider: "claude".to_string(),
+            id: "bare-team-model".to_string(),
+            group: Some("grp-team".to_string()),
+            position: 0,
+            visible: true,
+            last_visible_position: None,
+            hidden_at: None,
+        }],
+    };
+    let preset = h
+        .state
+        .store
+        .create_model_preset("Default", None, &layout, "test")
+        .await
+        .unwrap();
+    h.state
+        .store
+        .set_default_model_preset(preset.id, "test")
+        .await
+        .unwrap();
+
+    h.combo(&owner, "inner-team", &["bare-team-model"]).await;
+    h.combo(
+        &owner,
+        "outer-team",
+        &["openai/gpt-4.1", "combo:inner-team"],
+    )
+    .await;
+    let (status, _) = h
+        .post(
+            "/api/aliases",
+            json!({"alias": "team-entry", "target": "combo:outer-team"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let (status, body) = h
+        .post(
+            "/api/route/explain",
+            json!({"model": "team-entry", "default_group": "team-default"}),
+            &csrf(&owner),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let route = body["data"]["route"].as_array().expect("route array");
+    assert_eq!(route.len(), 3, "{body}");
+    assert_eq!(route[0]["kind"], "alias");
+    assert_eq!(route[0]["name"], "team-entry");
+    assert_eq!(route[1]["kind"], "combo");
+    assert_eq!(route[1]["name"], "outer-team");
+    assert_eq!(route[2]["kind"], "combo");
+    assert_eq!(route[2]["name"], "inner-team");
+
+    let candidates = body["data"]["candidates"]
+        .as_array()
+        .expect("candidates array");
+    assert_eq!(candidates.len(), 2, "{body}");
+    assert_eq!(candidates[0]["provider"], "openai");
+    assert_eq!(candidates[0]["model"], "gpt-4.1");
+    assert_eq!(candidates[1]["provider"], "claude");
+    assert_eq!(candidates[1]["model"], "bare-team-model");
+}

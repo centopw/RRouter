@@ -131,7 +131,6 @@ graph LR
   r_capability_search["capability/search"]
   r_compression["compression"]
   r_forgot["forgot"]
-  r_free_mode["free-mode"]
   r_invite__token["invite/:token"]
   r_models["models"]
   r_playground_chat["playground/chat"]
@@ -142,6 +141,7 @@ graph LR
   r_register["register"]
   r_routing_aliases["routing/aliases"]
   r_routing_combos["routing/combos"]
+  r_routing_free_mode["routing/free-mode"]
   r_routing_presets["routing/presets"]
   r_routing_topology["routing/topology"]
   r_settings_appearance["settings/appearance"]
@@ -210,9 +210,14 @@ graph LR
   e__api_webhooks__ --> h_webhooks_rs
   e__api_webhooks_status --> h_webhooks_rs
   p_aliases --> e__api_aliases
+  p_aliases --> e__api_combos
+  p_aliases --> e__api_model_presets
+  p_aliases --> e__api_model_presets__
   p_aliases --> e__api_models
-  p_aliases --> e__api_models_providers
+  p_combos --> e__api_aliases
   p_combos --> e__api_combos
+  p_combos --> e__api_model_presets
+  p_combos --> e__api_model_presets__
   p_combos --> e__api_models
   p_compression --> e__api_compression_stats
   p_compression --> e__api_settings
@@ -330,7 +335,6 @@ graph LR
   r_capability_search --> p_search
   r_compression --> p_compression
   r_forgot --> p_forgot
-  r_free_mode --> p_free_mode
   r_invite__token --> p_invite
   r_models --> p_models
   r_playground_chat --> p_playground
@@ -341,6 +345,7 @@ graph LR
   r_register --> p_register
   r_routing_aliases --> p_aliases
   r_routing_combos --> p_combos
+  r_routing_free_mode --> p_free_mode
   r_routing_presets --> p_presets
   r_routing_topology --> p_live_routing
   r_settings_appearance --> p_appearance
@@ -459,17 +464,6 @@ Page: `ui/src/pages/auth/forgot.tsx`
 - Tests: —
 - Screenshots: —
 
-### `free-mode` — sidebar **Free mode**
-
-Page: `ui/src/pages/free-mode.tsx`
-
-- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (1), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/table.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (2), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (4), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (2), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (3), `ui/src/lib/model-ref.ts` (3), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/advanced-section.tsx` (1), `ui/src/pages/free-mode/egress-section.tsx` (1), `ui/src/pages/free-mode/fallback-card.tsx` (1), `ui/src/pages/free-mode/hooks.ts` (1), `ui/src/pages/free-mode/model.ts` (1), `ui/src/pages/free-mode/models-section.tsx` (1), `ui/src/pages/free-mode/status-hero.tsx` (1), `ui/src/pages/models/provider-labels.ts` (2)
-- Query hooks: `useDiscoverFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useFreeMode` → `ui/src/pages/free-mode.tsx`, `useImportFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useIsAdmin` → `ui/src/pages/free-mode/egress-section.tsx`, `useModelProviders` → `ui/src/pages/free-mode/models-section.tsx`, `useTeardownFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`
-- Endpoints: `/api/models/providers`
-- Docs: `docs/API.md`, `docs/CONFIG.md`, `docs/FREE_MODE.md`, `docs/ROUTING.md`, `docs/deploy/EGRESS.md`
-- Tests: `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/connection_scope.rs`, `crates/rrouter-gateway/tests/integration/egress.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `ui/src/pages/free-mode/egress.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/navigation.test.ts`
-- Screenshots: —
-
 ### `invite/:token`
 
 Page: `ui/src/pages/auth/invite.tsx`
@@ -562,22 +556,33 @@ Page: `ui/src/pages/auth/register.tsx`
 
 Page: `ui/src/pages/aliases.tsx`
 
-- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/model-select.tsx` (1), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (3), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/media.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/price.ts` (2), `ui/src/pages/models/provider-labels.ts` (4)
-- Query hooks: `useAliases` → `ui/src/pages/aliases.tsx`, `useModelProviders` → `ui/src/components/model-select.tsx`, `useModels` → `ui/src/components/model-select.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`
-- Endpoints: `/api/aliases`, `/api/models`, `/api/models/providers`
-- Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
-- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/connection_scope.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`
+- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/route-preview.tsx` (1), `ui/src/components/table.tsx` (1), `ui/src/components/target-picker.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
+- Query hooks: `useAliases` → `ui/src/pages/aliases.tsx`, `useCombos` → `ui/src/pages/aliases.tsx`, `useFreeMode` → `ui/src/pages/aliases.tsx`, `useModels` → `ui/src/pages/aliases.tsx`, `usePresetIndex` → `ui/src/components/route-preview.tsx`, `usePresetLayout` → `ui/src/components/route-preview.tsx`
+- Endpoints: `/api/aliases`, `/api/combos`, `/api/model-presets`, `/api/model-presets/*`, `/api/models`
+- Docs: `docs/COMBOS.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
+- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `routing/combos` — sidebar **Combos**
 
 Page: `ui/src/pages/combos.tsx`
 
-- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
-- Query hooks: `useCombos` → `ui/src/pages/combos.tsx`, `useModels` → `ui/src/pages/combos.tsx`
-- Endpoints: `/api/combos`, `/api/models`
+- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (2), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/index.ts` (1), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/query-content.tsx` (1), `ui/src/components/route-preview.tsx` (1), `ui/src/components/target-picker.tsx` (1), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (1), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (2), `ui/src/lib/free-mode-document.ts` (4), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (2), `ui/src/lib/model-name.ts` (1), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/model.ts` (3), `ui/src/pages/models/provider-labels.ts` (4)
+- Query hooks: `useAliases` → `ui/src/pages/combos.tsx`, `useCombos` → `ui/src/pages/combos.tsx`, `useFreeMode` → `ui/src/pages/combos.tsx`, `useModels` → `ui/src/pages/combos.tsx`, `usePresetIndex` → `ui/src/components/route-preview.tsx`, `usePresetLayout` → `ui/src/components/route-preview.tsx`
+- Endpoints: `/api/aliases`, `/api/combos`, `/api/model-presets`, `/api/model-presets/*`, `/api/models`
 - Docs: `docs/COMBOS.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
-- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/combo_smoke.py`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
+- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `crates/rrouter-gateway/tests/proxy.rs`, `scripts/combo_smoke.py`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/src/pages/models/models.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`
+- Screenshots: —
+
+### `routing/free-mode` — sidebar **Free mode**
+
+Page: `ui/src/pages/free-mode.tsx`
+
+- Shared files (hops from the page): `ui/src/components/atoms/Badge.tsx` (2), `ui/src/components/atoms/Button.tsx` (2), `ui/src/components/atoms/Checkbox.tsx` (3), `ui/src/components/atoms/CopyButton.tsx` (2), `ui/src/components/atoms/CopyChip.tsx` (2), `ui/src/components/atoms/CopyIconButton.tsx` (2), `ui/src/components/atoms/Divider.tsx` (2), `ui/src/components/atoms/Dot.tsx` (2), `ui/src/components/atoms/FilterChip.tsx` (2), `ui/src/components/atoms/Grid.tsx` (2), `ui/src/components/atoms/Heading.tsx` (2), `ui/src/components/atoms/IconButton.tsx` (2), `ui/src/components/atoms/Inline.tsx` (2), `ui/src/components/atoms/Input.tsx` (2), `ui/src/components/atoms/Meter.tsx` (2), `ui/src/components/atoms/SectionLabel.tsx` (2), `ui/src/components/atoms/Segmented.tsx` (2), `ui/src/components/atoms/Select.tsx` (2), `ui/src/components/atoms/Stack.tsx` (2), `ui/src/components/atoms/StatusPill.tsx` (2), `ui/src/components/atoms/TabStrip.tsx` (2), `ui/src/components/atoms/Text.tsx` (2), `ui/src/components/atoms/Textarea.tsx` (2), `ui/src/components/atoms/Toggle.tsx` (2), `ui/src/components/atoms/layout.ts` (2), `ui/src/components/atoms/typography.ts` (2), `ui/src/components/atoms/useCopy.ts` (2), `ui/src/components/molecules/AlertBanner.tsx` (2), `ui/src/components/molecules/Card.tsx` (2), `ui/src/components/molecules/CardFooter.tsx` (2), `ui/src/components/molecules/CardHeader.tsx` (2), `ui/src/components/molecules/ConfirmDialog.tsx` (2), `ui/src/components/molecules/Disclosure.tsx` (2), `ui/src/components/molecules/EmptyState.tsx` (2), `ui/src/components/molecules/ErrorNote.tsx` (2), `ui/src/components/molecules/Field.tsx` (2), `ui/src/components/molecules/KpiTile.tsx` (1), `ui/src/components/molecules/Modal.tsx` (2), `ui/src/components/molecules/PageHeader.tsx` (2), `ui/src/components/molecules/PageLayout.tsx` (2), `ui/src/components/provider-icon.tsx` (2), `ui/src/components/table.tsx` (2), `ui/src/components/toast.tsx` (3), `ui/src/components/ui.tsx` (1), `ui/src/components/use-dialog-focus.ts` (3), `ui/src/lib/api.ts` (2), `ui/src/lib/auth.ts` (2), `ui/src/lib/cx.ts` (4), `ui/src/lib/format.ts` (2), `ui/src/lib/free-mode-document.ts` (2), `ui/src/lib/free-mode.ts` (2), `ui/src/lib/http.ts` (3), `ui/src/lib/model-ref.ts` (3), `ui/src/lib/queries.ts` (1), `ui/src/pages/free-mode/advanced-section.tsx` (1), `ui/src/pages/free-mode/egress-section.tsx` (1), `ui/src/pages/free-mode/fallback-card.tsx` (1), `ui/src/pages/free-mode/hooks.ts` (1), `ui/src/pages/free-mode/model.ts` (1), `ui/src/pages/free-mode/models-section.tsx` (1), `ui/src/pages/free-mode/status-hero.tsx` (1), `ui/src/pages/models/provider-labels.ts` (2)
+- Query hooks: `useDiscoverFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useFreeMode` → `ui/src/pages/free-mode.tsx`, `useImportFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`, `useIsAdmin` → `ui/src/pages/free-mode/egress-section.tsx`, `useModelProviders` → `ui/src/pages/free-mode/models-section.tsx`, `useTeardownFreeMode` → `ui/src/pages/free-mode/advanced-section.tsx`
+- Endpoints: `/api/models/providers`
+- Docs: `docs/API.md`, `docs/FREE_MODE.md`
+- Tests: `crates/rrouter-gateway/tests/egress_deploy.rs`, `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/connection_scope.rs`, `crates/rrouter-gateway/tests/integration/egress.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `ui/src/pages/free-mode/egress.test.ts`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/free-mode-document.test.ts`, `ui/tests/navigation.test.ts`
 - Screenshots: —
 
 ### `routing/presets` — sidebar **Presets**
@@ -588,7 +593,7 @@ Page: `ui/src/pages/presets.tsx`
 - Query hooks: `useCreatePreset` → `ui/src/pages/models/preset-header.tsx`, `useDeletePreset` → `ui/src/pages/models/preset-header.tsx`, `useDuplicatePreset` → `ui/src/pages/models/preset-header.tsx`, `useMakeDefaultPreset` → `ui/src/pages/models/preset-header.tsx`, `useModelProviders` → `ui/src/pages/presets.tsx`, `useModels` → `ui/src/components/model-select.tsx`, `usePatchPreset` → `ui/src/pages/models/preset-header.tsx`, `usePresetIndex` → `ui/src/pages/presets.tsx`, `usePresetLayout` → `ui/src/pages/presets.tsx`, `useReducedMotion` → `ui/src/components/model-select.tsx`
 - Endpoints: `/api/model-presets`, `/api/model-presets/*`, `/api/model-presets/*/default`, `/api/model-presets/*/duplicate`, `/api/models`, `/api/models/providers`
 - Docs: `docs/API.md`, `docs/FREE_MODE.md`, `docs/MODEL_PRESETS.md`, `docs/ROUTING.md`
-- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/connection_scope.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/provider-currency.test.ts`
+- Tests: `crates/rrouter-gateway/tests/integration/auth.rs`, `crates/rrouter-gateway/tests/integration/combos.rs`, `crates/rrouter-gateway/tests/integration/connection_scope.rs`, `crates/rrouter-gateway/tests/integration/model_presets.rs`, `crates/rrouter-gateway/tests/integration/models.rs`, `crates/rrouter-gateway/tests/integration/teams.rs`, `scripts/e2e_smoke.py`, `scripts/model_presets_smoke.py`, `ui/tests/browser/dashboard.spec.ts`, `ui/tests/http.test.ts`, `ui/tests/navigation.test.ts`, `ui/tests/provider-currency.test.ts`
 - Screenshots: —
 
 ### `routing/topology` — sidebar **Topology**
@@ -775,7 +780,7 @@ Page: `ui/src/pages/activity/index.tsx`
 | `/api/accounts/quotas/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
 | `/api/accounts/usage` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
 | `/api/accounts/usage/*/history` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
-| `/api/aliases` | DELETE GET POST PUT | `crates/rrouter-gateway/src/routes/models.rs` | `models`, `routing/aliases` |
+| `/api/aliases` | DELETE GET POST PUT | `crates/rrouter-gateway/src/routes/models.rs` | `models`, `routing/aliases`, `routing/combos` |
 | `/api/audit` | GET | `crates/rrouter-gateway/src/routes/audit.rs` | — |
 | `/api/auth/invites/*` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/auth/login` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
@@ -789,18 +794,18 @@ Page: `ui/src/pages/activity/index.tsx`
 | `/api/auth/signup` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/auth/state` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
 | `/api/capabilities` | GET | `crates/rrouter-gateway/src/routes/capabilities.rs` | `capability/embeddings`, `capability/rerank`, `capability/search` |
-| `/api/combos` | DELETE GET POST | `crates/rrouter-gateway/src/routes/combos.rs` | `models`, `routing/combos` |
+| `/api/combos` | DELETE GET POST | `crates/rrouter-gateway/src/routes/combos.rs` | `models`, `routing/aliases`, `routing/combos` |
 | `/api/compression/stats` | GET | `crates/rrouter-gateway/src/routes/compression.rs` | `compression`, `usage/requests` |
 | `/api/connections` | GET POST | `crates/rrouter-gateway/src/routes/connections.rs` | `access/teams`, `capability/embeddings`, `capability/rerank`, `capability/search`, `providers`, `routing/topology`, `setup`, `system/health`, `usage/overview`, `usage/requests` |
 | `/api/connections/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
 | `/api/connections/*/test` | POST | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
 | `/api/disabled/*` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
 | `/api/disabled/*/enable` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
-| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
-| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
-| `/api/egress/deploy` | POST | `crates/rrouter-gateway/src/egress_deploy.rs` | `free-mode` |
-| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
-| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `free-mode` |
+| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
+| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
+| `/api/egress/deploy` | POST | `crates/rrouter-gateway/src/egress_deploy.rs` | `routing/free-mode` |
+| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
+| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
 | `/api/egress/pool` | GET | `crates/rrouter-gateway/src/routes/egress.rs` | — |
 | `/api/evals/runs` | GET POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
 | `/api/evals/runs/*` | GET | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
@@ -817,18 +822,18 @@ Page: `ui/src/pages/activity/index.tsx`
 | `/api/keys/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
 | `/api/keys/*/models` | GET PUT | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
 | `/api/model-groups/*/access` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets` | GET POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
-| `/api/model-presets/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets` | GET POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/aliases`, `routing/combos`, `routing/presets` |
+| `/api/model-presets/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/aliases`, `routing/combos`, `routing/presets` |
 | `/api/model-presets/*/activate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
 | `/api/model-presets/*/default` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
 | `/api/model-presets/*/duplicate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
 | `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
 | `/api/model-presets/active` | GET | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/models` | GET | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `capability/embeddings`, `capability/rerank`, `capability/search`, `free-mode`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/presets`, `settings/runtime`, `setup`, `usage/overview`, `usage/requests` |
+| `/api/models` | GET | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `capability/embeddings`, `capability/rerank`, `capability/search`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/combos`, `routing/free-mode`, `routing/presets`, `settings/runtime`, `setup`, `usage/overview`, `usage/requests` |
 | `/api/models/count` | GET | `crates/rrouter-gateway/src/routes/models.rs` | — |
 | `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/models/fetch` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
-| `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `free-mode`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/aliases`, `routing/presets`, `setup`, `usage/overview`, `usage/requests` |
+| `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/free-mode`, `routing/presets`, `setup`, `usage/overview`, `usage/requests` |
 | `/api/models/providers/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/providers.rs` | `providers` |
 | `/api/models/sync` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
 | `/api/models/test` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
