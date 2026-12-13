@@ -1,7 +1,45 @@
 # RRouter Helm values.
 #
-# SQLite is single-writer: the chart always runs one replica with Recreate. Do not add a
-# replicaCount value without a storage backend that supports multiple writers.
+# Default mode uses embedded SQLite (single-writer: replicaCount=1, strategy=Recreate).
+# For High Availability (multi-replica with zero-downtime RollingUpdate and PDB), set:
+#   store.backend: postgres
+#   store.databaseUrl / store.existingSecret
+#   redis.url / redis.existingSecret
+#   masterKey.existingSecret (required in postgres mode)
+#   replicaCount: 2
+#   persistence.enabled: false
+
+replicaCount: 1
+
+store:
+  # Supported backends: sqlite (default, single-node) or postgres (multi-replica HA).
+  backend: sqlite
+  # Postgres connection URL (or use existingSecret).
+  databaseUrl: ""
+  existingSecret: ""
+  existingSecretKey: database-url
+  maxConnections: 16
+
+redis:
+  # Optional Redis URL for distributed RPM/TPM, budget locks, concurrency, caching,
+  # circuit breaker sync, OAuth refresh locks, and leader election.
+  url: ""
+  existingSecret: ""
+  existingSecretKey: redis-url
+  keyPrefix: "rrouter"
+  # fail_open (default) or fail_closed
+  failurePolicy: "fail_open"
+
+cache:
+  # off, sqlite, or redis
+  mode: "off"
+  semanticMode: "off"
+
+podDisruptionBudget:
+  # Automatically recommended when store.backend=postgres and replicaCount > 1.
+  enabled: false
+  minAvailable: 1
+  # maxUnavailable: 1
 
 image:
   repository: ghcr.io/centopw/rrouter

@@ -1,3 +1,7 @@
+{{- $isPostgres := eq .Values.store.backend "postgres" -}}
+{{- if and (not $isPostgres) (gt (int .Values.replicaCount) 1) -}}
+{{- fail "replicaCount > 1 requires store.backend=postgres; SQLite is single-writer" -}}
+{{- end -}}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -5,9 +9,16 @@ metadata:
   labels:
     {{- include "rrouter.labels" . | nindent 4 }}
 spec:
-  replicas: 1
+  replicas: {{ .Values.replicaCount }}
   strategy:
+    {{- if $isPostgres }}
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 0
+      maxSurge: 1
+    {{- else }}
     type: Recreate
+    {{- end }}
   selector:
     matchLabels:
       {{- include "rrouter.selectorLabels" . | nindent 6 }}
@@ -41,6 +52,40 @@ spec:
               value: "20128"
             - name: RROUTER_DATA_DIR
               value: /data
+            - name: RROUTER_STORE_BACKEND
+              value: {{ .Values.store.backend | quote }}
+            - name: RROUTER_DB_MAX_CONNECTIONS
+              value: {{ .Values.store.maxConnections | quote }}
+            - name: RROUTER_REPLICA_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            {{- if or .Values.store.existingSecret .Values.store.databaseUrl }}
+            - name: RROUTER_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.store.existingSecret | default (printf "%s-database" (include "rrouter.fullname" .)) }}
+                  key: {{ .Values.store.existingSecretKey }}
+            {{- end }}
+            {{- if or .Values.redis.existingSecret .Values.redis.url }}
+            - name: RROUTER_REDIS_URL
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.redis.existingSecret | default (printf "%s-redis" (include "rrouter.fullname" .)) }}
+                  key: {{ .Values.redis.existingSecretKey }}
+            - name: RROUTER_REDIS_KEY_PREFIX
+              value: {{ .Values.redis.keyPrefix | quote }}
+            - name: RROUTER_REDIS_FAILURE_POLICY
+              value: {{ .Values.redis.failurePolicy | quote }}
+            {{- end }}
+            {{- if ne .Values.cache.mode "off" }}
+            - name: RROUTER_CACHE
+              value: {{ .Values.cache.mode | quote }}
+            {{- end }}
+            {{- if ne .Values.cache.semanticMode "off" }}
+            - name: RROUTER_SEMANTIC_CACHE
+              value: {{ .Values.cache.semanticMode | quote }}
+            {{- end }}
             - name: RROUTER_ALLOW_REMOTE_ADMIN
               value: {{ .Values.allowRemoteAdmin | quote }}
             - name: RROUTER_REQUIRE_API_KEY

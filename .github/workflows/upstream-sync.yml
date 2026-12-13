@@ -32,7 +32,7 @@ jobs:
 
       # The remaining gates are independent of the catalog fetch: a malformed manifest
       # should still surface even when models.dev is unreachable, so they always run.
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@1.100.1
         if: always()
       - uses: Swatinem/rust-cache@v2
         if: always()

@@ -52,6 +52,7 @@ pub enum CacheMode {
     #[default]
     Off,
     Sqlite,
+    Redis,
 }
 
 impl CacheMode {
@@ -59,6 +60,7 @@ impl CacheMode {
         match self {
             Self::Off => "off",
             Self::Sqlite => "sqlite",
+            Self::Redis => "redis",
         }
     }
 
@@ -66,7 +68,61 @@ impl CacheMode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" => Some(Self::Off),
             "sqlite" => Some(Self::Sqlite),
+            "redis" => Some(Self::Redis),
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum RedisFailurePolicy {
+    #[default]
+    FailOpen,
+    FailClosed,
+}
+
+impl RedisFailurePolicy {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FailOpen => "fail_open",
+            Self::FailClosed => "fail_closed",
+        }
+    }
+
+    pub fn parse(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "fail_open" | "fail-open" | "open" => Some(Self::FailOpen),
+            "fail_closed" | "fail-closed" | "closed" => Some(Self::FailClosed),
+            _ => None,
+        }
+    }
+}
+
+const DEFAULT_DB_MAX_CONNECTIONS: usize = 16;
+const MAX_DB_MAX_CONNECTIONS: usize = 256;
+const DEFAULT_REDIS_KEY_PREFIX: &str = "rrouter";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HaConfig {
+    pub store_backend: rrouter_store::StoreBackendKind,
+    pub database_url: Option<String>,
+    pub db_max_connections: usize,
+    pub redis_url: Option<String>,
+    pub redis_key_prefix: String,
+    pub redis_failure_policy: RedisFailurePolicy,
+    pub replica_id: String,
+}
+
+impl Default for HaConfig {
+    fn default() -> Self {
+        Self {
+            store_backend: rrouter_store::StoreBackendKind::Sqlite,
+            database_url: None,
+            db_max_connections: DEFAULT_DB_MAX_CONNECTIONS,
+            redis_url: None,
+            redis_key_prefix: DEFAULT_REDIS_KEY_PREFIX.to_string(),
+            redis_failure_policy: RedisFailurePolicy::FailOpen,
+            replica_id: uuid::Uuid::new_v4().to_string(),
         }
     }
 }
@@ -202,6 +258,9 @@ pub struct RoutingSettings {
     pub cache_breakpoint_ttl: rrouter_translate::cache::CacheTtl,
     pub health_probe_interval_secs: u64,
     pub session_header: Option<String>,
+    pub session_lease_ttl_secs: u64,
+    pub session_lease_max_entries: usize,
+    pub headroom_hysteresis_delta: f64,
     pub budget_diversion_percent: u8,
     pub budget_diversion_model: Option<String>,
     pub rules: rrouter_router::RuleSet,
@@ -216,6 +275,9 @@ impl Default for RoutingSettings {
             cache_breakpoint_ttl: rrouter_translate::cache::CacheTtl::FiveMinutes,
             health_probe_interval_secs: DEFAULT_HEALTH_PROBE_INTERVAL_SECS,
             session_header: Some(DEFAULT_SESSION_HEADER.to_string()),
+            session_lease_ttl_secs: rrouter_router::DEFAULT_LEASE_TTL_SECS,
+            session_lease_max_entries: rrouter_router::DEFAULT_LEASE_MAX_ENTRIES,
+            headroom_hysteresis_delta: rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA,
             budget_diversion_percent: 0,
             budget_diversion_model: None,
             rules: rrouter_router::RuleSet::empty(),
@@ -224,6 +286,15 @@ impl Default for RoutingSettings {
 }
 
 impl RoutingSettings {
+    pub fn lease_config(&self) -> rrouter_router::LeaseConfig {
+        rrouter_router::LeaseConfig {
+            ttl_secs: self.session_lease_ttl_secs,
+            max_entries: self.session_lease_max_entries,
+            headroom_hysteresis_delta: self.headroom_hysteresis_delta,
+        }
+        .sanitized()
+    }
+
     pub fn plan_against(&self, candidate: &RoutingSettings) -> ReloadPlan {
         let mut plan = ReloadPlan::default();
         if self.failure_policy != candidate.failure_policy {
@@ -268,6 +339,30 @@ impl RoutingSettings {
                 "session_header",
                 describe_session_header(&self.session_header),
                 describe_session_header(&candidate.session_header),
+            );
+        }
+        if self.session_lease_ttl_secs != candidate.session_lease_ttl_secs {
+            push_changed(
+                &mut plan,
+                "session_lease_ttl_secs",
+                self.session_lease_ttl_secs.to_string(),
+                candidate.session_lease_ttl_secs.to_string(),
+            );
+        }
+        if self.session_lease_max_entries != candidate.session_lease_max_entries {
+            push_changed(
+                &mut plan,
+                "session_lease_max_entries",
+                self.session_lease_max_entries.to_string(),
+                candidate.session_lease_max_entries.to_string(),
+            );
+        }
+        if self.headroom_hysteresis_delta != candidate.headroom_hysteresis_delta {
+            push_changed(
+                &mut plan,
+                "headroom_hysteresis_delta",
+                self.headroom_hysteresis_delta.to_string(),
+                candidate.headroom_hysteresis_delta.to_string(),
             );
         }
         if self.budget_diversion_percent != candidate.budget_diversion_percent {
@@ -326,6 +421,7 @@ pub struct Loaded {
     pub sources: SourceMap,
     pub config_file: Option<PathBuf>,
     pub routing: RoutingSettings,
+    pub ha: HaConfig,
     #[cfg(feature = "otel")]
     pub otel: Option<OtelConfig>,
 }
@@ -426,6 +522,7 @@ impl Loaded {
             sources: Some(&self.sources),
             config_file: self.config_file.as_deref(),
             routing: Some(&self.routing),
+            ha: Some(&self.ha),
         }
     }
 
@@ -438,6 +535,7 @@ impl Loaded {
 pub struct ConfigSnapshot {
     config: RwLock<Arc<Config>>,
     routing: RwLock<Arc<RoutingSettings>>,
+    ha: RwLock<Arc<HaConfig>>,
     egress: crate::egress::EgressPool,
 }
 
@@ -447,6 +545,7 @@ impl ConfigSnapshot {
         Self {
             config: RwLock::new(Arc::new(config)),
             routing: RwLock::new(Arc::new(RoutingSettings::default())),
+            ha: RwLock::new(Arc::new(HaConfig::default())),
             egress,
         }
     }
@@ -454,6 +553,19 @@ impl ConfigSnapshot {
     pub fn with_routing(mut self, routing: RoutingSettings) -> Self {
         self.routing = RwLock::new(Arc::new(routing));
         self
+    }
+
+    pub fn with_ha(mut self, ha: HaConfig) -> Self {
+        self.ha = RwLock::new(Arc::new(ha));
+        self
+    }
+
+    pub fn ha(&self) -> Arc<HaConfig> {
+        let guard = self
+            .ha
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        Arc::clone(&guard)
     }
 
     pub fn egress(&self) -> &crate::egress::EgressPool {
@@ -1177,7 +1289,10 @@ impl Config {
         let cache = match source.raw("cache", "RROUTER_CACHE") {
             None => CacheMode::Off,
             Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
-                problems.push(format!("{} is not one of off, sqlite", raw.describe()));
+                problems.push(format!(
+                    "{} is not one of off, sqlite, redis",
+                    raw.describe()
+                ));
                 CacheMode::Off
             }),
         };
@@ -1214,7 +1329,10 @@ impl Config {
         let semantic_cache = match source.raw("semantic_cache", "RROUTER_SEMANTIC_CACHE") {
             None => CacheMode::Off,
             Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
-                problems.push(format!("{} is not one of off, sqlite", raw.describe()));
+                problems.push(format!(
+                    "{} is not one of off, sqlite, redis",
+                    raw.describe()
+                ));
                 CacheMode::Off
             }),
         };
@@ -1317,6 +1435,30 @@ impl Config {
             MAX_HEALTH_PROBE_INTERVAL_SECS,
             &mut problems,
         ) as u64;
+        let session_lease_ttl_secs = clamped_var(
+            source.raw("session_lease_ttl_secs", "RROUTER_SESSION_LEASE_TTL_SECS"),
+            rrouter_router::DEFAULT_LEASE_TTL_SECS as usize,
+            0,
+            MAX_CACHE_TTL_SECS,
+            &mut problems,
+        ) as u64;
+        let session_lease_max_entries = clamped_var(
+            source.raw(
+                "session_lease_max_entries",
+                "RROUTER_SESSION_LEASE_MAX_ENTRIES",
+            ),
+            rrouter_router::DEFAULT_LEASE_MAX_ENTRIES,
+            1,
+            MAX_CACHE_ENTRIES,
+            &mut problems,
+        );
+        let headroom_hysteresis_delta = headroom_hysteresis_setting(
+            source.raw(
+                "headroom_hysteresis_delta",
+                "RROUTER_HEADROOM_HYSTERESIS_DELTA",
+            ),
+            &mut problems,
+        );
         let routing = RoutingSettings {
             failure_policy: file
                 .as_ref()
@@ -1333,6 +1475,9 @@ impl Config {
             cache_breakpoint_ttl,
             health_probe_interval_secs,
             session_header: session_header_setting(file.as_ref(), &mut problems),
+            session_lease_ttl_secs,
+            session_lease_max_entries,
+            headroom_hysteresis_delta,
             budget_diversion_percent: budget_diversion_percent_setting(
                 file.as_ref(),
                 &mut problems,
@@ -1343,6 +1488,91 @@ impl Config {
                 .and_then(FileLayer::rules)
                 .cloned()
                 .unwrap_or_else(rrouter_router::RuleSet::empty),
+        };
+
+        let database_url = source
+            .raw_set("database_url", "RROUTER_DATABASE_URL")
+            .map(|raw| raw.value.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let store_backend = match source.raw("store_backend", "RROUTER_STORE_BACKEND") {
+            None => {
+                if database_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("postgres://") || u.starts_with("postgresql://"))
+                {
+                    rrouter_store::StoreBackendKind::Postgres
+                } else {
+                    rrouter_store::StoreBackendKind::Sqlite
+                }
+            }
+            Some(raw) => rrouter_store::StoreBackendKind::parse(&raw.value).unwrap_or_else(|| {
+                problems.push(format!("{} is not one of sqlite, postgres", raw.describe()));
+                rrouter_store::StoreBackendKind::Sqlite
+            }),
+        };
+        if store_backend == rrouter_store::StoreBackendKind::Postgres {
+            if database_url.is_none() {
+                problems.push(
+                    "RROUTER_DATABASE_URL is required when RROUTER_STORE_BACKEND=postgres"
+                        .to_string(),
+                );
+            }
+            if master_key.is_none() {
+                problems.push(
+                    "RROUTER_MASTER_KEY is required when RROUTER_STORE_BACKEND=postgres so all replicas share one encryption key"
+                        .to_string(),
+                );
+            }
+        }
+        let db_max_connections = clamped_var(
+            source.raw("db_max_connections", "RROUTER_DB_MAX_CONNECTIONS"),
+            DEFAULT_DB_MAX_CONNECTIONS,
+            1,
+            MAX_DB_MAX_CONNECTIONS,
+            &mut problems,
+        );
+        let redis_url = source
+            .raw_set("redis_url", "RROUTER_REDIS_URL")
+            .map(|raw| raw.value.trim().to_string())
+            .filter(|v| !v.is_empty());
+        let redis_key_prefix = source
+            .raw("redis_key_prefix", "RROUTER_REDIS_KEY_PREFIX")
+            .map(|raw| raw.value.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| DEFAULT_REDIS_KEY_PREFIX.to_string());
+        let redis_failure_policy =
+            match source.raw("redis_failure_policy", "RROUTER_REDIS_FAILURE_POLICY") {
+                None => RedisFailurePolicy::FailOpen,
+                Some(raw) => RedisFailurePolicy::parse(&raw.value).unwrap_or_else(|| {
+                    problems.push(format!(
+                        "{} is not one of fail_open, fail_closed",
+                        raw.describe()
+                    ));
+                    RedisFailurePolicy::FailOpen
+                }),
+            };
+        if (cache == CacheMode::Redis || semantic_cache == CacheMode::Redis) && redis_url.is_none()
+        {
+            problems.push(
+                "RROUTER_REDIS_URL is required when RROUTER_CACHE=redis or RROUTER_SEMANTIC_CACHE=redis"
+                    .to_string(),
+            );
+        }
+        let replica_id = source
+            .raw_set("replica_id", "RROUTER_REPLICA_ID")
+            .map(|raw| raw.value.trim().to_string())
+            .filter(|v| !v.is_empty())
+            .or_else(|| env("POD_NAME").filter(|v| !v.trim().is_empty()))
+            .or_else(|| env("HOSTNAME").filter(|v| !v.trim().is_empty()))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let ha = HaConfig {
+            store_backend,
+            database_url,
+            db_max_connections,
+            redis_url,
+            redis_key_prefix,
+            redis_failure_policy,
+            replica_id,
         };
 
         #[cfg(feature = "otel")]
@@ -1398,6 +1628,7 @@ impl Config {
             sources,
             config_file: file.map(|file| file.path),
             routing,
+            ha,
         })
     }
 
@@ -1415,6 +1646,7 @@ impl Config {
             sources: None,
             config_file: None,
             routing: None,
+            ha: None,
         }
     }
 }
@@ -1653,19 +1885,34 @@ fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
     }
 }
 
+fn headroom_hysteresis_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
+    match raw {
+        None => rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA,
+        Some(raw) => match raw.value.trim().parse::<f64>() {
+            Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => value,
+            _ => {
+                problems.push(format!("{} must be a number in 0..=1", raw.describe()));
+                rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA
+            }
+        },
+    }
+}
+
 pub struct Redacted<'a> {
     config: &'a Config,
     sources: Option<&'a SourceMap>,
     config_file: Option<&'a Path>,
     routing: Option<&'a RoutingSettings>,
+    ha: Option<&'a HaConfig>,
 }
 
 impl Serialize for Redacted<'_> {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         use serde::ser::SerializeStruct;
         let c = self.config;
-        let extra =
-            if self.sources.is_some() { 2 } else { 0 } + if self.routing.is_some() { 4 } else { 0 };
+        let extra = if self.sources.is_some() { 2 } else { 0 }
+            + if self.routing.is_some() { 4 } else { 0 }
+            + if self.ha.is_some() { 7 } else { 0 };
         let mut st = s.serialize_struct("Config", 37 + extra)?;
         st.serialize_field("host", &c.host.to_string())?;
         st.serialize_field("port", &c.port)?;
@@ -1743,6 +1990,29 @@ impl Serialize for Redacted<'_> {
                 "health_probe_interval_secs",
                 &routing.health_probe_interval_secs,
             )?;
+        }
+        if let Some(ha) = self.ha {
+            st.serialize_field("store_backend", ha.store_backend.as_str())?;
+            st.serialize_field(
+                "database_url",
+                &if ha.database_url.is_some() {
+                    "set"
+                } else {
+                    "unset"
+                },
+            )?;
+            st.serialize_field("db_max_connections", &ha.db_max_connections)?;
+            st.serialize_field(
+                "redis_url",
+                &if ha.redis_url.is_some() {
+                    "set"
+                } else {
+                    "unset"
+                },
+            )?;
+            st.serialize_field("redis_key_prefix", &ha.redis_key_prefix)?;
+            st.serialize_field("redis_failure_policy", ha.redis_failure_policy.as_str())?;
+            st.serialize_field("replica_id", &ha.replica_id)?;
         }
         st.end()
     }
@@ -1986,11 +2256,13 @@ mod tests {
     fn cache_names_parse_and_unknown_values_are_refused() {
         assert_eq!(CacheMode::parse("off"), Some(CacheMode::Off));
         assert_eq!(CacheMode::parse(" SQLite "), Some(CacheMode::Sqlite));
-        assert_eq!(CacheMode::parse("redis"), None);
+        assert_eq!(CacheMode::parse("redis"), Some(CacheMode::Redis));
+        assert_eq!(CacheMode::parse("memcached"), None);
         assert_eq!(CacheMode::parse(""), None);
         assert_eq!(CacheMode::default(), CacheMode::Off, "the cache is opt-in");
         assert_eq!(CacheMode::Off.as_str(), "off");
         assert_eq!(CacheMode::Sqlite.as_str(), "sqlite");
+        assert_eq!(CacheMode::Redis.as_str(), "redis");
     }
 
     #[test]
@@ -2398,7 +2670,7 @@ mod tests {
         assert!(loaded.config.master_key.is_none());
         assert!(loaded.config.admin_token.is_none());
         assert!(loaded.config.cors_origins.is_empty());
-        assert_eq!(loaded.sources.counts(), (0, 0, 40));
+        assert_eq!(loaded.sources.counts(), (0, 0, 50));
         assert!(loaded.config_file.is_none());
     }
 
@@ -2576,7 +2848,7 @@ mod tests {
             rendered.contains("\"port\":\"default\""),
             "default provenance missing: {rendered}"
         );
-        assert_eq!(sources.counts(), (1, 2, 37));
+        assert_eq!(sources.counts(), (1, 2, 47));
     }
 
     #[test]
@@ -2589,8 +2861,8 @@ mod tests {
         let env = env_map(&[("RROUTER_STRATEGY", "cheapest")]);
         let loaded = Config::resolve(&env, Some(layer)).expect("resolve");
         let (env, file, defaults) = loaded.sources.counts();
-        assert_eq!((env, file, defaults), (1, 2, 37));
-        assert_eq!(env + file + defaults, 40);
+        assert_eq!((env, file, defaults), (1, 2, 47));
+        assert_eq!(env + file + defaults, 50);
     }
 
     fn temp_file(tag: &str, body: &str) -> PathBuf {
@@ -2693,16 +2965,77 @@ mod tests {
     fn an_invalid_reload_file_returns_an_error_and_leaves_the_old_config_alone() {
         let old = Config::resolve(&env_map(&[]), None).expect("old");
         let before = old.config.clone();
-        let path = temp_file("reload-invalid", "{\"cache\":\"redis\"}");
+        let path = temp_file("reload-invalid", "{\"cache\":\"memcached\"}");
 
         let error = Config::load_reloadable(&path, &env_map(&[])).expect_err("invalid file");
         std::fs::remove_file(&path).ok();
 
         assert!(error.contains("cache"), "{error}");
-        assert!(error.contains("off, sqlite"), "{error}");
+        assert!(error.contains("off, sqlite, redis"), "{error}");
         assert_eq!(old.config.cache, before.cache);
         assert_eq!(old.config.port, before.port);
         assert!(ReloadPlan::between(&before, &old.config).is_empty());
+    }
+
+    #[test]
+    fn postgres_backend_requires_master_key_and_database_url() {
+        let err = Config::resolve(&env_map(&[("RROUTER_STORE_BACKEND", "postgres")]), None)
+            .expect_err("postgres without url or master key must fail");
+        assert!(err.contains("RROUTER_DATABASE_URL"), "{err}");
+        assert!(err.contains("RROUTER_MASTER_KEY"), "{err}");
+
+        let err = Config::resolve(
+            &env_map(&[
+                ("RROUTER_STORE_BACKEND", "postgres"),
+                (
+                    "RROUTER_DATABASE_URL",
+                    "postgres://user:pass@localhost/rrouter",
+                ),
+            ]),
+            None,
+        )
+        .expect_err("postgres without master key must fail");
+        assert!(err.contains("RROUTER_MASTER_KEY"), "{err}");
+
+        let ok = Config::resolve(
+            &env_map(&[
+                ("RROUTER_STORE_BACKEND", "postgres"),
+                (
+                    "RROUTER_DATABASE_URL",
+                    "postgres://user:pass@localhost/rrouter",
+                ),
+                (
+                    "RROUTER_MASTER_KEY",
+                    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+                ),
+            ]),
+            None,
+        )
+        .expect("postgres with url and master key succeeds");
+        assert_eq!(
+            ok.ha.store_backend,
+            rrouter_store::StoreBackendKind::Postgres
+        );
+        assert_eq!(ok.ha.redis_failure_policy, RedisFailurePolicy::FailOpen);
+    }
+
+    #[test]
+    fn redis_cache_requires_redis_url_and_parses_failure_policy() {
+        let err = Config::resolve(&env_map(&[("RROUTER_CACHE", "redis")]), None)
+            .expect_err("redis cache without url must fail");
+        assert!(err.contains("RROUTER_REDIS_URL"), "{err}");
+
+        let ok = Config::resolve(
+            &env_map(&[
+                ("RROUTER_CACHE", "redis"),
+                ("RROUTER_REDIS_URL", "redis://127.0.0.1:6379/0"),
+                ("RROUTER_REDIS_FAILURE_POLICY", "fail_closed"),
+            ]),
+            None,
+        )
+        .expect("redis cache with url succeeds");
+        assert_eq!(ok.config.cache, CacheMode::Redis);
+        assert_eq!(ok.ha.redis_failure_policy, RedisFailurePolicy::FailClosed);
     }
 
     #[test]

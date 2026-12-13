@@ -88,15 +88,39 @@ pub fn spawn(
     http: reqwest::Client,
     stop: Arc<Notify>,
 ) -> tokio::task::JoinHandle<()> {
-    tokio::spawn(async move { run(store, http, stop).await })
+    spawn_with_coord(store, http, stop, None)
 }
 
-async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
+pub fn spawn_with_coord(
+    store: Arc<Store>,
+    http: reqwest::Client,
+    stop: Arc<Notify>,
+    redis: Option<Arc<crate::redis_coord::RedisCoord>>,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move { run(store, http, stop, redis).await })
+}
+
+async fn run(
+    store: Arc<Store>,
+    http: reqwest::Client,
+    stop: Arc<Notify>,
+    redis: Option<Arc<crate::redis_coord::RedisCoord>>,
+) {
     let mut now = crate::now_unix();
-    match store.recover_stale_events(now).await {
-        Ok(0) => {}
-        Ok(n) => tracing::info!(rows = n, "webhook worker reclaimed interrupted deliveries"),
-        Err(e) => tracing::warn!(error = %e, "webhook worker could not reclaim deliveries"),
+    let is_leader_initial = match &redis {
+        Some(coord) => {
+            coord
+                .try_acquire_or_renew_lease("webhooks", Duration::from_secs(10))
+                .await
+        }
+        None => true,
+    };
+    if is_leader_initial {
+        match store.recover_stale_events(now).await {
+            Ok(0) => {}
+            Ok(n) => tracing::info!(rows = n, "webhook worker reclaimed interrupted deliveries"),
+            Err(e) => tracing::warn!(error = %e, "webhook worker could not reclaim deliveries"),
+        }
     }
     let mut prune_at = now;
     let mut budget_at = now;
@@ -105,6 +129,14 @@ async fn run(store: Arc<Store>, http: reqwest::Client, stop: Arc<Notify>) {
         tokio::select! {
             _ = stop.notified() => break,
             _ = tokio::time::sleep(POLL_INTERVAL) => {}
+        }
+        if let Some(coord) = &redis {
+            if !coord
+                .try_acquire_or_renew_lease("webhooks", Duration::from_secs(10))
+                .await
+            {
+                continue;
+            }
         }
         now = crate::now_unix();
         match deliver_due(&store, &http, now, DELIVERY_CONCURRENCY).await {
