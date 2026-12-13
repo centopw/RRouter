@@ -22,9 +22,11 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ci-${{ github.ref }}
-  # A newer push supersedes an older PR/branch run. Runs on main always finish: a release
-  # tag waits for this workflow on its exact commit, so it must not be cancelled.
+  # Main runs are commit-scoped so back-to-back pushes run concurrently without
+  # concurrency-group eviction, ensuring every main commit completes CI and writes
+  # its `:sha-<short>` image for release gating. PR and non-main branch runs stay
+  # ref-scoped so newer pushes cancel stale runs.
+  group: ${{ github.ref == 'refs/heads/main' && format('ci-{0}-{1}', github.ref, github.sha) || format('ci-{0}', github.ref) }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -509,9 +511,11 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # The single writer of image tags on main. It needs every gate and both digests, so a
-  # partially built or untested commit can never become `latest`. release.yml re-tags
-  # `sha-<short>` to the version when a tag lands on this commit.
+  # Publishes multi-arch image tags on main. It needs every gate and both digests, so a
+  # partially built or untested commit can never become `latest`. Intentionally free of a
+  # shared concurrency group so every passing code commit publishes and verifies
+  # `sha-<short>` for release.yml; mutable `:main` and `:latest` promotion is HEAD-guarded
+  # against the current `refs/heads/main` tip (allowing docs-only commits after this SHA).
   publish:
     needs: [changes, lint, clippy, test, e2e, image]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.changes.outputs.code == 'true'
@@ -540,11 +544,65 @@ jobs:
           pattern: digest-*
           merge-multiple: true
 
+      - name: Check main branch freshness
+        id: freshness
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          main_head="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/heads/main" --jq '.object.sha')"
+          [ -n "$main_head" ] || { echo "failed to resolve refs/heads/main tip" >&2; exit 1; }
+
+          promote=true
+          if [ "$GITHUB_SHA" = "$main_head" ]; then
+            echo "publish: ${GITHUB_SHA} is current refs/heads/main tip -> promoting :main and :latest"
+          else
+            compare_json="$(gh api "repos/${GITHUB_REPOSITORY}/compare/${GITHUB_SHA}...${main_head}")"
+            status="$(printf '%s\n' "$compare_json" | jq -r '.status')"
+            file_count="$(printf '%s\n' "$compare_json" | jq -r '.files | length')"
+
+            if [ "$status" != "ahead" ]; then
+              echo "::notice::Skipping :main and :latest promotion: refs/heads/main (${main_head::7}) is '${status}' relative to ${GITHUB_SHA::7}."
+              promote=false
+            elif [ "$file_count" -ge 300 ]; then
+              echo "::notice::Skipping :main and :latest promotion: ${file_count} files changed between ${GITHUB_SHA::7} and ${main_head::7} (GitHub compare API cap reached)."
+              promote=false
+            else
+              non_doc_file=""
+              while IFS= read -r file; do
+                [ -z "$file" ] && continue
+                # Keep in sync with the docs-only pattern in the `changes` job above.
+                case "$file" in
+                  docs/*|design/*|README.md|CHANGELOG.md|SECURITY.md|LICENSE|LICENSE.*|logo-light.png|.github/ISSUE_TEMPLATE/*)
+                    ;;
+                  *)
+                    non_doc_file="$file"
+                    break
+                    ;;
+                esac
+              done < <(printf '%s\n' "$compare_json" | jq -r '.files[]? | .filename, (.previous_filename // empty)')
+
+              if [ -n "$non_doc_file" ]; then
+                echo "::notice::Skipping :main and :latest promotion: newer code commit ${main_head::7} exists on main (changed ${non_doc_file})."
+                promote=false
+              else
+                echo "publish: only docs-only changes landed on main between ${GITHUB_SHA::7} and ${main_head::7} -> promoting :main and :latest"
+              fi
+            fi
+          fi
+
+          echo "promote=${promote}" >> "$GITHUB_OUTPUT"
+
       - name: Create the multi-arch manifest
+        env:
+          PROMOTE_MUTABLE_TAGS: ${{ steps.freshness.outputs.promote }}
         run: |
           set -euo pipefail
           image="${REGISTRY}/${IMAGE_NAME}"
-          args=(-t "${image}:sha-${GITHUB_SHA::7}" -t "${image}:main" -t "${image}:latest")
+          args=(-t "${image}:sha-${GITHUB_SHA::7}")
+          if [ "$PROMOTE_MUTABLE_TAGS" = "true" ]; then
+            args+=(-t "${image}:main" -t "${image}:latest")
+          fi
           count=0
           for digest in /tmp/digests/*; do
             args+=("${image}@sha256:$(basename "$digest")")
@@ -553,3 +611,6 @@ jobs:
           [ "$count" -eq 2 ] || { echo "expected 2 platform digests, got $count" >&2; exit 1; }
           docker buildx imagetools create "${args[@]}"
           docker buildx imagetools inspect "${image}:sha-${GITHUB_SHA::7}"
+          if [ "$PROMOTE_MUTABLE_TAGS" != "true" ]; then
+            echo "::notice::Published ${image}:sha-${GITHUB_SHA::7} and left :main and :latest untouched."
+          fi
