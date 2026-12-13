@@ -3582,6 +3582,9 @@ fn first_frame_commits(
     chunk: &[u8],
 ) -> Result<bool> {
     let events = decoder.push(chunk)?;
+    if decoder.custom_call_started() {
+        return Ok(true);
+    }
     Ok(events.iter().any(|event| match event {
         StreamEvent::TextDelta(text) | StreamEvent::ReasoningDelta(text) => !text.is_empty(),
         StreamEvent::ToolCallStart { .. }

@@ -257,7 +257,7 @@ where
             Some(Err(err)) => return Err(err),
             Some(Ok(chunk)) => {
                 buffered.extend_from_slice(&chunk);
-                if meaningful(&buffered)? {
+                if meaningful(&chunk)? {
                     let head = Bytes::from(buffered);
                     let rest = futures_util::stream::once(async move { Ok(head) }).chain(inner);
                     return Ok(Peeked {

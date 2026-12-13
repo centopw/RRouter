@@ -608,6 +608,7 @@ pub struct ResponsesDecoder {
     usage: Option<Usage>,
     finish: Option<FinishReason>,
     compaction_emitted: bool,
+    custom_call_started: bool,
 }
 
 impl ResponsesDecoder {
@@ -616,6 +617,10 @@ impl ResponsesDecoder {
             model: model.to_owned(),
             ..Self::default()
         }
+    }
+
+    pub fn custom_call_started(&self) -> bool {
+        self.custom_call_started
     }
 
     pub fn push(&mut self, chunk: &[u8], out: &mut Vec<StreamEvent>) -> Result<()> {
@@ -753,6 +758,9 @@ impl ResponsesDecoder {
     }
 
     fn item_added(&mut self, item: &Value, out: &mut Vec<StreamEvent>) -> Result<()> {
+        if req_str(item, "type") == Some("custom_tool_call") {
+            self.custom_call_started = true;
+        }
         if req_str(item, "type") == Some("function_call") {
             {
                 if self.items.len() >= MAX_STREAM_SLOTS {

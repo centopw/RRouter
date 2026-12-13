@@ -1107,6 +1107,57 @@ async fn disabled_effort_with_a_custom_tool_omits_the_effort() {
 }
 
 #[tokio::test]
+async fn a_long_custom_tool_call_commits_the_stream_before_the_peek_limit() {
+    let mut wire = String::from(concat!(
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"model\":\"gpt-6.3-astra\"}}\n\n",
+        "event: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"custom_tool_call\",\"id\":\"ctc_1\",\"call_id\":\"call_1\",\"name\":\"exec\",\"input\":\"\"}}\n\n",
+    ));
+    let delta = json!({
+        "type": "response.custom_tool_call_input.delta",
+        "item_id": "ctc_1",
+        "output_index": 0,
+        "delta": "echo line of a long heredoc\n",
+    });
+    let frame = format!("event: response.custom_tool_call_input.delta\ndata: {delta}\n\n");
+    while wire.len() < 320 * 1024 {
+        wire.push_str(&frame);
+    }
+    wire.push_str(concat!(
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"custom_tool_call\",\"id\":\"ctc_1\",\"call_id\":\"call_1\",\"name\":\"exec\",\"input\":\"echo\"}}\n\n",
+        "event: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"usage\":{\"input_tokens\":4,\"output_tokens\":900}}}\n\n",
+    ));
+    let steps = wire
+        .as_bytes()
+        .chunks(16 * 1024)
+        .map(|part| SseStep {
+            wire: String::from_utf8(part.to_vec()).expect("ascii"),
+            await_gate: None,
+        })
+        .collect();
+    let mock = Mock::start(vec![MockReply::Sse(steps)]).await;
+    let h = harness(false);
+    h.connect("codex", &mock).await;
+
+    let (status, text) = post_text(
+        &h,
+        "/v1/responses",
+        json!({
+            "model": "codex/gpt-6.3-astra",
+            "stream": true,
+            "input": [{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "write the file"}]}],
+            "tools": [{"type": "custom", "name": "exec"}],
+        }),
+    )
+    .await;
+    let head = &text[..text.len().min(400)];
+    assert_eq!(status, StatusCode::OK, "body: {head}");
+    assert!(
+        text.contains("response.completed"),
+        "stream did not finish: {head}"
+    );
+}
+
+#[tokio::test]
 async fn anthropic_cache_markers_survive_the_gateway() {
     let reply = MockReply::Json(
         200,
