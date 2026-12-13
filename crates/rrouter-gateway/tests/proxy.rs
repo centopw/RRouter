@@ -3099,6 +3099,7 @@ async fn guardrails_refuse_a_response_served_from_the_cache() {
         Some("miss"),
         "the unguarded key fills the cache"
     );
+    wait_for_cache_entries(&h, 1).await;
 
     h.patch_key(
         &id,
@@ -6000,6 +6001,7 @@ async fn identical_non_streaming_requests_hit_the_cache() {
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(mock.hits(), 1);
+    wait_for_cache_entries(&h, 1).await;
 
     let (status, headers, second) = h
         .post_headers("/v1/chat/completions", openai_chat_body("gpt-4.1"), &[])
@@ -6074,6 +6076,7 @@ async fn anthropic_messages_are_cached_too() {
     let (status, headers, first) = h.post_headers("/v1/messages", body.clone(), &[]).await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(headers["x-rrouter-cache"], "miss");
+    wait_for_cache_entries(&h, 1).await;
     let (status, headers, second) = h.post_headers("/v1/messages", body, &[]).await;
     assert_eq!(status, StatusCode::OK, "{second}");
     assert_eq!(headers["x-rrouter-cache"], "hit");
@@ -6107,6 +6110,7 @@ async fn reassembled_stream_upstream_still_caches_for_a_non_streaming_client() {
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(first["choices"][0]["message"]["content"], "Hello");
+    wait_for_cache_entries(&h, 1).await;
 
     let (status, headers, second) = h.post_headers("/v1/chat/completions", body, &[]).await;
     assert_eq!(status, StatusCode::OK, "{second}");
@@ -6138,6 +6142,7 @@ async fn cache_key_covers_temperature_and_model() {
         .await;
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(first["choices"][0]["message"]["content"], "temp0");
+    wait_for_cache_entries(&h, 1).await;
 
     let (_, headers, repeat) = h
         .post_headers("/v1/chat/completions", body.clone(), &[])
@@ -6153,6 +6158,7 @@ async fn cache_key_covers_temperature_and_model() {
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(sampled["choices"][0]["message"]["content"], "temp0.7");
     assert_eq!(mock.hits(), 2);
+    wait_for_cache_entries(&h, 2).await;
 
     let mut other = openai_chat_body("gpt-4.1-mini");
     other["temperature"] = json!(0.7);
@@ -6160,6 +6166,7 @@ async fn cache_key_covers_temperature_and_model() {
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(mini["choices"][0]["message"]["content"], "mini");
     assert_eq!(mock.hits(), 3);
+    wait_for_cache_entries(&h, 3).await;
 
     body["temperature"] = json!(0);
     let (_, headers, again) = h.post_headers("/v1/chat/completions", body, &[]).await;
@@ -6179,6 +6186,61 @@ async fn wait_for_cache_entries(h: &Harness, expected: usize) -> Vec<rrouter_sto
             Instant::now() < deadline,
             "expected {expected} cache entries, got {}",
             entries.len()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_cache_entries_matching(
+    h: &Harness,
+    predicate: impl Fn(&[rrouter_store::CacheEntry]) -> bool,
+) -> Vec<rrouter_store::CacheEntry> {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let entries = h.state.store.cache_entries().await.expect("entries");
+        if predicate(&entries) {
+            return entries;
+        }
+        assert!(Instant::now() < deadline, "cache entries predicate not met");
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_mock_hits(mock: &Mock, expected: usize) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if mock.hits() >= expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected at least {expected} mock hits, got {}",
+            mock.hits()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+async fn wait_for_semantic_cache_entries(
+    h: &Harness,
+    scope: &rrouter_store::SemanticCacheScope<'_>,
+    expected: usize,
+) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        let rows = h
+            .state
+            .store
+            .semantic_cache_scan(scope, rrouter_gateway::now_unix(), 10)
+            .await
+            .expect("scan");
+        if rows.len() >= expected {
+            return;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "expected at least {expected} semantic cache rows, got {}",
+            rows.len()
         );
         tokio::time::sleep(Duration::from_millis(10)).await;
     }
@@ -6390,6 +6452,7 @@ async fn streaming_and_non_streaming_share_one_canonical_cache_entry() {
     assert_eq!(status, StatusCode::OK, "{first_json}");
     assert_eq!(h3["x-rrouter-cache"], "miss");
     assert_eq!(mock.hits(), 2);
+    wait_for_cache_entries(&h, 2).await;
 
     let mut stream_hit_req = json_req;
     stream_hit_req["stream"] = json!(true);
@@ -6555,6 +6618,7 @@ async fn exact_cache_key_strips_volatile_fields_without_modifying_upstream_body(
     assert_eq!(sent["user"], "user-a");
     assert_eq!(sent["metadata"], json!({"trace": "aaa"}));
     assert_eq!(sent["prompt_cache_key"], "key-a");
+    wait_for_cache_entries(&h, 1).await;
 
     let (status, h2, second) = h.post_headers("/v1/chat/completions", req_b, &[]).await;
     assert_eq!(status, StatusCode::OK, "{second}");
@@ -6634,6 +6698,7 @@ async fn cacheable_primary_uses_cache_with_exempt_fallback_and_skips_write_on_fa
         first["choices"][0]["message"]["content"],
         "from cacheable primary"
     );
+    wait_for_cache_entries(&h, 1).await;
 
     let (status, h2, second) = h.post_headers("/v1/chat/completions", body_a, &[]).await;
     assert_eq!(status, StatusCode::OK, "{second}");
@@ -6822,8 +6887,7 @@ async fn legacy_raw_cache_entry_is_invalidated_and_replaced_with_versioned_envel
         .post_headers("/v1/chat/completions", body.clone(), &[])
         .await;
     assert_eq!(status, StatusCode::OK);
-    let entries = h.state.store.cache_entries().await.expect("entries");
-    assert_eq!(entries.len(), 1);
+    let entries = wait_for_cache_entries(&h, 1).await;
     let key = entries[0].key.clone();
 
     let now = rrouter_gateway::now_unix();
@@ -6840,6 +6904,10 @@ async fn legacy_raw_cache_entry_is_invalidated_and_replaced_with_versioned_envel
     assert_eq!(h2["x-rrouter-cache"], "miss");
     assert_eq!(second["choices"][0]["message"]["content"], "fresh");
     assert_eq!(mock.hits(), 2);
+    wait_for_cache_entries_matching(&h, |entries| {
+        entries.len() == 1 && entries[0].body.contains("fresh")
+    })
+    .await;
 
     let (status, h3, third) = h.post_headers("/v1/chat/completions", body, &[]).await;
     assert_eq!(status, StatusCode::OK, "{third}");
@@ -6872,6 +6940,7 @@ async fn streaming_cache_hit_applies_output_guardrails_and_pii_redaction() {
         .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(h1["x-rrouter-cache"], "miss");
+    wait_for_cache_entries(&h, 1).await;
 
     h.patch_key(&key_id, json!({"guardrails": {"redact_pii": true}}))
         .await;
@@ -6922,6 +6991,7 @@ async fn bypass_forces_a_miss_without_touching_the_entry() {
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(first["choices"][0]["message"]["content"], "stored");
     assert_eq!(mock.hits(), 1);
+    wait_for_cache_entries(&h, 1).await;
 
     let (_, headers, bypassed) = h
         .post_headers(
@@ -6957,8 +7027,7 @@ async fn expired_cache_entry_is_not_served() {
         .post_headers("/v1/chat/completions", body.clone(), &[])
         .await;
     assert_eq!(first["choices"][0]["message"]["content"], "stale");
-    let entries = h.state.store.cache_entries().await.expect("entries");
-    assert_eq!(entries.len(), 1);
+    let entries = wait_for_cache_entries(&h, 1).await;
     let key = entries[0].key.clone();
 
     h.state
@@ -6976,14 +7045,13 @@ async fn expired_cache_entry_is_not_served() {
     assert_eq!(second["choices"][0]["message"]["content"], "fresh");
     assert_eq!(mock.hits(), 2);
 
-    let entries = h.state.store.cache_entries().await.expect("entries");
-    assert_eq!(entries.len(), 1);
+    let entries = wait_for_cache_entries_matching(&h, |entries| {
+        entries.len() == 1
+            && entries[0].expires_at > rrouter_gateway::now_unix()
+            && entries[0].body.contains("fresh")
+    })
+    .await;
     assert_eq!(entries[0].key, key, "the same request reused its key");
-    assert!(
-        entries[0].expires_at > rrouter_gateway::now_unix(),
-        "the stale row was replaced with a fresh expiry"
-    );
-    assert!(entries[0].body.contains("fresh"));
 }
 
 #[tokio::test]
@@ -7028,6 +7096,7 @@ async fn cache_eviction_keeps_at_most_max_entries() {
         .await;
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(first["choices"][0]["message"]["content"], "first");
+    wait_for_cache_entries(&h, 1).await;
 
     body["temperature"] = json!(0.2);
     let (_, headers, second) = h
@@ -7035,11 +7104,11 @@ async fn cache_eviction_keeps_at_most_max_entries() {
         .await;
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(second["choices"][0]["message"]["content"], "second");
-    assert_eq!(
-        h.state.store.cache_entries().await.expect("entries").len(),
-        1,
-        "max_entries=1 bounds the table"
-    );
+    let entries = wait_for_cache_entries_matching(&h, |entries| {
+        entries.len() == 1 && entries[0].body.contains("second")
+    })
+    .await;
+    assert_eq!(entries.len(), 1, "max_entries=1 bounds the table");
 
     body["temperature"] = json!(0);
     let (_, headers, again) = h.post_headers("/v1/chat/completions", body, &[]).await;
@@ -7103,6 +7172,7 @@ async fn cache_entries_are_scoped_to_the_billing_key() {
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(headers["x-rrouter-cache"], "miss");
     assert_eq!(first["choices"][0]["message"]["content"], "team a");
+    wait_for_cache_entries(&h, 1).await;
 
     let (status, headers, other) = h
         .post_headers("/v1/chat/completions", body.clone(), &headers_b)
@@ -7114,6 +7184,7 @@ async fn cache_entries_are_scoped_to_the_billing_key() {
     );
     assert_eq!(other["choices"][0]["message"]["content"], "team b");
     assert_eq!(mock.hits(), 2, "the second key reached the upstream");
+    wait_for_cache_entries(&h, 2).await;
 
     let (_, headers, again) = h
         .post_headers("/v1/chat/completions", body, &headers_a)
@@ -9656,6 +9727,7 @@ async fn a_cache_hit_stores_the_request_trace_id_on_its_usage_row() {
         .post_headers("/v1/chat/completions", body.clone(), &[])
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
+    wait_for_cache_entries(&h, 1).await;
 
     let trace = "5f8a7b3c2d1e4f6a9b0c8d7e6f5a4b3c";
     let (status, headers, _) = h
@@ -10193,10 +10265,27 @@ async fn semantic_cache_serves_a_near_duplicate_prompt() {
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
 
+    let first_body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
     let (status, first_headers, first) = h
-        .post_headers("/v1/chat/completions", chat_with("hello"), &[])
+        .post_headers("/v1/chat/completions", first_body, &[])
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, headers, second) = h
         .post_headers("/v1/chat/completions", chat_with("hello there"), &[])
@@ -10246,10 +10335,27 @@ async fn semantic_cache_misses_below_the_threshold() {
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
 
+    let first_body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
     let (status, _, _) = h
-        .post_headers("/v1/chat/completions", chat_with("hello"), &[])
+        .post_headers("/v1/chat/completions", first_body, &[])
         .await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, headers, body) = h
         .post_headers("/v1/chat/completions", chat_with("orthogonal prompt"), &[])
@@ -10275,10 +10381,27 @@ async fn semantic_cache_never_matches_another_embedding_model() {
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
 
+    let first_body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
     let (status, _, _) = h
-        .post_headers("/v1/chat/completions", chat_with("hello"), &[])
+        .post_headers("/v1/chat/completions", first_body, &[])
         .await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let mut next = (*h.state.config.load()).clone();
     next.semantic_embedding_model = Some("openai/text-embedding-3-large".to_string());
@@ -10461,10 +10584,26 @@ async fn an_exact_hit_never_reaches_the_semantic_lookup() {
     h.connect("openai", &mock).await;
 
     let body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &body).expect("parse"),
+    );
     let (status, _, first) = h
         .post_headers("/v1/chat/completions", body.clone(), &[])
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
+    wait_for_cache_entries(&h, 1).await;
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, headers, second) = h.post_headers("/v1/chat/completions", body, &[]).await;
     assert_eq!(status, StatusCode::OK);
@@ -10486,10 +10625,25 @@ async fn a_failed_embedding_falls_through_to_the_provider() {
     let h = harness_with(semantic_config(0.9, "openai/text-embedding-3-small"));
     h.connect("openai", &mock).await;
 
-    let (status, _, _) = h
-        .post_headers("/v1/chat/completions", chat_with("warm up"), &[])
-        .await;
+    let warm_body = chat_with("warm up");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &warm_body)
+            .expect("parse"),
+    );
+    let (status, _, _) = h.post_headers("/v1/chat/completions", warm_body, &[]).await;
     assert_eq!(status, StatusCode::OK);
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, headers, body) = h
         .post_headers("/v1/chat/completions", chat_with("hello"), &[])
@@ -10570,6 +10724,7 @@ async fn semantic_cache_rows_are_tenant_isolated() {
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
     assert_eq!(first["choices"][0]["message"]["content"], "team a answer");
+    wait_for_mock_hits(&mock, 2).await;
 
     let edge_auth = format!("Bearer {edge_key}");
     let (status, headers, second) = h
@@ -10603,12 +10758,18 @@ async fn semantic_cache_cross_dialect_serves_messages_and_responses() {
 
     let (status, created) = h.post("/api/keys", json!({"name": "caller"})).await;
     assert_eq!(status, StatusCode::OK, "{created}");
+    let key_id = created["id"].as_str().expect("key id").to_string();
     let auth = format!("Bearer {}", created["key"].as_str().expect("key"));
 
+    let first_body = chat_with("hello world");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
     let (status, _, first) = h
         .post_headers(
             "/v1/chat/completions",
-            chat_with("hello world"),
+            first_body,
             &[("authorization", &auth)],
         )
         .await;
@@ -10617,6 +10778,18 @@ async fn semantic_cache_cross_dialect_serves_messages_and_responses() {
         first["choices"][0]["message"]["content"],
         "cross dialect answer"
     );
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: &key_id,
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, msg_headers, msg_body) = h
         .post_headers(
@@ -10756,7 +10929,7 @@ async fn semantic_cache_isolates_constraints_and_images() {
         ),
     ];
 
-    for (payload, expected) in cases {
+    for (index, (payload, expected)) in cases.into_iter().enumerate() {
         let (status, headers, body) = h.post_headers("/v1/chat/completions", payload, &[]).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert!(
@@ -10764,6 +10937,7 @@ async fn semantic_cache_isolates_constraints_and_images() {
             "distinct constraints must miss for {expected}"
         );
         assert_eq!(body["choices"][0]["message"]["content"], expected);
+        wait_for_mock_hits(&mock, (index + 1) * 2).await;
     }
 }
 
@@ -10819,6 +10993,7 @@ async fn semantic_cache_isolates_distinct_keys_in_same_team_and_without_team() {
         body_a["choices"][0]["message"]["content"],
         "same team key a"
     );
+    wait_for_mock_hits(&mock, 2).await;
 
     let (status, headers_b, body_b) = h
         .post_headers(
@@ -10833,6 +11008,7 @@ async fn semantic_cache_isolates_distinct_keys_in_same_team_and_without_team() {
         body_b["choices"][0]["message"]["content"],
         "same team key b"
     );
+    wait_for_mock_hits(&mock, 4).await;
 
     let (status, key_c) = h.post("/api/keys", json!({"name": "c"})).await;
     assert_eq!(status, StatusCode::OK, "{key_c}");
@@ -10851,6 +11027,7 @@ async fn semantic_cache_isolates_distinct_keys_in_same_team_and_without_team() {
         .await;
     assert_eq!(status, StatusCode::OK, "{body_c}");
     assert_eq!(body_c["choices"][0]["message"]["content"], "no team key c");
+    wait_for_mock_hits(&mock, 6).await;
 
     let (status, headers_d, body_d) = h
         .post_headers(
@@ -10895,11 +11072,26 @@ async fn semantic_cache_cold_partition_skips_lookup_and_timeout_falls_through() 
         "empty partition must make zero lookup embedding calls"
     );
 
-    let (status, _, warm) = h
-        .post_headers("/v1/chat/completions", chat_with("hello"), &[])
-        .await;
+    let warm_body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &warm_body)
+            .expect("parse"),
+    );
+    let (status, _, warm) = h.post_headers("/v1/chat/completions", warm_body, &[]).await;
     assert_eq!(status, StatusCode::OK, "{warm}");
     assert_eq!(warm["choices"][0]["message"]["content"], "warmed");
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     let (status, headers, fallback) = h
         .post_headers("/v1/chat/completions", chat_with("hello there"), &[])
@@ -10931,14 +11123,31 @@ async fn semantic_cache_hit_applies_output_guardrails_and_pii_redaction() {
     let key_id = created["id"].as_str().expect("key id").to_string();
     let auth = format!("Bearer {}", created["key"].as_str().expect("key"));
 
+    let first_body = chat_with("who to email");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
     let (status, _, first) = h
         .post_headers(
             "/v1/chat/completions",
-            chat_with("who to email"),
+            first_body,
             &[("authorization", &auth)],
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{first}");
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: &key_id,
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
 
     h.patch_key(&key_id, json!({"guardrails": {"redact_pii": true}}))
         .await;
@@ -10977,6 +11186,74 @@ async fn semantic_cache_hit_applies_output_guardrails_and_pii_redaction() {
         )
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{blocked}");
+}
+
+#[tokio::test]
+async fn non_streaming_cache_miss_returns_before_background_semantic_embedding_finishes() {
+    let embed_gate = Arc::new(tokio::sync::Notify::new());
+    let gated_embed_body = json!({
+        "object": "list",
+        "data": [{"object": "embedding", "index": 0, "embedding": [1.0, 0.0, 0.0]}],
+        "model": "text-embedding-3-small",
+        "usage": {"prompt_tokens": 3, "total_tokens": 3}
+    })
+    .to_string()
+    .into_bytes();
+    let mock = Mock::start(vec![
+        openai_reply("fast non-streaming answer"),
+        MockReply::Chunks(
+            200,
+            "application/json",
+            vec![(gated_embed_body, Some(Arc::clone(&embed_gate)))],
+        ),
+        embedding_reply(&[0.995, 0.005, 0.0]),
+    ])
+    .await;
+    let mut cfg = semantic_config(0.9, "openai/text-embedding-3-small");
+    cfg.semantic_embedding_timeout_ms = 5_000;
+    let h = harness_with(cfg);
+    h.connect("openai", &mock).await;
+
+    let first_body = chat_with("hello");
+    let constraint_hash = rrouter_gateway::semantic::constraint_hash(
+        &rrouter_translate::parse_request(rrouter_core::Dialect::OpenAiChat, &first_body)
+            .expect("parse"),
+    );
+    let started = Instant::now();
+    let (status, _, first) = h
+        .post_headers("/v1/chat/completions", first_body, &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{first}");
+    assert_eq!(
+        first["choices"][0]["message"]["content"],
+        "fast non-streaming answer"
+    );
+    assert!(
+        started.elapsed() < Duration::from_millis(500),
+        "non-streaming response must not block on background semantic embedding"
+    );
+
+    embed_gate.notify_one();
+    wait_for_semantic_cache_entries(
+        &h,
+        &rrouter_store::SemanticCacheScope {
+            embedding_model: "openai/text-embedding-3-small",
+            provider: "openai",
+            model: "gpt-4.1",
+            scope_key: "",
+            constraint_hash: &constraint_hash,
+        },
+        1,
+    )
+    .await;
+
+    let (status, headers, second) = h
+        .post_headers("/v1/chat/completions", chat_with("hello there"), &[])
+        .await;
+    assert_eq!(status, StatusCode::OK, "{second}");
+    assert_eq!(headers["x-rrouter-cache"], "semantic-hit");
+    assert_eq!(second, first);
+    assert_eq!(mock.hits(), 3);
 }
 
 const STALE_ACCESS_TOKEN: &str = "at-rotated-away";
