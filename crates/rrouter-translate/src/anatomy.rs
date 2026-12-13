@@ -311,7 +311,10 @@ fn responses(body: &Value, anatomy: &mut Anatomy) {
         }
         Some(Value::Array(items)) => {
             for item in items {
-                let kind = item.get("type").and_then(Value::as_str).unwrap_or("message");
+                let kind = item
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("message");
                 match kind {
                     "message" => {
                         let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
@@ -325,10 +328,7 @@ fn responses(body: &Value, anatomy: &mut Anatomy) {
                     "function_call" | "custom_tool_call" | "mcp_call" => {
                         anatomy.note(item);
                         anatomy.call(item);
-                        anatomy.learn_call(
-                            call_id(item),
-                            item.get("name").and_then(Value::as_str),
-                        );
+                        anatomy.learn_call(call_id(item), item.get("name").and_then(Value::as_str));
                     }
                     "function_call_output" | "custom_tool_call_output" | "mcp_call_output" => {
                         anatomy.note(item);
@@ -337,8 +337,7 @@ fn responses(body: &Value, anatomy: &mut Anatomy) {
                             .and_then(Value::as_str)
                             .map(str::to_string)
                             .or_else(|| {
-                                call_id(item)
-                                    .and_then(|id| anatomy.names.get(id).cloned())
+                                call_id(item).and_then(|id| anatomy.names.get(id).cloned())
                             });
                         anatomy.result(name.as_deref(), item);
                     }
@@ -396,9 +395,8 @@ fn tools_json(anatomy: &Anatomy) -> Value {
 
 fn results_json(anatomy: &Anatomy) -> Value {
     let mut groups: Vec<(&String, &Size)> = anatomy.result_groups.iter().collect();
-    groups.sort_by(|(a_name, a), (b_name, b)| {
-        b.bytes.cmp(&a.bytes).then_with(|| a_name.cmp(b_name))
-    });
+    groups
+        .sort_by(|(a_name, a), (b_name, b)| b.bytes.cmp(&a.bytes).then_with(|| a_name.cmp(b_name)));
     let groups: Vec<Value> = groups
         .into_iter()
         .map(|(name, size)| {
