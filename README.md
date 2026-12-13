@@ -9,10 +9,15 @@ backend at it, and it routes each request to whichever provider account you conf
 translating between OpenAI Chat, OpenAI Responses and Anthropic Messages on the way in and
 out.
 
-No Node runtime, no Redis, no external database, no telemetry by default. SQLite, the
-encryption key material and the dashboard all live inside the binary and one data directory.
+The default install is a single binary with SQLite, the encryption key material and the
+dashboard all inside it and one data directory. Node builds the dashboard; it is not a
+runtime dependency. For active-active scaling, the same binary runs on an external
+Postgres + Redis backend.
 
-- **Single binary, embedded storage.** SQLite and the dashboard are compiled in.
+- **Single binary, embedded storage.** SQLite and the dashboard are compiled in; a fresh
+  data directory is a complete install.
+- **Optional HA backend.** Postgres + Redis for shared quotas, caches, breaker state and
+  leader-leased workers across replicas, with zero-downtime rolling upgrades.
 - **Protocol translation, not a proxy.** Anthropic clients can talk to a Codex account, and
   OpenAI clients get OpenAI-shaped streams back.
 - **Account failover.** Rate-limited or broken accounts are skipped; a per-account breaker
@@ -21,12 +26,20 @@ encryption key material and the dashboard all live inside the binary and one dat
   SHA-256 hashes and printed once.
 - **A real model registry.** Catalog, provider `/models`, models.dev metadata, custom rows,
   provider coverage, disabled models and grouped model boards.
+- **Caching built to survive provider prompt caches.** A canonical response cache, a
+  scope-partitioned semantic cache, and conversation-pinned accounts so KV caches hit.
+- **Token trimming.** [RTK](docs/COMPRESSION.md) compresses noisy tool results with
+  session-pinned deduplication, Caveman asks for terse replies, both bypassable per request.
+- **Free mode.** Discovers zero-priced models from public catalogs and routes `free` across
+  them, with optional fallback when a paid route runs out of quota.
 - **Native web search.** Route Anthropic, OpenAI/Codex, xAI or Gemini through their own
   hosted search tools and return one cited answer from `/v1/search`.
-- **Token trimming.** [RTK](docs/COMPRESSION.md) compresses noisy tool results on the way in
-  and Caveman asks for terse replies on the way out, both with a per-request bypass.
 - **Smart quota auto-ping.** Warm Claude/Codex subscription windows on reset, on a schedule,
   or with usage-aware staggered resets across accounts.
+
+## Preview
+
+<p align="center"><img src="docs/assets/readme/preview.gif" alt="Walkthrough: Activity, Models, Providers and global search"></p>
 
 ## See it
 
@@ -58,7 +71,7 @@ RROUTER_VERSION=v0.44.5 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`install.sh` downloads a published release; `v0.44.5` is the newest. From source:
+`v0.44.5` is the newest published release. From source:
 
 ```sh
 git clone https://github.com/centopw/RRouter && cd RRouter
@@ -85,10 +98,13 @@ successful request, **Configure a client** opens Quick start with that model sel
 | systemd | install `deploy/rrouter.service` | [systemd](docs/deploy/systemd.md) |
 | Binary | run the release tarball | [Operations](docs/DEPLOY.md) |
 
-All methods share one constraint: **one process per SQLite data directory**. Kubernetes and
-Helm use one replica with `Recreate`. Back up the data directory, especially `master.key`.
-Choose a method and read [Deployment overview](docs/deploy/README.md), then
-[Operations](docs/DEPLOY.md) for exposure, TLS, backups, restore drills and upgrades.
+With SQLite, **one process per data directory**: Kubernetes and Helm use one replica with
+`Recreate`. Back up the data directory, especially `master.key`. For active-active
+scaling, set `RROUTER_STORE_BACKEND=postgres`, `RROUTER_DATABASE_URL`, a shared
+`RROUTER_MASTER_KEY` and `RROUTER_REDIS_URL`; the chart then switches to `RollingUpdate`
+with a `PodDisruptionBudget`. Choose a method and read
+[Deployment overview](docs/deploy/README.md), then [Operations](docs/DEPLOY.md) for
+exposure, TLS, backups, restore drills and upgrades.
 
 ## Quick start
 
@@ -105,7 +121,8 @@ curl -s localhost:20128/v1/chat/completions \
 ```
 
 The same traffic works on `/v1/messages` and `/v1/responses`; the model string decides
-where it goes, not the protocol.
+where it goes, not the protocol. A request for `free` (or `free/<model>`) routes across the
+zero-priced pool once Free mode is enabled.
 
 ## Documentation
 
@@ -113,15 +130,18 @@ where it goes, not the protocol.
 | --- | --- |
 | [Docs index](docs/README.md) | Everything below in one map |
 | [API](docs/API.md) | Endpoints, dialects, usage queries |
-| [Routing](docs/ROUTING.md) | Aliases, combos, strategies, breakers, group refs |
+| [Routing](docs/ROUTING.md) | Aliases, combos, strategies, breakers, free mode |
 | [Models](docs/MODELS.md) | Registry, disabled models, provider coverage, group refs |
+| [Model presets](docs/MODEL_PRESETS.md) | Saved layouts, reorder/hide, revision conflicts |
 | [Keys and limits](docs/KEYS.md) | Limits, teams, guardrails, PII redaction |
-| [Providers](docs/PROVIDERS.md) | OAuth/API-key support, endpoints, Antigravity |
-| [Caching](docs/CACHING.md) | Exact/semantic cache and prompt-cache preservation |
+| [Providers](docs/PROVIDERS.md) | API-key and OAuth support, endpoints, Antigravity |
+| [Free mode](docs/FREE_MODE.md) | Zero-price discovery, `free` routing, quota fallback |
+| [Caching](docs/CACHING.md) | Response cache, semantic cache, prompt-cache preservation |
 | [Compression](docs/COMPRESSION.md) | RTK and Caveman, their settings, per-request headers |
 | [Observability](docs/OBSERVABILITY.md) | Request IDs, metrics, traces, dashboard |
 | [Security](docs/SECURITY.md) | Encryption, admin gate, accounts, audit |
 | [Configuration](docs/CONFIG.md) | Every environment variable |
+| [Kubernetes](docs/deploy/kubernetes.md) | Postgres + Redis HA, replicas, migration |
 | [Updates](docs/UPDATES.md) | Update checks and deployment-specific upgrades |
 | [Architecture](docs/ARCHITECTURE.md) | Crates and request flow |
 | [Development](docs/DEVELOPMENT.md) | Build, dashboard dev server, tests |
@@ -133,15 +153,19 @@ where it goes, not the protocol.
   declares them.
 - **Model strings:** `code/model` (`oai/gpt-4.1`) or `provider/model`; every provider has an
   editable, unique shorthand, and operator-defined providers get their own id and code.
-  Aliases and `combo:<name>` also resolve; bare ids expand across connected providers.
-- **Strategies:** priority, weighted, least-latency and cheapest; canary and provider policy
-  are request-scoped.
+  Aliases, `combo:<name>` and the reserved `free` ref also resolve; bare ids expand across
+  connected providers.
+- **Strategies:** priority, weighted, least-latency and cheapest; canary, hedging and
+  provider policy are request-scoped.
 - **Limits:** rpm, tpm, token/USD budgets, allowed models, expiry, team budgets, guardrails
   and PII redaction.
 - **Ops:** `/health`, `/ready`, Prometheus `/metrics`, request/attempt traces, audit and
   signed webhooks.
-- **Dashboard:** Activity, Logs, Playground, Models, Providers, Compression, Search, Rerank,
-  Embeddings, Evals, Keys, Teams, Users, Aliases, Combos, Webhooks, Settings.
+- **Dashboard:** domain-grouped sidebar — Workspace (Providers, Models, Usage & Activity,
+  API keys), Routing & Capabilities (Quick start, Playground, Free mode, Presets & combos,
+  Compression, Search, Rerank, Embeddings), Access (Teams, Users, Audit), System (Health,
+  Logs, Webhooks, Settings) — with unified usage tabs and global search (`⌘K`) over pages,
+  models, providers, keys and trace IDs.
 
 ## Tests
 
@@ -154,7 +178,8 @@ python3 scripts/oauth_smoke.py
 ```
 
 See [Development](docs/DEVELOPMENT.md) for dashboard dev, load tests and the offline
-acceptance harnesses.
+acceptance harnesses. README screenshots and the preview are regenerated with
+`ui/tests/browser/readme-shots.spec.ts` and `readme-video.spec.ts`.
 
 ## License
 
