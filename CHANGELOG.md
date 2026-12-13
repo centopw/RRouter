@@ -2,6 +2,27 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.46.0 — 2026-12-13
+
+### Features
+
+- feat(usage): render captured requests as sections with a context breakdown ([`390dafa`](https://github.com/centopw/RRouter/commit/390dafa367dd316dfb17f917aa041ef778db02b1))
+- feat(usage): show the request log on Overview and keep the shell around the inspector ([`17ebc16`](https://github.com/centopw/RRouter/commit/17ebc166c6a0a7dc4f1e76cd3004771993207949))
+- feat(usage): record a context anatomy for each captured request ([`e620663`](https://github.com/centopw/RRouter/commit/e6206631e5f9641ce39c682f38379a75e2d3a44a))
+- feat(audit): add server-side category filtering with SQL prefix predicates (#60) ([`ab65520`](https://github.com/centopw/RRouter/commit/ab65520eafdcdd7c9dec6ba9ee06a2463c1111a3))
+
+### Performance
+
+- perf(gateway): reuse translated body and offload non-streaming cache writes (#62) ([`c6236cb`](https://github.com/centopw/RRouter/commit/c6236cb1ba769ba840a313cc412dbb01bd47e34a))
+
+### Build & CI
+
+- ci: commit-scoped main concurrency with HEAD-guarded tag promotion (#61) ([`47710c7`](https://github.com/centopw/RRouter/commit/47710c79817e384e303a1541cd54e142ba75f40f))
+
+### Other Changes
+
+- Unified recursive planner resolution across existing APIs and UI (#63) ([`4836ffd`](https://github.com/centopw/RRouter/commit/4836ffd6c4a9dc1e688672ef0659bc8160a00afd))
+
 ## 0.45.2 — 2026-12-13
 
 ### Bug Fixes
