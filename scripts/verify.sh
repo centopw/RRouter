@@ -86,7 +86,9 @@ pass "no comments in Rust sources or dashboard TypeScript"
 
 step "4/10 test suite"
 run "cargo test" cargo test --workspace --locked
-pass "workspace tests"
+run "edge relay tests" node --test edge/relay.test.mjs
+run "release tooling tests" ./scripts/test-release-tools.sh
+pass "workspace, edge relay and release tooling tests"
 
 if [ "$NO_UI" -eq 1 ]; then
   step "5/10 dashboard (skipped: --no-ui)"
@@ -114,16 +116,7 @@ else
 fi
 
 step "7/10 config hardening (the binary must refuse)"
-TMP_DATA=$(mktemp -d)
-trap 'rm -rf "$TMP_DATA"' EXIT
-out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_CORS_ORIGINS='*' "$BIN" 2>&1 || true)
-grep -q "not allowed" <<<"$out" || fail "wildcard CORS was not rejected: ${out:0:200}"
-out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_HOST=0.0.0.0 "$BIN" 2>&1 || true)
-grep -q "RROUTER_ALLOW_REMOTE_ADMIN" <<<"$out" ||
-  fail "non-loopback bind without opt-in was not refused: ${out:0:200}"
-out=$(RROUTER_DATA_DIR="$TMP_DATA" RROUTER_HOST=0.0.0.0 RROUTER_ALLOW_REMOTE_ADMIN=true "$BIN" 2>&1 || true)
-grep -q "requires RROUTER_ADMIN_TOKEN" <<<"$out" ||
-  fail "remote admin without a token was not refused: ${out:0:200}"
+run "config hardening" ./scripts/config_hardening_smoke.sh "$BIN"
 pass "wildcard CORS, unguarded remote bind and tokenless remote admin refused"
 
 step "8/10 surface map"
