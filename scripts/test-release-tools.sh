@@ -258,4 +258,46 @@ if python3 scripts/release.py --check --root "$RELROOT" >/dev/null 2>&1; then
 fi
 pass "type bump from latest tag, notes generation, lockfile scoping, drift detection"
 
+step "PR checks (--allow-unreleased), shallow-clone guard, and version regression"
+UNRELEASED="$TMP/unreleased"
+git clone -q "$RELROOT" "$UNRELEASED"
+git -C "$UNRELEASED" config user.email test@example.test
+git -C "$UNRELEASED" config user.name Test
+# Reset back to the last tagged release v3.0.0 and add an unreleased commit without bumping.
+git -C "$UNRELEASED" checkout -q -B main v3.0.0
+printf 'unreleased\n' >>"$UNRELEASED/a"
+git -C "$UNRELEASED" add a
+git -C "$UNRELEASED" commit -qm "fix(core): unreleased development commit"
+
+python3 scripts/release.py --check --allow-unreleased --root "$UNRELEASED" >/dev/null \
+  || fail "unbumped development commit failed --check --allow-unreleased"
+if python3 scripts/release.py --check --root "$UNRELEASED" >/dev/null 2>&1; then
+  fail "unbumped development commit passed strict --check"
+fi
+pass "unbumped development commit passes --allow-unreleased and fails strict --check"
+
+SHALLOW="$TMP/shallow"
+git clone -q --depth 1 --no-tags "file://$UNRELEASED" "$SHALLOW"
+if python3 scripts/release.py --check --root "$SHALLOW" >/dev/null 2>&1; then
+  fail "shallow clone passed strict --check"
+fi
+if python3 scripts/release.py --check --allow-unreleased --root "$SHALLOW" >/dev/null 2>&1; then
+  fail "shallow clone passed --check --allow-unreleased"
+fi
+pass "shallow clone is refused in both strict and --allow-unreleased modes"
+
+python3 - "$UNRELEASED/Cargo.toml" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text(encoding="utf-8").replace('version = "3.0.0"', 'version = "2.9.9"', 1), encoding="utf-8")
+PY
+err=$(python3 scripts/release.py --check --allow-unreleased --root "$UNRELEASED" 2>&1 || true)
+if python3 scripts/release.py --check --allow-unreleased --root "$UNRELEASED" >/dev/null 2>&1; then
+  fail "regressed Cargo.toml version passed --check --allow-unreleased"
+fi
+grep -q "is not newer than the last tag" <<<"$err" \
+  || fail "regressed version did not report SemVer regression: $err"
+pass "regressed Cargo.toml version fails --check --allow-unreleased"
+
 printf '\nrelease tooling: all checks passed\n'

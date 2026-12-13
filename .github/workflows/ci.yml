@@ -122,6 +122,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # `release.py --check` needs `v*` tags and history; shallow clones are refused.
+          fetch-depth: 0
       - uses: dtolnay/rust-toolchain@1.100.1
         with:
           components: rustfmt
@@ -129,10 +132,14 @@ jobs:
         with:
           node-version: 22
       - run: cargo fmt --all --check
-      # One version source: Cargo.toml. Fails a PR that lets a derived carrier drift or
-      # cuts a version without a CHANGELOG section.
+      # One version source: Cargo.toml. Fails a PR that lets a derived carrier drift,
+      # regresses below the latest tag, or cuts a version without a CHANGELOG section.
       - name: Check version carriers and CHANGELOG notes
-        run: python3 scripts/release.py --check
+        run: python3 scripts/release.py --check --allow-unreleased
+      - name: Test release tooling
+        run: ./scripts/test-release-tools.sh
+      - name: Test edge relay
+        run: node --test edge/relay.test.mjs
       # The committed surface map must still name every route, page, endpoint and test,
       # and the tool itself has to keep working: `test-surface-map.sh` runs both.
       - name: Check the surface map
@@ -339,6 +346,8 @@ jobs:
         working-directory: ui
       - name: Build rrouter (ci-e2e)
         run: cargo build --profile ci-e2e --locked
+      - name: Config hardening smoke (refusal checks)
+        run: ./scripts/config_hardening_smoke.sh
       - name: Live end-to-end smoke (mock upstream + real binary)
         run: python3 scripts/e2e_smoke.py
       - name: Dashboard browser workflows against the embedded build
