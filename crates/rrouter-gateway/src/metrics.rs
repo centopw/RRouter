@@ -236,11 +236,22 @@ fn truncate(value: &str, max_chars: usize) -> &str {
 
 static RTK_REQUESTS: AtomicU64 = AtomicU64::new(0);
 static RTK_SAVED_BYTES: AtomicU64 = AtomicU64::new(0);
+static CONTEXT_MODE_REQUESTS: AtomicU64 = AtomicU64::new(0);
+static CONTEXT_MODE_SAVED_BYTES: AtomicU64 = AtomicU64::new(0);
 static CAVEMAN_INJECTED: AtomicU64 = AtomicU64::new(0);
 
 pub fn rtk(stats: &rrouter_rtk::Stats) {
-    RTK_REQUESTS.fetch_add(1, Ordering::Relaxed);
-    RTK_SAVED_BYTES.fetch_add(stats.saved() as u64, Ordering::Relaxed);
+    if stats.hits > 0 {
+        RTK_REQUESTS.fetch_add(1, Ordering::Relaxed);
+        RTK_SAVED_BYTES.fetch_add(stats.saved() as u64, Ordering::Relaxed);
+    }
+    if stats.context_hits > 0 {
+        CONTEXT_MODE_REQUESTS.fetch_add(1, Ordering::Relaxed);
+        CONTEXT_MODE_SAVED_BYTES.fetch_add(
+            stats.context_before.saturating_sub(stats.context_after) as u64,
+            Ordering::Relaxed,
+        );
+    }
 }
 
 pub fn caveman() {
@@ -398,6 +409,22 @@ impl Registry {
         out.push_str(&format!(
             "rrouter_rtk_saved_bytes_total {}\n",
             RTK_SAVED_BYTES.load(Ordering::Relaxed)
+        ));
+        out.push_str(
+            "# HELP rrouter_context_mode_requests_total Requests compressed by Context Mode.\n",
+        );
+        out.push_str("# TYPE rrouter_context_mode_requests_total counter\n");
+        out.push_str(&format!(
+            "rrouter_context_mode_requests_total {}\n",
+            CONTEXT_MODE_REQUESTS.load(Ordering::Relaxed)
+        ));
+        out.push_str(
+            "# HELP rrouter_context_mode_saved_bytes_total Tool-result bytes removed by Context Mode.\n",
+        );
+        out.push_str("# TYPE rrouter_context_mode_saved_bytes_total counter\n");
+        out.push_str(&format!(
+            "rrouter_context_mode_saved_bytes_total {}\n",
+            CONTEXT_MODE_SAVED_BYTES.load(Ordering::Relaxed)
         ));
         out.push_str(
             "# HELP rrouter_caveman_injected_total Requests augmented with the terse-output instruction.\n",
@@ -754,5 +781,72 @@ mod tests {
         assert_eq!(reg.series_dropped, 100);
         let text = reg.render("0.0.1", &[]);
         assert_eq!(series_total(&request_series(&text)), observations as u64);
+    }
+
+    #[test]
+    fn rtk_and_context_mode_counters_stay_separate() {
+        let read = |name: &str| {
+            let text = render("0.0.1", &[]);
+            text.lines()
+                .find_map(|l| {
+                    l.strip_prefix(&format!("{name} "))?
+                        .trim()
+                        .parse::<u64>()
+                        .ok()
+                })
+                .unwrap_or_else(|| panic!("missing metric {name}"))
+        };
+        let rtk_req0 = read("rrouter_rtk_requests_total");
+        let rtk_saved0 = read("rrouter_rtk_saved_bytes_total");
+        let ctx_req0 = read("rrouter_context_mode_requests_total");
+        let ctx_saved0 = read("rrouter_context_mode_saved_bytes_total");
+
+        rtk(&rrouter_rtk::Stats {
+            before: 2_000,
+            after: 500,
+            hits: 1,
+            context_before: 500,
+            context_after: 500,
+            context_hits: 0,
+            ..Default::default()
+        });
+        assert_eq!(read("rrouter_rtk_requests_total"), rtk_req0 + 1);
+        assert_eq!(read("rrouter_rtk_saved_bytes_total"), rtk_saved0 + 1_500);
+        assert_eq!(read("rrouter_context_mode_requests_total"), ctx_req0);
+        assert_eq!(read("rrouter_context_mode_saved_bytes_total"), ctx_saved0);
+
+        rtk(&rrouter_rtk::Stats {
+            before: 10_000,
+            after: 10_000,
+            hits: 0,
+            context_before: 10_000,
+            context_after: 3_500,
+            context_hits: 1,
+            ..Default::default()
+        });
+        assert_eq!(read("rrouter_rtk_requests_total"), rtk_req0 + 1);
+        assert_eq!(read("rrouter_rtk_saved_bytes_total"), rtk_saved0 + 1_500);
+        assert_eq!(read("rrouter_context_mode_requests_total"), ctx_req0 + 1);
+        assert_eq!(
+            read("rrouter_context_mode_saved_bytes_total"),
+            ctx_saved0 + 6_500
+        );
+
+        rtk(&rrouter_rtk::Stats {
+            before: 20_000,
+            after: 12_000,
+            hits: 1,
+            context_before: 12_000,
+            context_after: 4_000,
+            context_hits: 1,
+            ..Default::default()
+        });
+        assert_eq!(read("rrouter_rtk_requests_total"), rtk_req0 + 2);
+        assert_eq!(read("rrouter_rtk_saved_bytes_total"), rtk_saved0 + 9_500);
+        assert_eq!(read("rrouter_context_mode_requests_total"), ctx_req0 + 2);
+        assert_eq!(
+            read("rrouter_context_mode_saved_bytes_total"),
+            ctx_saved0 + 14_500
+        );
     }
 }

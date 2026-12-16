@@ -17,6 +17,10 @@ static CAVEMAN: AtomicBool = AtomicBool::new(false);
 
 static CAVEMAN_LEVEL: AtomicU8 = AtomicU8::new(1);
 
+static CONTEXT_MODE: AtomicBool = AtomicBool::new(false);
+
+static CONTEXT_MODE_LEVEL: AtomicU8 = AtomicU8::new(rrouter_rtk::ContextLevel::Balanced as u8);
+
 static CAPTURE_BODIES: AtomicBool = AtomicBool::new(false);
 
 static RECORD_ATTEMPTS: AtomicBool = AtomicBool::new(true);
@@ -85,6 +89,18 @@ pub fn caveman_level() -> rrouter_caveman::Level {
     }
 }
 
+pub fn context_mode() -> bool {
+    CONTEXT_MODE.load(Ordering::Relaxed)
+}
+
+pub fn context_mode_level() -> rrouter_rtk::ContextLevel {
+    match CONTEXT_MODE_LEVEL.load(Ordering::Relaxed) {
+        0 => rrouter_rtk::ContextLevel::Gentle,
+        2 => rrouter_rtk::ContextLevel::Aggressive,
+        _ => rrouter_rtk::ContextLevel::Balanced,
+    }
+}
+
 pub fn capture_bodies() -> bool {
     CAPTURE_BODIES.load(Ordering::Relaxed)
 }
@@ -118,11 +134,18 @@ pub fn defaults() -> Value {
 }
 
 fn compression_defaults() -> Value {
-    json!({ "rtk": true, "caveman": false, "caveman_level": "full" })
+    json!({
+        "rtk": true,
+        "caveman": false,
+        "caveman_level": "full",
+        "context_mode": false,
+        "context_mode_level": "balanced",
+    })
 }
 
-const COMPRESSION_BOOL_KEYS: &[&str] = &["rtk", "caveman"];
+const COMPRESSION_BOOL_KEYS: &[&str] = &["rtk", "caveman", "context_mode"];
 const CAVEMAN_LEVEL_KEY: &str = "caveman_level";
+const CONTEXT_MODE_LEVEL_KEY: &str = "context_mode_level";
 
 fn compression_of(settings: &Value) -> Value {
     let mut compression = compression_defaults();
@@ -143,6 +166,16 @@ fn compression_of(settings: &Value) -> Value {
             {
                 out.insert(
                     CAVEMAN_LEVEL_KEY.to_string(),
+                    Value::String(level.as_str().to_string()),
+                );
+            }
+            if let Some(level) = stored
+                .get(CONTEXT_MODE_LEVEL_KEY)
+                .and_then(Value::as_str)
+                .and_then(rrouter_rtk::ContextLevel::parse)
+            {
+                out.insert(
+                    CONTEXT_MODE_LEVEL_KEY.to_string(),
                     Value::String(level.as_str().to_string()),
                 );
             }
@@ -169,6 +202,9 @@ fn merge_compression(current: Option<&Value>, patch: &Map<String, Value>) -> Val
     if let Some(value) = patch.get(CAVEMAN_LEVEL_KEY) {
         out.insert(CAVEMAN_LEVEL_KEY.to_string(), value.clone());
     }
+    if let Some(value) = patch.get(CONTEXT_MODE_LEVEL_KEY) {
+        out.insert(CONTEXT_MODE_LEVEL_KEY.to_string(), value.clone());
+    }
     compression
 }
 
@@ -187,6 +223,15 @@ fn apply_compression(settings: &Value) {
         .and_then(rrouter_caveman::Level::parse)
         .unwrap_or(rrouter_caveman::Level::Full);
     CAVEMAN_LEVEL.store(level as u8, Ordering::Relaxed);
+    CONTEXT_MODE.store(
+        compression["context_mode"].as_bool().unwrap_or(false),
+        Ordering::Relaxed,
+    );
+    let context_level = compression[CONTEXT_MODE_LEVEL_KEY]
+        .as_str()
+        .and_then(rrouter_rtk::ContextLevel::parse)
+        .unwrap_or(rrouter_rtk::ContextLevel::Balanced);
+    CONTEXT_MODE_LEVEL.store(context_level as u8, Ordering::Relaxed);
 }
 
 const MAX_CAPABILITY_DEFAULT_CHARS: usize = 200;
@@ -518,6 +563,16 @@ fn validate(patch: &Map<String, Value>) -> Result<()> {
                 ));
             }
         }
+        match compression.get(CONTEXT_MODE_LEVEL_KEY) {
+            None => {}
+            Some(Value::String(level)) if rrouter_rtk::ContextLevel::parse(level).is_some() => {}
+            Some(_) => {
+                return Err(Error::BadRequest(
+                    "compression.context_mode_level must be one of gentle, balanced, aggressive"
+                        .into(),
+                ));
+            }
+        }
     }
     if let Some(defaults) = patch.get("capability_defaults") {
         let Value::Object(defaults) = defaults else {
@@ -771,18 +826,27 @@ mod tests {
         assert!(defaults().get("rtk").is_none());
         assert!(defaults().get("compression").is_none());
 
-        assert_eq!(
-            compression_of(&json!({})),
-            json!({"rtk": true, "caveman": false, "caveman_level": "full"})
-        );
+        let expected_defaults = json!({
+            "rtk": true,
+            "caveman": false,
+            "caveman_level": "full",
+            "context_mode": false,
+            "context_mode_level": "balanced",
+        });
+        assert_eq!(compression_of(&json!({})), expected_defaults);
         assert_eq!(compression_of(&json!({"rtk": false}))["rtk"], json!(false));
-        let both = compression_of(&json!({"rtk": false, "compression": {"caveman": true}}));
+        let both = compression_of(&json!({
+            "rtk": false,
+            "compression": {"caveman": true, "context_mode": true, "context_mode_level": "gentle"}
+        }));
         assert_eq!(both["rtk"], json!(true));
         assert_eq!(both["caveman"], json!(true));
         assert_eq!(both["caveman_level"], json!("full"));
+        assert_eq!(both["context_mode"], json!(true));
+        assert_eq!(both["context_mode_level"], json!("gentle"));
         assert_eq!(
             compression_of(&json!({"compression": 7})),
-            json!({"rtk": true, "caveman": false, "caveman_level": "full"})
+            expected_defaults
         );
     }
 
@@ -791,6 +855,10 @@ mod tests {
         for ok in [
             json!({"compression": {"caveman": true}}),
             json!({"compression": {"caveman_level": "ultra"}}),
+            json!({"compression": {"context_mode": true}}),
+            json!({"compression": {"context_mode_level": "gentle"}}),
+            json!({"compression": {"context_mode_level": "balanced"}}),
+            json!({"compression": {"context_mode_level": "aggressive"}}),
             json!({"compression": {"unknown": 1}}),
         ] {
             assert!(validate(ok.as_object().expect("object")).is_ok(), "{ok}");
@@ -801,21 +869,85 @@ mod tests {
             json!({"compression": {"rtk": "yes"}}),
             json!({"compression": {"caveman_level": "max"}}),
             json!({"compression": {"caveman_level": 3}}),
+            json!({"compression": {"context_mode": 1}}),
+            json!({"compression": {"context_mode": "yes"}}),
+            json!({"compression": {"context_mode": null}}),
+            json!({"compression": {"context_mode_level": "max"}}),
+            json!({"compression": {"context_mode_level": "Balanced"}}),
+            json!({"compression": {"context_mode_level": 3}}),
+            json!({"compression": {"context_mode_level": null}}),
         ] {
             assert!(validate(bad.as_object().expect("object")).is_err(), "{bad}");
         }
+
+        let err = validate(
+            json!({"compression": {"context_mode": "on"}})
+                .as_object()
+                .expect("object"),
+        )
+        .expect_err("non-bool context_mode");
+        assert!(
+            err.to_string()
+                .contains("compression.context_mode must be true or false"),
+            "{err}"
+        );
+
+        let err = validate(
+            json!({"compression": {"context_mode_level": "ultra"}})
+                .as_object()
+                .expect("object"),
+        )
+        .expect_err("bad context_mode_level");
+        assert!(
+            err.to_string().contains(
+                "compression.context_mode_level must be one of gentle, balanced, aggressive"
+            ),
+            "{err}"
+        );
 
         let current = compression_of(&json!({}));
         let patch = json!({"caveman": true});
         assert_eq!(
             merge_compression(Some(&current), patch.as_object().expect("object")),
-            json!({"rtk": true, "caveman": true, "caveman_level": "full"})
+            json!({
+                "rtk": true,
+                "caveman": true,
+                "caveman_level": "full",
+                "context_mode": false,
+                "context_mode_level": "balanced",
+            })
         );
-        let patch = json!({"caveman_level": "lite", "junk": 3});
+        let patch = json!({"caveman_level": "lite", "context_mode": true, "junk": 3});
+        let merged = merge_compression(Some(&current), patch.as_object().expect("object"));
         assert_eq!(
-            merge_compression(Some(&current), patch.as_object().expect("object")),
-            json!({"rtk": true, "caveman": false, "caveman_level": "lite"})
+            merged,
+            json!({
+                "rtk": true,
+                "caveman": false,
+                "caveman_level": "lite",
+                "context_mode": true,
+                "context_mode_level": "balanced",
+            })
         );
+        let patch = json!({"context_mode_level": "aggressive"});
+        let merged = merge_compression(Some(&merged), patch.as_object().expect("object"));
+        assert_eq!(
+            merged,
+            json!({
+                "rtk": true,
+                "caveman": false,
+                "caveman_level": "lite",
+                "context_mode": true,
+                "context_mode_level": "aggressive",
+            })
+        );
+
+        apply_compression(&json!({"compression": merged}));
+        assert!(context_mode());
+        assert_eq!(context_mode_level(), rrouter_rtk::ContextLevel::Aggressive);
+        apply_compression(&json!({}));
+        assert!(!context_mode());
+        assert_eq!(context_mode_level(), rrouter_rtk::ContextLevel::Balanced);
     }
 
     #[test]

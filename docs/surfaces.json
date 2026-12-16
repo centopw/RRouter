@@ -3409,6 +3409,7 @@
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/compression.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -5997,6 +5998,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/capture.rs",
+        "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
@@ -6272,6 +6274,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/capture.rs",
+        "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
@@ -6417,6 +6420,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/capture.rs",
+        "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
@@ -7925,6 +7929,16 @@
         "ui/src/pages/settings/gateway-settings.ts"
       ]
     },
+    "context_mode": {
+      "docs": [
+        "docs/COMPRESSION.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/compression.tsx",
+        "ui/src/pages/settings/gateway-settings.ts"
+      ]
+    },
     "footer_text": {
       "docs": [],
       "handler": [],
@@ -8094,6 +8108,7 @@
     "ui/tests/browser/readme-video.spec.ts",
     "ui/tests/browser/recovery.spec.ts",
     "ui/tests/chart-geometry.test.ts",
+    "ui/tests/compression.test.ts",
     "ui/tests/csp-inline-script.test.ts",
     "ui/tests/free-mode-document.test.ts",
     "ui/tests/global-search.test.ts",
