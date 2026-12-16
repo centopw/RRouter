@@ -11,7 +11,7 @@ import { compact } from "../../lib/format";
 import { formatUsdEstimate } from "./context-waste-model";
 
 export const DOCTOR_PRIVACY_NOTE =
-  "Sends aggregate names, counts and sizes only — never prompts, messages or tool output.";
+  "Sends aggregate metrics only — tool and MCP names, counts, sizes, ratios, cost estimates and your compression settings. Never prompts, messages or tool output.";
 
 export const DOCTOR_INTERVAL_OPTIONS = [
   { value: "0", hours: 0, label: "Manual only" },

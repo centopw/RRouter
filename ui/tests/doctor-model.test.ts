@@ -335,6 +335,10 @@ test("doctorRunErrorToast formats 409 conflict and 429 cooldown responses", () =
 });
 
 test("ContextDoctorCard renders empty, rules-only, populated, and reader states", () => {
+  assert.equal(
+    DOCTOR_PRIVACY_NOTE,
+    "Sends aggregate metrics only — tool and MCP names, counts, sizes, ratios, cost estimates and your compression settings. Never prompts, messages or tool output.",
+  );
   const neverRunHtml = renderDoctorCard(
     sampleDoctor({
       enabled: false,
@@ -375,6 +379,10 @@ test("ContextDoctorCard renders empty, rules-only, populated, and reader states"
   );
   assert.match(rulesOnlyHtml, /rules only/);
   assert.match(rulesOnlyHtml, /title="model returned invalid JSON"/);
+  assert.match(
+    rulesOnlyHtml,
+    /The analysis model was not used: model returned invalid JSON\. Showing rule-based findings\./,
+  );
 
   const readerHtml = renderDoctorCard(sampleDoctor(), false);
   assert.match(readerHtml, /Remove the unused linear MCP server/);
