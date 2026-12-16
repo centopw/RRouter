@@ -1412,6 +1412,11 @@ async fn store_fetched(
             })
             .await?;
     }
+    let keep: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+    state
+        .store
+        .prune_upstream_models(&conn.provider, &keep)
+        .await?;
     let ids: Vec<String> = items.into_iter().map(|item| item.id).collect();
     Ok(FetchReport {
         provider: conn.provider.clone(),
@@ -1838,6 +1843,109 @@ mod tests {
             legacy.cost,
             Some(json!({"input": 2.0, "output": 8.0})),
             "unpriced upstream entry preserves existing synced price"
+        );
+    }
+
+    #[tokio::test]
+    async fn store_fetched_removes_upstream_models_the_provider_dropped() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "opencode",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("opencode connection");
+        let seed = |provider: &str, model: &str, source: &str| ModelRow {
+            provider: provider.into(),
+            model: model.into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: json!({}),
+            cost: None,
+            source: source.into(),
+            updated_at: 0,
+        };
+        for row in [
+            seed("opencode", "keep", models_registry::SOURCE_UPSTREAM),
+            seed("opencode", "gone", models_registry::SOURCE_UPSTREAM),
+            seed("opencode", "pinned", models_registry::SOURCE_CUSTOM),
+            seed("opencode", "synced", models_registry::SOURCE_SYNCED),
+            seed("openai", "gone", models_registry::SOURCE_UPSTREAM),
+        ] {
+            store.upsert_model(&row).await.expect("seed");
+        }
+        let fetched = models_registry::parse_models(&json!({
+            "data": [{ "id": "keep" }, { "id": "fresh" }]
+        }));
+        store_fetched(&state, &conn, 200, fetched)
+            .await
+            .expect("store fetched");
+
+        let rows = store.list_models().await.expect("list");
+        let models: Vec<(String, String)> = rows
+            .into_iter()
+            .map(|row| (row.provider, row.model))
+            .collect();
+        assert!(models.contains(&("opencode".into(), "keep".into())));
+        assert!(models.contains(&("opencode".into(), "fresh".into())));
+        assert!(
+            models.contains(&("opencode".into(), "pinned".into())),
+            "custom rows survive: {models:?}"
+        );
+        assert!(
+            models.contains(&("opencode".into(), "synced".into())),
+            "synced rows survive: {models:?}"
+        );
+        assert!(
+            models.contains(&("openai".into(), "gone".into())),
+            "other providers survive: {models:?}"
+        );
+        assert!(
+            !models.contains(&("opencode".into(), "gone".into())),
+            "dropped upstream row removed: {models:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn store_fetched_empty_list_keeps_existing_upstream_models() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "opencode",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("opencode connection");
+        store
+            .upsert_model(&ModelRow {
+                provider: "opencode".into(),
+                model: "kept".into(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: json!({}),
+                cost: None,
+                source: models_registry::SOURCE_UPSTREAM.into(),
+                updated_at: 0,
+            })
+            .await
+            .expect("seed");
+        store_fetched(&state, &conn, 200, Vec::new())
+            .await
+            .expect("store fetched");
+        let rows = store.list_models().await.expect("list");
+        assert!(
+            rows.iter()
+                .any(|row| row.provider == "opencode" && row.model == "kept"),
+            "an empty fetch must not wipe the provider's models: {rows:?}"
         );
     }
 

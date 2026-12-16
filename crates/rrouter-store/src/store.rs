@@ -3394,6 +3394,42 @@ impl Store {
         .await
     }
 
+    pub async fn prune_upstream_models(&self, provider: &str, keep: &[String]) -> Result<usize> {
+        if keep.is_empty() {
+            return Ok(0);
+        }
+        let provider_owned = provider.to_string();
+        let keep_owned = keep.to_vec();
+        crate::store::db(self, move |s| -> Result<usize> {
+            let provider = provider_owned.as_str();
+            let keep: std::collections::HashSet<&str> =
+                keep_owned.iter().map(String::as_str).collect();
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let existing: Vec<String> = tx.query_all(
+                "SELECT model FROM models WHERE provider = ?1 AND source = 'upstream'",
+                db_params![provider],
+                |r| r.get::<String>(0),
+            )?;
+            let mut removed = 0usize;
+            for model in existing {
+                if keep.contains(model.as_str()) {
+                    continue;
+                }
+                removed += tx.execute(
+                    "DELETE FROM models WHERE provider = ?1 AND model = ?2 AND source = 'upstream'",
+                    db_params![provider, model.as_str()],
+                )?;
+            }
+            tx.commit()?;
+            if removed > 0 {
+                s.bump_config();
+            }
+            Ok(removed)
+        })
+        .await
+    }
+
     pub async fn list_provider_profiles(&self) -> Result<Vec<ProviderProfile>> {
         crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ProviderProfile>> {
             conn.query_all(
