@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { contextModel } from "../src/lib/anatomy-model.ts";
+import { callsLabel, contextModel } from "../src/lib/anatomy-model.ts";
 import type { AnatomySection, RequestAnatomy } from "../src/lib/queries.ts";
 
 function section(tokens: number, count = 1, bytes = tokens * 4): AnatomySection {
@@ -64,6 +64,26 @@ test("tool groups are sorted by tokens and labelled", () => {
   assert.equal(model.toolGroups[0]!.count, 40);
   assert.equal(model.toolGroups[0]!.share, 50);
   assert.equal(model.toolGroups[0]!.top[0]!.name, "mcp__github__search");
+  assert.equal(model.toolGroups[0]!.calls, null);
+  assert.equal(callsLabel(model.toolGroups[0]!.calls), "—");
+});
+
+test("tool groups match per-group call counts when tool_calls.groups is present", () => {
+  const model = contextModel(
+    anatomy({
+      tool_calls: {
+        ...section(40, 3),
+        groups: [{ name: "builtin", count: 3, tools: [{ name: "bash", count: 3 }] }],
+      },
+    }),
+  );
+  assert.equal(model.toolGroups[0]!.name, "github");
+  assert.equal(model.toolGroups[0]!.calls, 0);
+  assert.equal(callsLabel(model.toolGroups[0]!.calls), "0 calls");
+  assert.equal(model.toolGroups[1]!.name, "builtin");
+  assert.equal(model.toolGroups[1]!.calls, 3);
+  assert.equal(callsLabel(model.toolGroups[1]!.calls), "3 calls");
+  assert.equal(callsLabel(1), "1 call");
 });
 
 test("other absorbs bytes the sections do not account for", () => {

@@ -20,6 +20,7 @@ export type ContextToolGroup = {
   bytes: number;
   tokens: number;
   share: number;
+  calls: number | null;
   top: ContextTool[];
 };
 
@@ -89,6 +90,11 @@ export function contextModel(
       color: CONTEXT_COLORS[slice.key],
     }));
 
+  const callGroups = anatomy.tool_calls.groups;
+  const callsByGroup = callGroups
+    ? new Map(callGroups.map((group) => [group.name, group.count]))
+    : null;
+
   const toolGroups: ContextToolGroup[] = [...anatomy.tools.groups]
     .map((group) => ({
       name: group.name,
@@ -97,6 +103,7 @@ export function contextModel(
       bytes: group.bytes,
       tokens: group.tokens,
       share: share(group.tokens, totalTokens),
+      calls: callsByGroup ? (callsByGroup.get(group.name) ?? 0) : null,
       top: (group.top ?? []).map((tool) => ({
         name: tool.name,
         tokens: tool.tokens,
@@ -146,4 +153,9 @@ export function tokensLabel(tokens: number): string {
 
 export function shareLabel(percent: number): string {
   return `${percent.toFixed(percent >= 10 ? 0 : 1)}%`;
+}
+
+export function callsLabel(calls: number | null): string {
+  if (calls === null) return "—";
+  return calls === 1 ? "1 call" : `${compact(calls)} calls`;
 }

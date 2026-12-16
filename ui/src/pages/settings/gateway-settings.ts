@@ -19,6 +19,7 @@ export type Brand = {
   logo_url?: string;
   footer_text?: string;
   compression?: CompressionSettings;
+  context_analytics?: boolean;
 };
 
 export const GATEWAY_SETTINGS_KEY = ["gateway-settings"] as const;

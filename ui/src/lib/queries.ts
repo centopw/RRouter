@@ -24,6 +24,7 @@ import {
   type Combo,
   type CompressionStats,
   type Connection,
+  type ContextWaste,
   type Health,
   type KeyModelMap,
   type KeyResult,
@@ -131,6 +132,7 @@ export const qk = {
   summaryByConnection: (hours: number | null) =>
     ["usage-summary-connection", hours ?? "all"] as const,
   compressionStats: (hours: number) => ["compression-stats", hours] as const,
+  contextWaste: (hours: number) => ["context-waste", hours] as const,
   oauthProviders: ["oauth-providers"] as const,
   oauthStatus: (provider: string, id: string) => ["oauth-status", provider, id] as const,
 };
@@ -611,6 +613,17 @@ export type AnatomyGroup = AnatomySection & {
   top?: AnatomyTool[];
 };
 
+export type AnatomyCallTool = {
+  name: string;
+  count: number;
+};
+
+export type AnatomyCallGroup = {
+  name: string;
+  count: number;
+  tools?: AnatomyCallTool[];
+};
+
 export type RequestAnatomy = {
   dialect: string;
   total: AnatomySection;
@@ -619,8 +632,9 @@ export type RequestAnatomy = {
   messages: AnatomySection & {
     by_role: Record<"user" | "assistant" | "tool", AnatomySection>;
   };
-  tool_calls: AnatomySection;
+  tool_calls: AnatomySection & { groups?: AnatomyCallGroup[] };
   tool_results: AnatomySection & { groups: AnatomyGroup[] };
+  oversized_results?: AnatomySection;
   images: AnatomySection;
   files: AnatomySection;
 };
@@ -695,6 +709,28 @@ export function useCompressionStats(hours: number, teamId?: string) {
     queryKey: [...qk.compressionStats(hours), teamId ?? ""] as const,
     queryFn: () => api.get<CompressionStats>(`/api/compression/stats?${query}`),
     refetchInterval: 15_000,
+  });
+}
+
+export function useContextWaste(
+  hours: number,
+  teamId?: string,
+  options?: { keyId?: string; client?: string },
+) {
+  const query = new URLSearchParams({ hours: String(hours) });
+  if (teamId) query.set("team_id", teamId);
+  if (options?.keyId) query.set("key_id", options.keyId);
+  if (options?.client) query.set("client", options.client);
+  return useQuery({
+    queryKey: [
+      ...qk.contextWaste(hours),
+      teamId ?? "",
+      options?.keyId ?? "",
+      options?.client ?? "",
+    ] as const,
+    queryFn: () => api.get<ContextWaste>(`/api/usage/context-waste?${query}`),
+    refetchInterval: 15_000,
+    retry: (count, error) => !isEndpointMissing(error) && count < 1,
   });
 }
 

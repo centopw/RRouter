@@ -5,6 +5,7 @@ import { useRequestCapture, type RequestAnatomy } from "../lib/queries";
 import { ErrorNote, cx } from "./ui";
 import { compact } from "../lib/format";
 import {
+  callsLabel,
   contextModel,
   shareLabel,
   tokensLabel,
@@ -516,6 +517,7 @@ export function ContextPanel({ model }: { model: ContextModel }) {
                 <tr className="bg-bgw-subtle text-left text-bgw-muted">
                   <th className="px-2 py-1.5 font-medium">Group</th>
                   <th className="px-2 py-1.5 text-right font-medium">Tools</th>
+                  <th className="px-2 py-1.5 text-right font-medium">Calls</th>
                   <th className="px-2 py-1.5 text-right font-medium">Tokens</th>
                   <th className="px-2 py-1.5 text-right font-medium">Share</th>
                 </tr>
@@ -566,6 +568,14 @@ function ToolGroupRow({
         <td className="px-2 py-1.5 text-right font-mono tabular-nums text-bgw-muted">
           {group.count}
         </td>
+        <td
+          className={cx(
+            "px-2 py-1.5 text-right font-mono tabular-nums",
+            group.calls !== null && group.calls > 0 ? "text-bgw-ink" : "text-bgw-muted",
+          )}
+        >
+          {callsLabel(group.calls)}
+        </td>
         <td className="px-2 py-1.5 text-right font-mono tabular-nums text-bgw-ink">
           {compact(group.tokens)}
         </td>
@@ -575,7 +585,7 @@ function ToolGroupRow({
       </tr>
       {open && group.top.length > 0 ? (
         <tr className="border-t border-bgw-border bg-bgw-surface">
-          <td colSpan={4} className="px-2 py-1.5">
+          <td colSpan={5} className="px-2 py-1.5">
             <ul role="list" className="flex flex-col gap-0.5">
               {group.top.map((tool) => (
                 <li key={tool.name} className="flex items-baseline justify-between gap-2">
