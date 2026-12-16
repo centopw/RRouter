@@ -472,6 +472,11 @@ export type CompressionStats = {
   rtk_saved: number;
   rtk_saved_tokens_estimate: number;
   caveman_requests: number;
+  context_requests?: number;
+  context_before?: number;
+  context_after?: number;
+  context_saved?: number;
+  context_saved_tokens_estimate?: number;
 };
 
 export type UsageEvent = {

@@ -3,10 +3,14 @@ import { api } from "../../lib/api";
 
 export type CompressionLevel = "lite" | "full" | "ultra";
 
+export type ContextModeLevel = "gentle" | "balanced" | "aggressive";
+
 export type CompressionSettings = {
   rtk?: boolean;
   caveman?: boolean;
   caveman_level?: CompressionLevel;
+  context_mode?: boolean;
+  context_mode_level?: ContextModeLevel;
 };
 
 export type Brand = {
