@@ -2,6 +2,17 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.47.0 — 2026-12-16
+
+### Features
+
+- feat(ui): give combos dedicated pages and a redesigned list and editor ([`3e7d6db`](https://github.com/centopw/RRouter/commit/3e7d6db1dd65981b814dce9d74173f37d7e901f7))
+
+### Bug Fixes
+
+- fix(models): drop upstream models the provider no longer lists ([`0858c41`](https://github.com/centopw/RRouter/commit/0858c417257abe7ed53cb5b8eb210d9116f82cd6))
+- fix(ui): keep provider cards at their own height in the grid ([`35d5b46`](https://github.com/centopw/RRouter/commit/35d5b46762c65d151aebb3d296dc529239108f67))
+
 ## 0.46.2 — 2026-12-16
 
 ### Bug Fixes
