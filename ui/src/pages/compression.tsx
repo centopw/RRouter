@@ -275,7 +275,8 @@ export default function Compression() {
                 and last lines plus the lines most related to what the tool was asked for — its
                 command, file path or search pattern, and errors or warnings — up to the level's
                 budget, and adds a note so the model knows how to re-run narrower. Nothing is
-                stored, so the same history gives the same bytes and prompt caches stay valid.
+                stored, and the cut depends only on the tool result and its call, so the same
+                history always gives the same bytes and prompt caches stay valid.
               </p>
               <p className="text-small leading-relaxed text-muted">
                 Never cuts error results, ranged reads (offset, limit, or view_range),
