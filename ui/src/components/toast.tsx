@@ -93,7 +93,7 @@ let warnedMissingProvider = false;
 
 export function useToast(): Api {
   const api = useContext(ToastContext);
-  if (import.meta.env.DEV && api === noopToast && !warnedMissingProvider) {
+  if (import.meta.env?.DEV && api === noopToast && !warnedMissingProvider) {
     warnedMissingProvider = true;
     console.warn(
       "useToast: no ToastProvider above this component (a duplicate toast.tsx module instance will do this); toasts are disabled here.",

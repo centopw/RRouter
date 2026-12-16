@@ -25,6 +25,10 @@ import {
   type CompressionStats,
   type Connection,
   type ContextWaste,
+  type DoctorDismissResult,
+  type DoctorPreview,
+  type DoctorRunResponse,
+  type DoctorState,
   type Health,
   type KeyModelMap,
   type KeyResult,
@@ -133,6 +137,7 @@ export const qk = {
     ["usage-summary-connection", hours ?? "all"] as const,
   compressionStats: (hours: number) => ["compression-stats", hours] as const,
   contextWaste: (hours: number) => ["context-waste", hours] as const,
+  doctor: ["doctor"] as const,
   oauthProviders: ["oauth-providers"] as const,
   oauthStatus: (provider: string, id: string) => ["oauth-status", provider, id] as const,
 };
@@ -731,6 +736,61 @@ export function useContextWaste(
     queryFn: () => api.get<ContextWaste>(`/api/usage/context-waste?${query}`),
     refetchInterval: 15_000,
     retry: (count, error) => !isEndpointMissing(error) && count < 1,
+  });
+}
+
+export function useDoctor() {
+  return useQuery({
+    queryKey: qk.doctor,
+    queryFn: () => api.get<DoctorState>("/api/doctor"),
+    refetchInterval: (query) => (query.state.data?.running ? 2_000 : 30_000),
+    retry: (count, error) => !isEndpointMissing(error) && count < 1,
+  });
+}
+
+export function useRunDoctor() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: () => api.post<DoctorRunResponse>("/api/doctor/run"),
+    onSuccess: () => {
+      client.setQueryData<DoctorState>(qk.doctor, (old) =>
+        old ? { ...old, running: true } : old,
+      );
+      void client.invalidateQueries({ queryKey: qk.doctor });
+    },
+  });
+}
+
+export function useDoctorPreview() {
+  return useMutation({
+    mutationFn: () => api.get<DoctorPreview>("/api/doctor/preview"),
+  });
+}
+
+export function useDismissDoctorFinding() {
+  const client = useQueryClient();
+  return useMutation({
+    mutationFn: ({ fingerprint, dismissed }: { fingerprint: string; dismissed: boolean }) =>
+      api.put<DoctorDismissResult>(
+        `/api/doctor/findings/${encodeURIComponent(fingerprint)}`,
+        { dismissed },
+      ),
+    onSuccess: (result) => {
+      client.setQueryData<DoctorState>(qk.doctor, (old) =>
+        old
+          ? {
+              ...old,
+              findings: old.findings.map((item) =>
+                item.fingerprint === result.fingerprint
+                  ? { ...item, dismissed: result.dismissed }
+                  : item,
+              ),
+            }
+          : old,
+      );
+      void client.invalidateQueries({ queryKey: qk.doctor });
+      void client.invalidateQueries({ queryKey: ["context-waste"] });
+    },
   });
 }
 

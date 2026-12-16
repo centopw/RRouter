@@ -26,6 +26,8 @@ export type ContextHeadline = {
 
 export type DescribedFinding = {
   key: string;
+  fingerprint?: string;
+  dismissed: boolean;
   kind: ContextWasteFinding["kind"];
   severity: ContextWasteFindingSeverity;
   title: string;
@@ -131,6 +133,8 @@ export function describeFinding(
   finding: ContextWasteFinding,
   groupKinds?: ReadonlyMap<string, ContextToolGroupKind>,
 ): DescribedFinding {
+  const fingerprint = finding.fingerprint;
+  const dismissed = Boolean(finding.dismissed);
   switch (finding.kind) {
     case "unused_group": {
       const kind = groupKinds?.get(finding.group);
@@ -143,7 +147,9 @@ export function describeFinding(
             ? `Disable this namespace in ${clientTarget} tool config if not needed.`
             : `Remove it from ${clientTarget} MCP config.`;
       return {
-        key: `unused_group:${finding.group}:${finding.client ?? ""}`,
+        key: fingerprint ?? `unused_group:${finding.group}:${finding.client ?? ""}`,
+        fingerprint,
+        dismissed,
         kind: finding.kind,
         severity: finding.severity,
         title: `${subject} was never called`,
@@ -154,7 +160,9 @@ export function describeFinding(
       const kind = groupKinds?.get(finding.group);
       const subject = groupSubject(finding.group, kind);
       return {
-        key: `heavy_group:${finding.group}:${finding.client ?? ""}`,
+        key: fingerprint ?? `heavy_group:${finding.group}:${finding.client ?? ""}`,
+        fingerprint,
+        dismissed,
         kind: finding.kind,
         severity: finding.severity,
         title: `${subject} carries heavy tool schemas`,
@@ -164,7 +172,9 @@ export function describeFinding(
     case "high_tool_share": {
       const shareText = pct(finding.share * 100);
       return {
-        key: `high_tool_share:${finding.requests}`,
+        key: fingerprint ?? `high_tool_share:${finding.requests}`,
+        fingerprint,
+        dismissed,
         kind: finding.kind,
         severity: finding.severity,
         title: `Tool definitions take ${shareText} of median context`,
@@ -175,7 +185,9 @@ export function describeFinding(
       const tokens = compact(finding.tokens);
       const reqs = `${compact(finding.requests)} ${plural(finding.requests, "request")}`;
       return {
-        key: `oversized_results:${finding.context_mode ? "on" : "off"}`,
+        key: fingerprint ?? `oversized_results:${finding.context_mode ? "on" : "off"}`,
+        fingerprint,
+        dismissed,
         kind: finding.kind,
         severity: finding.severity,
         title: finding.context_mode
@@ -196,6 +208,19 @@ export function describeFinding(
 export function describeFindings(data: ContextWaste): DescribedFinding[] {
   const groupKinds = new Map(data.tool_groups.map((group) => [group.name, group.kind]));
   return data.findings.map((finding) => describeFinding(finding, groupKinds));
+}
+
+export function partitionWasteFindings(findings: ReadonlyArray<DescribedFinding>): {
+  active: DescribedFinding[];
+  dismissed: DescribedFinding[];
+} {
+  const active: DescribedFinding[] = [];
+  const dismissed: DescribedFinding[] = [];
+  for (const finding of findings) {
+    if (finding.dismissed) dismissed.push(finding);
+    else active.push(finding);
+  }
+  return { active, dismissed };
 }
 
 export function defaultSortDirection(key: ToolGroupSortKey): SortDirection {

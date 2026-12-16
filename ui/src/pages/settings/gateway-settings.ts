@@ -13,6 +13,11 @@ export type CompressionSettings = {
   context_mode_level?: ContextModeLevel;
 };
 
+export type DoctorSettings = {
+  enabled?: boolean;
+  interval_hours?: number;
+};
+
 export type Brand = {
   brand_name?: string;
   brand_color?: string;
@@ -20,6 +25,8 @@ export type Brand = {
   footer_text?: string;
   compression?: CompressionSettings;
   context_analytics?: boolean;
+  doctor?: DoctorSettings;
+  capability_defaults?: Record<string, string | null | undefined>;
 };
 
 export const GATEWAY_SETTINGS_KEY = ["gateway-settings"] as const;

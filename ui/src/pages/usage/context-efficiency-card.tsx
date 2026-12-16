@@ -2,13 +2,16 @@ import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   CaretDown,
+  CaretRight,
   CaretUp,
   Gauge,
   Info,
   WarningCircle,
 } from "@phosphor-icons/react";
+import { useToast } from "../../components/toast";
 import {
   Badge,
+  Button,
   Card,
   CardHeader,
   ErrorNote,
@@ -16,7 +19,7 @@ import {
   cx,
 } from "../../components/ui";
 import { compact, pct } from "../../lib/format";
-import { useContextWaste } from "../../lib/queries";
+import { useContextWaste, useDismissDoctorFinding } from "../../lib/queries";
 import {
   CONTEXT_RANGES,
   buildClientRows,
@@ -24,10 +27,12 @@ import {
   defaultSortDirection,
   describeFindings,
   formatUsdEstimate,
+  partitionWasteFindings,
   sortToolGroups,
   toolGroupKindLabel,
   toolGroupLabel,
   type ContextRangeId,
+  type DescribedFinding,
   type SortDirection,
   type ToolGroupSortKey,
 } from "./context-waste-model";
@@ -46,17 +51,102 @@ const TOOL_GROUP_COLUMNS: ReadonlyArray<{
   { key: "est_usd_cached", label: "Est. $ (cached / uncached)", align: "right" },
 ];
 
-export function ContextEfficiencyCard({ teamId }: { teamId?: string }) {
+function WasteFindingRow({
+  finding,
+  dismissed,
+  isAdmin,
+  busy,
+  onToggleDismiss,
+}: {
+  finding: DescribedFinding;
+  dismissed: boolean;
+  isAdmin: boolean;
+  busy: boolean;
+  onToggleDismiss: (fingerprint: string, nextDismissed: boolean) => void;
+}) {
+  const isWarn = finding.severity === "warn";
+  const Icon = isWarn ? WarningCircle : Info;
+  return (
+    <li
+      className={cx(
+        "flex flex-wrap items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5",
+        dismissed
+          ? "border-line bg-surface-2/60 opacity-75"
+          : isWarn
+            ? "border-[var(--color-warn-line)] bg-[var(--color-warn-tint)]"
+            : "border-line bg-surface-2",
+      )}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+        <span
+          aria-hidden
+          className={cx(
+            "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
+            dismissed
+              ? "text-faint"
+              : isWarn
+                ? "text-[var(--color-warn)]"
+                : "text-[var(--color-info)]",
+          )}
+        >
+          <Icon size={16} weight="fill" />
+        </span>
+        <div className="min-w-0 flex-1">
+          <p className="text-small font-medium text-fg">{finding.title}</p>
+          <p className="mt-0.5 text-caption leading-relaxed text-muted">{finding.detail}</p>
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-2 self-center">
+        {finding.action ? (
+          <Link
+            to={finding.action.to}
+            className="text-caption font-medium text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+          >
+            {finding.action.label}
+          </Link>
+        ) : null}
+        {isAdmin && finding.fingerprint ? (
+          <Button
+            variant="quiet"
+            size="sm"
+            disabled={busy}
+            loading={busy}
+            pendingLabel={dismissed ? "Restoring…" : "Dismissing…"}
+            ariaLabel={dismissed ? `Undismiss ${finding.title}` : `Dismiss ${finding.title}`}
+            onClick={() => onToggleDismiss(finding.fingerprint!, !dismissed)}
+          >
+            {dismissed ? "Undismiss" : "Dismiss"}
+          </Button>
+        ) : null}
+      </div>
+    </li>
+  );
+}
+
+export function ContextEfficiencyCard({
+  teamId,
+  isAdmin = true,
+}: {
+  teamId?: string;
+  isAdmin?: boolean;
+}) {
+  const toast = useToast();
   const [range, setRange] = useState<ContextRangeId>("168");
   const [sortBy, setSortBy] = useState<ToolGroupSortKey>("avg_tokens");
   const [sortDir, setSortDir] = useState<SortDirection>("desc");
+  const [showDismissed, setShowDismissed] = useState(false);
+  const [pendingFingerprint, setPendingFingerprint] = useState<string | null>(null);
 
   const selectedRange = CONTEXT_RANGES.find((option) => option.id === range) ?? CONTEXT_RANGES[1];
   const query = useContextWaste(selectedRange.hours, teamId);
+  const dismissFinding = useDismissDoctorFinding();
   const data = query.data;
 
   const headline = useMemo(() => buildContextHeadline(data), [data]);
-  const findings = useMemo(() => (data ? describeFindings(data) : []), [data]);
+  const { active: activeFindings, dismissed: dismissedFindings } = useMemo(
+    () => (data ? partitionWasteFindings(describeFindings(data)) : { active: [], dismissed: [] }),
+    [data],
+  );
   const sortedGroups = useMemo(
     () => (data ? sortToolGroups(data.tool_groups, sortBy, sortDir) : []),
     [data, sortBy, sortDir],
@@ -70,6 +160,24 @@ export function ContextEfficiencyCard({ teamId }: { teamId?: string }) {
       setSortBy(key);
       setSortDir(defaultSortDirection(key));
     }
+  };
+
+  const handleToggleDismiss = (fingerprint: string, nextDismissed: boolean) => {
+    setPendingFingerprint(fingerprint);
+    dismissFinding.mutate(
+      { fingerprint, dismissed: nextDismissed },
+      {
+        onError: (cause) => {
+          toast.error(
+            nextDismissed ? "Could not dismiss finding" : "Could not restore finding",
+            cause instanceof Error ? cause.message : String(cause),
+          );
+        },
+        onSettled: () => {
+          setPendingFingerprint((current) => (current === fingerprint ? null : current));
+        },
+      },
+    );
   };
 
   return (
@@ -156,56 +264,68 @@ export function ContextEfficiencyCard({ teamId }: { teamId?: string }) {
               </p>
             </div>
 
-            {findings.length > 0 ? (
+            {activeFindings.length > 0 || dismissedFindings.length > 0 ? (
               <section aria-label="Context efficiency findings" className="border-t border-line pt-4">
                 <h3 className="mb-2.5 text-caption font-semibold uppercase tracking-wide text-faint">
                   Findings
                 </h3>
-                <ul role="list" className="flex flex-col gap-2">
-                  {findings.map((finding) => {
-                    const isWarn = finding.severity === "warn";
-                    const Icon = isWarn ? WarningCircle : Info;
-                    return (
-                      <li
+                {activeFindings.length > 0 ? (
+                  <ul role="list" className="flex flex-col gap-2">
+                    {activeFindings.map((finding) => (
+                      <WasteFindingRow
                         key={finding.key}
-                        className={cx(
-                          "flex flex-wrap items-start justify-between gap-3 rounded-xl border px-3.5 py-2.5",
-                          isWarn
-                            ? "border-[var(--color-warn-line)] bg-[var(--color-warn-tint)]"
-                            : "border-line bg-surface-2",
-                        )}
-                      >
-                        <div className="flex min-w-0 flex-1 items-start gap-2.5">
-                          <span
-                            aria-hidden
-                            className={cx(
-                              "mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-full",
-                              isWarn
-                                ? "text-[var(--color-warn)]"
-                                : "text-[var(--color-info)]",
-                            )}
-                          >
-                            <Icon size={16} weight="fill" />
-                          </span>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-small font-medium text-fg">{finding.title}</p>
-                            <p className="mt-0.5 text-caption leading-relaxed text-muted">
-                              {finding.detail}
-                            </p>
-                          </div>
-                        </div>
-                        {finding.action ? (
-                          <Link
-                            to={finding.action.to}
-                            className="shrink-0 self-center text-caption font-medium text-accent-text underline-offset-2 hover:underline focus-visible:underline"
-                          >
-                            {finding.action.label}
-                          </Link>
-                        ) : null}
-                      </li>
-                    );
-                  })}
-                </ul>
+                        finding={finding}
+                        dismissed={false}
+                        isAdmin={isAdmin}
+                        busy={finding.fingerprint !== undefined && pendingFingerprint === finding.fingerprint}
+                        onToggleDismiss={handleToggleDismiss}
+                      />
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="rounded-xl border border-line bg-surface-2 px-3.5 py-2.5 text-caption text-muted">
+                    All findings for this range are dismissed.
+                  </p>
+                )}
+
+                {dismissedFindings.length > 0 ? (
+                  <div className="mt-3">
+                    <button
+                      type="button"
+                      aria-expanded={showDismissed}
+                      onClick={() => setShowDismissed((prev) => !prev)}
+                      className="inline-flex items-center gap-1.5 text-caption font-medium text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                    >
+                      {showDismissed ? (
+                        <CaretDown size={12} aria-hidden />
+                      ) : (
+                        <CaretRight size={12} aria-hidden />
+                      )}
+                      <span>
+                        {showDismissed
+                          ? `Hide ${dismissedFindings.length} dismissed`
+                          : `Show ${dismissedFindings.length} dismissed`}
+                      </span>
+                    </button>
+                    {showDismissed ? (
+                      <ul role="list" className="mt-2.5 flex flex-col gap-2">
+                        {dismissedFindings.map((finding) => (
+                          <WasteFindingRow
+                            key={finding.key}
+                            finding={finding}
+                            dismissed
+                            isAdmin={isAdmin}
+                            busy={
+                              finding.fingerprint !== undefined &&
+                              pendingFingerprint === finding.fingerprint
+                            }
+                            onToggleDismiss={handleToggleDismiss}
+                          />
+                        ))}
+                      </ul>
+                    ) : null}
+                  </div>
+                ) : null}
               </section>
             ) : null}
 

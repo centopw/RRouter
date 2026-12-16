@@ -30,6 +30,7 @@ import { Select, cx } from "./ui";
 
 
 export type ModelSelectProps = {
+  id?: string;
   value: string;
   onChange: (value: string) => void;
   ariaLabel: string;
@@ -42,6 +43,7 @@ export type ModelSelectProps = {
 };
 
 export function ModelSelect({
+  id,
   value,
   onChange,
   ariaLabel,
@@ -64,6 +66,7 @@ export function ModelSelect({
 
   return (
     <Select
+      id={id}
       ariaLabel={ariaLabel}
       value={value}
       disabled={disabled || models.isLoading}

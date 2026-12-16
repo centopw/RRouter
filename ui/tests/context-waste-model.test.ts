@@ -6,6 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ContextWaste, ContextWasteToolGroup } from "../src/lib/api.ts";
 import { qk } from "../src/lib/queries.ts";
+import { ToastProvider } from "../src/components/toast.tsx";
 import { ContextEfficiencyCard } from "../src/pages/usage/context-efficiency-card.tsx";
 import {
   buildClientRows,
@@ -14,6 +15,7 @@ import {
   describeFinding,
   describeFindings,
   formatUsdEstimate,
+  partitionWasteFindings,
   sortToolGroups,
 } from "../src/pages/usage/context-waste-model.ts";
 
@@ -105,6 +107,8 @@ function sampleWaste(overrides: Partial<ContextWaste> = {}): ContextWaste {
         avg_tokens: 6_400,
         est_usd_cached: 0.95,
         est_usd_uncached: 7.8,
+        fingerprint: "unused_group:linear:-",
+        dismissed: false,
       },
       {
         kind: "oversized_results",
@@ -112,6 +116,8 @@ function sampleWaste(overrides: Partial<ContextWaste> = {}): ContextWaste {
         requests: 210,
         tokens: 512_000,
         context_mode: false,
+        fingerprint: "oversized_results:-:-",
+        dismissed: false,
       },
       {
         kind: "heavy_group",
@@ -124,19 +130,23 @@ function sampleWaste(overrides: Partial<ContextWaste> = {}): ContextWaste {
         avg_tokens: 7_200,
         est_usd_cached: 2.1,
         est_usd_uncached: 18.4,
+        fingerprint: "heavy_group:github:-",
+        dismissed: false,
       },
       {
         kind: "high_tool_share",
         severity: "info",
         share: 0.54,
         requests: 1204,
+        fingerprint: "high_tool_share:-:-",
+        dismissed: false,
       },
     ],
     ...overrides,
   };
 }
 
-function renderCard(data?: ContextWaste): string {
+function renderCard(data?: ContextWaste, isAdmin = true): string {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   });
@@ -145,9 +155,17 @@ function renderCard(data?: ContextWaste): string {
   }
   return renderToStaticMarkup(
     createElement(
-      MemoryRouter,
+      ToastProvider,
       null,
-      createElement(QueryClientProvider, { client }, createElement(ContextEfficiencyCard)),
+      createElement(
+        MemoryRouter,
+        null,
+        createElement(
+          QueryClientProvider,
+          { client },
+          createElement(ContextEfficiencyCard, { isAdmin }),
+        ),
+      ),
     ),
   );
 }
@@ -319,4 +337,22 @@ test("ContextEfficiencyCard renders disabled, empty, and populated states", () =
   assert.match(populatedHtml, /Built-in tools/);
   assert.match(populatedHtml, /Claude Code/);
   assert.match(populatedHtml, /Codex/);
+  assert.match(populatedHtml, /Dismiss/);
+
+  const withDismissed = sampleWaste({
+    findings: sampleWaste().findings.map((finding, index) =>
+      index === 2 ? { ...finding, dismissed: true } : finding,
+    ),
+  });
+  const partitioned = partitionWasteFindings(describeFindings(withDismissed));
+  assert.equal(partitioned.active.length, 3);
+  assert.equal(partitioned.dismissed.length, 1);
+
+  const dismissedHtml = renderCard(withDismissed);
+  assert.match(dismissedHtml, /Show 1 dismissed/);
+  assert.doesNotMatch(dismissedHtml, /MCP server github carries heavy tool schemas/);
+
+  const readerHtml = renderCard(withDismissed, false);
+  assert.match(readerHtml, /Show 1 dismissed/);
+  assert.doesNotMatch(readerHtml, />Dismiss</);
 });
