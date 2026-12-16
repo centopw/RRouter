@@ -28,6 +28,7 @@
     "docs/decisions/0100-request-anatomy.md",
     "docs/decisions/0101-context-mode-excerpt-only.md",
     "docs/decisions/0102-context-analytics-without-capture.md",
+    "docs/decisions/0103-context-doctor.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -2923,7 +2924,8 @@
         "docs/OBSERVABILITY.md",
         "docs/README.md",
         "docs/ROADMAP.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0103-context-doctor.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -3410,7 +3412,8 @@
         "docs/COMPRESSION.md",
         "docs/OBSERVABILITY.md",
         "docs/decisions/0101-context-mode-excerpt-only.md",
-        "docs/decisions/0102-context-analytics-without-capture.md"
+        "docs/decisions/0102-context-analytics-without-capture.md",
+        "docs/decisions/0103-context-doctor.md"
       ],
       "endpoints": [
         "/api/compression/stats",
@@ -4141,6 +4144,7 @@
         "docs/MODEL_PRESETS.md",
         "docs/OBSERVABILITY.md",
         "docs/ROUTING.md",
+        "docs/decisions/0103-context-doctor.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -7788,6 +7792,7 @@
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
         "docs/decisions/0100-request-anatomy.md",
+        "docs/decisions/0103-context-doctor.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -8064,7 +8069,8 @@
       "docs": [
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
-        "docs/OBSERVABILITY.md"
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0103-context-doctor.md"
       ],
       "handler": [],
       "ui": [
@@ -8133,7 +8139,8 @@
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
         "docs/OBSERVABILITY.md",
-        "docs/ROADMAP.md"
+        "docs/ROADMAP.md",
+        "docs/decisions/0103-context-doctor.md"
       ],
       "handler": [],
       "ui": [
