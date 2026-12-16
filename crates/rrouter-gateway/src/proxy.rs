@@ -131,12 +131,16 @@ fn capture_request(
     dialect: Dialect,
     headers: &HeaderMap,
     raw: &[u8],
+    precomputed_anatomy: Option<&str>,
 ) {
     if !crate::settings::capture_bodies() {
         return;
     }
     let (body, truncated) = capture_text(raw, raw.len());
-    let anatomy = request_anatomy_text(dialect, raw);
+    let anatomy = match precomputed_anatomy {
+        Some(anatomy) => Some(anatomy.to_string()),
+        None => request_anatomy_text(dialect, raw),
+    };
     let headers = capture_headers(headers);
     let bytes = raw.len() as u64;
     let ts = crate::now_unix();
@@ -646,12 +650,39 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
         Err(_) => return trace.respond(started, overloaded_response(inbound)),
     };
     trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
-    capture_request(&state, trace.request_id, inbound, &parts.headers, &raw);
+    let supported = matches!(
+        inbound,
+        Dialect::OpenAiChat | Dialect::OpenAiResponses | Dialect::AnthropicMessages
+    );
+    let (parsed_body, anatomy, anatomy_text) = if supported && crate::settings::capture_bodies() {
+        let parsed_body = serde_json::from_slice::<Value>(&raw).ok();
+        let anatomy = parsed_body
+            .as_ref()
+            .map(|body| rrouter_translate::request_anatomy(inbound, body));
+        let anatomy_text = anatomy
+            .as_ref()
+            .and_then(|value| serde_json::to_string(value).ok());
+        (parsed_body, anatomy, anatomy_text)
+    } else {
+        (None, None, None)
+    };
+    capture_request(
+        &state,
+        trace.request_id,
+        inbound,
+        &parts.headers,
+        &raw,
+        anatomy_text.as_deref(),
+    );
     match handle(
         &state,
         inbound,
         &parts.headers,
-        &raw,
+        InboundRequest {
+            raw: raw.clone(),
+            parsed: parsed_body,
+            anatomy,
+        },
         &trace,
         permit,
         caller,
@@ -688,6 +719,7 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
         Dialect::OpenAiEmbeddings,
         &parts.headers,
         &raw,
+        None,
     );
     match embeddings_inner(&state, &parts.headers, &raw, &trace, caller).await {
         Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
@@ -771,6 +803,7 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
         kind.dialect(),
         &parts.headers,
         &raw,
+        None,
     );
     match special_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
@@ -1062,6 +1095,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
         kind.dialect(),
         &parts.headers,
         &raw,
+        None,
     );
     match passthrough_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
         Ok(resp) => capture_response(
@@ -1970,11 +2004,17 @@ async fn try_free_fallback(
     Ok(http_resp)
 }
 
+struct InboundRequest {
+    raw: Bytes,
+    parsed: Option<Value>,
+    anatomy: Option<Value>,
+}
+
 async fn handle(
     state: &Arc<AppState>,
     inbound: Dialect,
     headers: &axum::http::HeaderMap,
-    raw: &[u8],
+    request_body: InboundRequest,
     trace: &RequestTrace,
     permit: Option<crate::state::SlotGuard>,
     caller: Caller,
@@ -1982,7 +2022,15 @@ async fn handle(
     let started = Instant::now();
     let config = state.config.load();
 
-    let mut body: Value = serde_json::from_slice(raw)?;
+    let InboundRequest {
+        raw,
+        parsed,
+        anatomy,
+    } = request_body;
+    let mut body: Value = match parsed {
+        Some(body) => body,
+        None => serde_json::from_slice(&raw)?,
+    };
     let mut canonical = rrouter_translate::parse_request(inbound, &body)?;
     let model = state
         .mapped_model(caller.key_id(), &canonical.model)
@@ -2067,6 +2115,37 @@ async fn handle(
         .await;
     }
     let key_id = caller.key_id();
+    if crate::settings::context_analytics() {
+        if let Some(anatomy) = anatomy.as_ref() {
+            let (snapshot, groups) = crate::context_analytics::build_records(
+                trace.request_id,
+                crate::now_unix(),
+                key_id,
+                headers,
+                &model,
+                &canonical,
+                anatomy,
+            );
+            crate::context_analytics::spawn_record(state, snapshot, groups);
+        } else if matches!(
+            inbound,
+            Dialect::OpenAiChat | Dialect::OpenAiResponses | Dialect::AnthropicMessages
+        ) {
+            crate::context_analytics::spawn_raw_record(
+                state,
+                raw.clone(),
+                crate::context_analytics::RawRecord {
+                    request_id: trace.request_id,
+                    ts: crate::now_unix(),
+                    key_id,
+                    model: model.clone(),
+                    dialect: inbound,
+                    client: crate::context_analytics::client_label(Some(headers)).to_string(),
+                    explicit_session: session_id_of(Some(headers)),
+                },
+            );
+        }
+    }
     let affinity = session_affinity(headers, routing.session_header.as_deref(), key_id)
         .unwrap_or_else(|| affinity_of(&canonical));
     let mut rtk_stats: Option<rrouter_rtk::Stats> = None;
@@ -3552,7 +3631,7 @@ pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> Str
     out
 }
 
-fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
+pub(crate) fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
     const NAMES: [&str; 4] = [
         "x-opencode-session",
         "x-session-id",

@@ -26,6 +26,7 @@
     "docs/UPDATES.md",
     "docs/decisions/0001-no-prepaid-credits.md",
     "docs/decisions/0100-request-anatomy.md",
+    "docs/decisions/0101-context-mode-excerpt-only.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -1247,6 +1248,16 @@
         "POST"
       ]
     },
+    "/api/usage/context-waste": {
+      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/usage.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET"
+      ]
+    },
     "/api/usage/export.csv": {
       "handler": "crates/rrouter-gateway/src/routes/usage.rs",
       "handlers": [
@@ -1403,6 +1414,7 @@
     "useConnections": [
       "/api/connections"
     ],
+    "useContextWaste": [],
     "useCreateEvalCase": [
       "/api/evals/suites/*/cases"
     ],
@@ -1918,6 +1930,7 @@
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -2110,6 +2123,7 @@
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/egress_proxy.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -3328,7 +3342,9 @@
       "docs": [
         "docs/API.md",
         "docs/ARCHITECTURE.md",
-        "docs/COMPRESSION.md"
+        "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0101-context-mode-excerpt-only.md"
       ],
       "endpoints": [
         "/api/compression/stats",
@@ -3403,6 +3419,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -3410,6 +3427,7 @@
         "scripts/backup_restore_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/compression.test.ts",
+        "ui/tests/context-waste-model.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -3949,6 +3967,7 @@
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/egress.rs",
         "crates/rrouter-gateway/tests/integration/free_mode.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
@@ -4163,6 +4182,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -4747,6 +4767,7 @@
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/egress.rs",
         "crates/rrouter-gateway/tests/integration/egress_proxy.rs",
         "crates/rrouter-gateway/tests/integration/free_mode.rs",
@@ -4938,6 +4959,7 @@
         "crates/rrouter-gateway/tests/integration/auth.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
         "crates/rrouter-gateway/tests/integration/team_allowlist.rs",
@@ -6000,6 +6022,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -6276,6 +6299,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -6285,6 +6309,7 @@
         "scripts/backup_restore_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/context-waste-model.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts"
       ]
@@ -6422,6 +6447,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -6559,6 +6585,7 @@
       ],
       "tests": [
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/context-waste-model.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -7657,6 +7684,8 @@
         "ui/src/pages/usage/aggregate.ts": 1,
         "ui/src/pages/usage/board-model.ts": 1,
         "ui/src/pages/usage/chart-geometry.ts": 4,
+        "ui/src/pages/usage/context-efficiency-card.tsx": 1,
+        "ui/src/pages/usage/context-waste-model.ts": 2,
         "ui/src/pages/usage/limit-chart.tsx": 3,
         "ui/src/pages/usage/limits.tsx": 2,
         "ui/src/pages/usage/overview-charts.tsx": 1,
@@ -7705,6 +7734,9 @@
         ],
         "useConnections": [
           "ui/src/pages/usage.tsx"
+        ],
+        "useContextWaste": [
+          "ui/src/pages/usage/context-efficiency-card.tsx"
         ],
         "useIsAdmin": [
           "ui/src/pages/usage.tsx"
@@ -7815,6 +7847,8 @@
         "ui/src/pages/usage/aggregate.ts",
         "ui/src/pages/usage/board-model.ts",
         "ui/src/pages/usage/chart-geometry.ts",
+        "ui/src/pages/usage/context-efficiency-card.tsx",
+        "ui/src/pages/usage/context-waste-model.ts",
         "ui/src/pages/usage/limit-chart.tsx",
         "ui/src/pages/usage/limits.tsx",
         "ui/src/pages/usage/overview-charts.tsx",
@@ -7834,6 +7868,7 @@
         "crates/rrouter-gateway/tests/integration/capture.rs",
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+        "crates/rrouter-gateway/tests/integration/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/egress_proxy.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
@@ -7858,6 +7893,7 @@
         "ui/tests/browser/readme-video.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
         "ui/tests/chart-geometry.test.ts",
+        "ui/tests/context-waste-model.test.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/global-search.test.ts",
         "ui/tests/http.test.ts",
@@ -7904,7 +7940,8 @@
     },
     "capture_bodies": {
       "docs": [
-        "docs/API.md"
+        "docs/API.md",
+        "docs/OBSERVABILITY.md"
       ],
       "handler": [],
       "ui": [
@@ -7929,14 +7966,27 @@
         "ui/src/pages/settings/gateway-settings.ts"
       ]
     },
-    "context_mode": {
+    "context_analytics": {
       "docs": [
-        "docs/COMPRESSION.md"
+        "docs/OBSERVABILITY.md"
       ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/settings/runtime.tsx"
+      ]
+    },
+    "context_mode": {
+      "docs": [
+        "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/lib/api.ts",
         "ui/src/pages/compression.tsx",
-        "ui/src/pages/settings/gateway-settings.ts"
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-waste-model.ts"
       ]
     },
     "footer_text": {
@@ -8002,7 +8052,8 @@
     "usage_retention_days": {
       "docs": [
         "docs/COMPRESSION.md",
-        "docs/CONFIG.md"
+        "docs/CONFIG.md",
+        "docs/OBSERVABILITY.md"
       ],
       "handler": [],
       "ui": [
@@ -8030,6 +8081,7 @@
     "crates/rrouter-gateway/tests/integration/config_file.rs",
     "crates/rrouter-gateway/tests/integration/config_wiring.rs",
     "crates/rrouter-gateway/tests/integration/connection_scope.rs",
+    "crates/rrouter-gateway/tests/integration/context_waste.rs",
     "crates/rrouter-gateway/tests/integration/dispatch_faults.rs",
     "crates/rrouter-gateway/tests/integration/edge_admission.rs",
     "crates/rrouter-gateway/tests/integration/egress.rs",
@@ -8109,6 +8161,7 @@
     "ui/tests/browser/recovery.spec.ts",
     "ui/tests/chart-geometry.test.ts",
     "ui/tests/compression.test.ts",
+    "ui/tests/context-waste-model.test.ts",
     "ui/tests/csp-inline-script.test.ts",
     "ui/tests/free-mode-document.test.ts",
     "ui/tests/global-search.test.ts",
@@ -8165,6 +8218,7 @@
     "/api/ui/panels",
     "/api/update",
     "/api/usage/*/replay",
+    "/api/usage/context-waste",
     "/api/usage/export.csv",
     "/api/usage/requests/*/replay",
     "/api/users",

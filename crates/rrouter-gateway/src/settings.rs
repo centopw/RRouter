@@ -23,6 +23,8 @@ static CONTEXT_MODE_LEVEL: AtomicU8 = AtomicU8::new(rrouter_rtk::ContextLevel::B
 
 static CAPTURE_BODIES: AtomicBool = AtomicBool::new(false);
 
+static CONTEXT_ANALYTICS: AtomicBool = AtomicBool::new(true);
+
 static RECORD_ATTEMPTS: AtomicBool = AtomicBool::new(true);
 
 static RECORD_AUDIT: AtomicBool = AtomicBool::new(true);
@@ -105,6 +107,10 @@ pub fn capture_bodies() -> bool {
     CAPTURE_BODIES.load(Ordering::Relaxed)
 }
 
+pub fn context_analytics() -> bool {
+    CONTEXT_ANALYTICS.load(Ordering::Relaxed)
+}
+
 pub fn record_attempts() -> bool {
     RECORD_ATTEMPTS.load(Ordering::Relaxed)
 }
@@ -118,6 +124,7 @@ pub fn defaults() -> Value {
         "brand_name": "RRouter",
         "system_logs": false,
         "capture_bodies": false,
+        "context_analytics": true,
         "record_attempts": true,
         "record_audit": true,
         "usage_retention_days": 0,
@@ -373,6 +380,13 @@ pub async fn prime(state: &Arc<AppState>) -> Result<()> {
             .unwrap_or(false),
         Ordering::Relaxed,
     );
+    CONTEXT_ANALYTICS.store(
+        stored
+            .get("context_analytics")
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        Ordering::Relaxed,
+    );
     RECORD_ATTEMPTS.store(
         stored
             .get("record_attempts")
@@ -399,6 +413,7 @@ pub async fn prime(state: &Arc<AppState>) -> Result<()> {
 const TOGGLE_KEYS: &[&str] = &[
     "system_logs",
     "capture_bodies",
+    "context_analytics",
     "record_attempts",
     "record_audit",
 ];
@@ -500,6 +515,9 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     apply_capability_defaults(&merged);
     if let Some(capture) = merged.get("capture_bodies").and_then(Value::as_bool) {
         CAPTURE_BODIES.store(capture, Ordering::Relaxed);
+    }
+    if let Some(analytics) = merged.get("context_analytics").and_then(Value::as_bool) {
+        CONTEXT_ANALYTICS.store(analytics, Ordering::Relaxed);
     }
     if let Some(logs) = merged.get("system_logs").and_then(Value::as_bool) {
         crate::syslog::set_enabled(logs);
@@ -819,6 +837,12 @@ mod tests {
     fn capture_is_off_by_default() {
         assert_eq!(defaults()["capture_bodies"], json!(false));
         assert!(!capture_bodies());
+    }
+
+    #[test]
+    fn context_analytics_is_on_by_default() {
+        assert_eq!(defaults()["context_analytics"], json!(true));
+        assert!(context_analytics());
     }
 
     #[test]

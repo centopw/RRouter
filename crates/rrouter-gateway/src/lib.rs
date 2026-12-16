@@ -3,6 +3,7 @@ pub mod auth_cache;
 pub mod claude_code;
 pub mod combo_meta;
 pub mod config;
+pub mod context_analytics;
 pub mod edge;
 pub mod egress;
 pub mod egress_deploy;
@@ -88,6 +89,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/usage/export.csv", get(routes::usage::export_csv))
         .route("/usage/summary", get(routes::usage::summary))
         .route("/usage/series", get(routes::usage::series))
+        .route("/usage/context-waste", get(routes::usage::context_waste))
         .route("/usage/{request_id}", get(routes::usage::detail))
         .route("/compression/stats", get(routes::compression::stats))
         .route("/models", get(routes::models::registry_list))

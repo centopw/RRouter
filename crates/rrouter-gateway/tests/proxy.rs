@@ -3965,6 +3965,7 @@ async fn embeddings_record_usage_and_relay_malformed_bodies_unchanged() {
 
 #[tokio::test]
 async fn a_missing_model_falls_back_to_the_stored_embeddings_default() {
+    let _settings = support::lock_settings().await;
     let mock = Mock::start(vec![MockReply::Json(
         200,
         json!({
@@ -11823,6 +11824,7 @@ async fn one_hour_cache_ttl_emits_ttl_and_merges_beta_header_without_duplication
 
 #[tokio::test]
 async fn a_oversized_request_keeps_a_truncated_capture_and_a_complete_anatomy() {
+    let _settings = support::lock_settings().await;
     let mock = Mock::start(vec![openai_reply("ok")]).await;
     let h = harness(false);
     h.connect("openai", &mock).await;

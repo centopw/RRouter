@@ -11,6 +11,7 @@ mod compression;
 mod config_file;
 mod config_wiring;
 mod connection_scope;
+mod context_waste;
 mod dispatch_faults;
 mod edge_admission;
 mod egress;

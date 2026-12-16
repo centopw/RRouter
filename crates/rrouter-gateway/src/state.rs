@@ -290,6 +290,7 @@ pub struct InternalCall;
 pub struct RetentionReport {
     pub usage: usize,
     pub compression: usize,
+    pub context: usize,
     pub attempts: usize,
     pub captures: usize,
     pub audit: usize,
@@ -392,6 +393,13 @@ impl AppState {
                     0
                 }
             };
+            report.context = match self.store.prune_context(usage_cutoff).await {
+                Ok(deleted) => deleted,
+                Err(e) => {
+                    tracing::warn!(error = %e, "context retention delete failed");
+                    0
+                }
+            };
         }
         if retention.attempts_days > 0 {
             report.attempts = match self
@@ -452,6 +460,7 @@ impl AppState {
         tracing::info!(
             usage = report.usage,
             compression = report.compression,
+            context = report.context,
             attempts = report.attempts,
             captures = report.captures,
             audit = report.audit,
