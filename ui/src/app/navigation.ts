@@ -1,7 +1,7 @@
 import {
   ArrowsSplit, ChartLineUp, ChatCircleText, Cube, Funnel, GearSix, Heartbeat,
   Key, ListBullets, MagnifyingGlass, Plugs, RocketLaunch,
-  Scroll, Shield, SlidersHorizontal, SortAscending, SquaresFour, User, UsersThree, WebhooksLogo, type Icon,
+  Scroll, Shield, SlidersHorizontal, SortAscending, SquaresFour, Stack, User, UsersThree, WebhooksLogo, type Icon,
 } from "@phosphor-icons/react";
 
 type Destination = { to: string; label: string; adminOnly?: boolean };
@@ -17,7 +17,6 @@ const SECTIONS = {
   ],
   routing: [
     { to: "/routing/presets", label: "Presets", adminOnly: true },
-    { to: "/routing/combos", label: "Combos", adminOnly: true },
     { to: "/routing/aliases", label: "Aliases", adminOnly: true },
     { to: "/routing/free-mode", label: "Free mode", adminOnly: true },
     { to: "/routing/topology", label: "Topology" },
@@ -66,8 +65,9 @@ const GROUPS: NavGroup[] = [
     icon: ArrowsSplit,
     leaves: [
       { to: "/quickstart", label: "Quick start", icon: RocketLaunch },
+      { to: "/combos", label: "Combos", icon: ArrowsSplit, adminOnly: true },
       { to: "/playground", label: "Playground", icon: ChatCircleText, section: "playground" },
-      { to: "/routing", label: "Presets & combos", icon: ArrowsSplit, section: "routing" },
+      { to: "/routing", label: "Presets", icon: Stack, section: "routing" },
       { to: "/compression", label: "Compression", icon: Funnel, adminOnly: true },
       { to: "/capability/search", label: "Search", icon: MagnifyingGlass, adminOnly: true },
       { to: "/capability/rerank", label: "Rerank", icon: SortAscending, adminOnly: true },

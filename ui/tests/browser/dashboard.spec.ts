@@ -11,7 +11,7 @@ const pages = [
   ["compression", "Compression"], ["capability/search", "Search"],
   ["capability/rerank", "Rerank"], ["capability/embeddings", "Embeddings"],
   ["playground/chat", "Playground"], ["playground/templates", "Templates"], ["playground/evals", "Evals"],
-  ["routing/presets", "Presets"], ["routing/combos", "Combos"], ["routing/aliases", "Aliases"],
+  ["routing/presets", "Presets"], ["combos", "Combos"], ["routing/aliases", "Aliases"],
   ["routing/topology", "Topology"], ["access/keys", "API keys"], ["access/teams", "Teams"],
   ["access/users", "Users"], ["access/audit", "Audit"], ["system/health", "Health"],
   ["system/logs", "System logs"], ["system/webhooks", "Webhooks"], ["settings/general", "General"],
