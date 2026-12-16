@@ -872,7 +872,7 @@ fn group_bucket_usd(
     (bucket.fallback_usd, bucket.fallback_usd)
 }
 
-async fn context_waste_body(
+pub(crate) async fn context_waste_body(
     state: &Arc<AppState>,
     hours: i64,
     since: i64,
@@ -1066,6 +1066,25 @@ async fn context_waste_body(
                     .cmp(&b.get("group").and_then(Value::as_str))
             })
     });
+
+    let dismissals: HashMap<String, rrouter_store::DoctorDismissal> = state
+        .store
+        .doctor_dismissals()
+        .await?
+        .into_iter()
+        .map(|row| (row.fingerprint.clone(), row))
+        .collect();
+    for finding in &mut findings {
+        let fingerprint = crate::doctor::finding_fingerprint(finding);
+        let tokens = finding.get("tokens").and_then(Value::as_u64).unwrap_or(0);
+        let dismissed = dismissals
+            .get(&fingerprint)
+            .is_some_and(|entry| crate::doctor::dismissal_hides(entry, tokens));
+        if let Some(object) = finding.as_object_mut() {
+            object.insert("fingerprint".to_string(), Value::String(fingerprint));
+            object.insert("dismissed".to_string(), Value::Bool(dismissed));
+        }
+    }
 
     client_summaries.sort_by(|a, b| {
         b.requests

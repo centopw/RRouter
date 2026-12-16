@@ -27,6 +27,7 @@
     "docs/decisions/0001-no-prepaid-credits.md",
     "docs/decisions/0100-request-anatomy.md",
     "docs/decisions/0101-context-mode-excerpt-only.md",
+    "docs/decisions/0102-context-analytics-without-capture.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -242,7 +243,8 @@
         "combos/edit/:name",
         "combos/new",
         "models",
-        "routing/aliases"
+        "routing/aliases",
+        "usage/overview"
       ],
       "verbs": [
         "DELETE",
@@ -327,6 +329,54 @@
       "pages": [],
       "verbs": [
         "PUT"
+      ]
+    },
+    "/api/doctor": {
+      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/doctor.rs"
+      ],
+      "pages": [
+        "usage/overview"
+      ],
+      "verbs": [
+        "GET"
+      ]
+    },
+    "/api/doctor/findings/*": {
+      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/doctor.rs"
+      ],
+      "pages": [
+        "usage/overview"
+      ],
+      "verbs": [
+        "PUT"
+      ]
+    },
+    "/api/doctor/preview": {
+      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/doctor.rs"
+      ],
+      "pages": [
+        "usage/overview"
+      ],
+      "verbs": [
+        "GET"
+      ]
+    },
+    "/api/doctor/run": {
+      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/doctor.rs"
+      ],
+      "pages": [
+        "usage/overview"
+      ],
+      "verbs": [
+        "POST"
       ]
     },
     "/api/egress": {
@@ -959,7 +1009,8 @@
         "compression",
         "settings/general",
         "settings/runtime",
-        "settings/security"
+        "settings/security",
+        "usage/overview"
       ],
       "verbs": [
         "GET",
@@ -1453,6 +1504,15 @@
       "/api/webhooks/*"
     ],
     "useDiscoverFreeMode": [],
+    "useDismissDoctorFinding": [
+      "/api/doctor/findings/*"
+    ],
+    "useDoctor": [
+      "/api/doctor"
+    ],
+    "useDoctorPreview": [
+      "/api/doctor/preview"
+    ],
     "useDuplicatePreset": [
       "/api/model-presets/*/duplicate"
     ],
@@ -1536,6 +1596,9 @@
     "useRevokeInvite": [],
     "useRevokeOtherSessions": [],
     "useRevokeSession": [],
+    "useRunDoctor": [
+      "/api/doctor/run"
+    ],
     "useSignOut": [],
     "useStartEvalRun": [
       "/api/evals/runs"
@@ -2782,6 +2845,7 @@
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/browser/readme-video.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
+        "ui/tests/doctor-model.test.ts",
         "ui/tests/global-search.test.ts",
         "ui/tests/http.test.ts",
         "ui/tests/model-probe.test.ts",
@@ -2856,6 +2920,7 @@
         "docs/COMBOS.md",
         "docs/MODELS.md",
         "docs/MODEL_PRESETS.md",
+        "docs/OBSERVABILITY.md",
         "docs/README.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md"
@@ -3344,7 +3409,8 @@
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
         "docs/OBSERVABILITY.md",
-        "docs/decisions/0101-context-mode-excerpt-only.md"
+        "docs/decisions/0101-context-mode-excerpt-only.md",
+        "docs/decisions/0102-context-analytics-without-capture.md"
       ],
       "endpoints": [
         "/api/compression/stats",
@@ -3420,6 +3486,7 @@
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -3428,6 +3495,7 @@
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/compression.test.ts",
         "ui/tests/context-waste-model.test.ts",
+        "ui/tests/doctor-model.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -3993,6 +4061,7 @@
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/browser/readme-shots.spec.ts",
         "ui/tests/browser/readme-video.spec.ts",
+        "ui/tests/doctor-model.test.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/global-search.test.ts",
         "ui/tests/http.test.ts",
@@ -4183,6 +4252,7 @@
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -6023,6 +6093,7 @@
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -6300,6 +6371,7 @@
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/models.rs",
@@ -6448,6 +6520,7 @@
         "crates/rrouter-gateway/tests/integration/compression.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrail.rs",
         "crates/rrouter-gateway/tests/integration/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams.rs",
@@ -6586,6 +6659,7 @@
       "tests": [
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/context-waste-model.test.ts",
+        "ui/tests/doctor-model.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -7662,7 +7736,7 @@
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/request-inspector-drawer.tsx": 3,
         "ui/src/components/table.tsx": 3,
-        "ui/src/components/toast.tsx": 3,
+        "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/activity.ts": 1,
@@ -7681,11 +7755,14 @@
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/types.ts": 2,
+        "ui/src/pages/settings/gateway-settings.ts": 2,
         "ui/src/pages/usage/aggregate.ts": 1,
         "ui/src/pages/usage/board-model.ts": 1,
         "ui/src/pages/usage/chart-geometry.ts": 4,
+        "ui/src/pages/usage/context-doctor-card.tsx": 1,
         "ui/src/pages/usage/context-efficiency-card.tsx": 1,
         "ui/src/pages/usage/context-waste-model.ts": 2,
+        "ui/src/pages/usage/doctor-model.ts": 2,
         "ui/src/pages/usage/limit-chart.tsx": 3,
         "ui/src/pages/usage/limits.tsx": 2,
         "ui/src/pages/usage/overview-charts.tsx": 1,
@@ -7702,6 +7779,7 @@
       },
       "docs": [
         "docs/API.md",
+        "docs/COMBOS.md",
         "docs/COMPRESSION.md",
         "docs/DEPLOY.md",
         "docs/FREE_MODE.md",
@@ -7713,7 +7791,12 @@
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
+        "/api/combos",
         "/api/connections",
+        "/api/doctor",
+        "/api/doctor/findings/*",
+        "/api/doctor/preview",
+        "/api/doctor/run",
         "/api/keys",
         "/api/models",
         "/api/models/providers",
@@ -7732,11 +7815,23 @@
         "useAccountUsageHistory": [
           "ui/src/pages/usage/limits.tsx"
         ],
+        "useCombos": [
+          "ui/src/pages/usage/context-doctor-card.tsx"
+        ],
         "useConnections": [
           "ui/src/pages/usage.tsx"
         ],
         "useContextWaste": [
           "ui/src/pages/usage/context-efficiency-card.tsx"
+        ],
+        "useDismissDoctorFinding": [
+          "ui/src/pages/usage/context-doctor-card.tsx"
+        ],
+        "useDoctor": [
+          "ui/src/pages/usage/context-doctor-card.tsx"
+        ],
+        "useDoctorPreview": [
+          "ui/src/pages/usage/context-doctor-card.tsx"
         ],
         "useIsAdmin": [
           "ui/src/pages/usage.tsx"
@@ -7748,13 +7843,16 @@
           "ui/src/pages/usage.tsx"
         ],
         "useModels": [
-          "ui/src/pages/usage/request-log-card.tsx"
+          "ui/src/pages/usage/context-doctor-card.tsx"
         ],
         "useReducedMotion": [
           "ui/src/components/model-select.tsx"
         ],
         "useRequestCapture": [
           "ui/src/components/capture-viewer.tsx"
+        ],
+        "useRunDoctor": [
+          "ui/src/pages/usage/context-doctor-card.tsx"
         ],
         "useUrlFilterState": [
           "ui/src/pages/usage.tsx"
@@ -7844,11 +7942,14 @@
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
+        "ui/src/pages/settings/gateway-settings.ts",
         "ui/src/pages/usage/aggregate.ts",
         "ui/src/pages/usage/board-model.ts",
         "ui/src/pages/usage/chart-geometry.ts",
+        "ui/src/pages/usage/context-doctor-card.tsx",
         "ui/src/pages/usage/context-efficiency-card.tsx",
         "ui/src/pages/usage/context-waste-model.ts",
+        "ui/src/pages/usage/doctor-model.ts",
         "ui/src/pages/usage/limit-chart.tsx",
         "ui/src/pages/usage/limits.tsx",
         "ui/src/pages/usage/overview-charts.tsx",
@@ -7869,6 +7970,7 @@
         "crates/rrouter-gateway/tests/integration/combos.rs",
         "crates/rrouter-gateway/tests/integration/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/context_waste.rs",
+        "crates/rrouter-gateway/tests/integration/doctor.rs",
         "crates/rrouter-gateway/tests/integration/egress_proxy.rs",
         "crates/rrouter-gateway/tests/integration/keys.rs",
         "crates/rrouter-gateway/tests/integration/model_presets.rs",
@@ -7880,6 +7982,7 @@
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "scripts/backup_restore_smoke.py",
+        "scripts/combo_smoke.py",
         "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
@@ -7894,6 +7997,7 @@
         "ui/tests/browser/recovery.spec.ts",
         "ui/tests/chart-geometry.test.ts",
         "ui/tests/context-waste-model.test.ts",
+        "ui/tests/doctor-model.test.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/global-search.test.ts",
         "ui/tests/http.test.ts",
@@ -7941,7 +8045,8 @@
     "capture_bodies": {
       "docs": [
         "docs/API.md",
-        "docs/OBSERVABILITY.md"
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0102-context-analytics-without-capture.md"
       ],
       "handler": [],
       "ui": [
@@ -7958,7 +8063,8 @@
     "caveman": {
       "docs": [
         "docs/ARCHITECTURE.md",
-        "docs/COMPRESSION.md"
+        "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md"
       ],
       "handler": [],
       "ui": [
@@ -7968,7 +8074,8 @@
     },
     "context_analytics": {
       "docs": [
-        "docs/OBSERVABILITY.md"
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0102-context-analytics-without-capture.md"
       ],
       "handler": [],
       "ui": [
@@ -8025,6 +8132,7 @@
       "docs": [
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md",
         "docs/ROADMAP.md"
       ],
       "handler": [],
@@ -8083,6 +8191,7 @@
     "crates/rrouter-gateway/tests/integration/connection_scope.rs",
     "crates/rrouter-gateway/tests/integration/context_waste.rs",
     "crates/rrouter-gateway/tests/integration/dispatch_faults.rs",
+    "crates/rrouter-gateway/tests/integration/doctor.rs",
     "crates/rrouter-gateway/tests/integration/edge_admission.rs",
     "crates/rrouter-gateway/tests/integration/egress.rs",
     "crates/rrouter-gateway/tests/integration/egress_proxy.rs",
@@ -8163,6 +8272,7 @@
     "ui/tests/compression.test.ts",
     "ui/tests/context-waste-model.test.ts",
     "ui/tests/csp-inline-script.test.ts",
+    "ui/tests/doctor-model.test.ts",
     "ui/tests/free-mode-document.test.ts",
     "ui/tests/global-search.test.ts",
     "ui/tests/http.test.ts",

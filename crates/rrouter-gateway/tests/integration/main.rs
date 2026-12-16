@@ -13,6 +13,7 @@ mod config_wiring;
 mod connection_scope;
 mod context_waste;
 mod dispatch_faults;
+mod doctor;
 mod edge_admission;
 mod egress;
 mod egress_proxy;

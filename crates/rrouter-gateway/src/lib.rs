@@ -4,6 +4,7 @@ pub mod claude_code;
 pub mod combo_meta;
 pub mod config;
 pub mod context_analytics;
+pub mod doctor;
 pub mod edge;
 pub mod egress;
 pub mod egress_deploy;
@@ -80,10 +81,12 @@ pub fn app(state: Arc<AppState>) -> Router {
     spawn_free_catalog_sync(&state);
     spawn_provider_usage(&state);
     spawn_quota_ping(&state);
+    spawn_doctor(&state);
     state.spawn_egress_health(std::time::Duration::from_secs(5));
     updates::spawn_daily(&state);
     routes::evals::sweep_orphan_runs(&state);
     routes::probes::sweep_orphan_runs(&state);
+    doctor::sweep_orphan_runs(&state);
     let api_read = Router::new()
         .route("/usage", get(routes::usage::list))
         .route("/usage/export.csv", get(routes::usage::export_csv))
@@ -91,6 +94,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/usage/series", get(routes::usage::series))
         .route("/usage/context-waste", get(routes::usage::context_waste))
         .route("/usage/{request_id}", get(routes::usage::detail))
+        .route("/doctor", get(routes::doctor::get))
         .route("/compression/stats", get(routes::compression::stats))
         .route("/models", get(routes::models::registry_list))
         .route("/models/count", get(routes::models::registry_count))
@@ -271,6 +275,12 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route(
             "/usage/requests/{request_id}/replay",
             post(routes::replay::replay),
+        )
+        .route("/doctor/run", post(routes::doctor::start_run))
+        .route("/doctor/preview", get(routes::doctor::preview))
+        .route(
+            "/doctor/findings/{fingerprint}",
+            put(routes::doctor::dismiss_finding),
         )
         .route(
             "/webhooks",
@@ -453,6 +463,16 @@ fn spawn_quota_ping(state: &Arc<AppState>) {
         return;
     }
     START.call_once(|| quota_ping::spawn(Arc::clone(state)));
+}
+
+fn spawn_doctor(state: &Arc<AppState>) {
+    static START: std::sync::Once = std::sync::Once::new();
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    START.call_once(|| {
+        let _ = doctor::spawn(state);
+    });
 }
 
 async fn cors(

@@ -291,6 +291,7 @@ pub struct RetentionReport {
     pub usage: usize,
     pub compression: usize,
     pub context: usize,
+    pub doctor: usize,
     pub attempts: usize,
     pub captures: usize,
     pub audit: usize,
@@ -400,6 +401,13 @@ impl AppState {
                     0
                 }
             };
+            report.doctor = match self.store.prune_doctor(usage_cutoff).await {
+                Ok(deleted) => deleted,
+                Err(e) => {
+                    tracing::warn!(error = %e, "doctor retention delete failed");
+                    0
+                }
+            };
         }
         if retention.attempts_days > 0 {
             report.attempts = match self
@@ -461,6 +469,7 @@ impl AppState {
             usage = report.usage,
             compression = report.compression,
             context = report.context,
+            doctor = report.doctor,
             attempts = report.attempts,
             captures = report.captures,
             audit = report.audit,
@@ -715,6 +724,12 @@ impl AppState {
                     .to_string(),
             });
         }
+        if key.kind == KeyKind::Doctor && !self.is_doctor_request(headers) {
+            return Err(Error::Forbidden {
+                code: "key_scope",
+                message: "the doctor key is accepted only from the context doctor".to_string(),
+            });
+        }
         self.touch_key_last_used(&key);
         Ok(Caller::Key(key))
     }
@@ -766,6 +781,13 @@ impl AppState {
         let target = models.iter().find(|m| m.from == from).map(|m| m.to.clone());
         self.auth.cache.put_models(key_id, models);
         Ok(target)
+    }
+
+    fn is_doctor_request(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get(crate::headers::TAG_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim() == "doctor")
     }
 
     async fn is_playground_request(&self, headers: &HeaderMap) -> bool {
