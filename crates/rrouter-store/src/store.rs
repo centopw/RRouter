@@ -918,6 +918,8 @@ pub struct CompressionEvent {
     pub rtk_before: u64,
     pub rtk_after: u64,
     pub caveman: bool,
+    pub context_before: u64,
+    pub context_after: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -927,6 +929,9 @@ pub struct CompressionSummary {
     pub rtk_before: u64,
     pub rtk_after: u64,
     pub caveman_requests: u64,
+    pub context_requests: u64,
+    pub context_before: u64,
+    pub context_after: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -4710,8 +4715,9 @@ impl Store {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO compression_events \
-                 (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman) \
-                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6)",
+                 (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman, \
+                  context_before, context_after) \
+                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6, ?7, ?8)",
                 db_params![
                     event.ts,
                     event.request_id.map(|id| id.to_string()),
@@ -4719,6 +4725,8 @@ impl Store {
                     sql_u64(event.rtk_before),
                     sql_u64(event.rtk_after),
                     event.caveman as i64,
+                    sql_u64(event.context_before),
+                    sql_u64(event.context_after),
                 ],
             )?;
             Ok(())
@@ -4745,7 +4753,10 @@ impl Store {
                             CAST(COALESCE(sum(CASE WHEN rtk_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
                             CAST(COALESCE(sum(rtk_before), 0) AS BIGINT), \
                             CAST(COALESCE(sum(rtk_after), 0) AS BIGINT), \
-                            CAST(COALESCE(sum(caveman), 0) AS BIGINT) \
+                            CAST(COALESCE(sum(caveman), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(CASE WHEN context_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_before), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_after), 0) AS BIGINT) \
                      FROM compression_events \
                      WHERE {} {team_sql}",
                     since_filter(1)
@@ -4758,6 +4769,9 @@ impl Store {
                         rtk_before: r.get_u64(2)?,
                         rtk_after: r.get_u64(3)?,
                         caveman_requests: r.get_u64(4)?,
+                        context_requests: r.get_u64(5)?,
+                        context_before: r.get_u64(6)?,
+                        context_after: r.get_u64(7)?,
                     })
                 },
             )
@@ -6768,6 +6782,8 @@ mod compression_tests {
         before: u64,
         after: u64,
         caveman: bool,
+        context_before: u64,
+        context_after: u64,
     ) -> CompressionEvent {
         CompressionEvent {
             ts,
@@ -6776,21 +6792,25 @@ mod compression_tests {
             rtk_before: before,
             rtk_after: after,
             caveman,
+            context_before,
+            context_after,
         }
     }
 
     #[test]
     fn records_and_sums_compression() {
         let store = Store::open_in_memory().expect("store");
-        block(store.record_compression(&event(100, None, 1000, 400, false))).expect("rtk");
-        block(store.record_compression(&event(200, None, 0, 0, true))).expect("caveman");
-        block(store.record_compression(&event(300, None, 800, 700, true))).expect("both");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0))).expect("rtk");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman");
+        block(store.record_compression(&event(300, None, 800, 700, true, 0, 0))).expect("both");
 
         let all = block(store.compression_summary(None, None)).expect("summary");
         assert_eq!(all.requests, 3);
         assert_eq!(all.rtk_requests, 2, "only rows where RTK removed something");
         assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
         assert_eq!(all.caveman_requests, 2);
+        assert_eq!(all.context_requests, 0);
+        assert_eq!((all.context_before, all.context_after), (0, 0));
 
         let recent = block(store.compression_summary(Some(200), None)).expect("recent");
         assert_eq!(recent.requests, 2);
@@ -6798,6 +6818,31 @@ mod compression_tests {
 
         let none = block(store.compression_summary(None, Some(&[]))).expect("scoped to none");
         assert_eq!(none, super::CompressionSummary::default());
+    }
+
+    #[test]
+    fn records_and_sums_context_mode() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0)))
+            .expect("rtk only");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman only");
+        block(store.record_compression(&event(300, None, 0, 0, false, 5000, 2000)))
+            .expect("context only");
+        block(store.record_compression(&event(400, None, 800, 700, true, 1200, 300)))
+            .expect("all three");
+
+        let all = block(store.compression_summary(None, None)).expect("summary");
+        assert_eq!(all.requests, 4);
+        assert_eq!(all.context_requests, 2, "only rows with context_before > 0");
+        assert_eq!((all.context_before, all.context_after), (6200, 2300));
+        assert_eq!(all.rtk_requests, 2);
+        assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
+        assert_eq!(all.caveman_requests, 2);
+
+        let recent = block(store.compression_summary(Some(300), None)).expect("recent");
+        assert_eq!(recent.requests, 2);
+        assert_eq!(recent.context_requests, 2);
+        assert_eq!((recent.context_before, recent.context_after), (6200, 2300));
     }
 
     #[test]
@@ -6811,11 +6856,11 @@ mod compression_tests {
             block(store.create_api_key_in_team(Some("b"), Some(beta.id))).expect("beta key");
         let (_, global_key) = block(store.create_api_key(Some("g"))).expect("global key");
 
-        block(store.record_compression(&event(100, Some(alpha_key.id), 100, 50, false)))
+        block(store.record_compression(&event(100, Some(alpha_key.id), 100, 50, false, 0, 0)))
             .expect("alpha row");
-        block(store.record_compression(&event(100, Some(beta_key.id), 10, 5, true)))
+        block(store.record_compression(&event(100, Some(beta_key.id), 10, 5, true, 0, 0)))
             .expect("beta row");
-        block(store.record_compression(&event(100, Some(global_key.id), 1, 1, true)))
+        block(store.record_compression(&event(100, Some(global_key.id), 1, 1, true, 0, 0)))
             .expect("unowned row");
 
         let only_alpha =
@@ -6840,8 +6885,8 @@ mod compression_tests {
     #[test]
     fn retention_prunes_compression_by_cutoff() {
         let store = Store::open_in_memory().expect("store");
-        block(store.record_compression(&event(100, None, 10, 5, false))).expect("old");
-        block(store.record_compression(&event(10_000, None, 10, 5, false))).expect("kept");
+        block(store.record_compression(&event(100, None, 10, 5, false, 0, 0))).expect("old");
+        block(store.record_compression(&event(10_000, None, 10, 5, false, 0, 0))).expect("kept");
         assert_eq!(block(store.prune_compression(500)).expect("prune"), 1);
         assert_eq!(
             block(store.compression_summary(None, None))

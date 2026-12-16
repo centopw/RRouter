@@ -464,6 +464,8 @@ const TABLES: &[(&str, &[&str], bool)] = &[
             "rtk_before",
             "rtk_after",
             "caveman",
+            "context_before",
+            "context_after",
         ],
         true,
     ),

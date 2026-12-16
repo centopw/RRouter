@@ -1161,12 +1161,24 @@ async fn passthrough_inner(
     }
 }
 
-fn rtk_enabled(headers: &axum::http::HeaderMap) -> bool {
+fn header_switch(headers: &axum::http::HeaderMap, name: &str, default: fn() -> bool) -> bool {
     headers
-        .get("x-rrouter-rtk")
+        .get(name)
         .and_then(|v| v.to_str().ok())
         .map(|value| !matches!(value.to_ascii_lowercase().as_str(), "off" | "0" | "false"))
-        .unwrap_or_else(crate::settings::rtk)
+        .unwrap_or_else(default)
+}
+
+fn rtk_enabled(headers: &axum::http::HeaderMap) -> bool {
+    header_switch(headers, "x-rrouter-rtk", crate::settings::rtk)
+}
+
+fn context_mode_enabled(headers: &axum::http::HeaderMap) -> bool {
+    header_switch(
+        headers,
+        "x-rrouter-context-mode",
+        crate::settings::context_mode,
+    )
 }
 
 fn record_compression(
@@ -1176,13 +1188,21 @@ fn record_compression(
     rtk: Option<&rrouter_rtk::Stats>,
     caveman: bool,
 ) {
+    let (rtk_before, rtk_after) = rtk
+        .filter(|s| s.hits > 0)
+        .map_or((0, 0), |s| (s.before as u64, s.after as u64));
+    let (context_before, context_after) = rtk.filter(|s| s.context_hits > 0).map_or((0, 0), |s| {
+        (s.context_before as u64, s.context_after as u64)
+    });
     let event = rrouter_store::CompressionEvent {
         ts: crate::now_unix(),
         request_id: Some(request_id),
         key_id,
-        rtk_before: rtk.map_or(0, |s| s.before as u64),
-        rtk_after: rtk.map_or(0, |s| s.after as u64),
+        rtk_before,
+        rtk_after,
         caveman,
+        context_before,
+        context_after,
     };
     let store = Arc::clone(&state.store);
     tokio::spawn(async move {
@@ -1194,22 +1214,35 @@ fn record_compression(
 
 fn record_rtk(stats: &rrouter_rtk::Stats) {
     crate::metrics::rtk(stats);
-    tracing::info!(
-        saved = stats.saved(),
-        before = stats.before,
-        percent = stats.percent(),
-        dedup_hits = stats.dedup_hits,
-        filters = ?stats.filters,
-        "token saver compressed tool output"
-    );
+    if stats.hits > 0 {
+        tracing::info!(
+            saved = stats.saved(),
+            before = stats.before,
+            percent = stats.percent(),
+            dedup_hits = stats.dedup_hits,
+            filters = ?stats.filters,
+            "token saver compressed tool output"
+        );
+    }
+    if stats.context_hits > 0 {
+        let saved = stats.context_before.saturating_sub(stats.context_after);
+        let percent = if stats.context_before == 0 {
+            0.0
+        } else {
+            saved as f64 * 100.0 / stats.context_before as f64
+        };
+        tracing::info!(
+            saved,
+            before = stats.context_before,
+            percent,
+            hits = stats.context_hits,
+            "context mode cut tool output"
+        );
+    }
 }
 
 fn caveman_enabled(headers: &axum::http::HeaderMap) -> bool {
-    headers
-        .get("x-rrouter-caveman")
-        .and_then(|v| v.to_str().ok())
-        .map(|value| !matches!(value.to_ascii_lowercase().as_str(), "off" | "0" | "false"))
-        .unwrap_or_else(crate::settings::caveman)
+    header_switch(headers, "x-rrouter-caveman", crate::settings::caveman)
 }
 
 async fn json_plan(
@@ -2038,14 +2071,24 @@ async fn handle(
         .unwrap_or_else(|| affinity_of(&canonical));
     let mut rtk_stats: Option<rrouter_rtk::Stats> = None;
     let rtk_on = rtk_enabled(headers);
-    let (prefix_segments, tail_rtk) = state
-        .rtk_watermarks
-        .resolve_and_update(affinity, &body, rtk_on);
-    let rtk_active = tail_rtk || prefix_segments.iter().any(|seg| seg.rtk_enabled);
+    let context_on = context_mode_enabled(headers);
+    let current_policy = rrouter_rtk::Policy {
+        rtk: rtk_on,
+        context: context_on.then(crate::settings::context_mode_level),
+    };
+    let (prefix_segments, tail_policy) =
+        state
+            .rtk_watermarks
+            .resolve_and_update(affinity, &body, current_policy);
+    let rtk_active =
+        tail_policy.is_active() || prefix_segments.iter().any(|seg| seg.policy.is_active());
     if rtk_active {
-        if let Some(stats) =
-            rrouter_rtk::compress_source_with_policy(&mut body, inbound, &prefix_segments, tail_rtk)
-        {
+        if let Some(stats) = rrouter_rtk::compress_source_with_policy(
+            &mut body,
+            inbound,
+            &prefix_segments,
+            tail_policy,
+        ) {
             record_rtk(&stats);
             canonical = rrouter_translate::parse_request(inbound, &body)?;
             rtk_stats = Some(stats);

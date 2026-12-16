@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use axum::body::Body;
+use axum::extract::State;
 use axum::http::{Request, StatusCode};
+use axum::response::{IntoResponse, Response};
+use axum::routing::post;
 use axum::Router;
 use http_body_util::BodyExt;
-use rrouter_gateway::{app, auth::Auth, config::Config, AppState};
+use rrouter_auth::Credentials;
+use rrouter_gateway::{app, config::Config, AppState};
 use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
 use rrouter_store::{BudgetWindow, CompressionEvent, Store};
-use serde_json::Value;
+use serde_json::{json, Value};
 use tower::ServiceExt;
 
 use crate::support;
@@ -89,7 +93,7 @@ fn harness() -> H {
         concurrency: std::sync::RwLock::new(None),
         proxy_clients: Default::default(),
         rtk_watermarks: Default::default(),
-        auth: Auth::load(&data_dir, false),
+        auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     });
     let router = app(Arc::clone(&state));
     H {
@@ -115,6 +119,88 @@ impl H {
         )
     }
 
+    async fn get_text(&self, uri: &str) -> (StatusCode, String) {
+        let request = Request::builder()
+            .method("GET")
+            .uri(uri)
+            .body(Body::empty())
+            .expect("request");
+        let res = self.router.clone().oneshot(request).await.expect("oneshot");
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (status, String::from_utf8_lossy(&bytes).into_owned())
+    }
+
+    async fn put(&self, uri: &str, body: Value) -> (StatusCode, Value) {
+        let request = Request::builder()
+            .method("PUT")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .expect("request");
+        let res = self.router.clone().oneshot(request).await.expect("oneshot");
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn post_with(
+        &self,
+        uri: &str,
+        body: Value,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, Value) {
+        let mut builder = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json");
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder.body(Body::from(body.to_string())).expect("request");
+        let res = self.router.clone().oneshot(request).await.expect("oneshot");
+        let status = res.status();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (
+            status,
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn connect_openai(&self, mock: &MockUpstream) {
+        let creds = Credentials {
+            api_key: Some("test-key".into()),
+            base_url_override: Some(mock.url.clone()),
+            ..Credentials::default()
+        };
+        self.state
+            .store
+            .create_connection("openai", "api_key", creds, Some("mock"))
+            .await
+            .expect("connection");
+    }
+
+    async fn reset_compression_defaults(&self) {
+        let (status, body) = self
+            .put(
+                "/api/settings",
+                json!({
+                    "compression": {
+                        "rtk": true,
+                        "caveman": false,
+                        "caveman_level": "full",
+                        "context_mode": false,
+                        "context_mode_level": "balanced",
+                    }
+                }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+    }
+
     async fn record(
         &self,
         ts: i64,
@@ -122,7 +208,9 @@ impl H {
         before: u64,
         after: u64,
         caveman: bool,
+        context: (u64, u64),
     ) {
+        let (context_before, context_after) = context;
         self.state
             .store
             .record_compression(&CompressionEvent {
@@ -132,6 +220,8 @@ impl H {
                 rtk_before: before,
                 rtk_after: after,
                 caveman,
+                context_before,
+                context_after,
             })
             .await
             .expect("record");
@@ -149,9 +239,11 @@ fn now() -> i64 {
 async fn stats_sums_the_window_and_estimates_tokens() {
     let h = harness();
     let now = now();
-    h.record(now - 60, None, 4_000, 1_200, false).await;
-    h.record(now - 120, None, 0, 0, true).await;
-    h.record(now - 30 * 24 * 3600, None, 999, 1, false).await;
+    h.record(now - 60, None, 4_000, 1_200, false, (5_000, 2_000))
+        .await;
+    h.record(now - 120, None, 0, 0, true, (0, 0)).await;
+    h.record(now - 30 * 24 * 3600, None, 999, 1, false, (0, 0))
+        .await;
 
     let (status, body) = h.get("/api/compression/stats?hours=24").await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -163,6 +255,11 @@ async fn stats_sums_the_window_and_estimates_tokens() {
     assert_eq!(body["rtk_saved"], 2_800);
     assert_eq!(body["rtk_saved_tokens_estimate"], 700, "2800 bytes / 4");
     assert_eq!(body["caveman_requests"], 1);
+    assert_eq!(body["context_requests"], 1);
+    assert_eq!(body["context_before"], 5_000);
+    assert_eq!(body["context_after"], 2_000);
+    assert_eq!(body["context_saved"], 3_000);
+    assert_eq!(body["context_saved_tokens_estimate"], 750, "3000 bytes / 4");
 
     let (status, recent) = h.get("/api/compression/stats?hours=1").await;
     assert_eq!(status, StatusCode::OK, "{recent}");
@@ -181,6 +278,11 @@ async fn stats_is_zero_without_events() {
     assert_eq!(body["rtk_saved"], 0);
     assert_eq!(body["rtk_saved_tokens_estimate"], 0);
     assert_eq!(body["caveman_requests"], 0);
+    assert_eq!(body["context_requests"], 0);
+    assert_eq!(body["context_before"], 0);
+    assert_eq!(body["context_after"], 0);
+    assert_eq!(body["context_saved"], 0);
+    assert_eq!(body["context_saved_tokens_estimate"], 0);
 }
 
 #[tokio::test]
@@ -200,8 +302,9 @@ async fn stats_narrows_to_one_team() {
         .await
         .expect("team key");
     let (_, global) = h.state.store.create_api_key(Some("g")).await.expect("key");
-    h.record(now - 60, Some(in_team.id), 1_000, 250, true).await;
-    h.record(now - 60, Some(global.id), 8_000, 8_000, false)
+    h.record(now - 60, Some(in_team.id), 1_000, 250, true, (800, 200))
+        .await;
+    h.record(now - 60, Some(global.id), 8_000, 8_000, false, (0, 0))
         .await;
 
     let (status, all) = h.get("/api/compression/stats").await;
@@ -217,7 +320,356 @@ async fn stats_narrows_to_one_team() {
     assert_eq!(scoped["rtk_before"], 1_000);
     assert_eq!(scoped["rtk_saved"], 750);
     assert_eq!(scoped["caveman_requests"], 1);
+    assert_eq!(scoped["context_requests"], 1);
+    assert_eq!(scoped["context_before"], 800);
+    assert_eq!(scoped["context_after"], 200);
+    assert_eq!(scoped["context_saved"], 600);
+    assert_eq!(scoped["context_saved_tokens_estimate"], 150);
 
     let (status, body) = h.get("/api/compression/stats?team_id=nope").await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+}
+
+#[derive(Clone)]
+struct MockUpstream {
+    url: String,
+    seen: Arc<Mutex<Vec<Value>>>,
+}
+
+impl MockUpstream {
+    async fn start() -> Self {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind mock");
+        let addr = listener.local_addr().expect("addr");
+        let mock = Self {
+            url: format!("http://{addr}"),
+            seen: Arc::new(Mutex::new(Vec::new())),
+        };
+        let router = Router::new()
+            .route("/v1/chat/completions", post(handle_mock))
+            .with_state(mock.clone());
+        tokio::spawn(async move {
+            let _ = axum::serve(listener, router).await;
+        });
+        mock
+    }
+
+    fn seen(&self) -> Vec<Value> {
+        self.seen.lock().expect("seen").clone()
+    }
+}
+
+async fn handle_mock(State(mock): State<MockUpstream>, req: Request<Body>) -> Response {
+    let bytes = req
+        .into_body()
+        .collect()
+        .await
+        .expect("mock body")
+        .to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+    mock.seen.lock().expect("seen").push(body);
+    axum::Json(json!({
+        "id": "chatcmpl-ctx",
+        "object": "chat.completion",
+        "created": 1,
+        "model": "gpt-4.1",
+        "choices": [{
+            "index": 0,
+            "message": {"role": "assistant", "content": "ok"},
+            "finish_reason": "stop"
+        }],
+        "usage": {"prompt_tokens": 10, "completion_tokens": 2}
+    }))
+    .into_response()
+}
+
+fn large_tool_result() -> String {
+    (0..20)
+        .map(|i| {
+            let label = match i {
+                0 => "HEAD_SECTION",
+                7 => "needle_target",
+                19 => "TAIL_SECTION",
+                _ => "filler_record",
+            };
+            format!("{i:02} {label:<496}\n")
+        })
+        .collect()
+}
+
+fn large_tool_chat_body(prompt: &str, tool_content: &str) -> Value {
+    json!({
+        "model": "openai/gpt-4.1",
+        "messages": [
+            {"role": "user", "content": prompt},
+            {
+                "role": "assistant",
+                "content": null,
+                "tool_calls": [{
+                    "id": "call_ctx_1",
+                    "type": "function",
+                    "function": {
+                        "name": "search",
+                        "arguments": "{\"query\":\"needle_target\"}"
+                    }
+                }]
+            },
+            {
+                "role": "tool",
+                "tool_call_id": "call_ctx_1",
+                "content": tool_content
+            }
+        ]
+    })
+}
+
+fn metric_value(text: &str, name: &str) -> u64 {
+    let prefix = format!("{name} ");
+    text.lines()
+        .find_map(|line| line.strip_prefix(&prefix)?.trim().parse::<u64>().ok())
+        .unwrap_or_else(|| panic!("missing metric {name}"))
+}
+
+#[tokio::test]
+async fn context_mode_settings_round_trip_validate_and_partial_patch() {
+    let _settings = support::lock_settings().await;
+    let h = harness();
+    h.reset_compression_defaults().await;
+
+    let (status, body) = h.get("/api/settings").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body["compression"],
+        json!({
+            "rtk": true,
+            "caveman": false,
+            "caveman_level": "full",
+            "context_mode": false,
+            "context_mode_level": "balanced",
+        })
+    );
+    assert!(!rrouter_gateway::settings::context_mode());
+    assert_eq!(
+        rrouter_gateway::settings::context_mode_level(),
+        rrouter_rtk::ContextLevel::Balanced
+    );
+
+    let (status, body) = h
+        .put(
+            "/api/settings",
+            json!({"compression": {"context_mode": true, "context_mode_level": "aggressive"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compression"]["context_mode"], json!(true));
+    assert_eq!(
+        body["compression"]["context_mode_level"],
+        json!("aggressive")
+    );
+    assert_eq!(body["compression"]["rtk"], json!(true));
+    assert_eq!(body["compression"]["caveman"], json!(false));
+    assert_eq!(body["compression"]["caveman_level"], json!("full"));
+    assert!(rrouter_gateway::settings::context_mode());
+    assert_eq!(
+        rrouter_gateway::settings::context_mode_level(),
+        rrouter_rtk::ContextLevel::Aggressive
+    );
+
+    let (status, body) = h
+        .put(
+            "/api/settings",
+            json!({"compression": {"context_mode_level": "gentle"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["compression"]["context_mode"], json!(true));
+    assert_eq!(body["compression"]["context_mode_level"], json!("gentle"));
+    assert_eq!(body["compression"]["rtk"], json!(true));
+    assert_eq!(body["compression"]["caveman"], json!(false));
+    assert_eq!(body["compression"]["caveman_level"], json!("full"));
+    assert_eq!(
+        rrouter_gateway::settings::context_mode_level(),
+        rrouter_rtk::ContextLevel::Gentle
+    );
+
+    for bad_level in [json!("extreme"), json!("Balanced"), json!(null), json!(2)] {
+        let (status, body) = h
+            .put(
+                "/api/settings",
+                json!({"compression": {"context_mode_level": bad_level}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body.to_string().contains(
+                "compression.context_mode_level must be one of gentle, balanced, aggressive"
+            ),
+            "{body}"
+        );
+    }
+
+    for bad_switch in [json!("on"), json!(1), json!(null)] {
+        let (status, body) = h
+            .put(
+                "/api/settings",
+                json!({"compression": {"context_mode": bad_switch}}),
+            )
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert!(
+            body.to_string()
+                .contains("compression.context_mode must be true or false"),
+            "{body}"
+        );
+    }
+
+    let (status, after_errors) = h.get("/api/settings").await;
+    assert_eq!(status, StatusCode::OK, "{after_errors}");
+    assert_eq!(after_errors["compression"]["context_mode"], json!(true));
+    assert_eq!(
+        after_errors["compression"]["context_mode_level"],
+        json!("gentle")
+    );
+
+    h.reset_compression_defaults().await;
+}
+
+#[tokio::test]
+async fn context_mode_cuts_large_tool_results_honours_header_and_records_stats() {
+    let _settings = support::lock_settings().await;
+    let mock = MockUpstream::start().await;
+    let h = harness();
+    h.connect_openai(&mock).await;
+    h.reset_compression_defaults().await;
+
+    let payload = large_tool_result();
+    assert!(payload.len() > 8192);
+
+    let (_, metrics_before) = h.get_text("/metrics").await;
+    let ctx_req0 = metric_value(&metrics_before, "rrouter_context_mode_requests_total");
+    let ctx_saved0 = metric_value(&metrics_before, "rrouter_context_mode_saved_bytes_total");
+
+    let (status, body) = h
+        .put(
+            "/api/settings",
+            json!({"compression": {"context_mode": true, "context_mode_level": "balanced"}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, _) = h
+        .post_with(
+            "/v1/chat/completions",
+            large_tool_chat_body("stored-on", &payload),
+            &[],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    let cut_first = sent[0]["messages"][2]["content"]
+        .as_str()
+        .expect("cut tool result");
+    assert!(cut_first.len() < payload.len(), "expected cut result");
+    assert!(cut_first.contains("07 needle_target"), "{cut_first}");
+    assert!(
+        cut_first.contains("lines omitted ...]"),
+        "expected omission marker: {cut_first}"
+    );
+    assert!(
+        cut_first.contains("[context-mode: kept "),
+        "expected footer marker: {cut_first}"
+    );
+    let expected_first_saved = (payload.len() - cut_first.len()) as u64;
+
+    let (status, _) = h
+        .post_with(
+            "/v1/chat/completions",
+            large_tool_chat_body("header-off", &payload),
+            &[("x-rrouter-context-mode", "off")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    let bypassed = sent[1]["messages"][2]["content"]
+        .as_str()
+        .expect("bypassed tool result");
+    assert_eq!(
+        bypassed, payload,
+        "x-rrouter-context-mode: off must send the result whole"
+    );
+
+    let (status, body) = h
+        .put(
+            "/api/settings",
+            json!({"compression": {"context_mode": false}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let (status, _) = h
+        .post_with(
+            "/v1/chat/completions",
+            large_tool_chat_body("header-on", &payload),
+            &[("x-rrouter-context-mode", "on")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let sent = mock.seen();
+    let cut_second = sent[2]["messages"][2]["content"]
+        .as_str()
+        .expect("header-enabled cut tool result");
+    assert_eq!(
+        cut_second, cut_first,
+        "header-enabled cut must match deterministic output"
+    );
+
+    let mut stats = Value::Null;
+    for _ in 0..40 {
+        let (status, body) = h.get("/api/compression/stats?hours=1").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        stats = body;
+        if stats["context_requests"].as_u64().unwrap_or(0) >= 2 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    assert_eq!(stats["requests"], 2, "{stats}");
+    assert_eq!(stats["rtk_requests"], 0, "{stats}");
+    assert_eq!(stats["rtk_before"], 0, "{stats}");
+    assert_eq!(stats["rtk_after"], 0, "{stats}");
+    assert_eq!(stats["context_requests"], 2, "{stats}");
+    assert_eq!(
+        stats["context_before"],
+        (payload.len() * 2) as u64,
+        "{stats}"
+    );
+    assert_eq!(
+        stats["context_after"],
+        (cut_first.len() * 2) as u64,
+        "{stats}"
+    );
+    assert_eq!(stats["context_saved"], expected_first_saved * 2, "{stats}");
+    assert_eq!(
+        stats["context_saved_tokens_estimate"],
+        (expected_first_saved * 2) / 4,
+        "{stats}"
+    );
+
+    let (status, metrics_after) = h.get_text("/metrics").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        metric_value(&metrics_after, "rrouter_context_mode_requests_total") >= ctx_req0 + 2,
+        "{metrics_after}"
+    );
+    assert!(
+        metric_value(&metrics_after, "rrouter_context_mode_saved_bytes_total")
+            >= ctx_saved0 + expected_first_saved * 2,
+        "{metrics_after}"
+    );
+
+    h.reset_compression_defaults().await;
 }
