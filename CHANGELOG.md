@@ -2,6 +2,16 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.46.2 — 2026-12-16
+
+### Bug Fixes
+
+- fix(router): wait out in-flight probes and short cooldowns after failover ([`194ceff`](https://github.com/centopw/RRouter/commit/194ceffc7329d9cc8bf202440659519da41ef9f4))
+
+### Other Changes
+
+- test(store): require a 1.33x read-pool overlap instead of 2x ([`0c24edc`](https://github.com/centopw/RRouter/commit/0c24edc9597889b55ba6b28f622dbe0b6fb3b4cb))
+
 ## 0.46.1 — 2026-12-13
 
 ### Bug Fixes
