@@ -19,6 +19,7 @@ pub async fn list(State(state): State<Arc<AppState>>) -> Response {
         "search": settings::capability_default(CapabilityDefault::Search),
         "rerank": settings::capability_default(CapabilityDefault::Rerank),
         "embeddings": settings::capability_default(CapabilityDefault::Embeddings),
+        "analysis": settings::capability_default(CapabilityDefault::Analysis),
     });
     ok_json(aggregate(defaults, &connections))
 }

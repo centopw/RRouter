@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
@@ -25,6 +25,10 @@ static CAPTURE_BODIES: AtomicBool = AtomicBool::new(false);
 
 static CONTEXT_ANALYTICS: AtomicBool = AtomicBool::new(true);
 
+static DOCTOR_ENABLED: AtomicBool = AtomicBool::new(false);
+
+static DOCTOR_INTERVAL_HOURS: AtomicU64 = AtomicU64::new(24);
+
 static RECORD_ATTEMPTS: AtomicBool = AtomicBool::new(true);
 
 static RECORD_AUDIT: AtomicBool = AtomicBool::new(true);
@@ -42,16 +46,18 @@ pub enum CapabilityDefault {
     Search,
     Rerank,
     Embeddings,
+    Analysis,
 }
 
 impl CapabilityDefault {
-    const ALL: [Self; 3] = [Self::Search, Self::Rerank, Self::Embeddings];
+    const ALL: [Self; 4] = [Self::Search, Self::Rerank, Self::Embeddings, Self::Analysis];
 
     pub fn key(self) -> &'static str {
         match self {
             Self::Search => "search",
             Self::Rerank => "rerank",
             Self::Embeddings => "embeddings",
+            Self::Analysis => "analysis",
         }
     }
 
@@ -60,11 +66,12 @@ impl CapabilityDefault {
             Self::Search => 0,
             Self::Rerank => 1,
             Self::Embeddings => 2,
+            Self::Analysis => 3,
         }
     }
 }
 
-static CAPABILITY_DEFAULTS: RwLock<[Option<String>; 3]> = RwLock::new([None, None, None]);
+static CAPABILITY_DEFAULTS: RwLock<[Option<String>; 4]> = RwLock::new([None, None, None, None]);
 
 pub fn capability_default(cap: CapabilityDefault) -> Option<String> {
     CAPABILITY_DEFAULTS
@@ -111,6 +118,14 @@ pub fn context_analytics() -> bool {
     CONTEXT_ANALYTICS.load(Ordering::Relaxed)
 }
 
+pub fn doctor_enabled() -> bool {
+    DOCTOR_ENABLED.load(Ordering::Relaxed)
+}
+
+pub fn doctor_interval_hours() -> u64 {
+    DOCTOR_INTERVAL_HOURS.load(Ordering::Relaxed)
+}
+
 pub fn record_attempts() -> bool {
     RECORD_ATTEMPTS.load(Ordering::Relaxed)
 }
@@ -133,6 +148,7 @@ pub fn defaults() -> Value {
         "audit_retention_days": null,
         "system_log_retention_days": null,
         "capability_defaults": capability_defaults_defaults(),
+        "doctor": doctor_defaults(),
         "guardrail_url": null,
         "guardrail_mode": "pre",
         "guardrail_timeout_ms": crate::guardrail::DEFAULT_TIMEOUT_MS,
@@ -148,6 +164,55 @@ fn compression_defaults() -> Value {
         "context_mode": false,
         "context_mode_level": "balanced",
     })
+}
+
+fn doctor_defaults() -> Value {
+    json!({ "enabled": false, "interval_hours": 24 })
+}
+
+fn doctor_of(settings: &Value) -> Value {
+    let mut doctor = doctor_defaults();
+    let Some(out) = doctor.as_object_mut() else {
+        return doctor;
+    };
+    if let Some(stored) = settings.get("doctor").and_then(Value::as_object) {
+        if let Some(enabled) = stored.get("enabled").and_then(Value::as_bool) {
+            out.insert("enabled".to_string(), Value::Bool(enabled));
+        }
+        if let Some(hours) = stored
+            .get("interval_hours")
+            .and_then(Value::as_i64)
+            .filter(|hours| *hours == 0 || (6..=168).contains(hours))
+        {
+            out.insert("interval_hours".to_string(), Value::from(hours));
+        }
+    }
+    doctor
+}
+
+fn merge_doctor(current: Option<&Value>, patch: &Map<String, Value>) -> Value {
+    let mut doctor = current.cloned().unwrap_or_else(doctor_defaults);
+    let Some(out) = doctor.as_object_mut() else {
+        return doctor_defaults();
+    };
+    for key in ["enabled", "interval_hours"] {
+        if let Some(value) = patch.get(key) {
+            out.insert(key.to_string(), value.clone());
+        }
+    }
+    doctor
+}
+
+fn apply_doctor(settings: &Value) {
+    let doctor = doctor_of(settings);
+    DOCTOR_ENABLED.store(
+        doctor["enabled"].as_bool().unwrap_or(false),
+        Ordering::Relaxed,
+    );
+    DOCTOR_INTERVAL_HOURS.store(
+        doctor["interval_hours"].as_u64().unwrap_or(24),
+        Ordering::Relaxed,
+    );
 }
 
 const COMPRESSION_BOOL_KEYS: &[&str] = &["rtk", "caveman", "context_mode"];
@@ -244,7 +309,7 @@ fn apply_compression(settings: &Value) {
 const MAX_CAPABILITY_DEFAULT_CHARS: usize = 200;
 
 fn capability_defaults_defaults() -> Value {
-    json!({ "search": null, "rerank": null, "embeddings": null })
+    json!({ "search": null, "rerank": null, "embeddings": null, "analysis": null })
 }
 
 fn is_valid_capability_default(value: &str) -> bool {
@@ -298,7 +363,7 @@ fn merge_capability_defaults(current: Option<&Value>, patch: &Map<String, Value>
 
 fn apply_capability_defaults(settings: &Value) {
     let block = capability_defaults_of(settings);
-    let mut slots: [Option<String>; 3] = [None, None, None];
+    let mut slots: [Option<String>; 4] = [None, None, None, None];
     for cap in CapabilityDefault::ALL {
         slots[cap.slot()] = block
             .get(cap.key())
@@ -372,6 +437,10 @@ pub async fn prime(state: &Arc<AppState>) -> Result<()> {
     let stored = load(state).await?;
     apply_compression(&stored);
     apply_capability_defaults(&stored);
+    if stored["doctor"]["enabled"] == true {
+        state.store.arm_doctor(crate::now_unix(), false).await?;
+    }
+    apply_doctor(&stored);
     apply_guardrail(&stored);
     CAPTURE_BODIES.store(
         stored
@@ -473,6 +542,10 @@ pub async fn load(state: &Arc<AppState>) -> Result<Value> {
     if let Some(base) = settings.as_object_mut() {
         base.insert("capability_defaults".to_string(), capability_defaults);
     }
+    let doctor = doctor_of(&settings);
+    if let Some(base) = settings.as_object_mut() {
+        base.insert("doctor".to_string(), doctor);
+    }
     Ok(settings)
 }
 
@@ -492,6 +565,14 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         let compression = merge_compression(current.get("compression"), patch_compression);
         current.insert("compression".to_string(), compression);
     }
+    let was_enabled = current.get("doctor").is_some_and(|d| d["enabled"] == true);
+    if let Some(patch_doctor) = patch.get("doctor") {
+        let Value::Object(patch_doctor) = patch_doctor else {
+            return Err(Error::BadRequest("doctor must be an object".into()));
+        };
+        let doctor = merge_doctor(current.get("doctor"), patch_doctor);
+        current.insert("doctor".to_string(), doctor);
+    }
     if let Some(patch_defaults) = patch.get("capability_defaults") {
         let Value::Object(patch_defaults) = patch_defaults else {
             return Err(Error::BadRequest(
@@ -503,16 +584,24 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         current.insert("capability_defaults".to_string(), defaults);
     }
     for (k, v) in patch {
-        if k == "compression" || k == "capability_defaults" || k == "guardrail_secret_set" {
+        if k == "compression"
+            || k == "capability_defaults"
+            || k == "doctor"
+            || k == "guardrail_secret_set"
+        {
             continue;
         }
         current.insert(k, v);
     }
     let merged = Value::Object(current);
+    if !was_enabled && merged["doctor"]["enabled"] == true {
+        state.store.arm_doctor(crate::now_unix(), true).await?;
+    }
     write_blob(state, &merged).await?;
     apply_compression(&merged);
     apply_guardrail(&merged);
     apply_capability_defaults(&merged);
+    apply_doctor(&merged);
     if let Some(capture) = merged.get("capture_bodies").and_then(Value::as_bool) {
         CAPTURE_BODIES.store(capture, Ordering::Relaxed);
     }
@@ -528,6 +617,7 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     if let Some(on) = merged.get("record_audit").and_then(Value::as_bool) {
         RECORD_AUDIT.store(on, Ordering::Relaxed);
     }
+    crate::doctor::wake();
     Ok(merged)
 }
 
@@ -588,6 +678,29 @@ fn validate(patch: &Map<String, Value>) -> Result<()> {
                 return Err(Error::BadRequest(
                     "compression.context_mode_level must be one of gentle, balanced, aggressive"
                         .into(),
+                ));
+            }
+        }
+    }
+    if let Some(doctor) = patch.get("doctor") {
+        let Value::Object(doctor) = doctor else {
+            return Err(Error::BadRequest("doctor must be an object".into()));
+        };
+        match doctor.get("enabled") {
+            None | Some(Value::Bool(_)) => {}
+            Some(_) => {
+                return Err(Error::BadRequest(
+                    "doctor.enabled must be true or false".into(),
+                ));
+            }
+        }
+        if let Some(value) = doctor.get("interval_hours") {
+            let valid = value
+                .as_i64()
+                .is_some_and(|hours| hours == 0 || (6..=168).contains(&hours));
+            if !valid {
+                return Err(Error::BadRequest(
+                    "doctor.interval_hours must be 0 or between 6 and 168".into(),
                 ));
             }
         }
@@ -786,7 +899,7 @@ async fn write_blob(state: &Arc<AppState>, value: &Value) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::CapabilityDefault::{Embeddings, Rerank, Search};
+    use super::CapabilityDefault::{Analysis, Embeddings, Rerank, Search};
     use super::*;
 
     #[test]
@@ -978,12 +1091,14 @@ mod tests {
     fn capability_defaults_are_present_null_and_validated() {
         assert_eq!(
             defaults()["capability_defaults"],
-            json!({"search": null, "rerank": null, "embeddings": null})
+            json!({"search": null, "rerank": null, "embeddings": null, "analysis": null})
         );
         for ok in [
             json!({"capability_defaults": {"search": "claude"}}),
             json!({"capability_defaults": {"rerank": "cohere/rerank-v3.5"}}),
             json!({"capability_defaults": {"embeddings": null, "unknown": 1}}),
+            json!({"capability_defaults": {"analysis": "openai/gpt-4.1"}}),
+            json!({"capability_defaults": {"analysis": null}}),
             json!({"capability_defaults": {}}),
         ] {
             assert!(validate(ok.as_object().expect("object")).is_ok(), "{ok}");
@@ -995,6 +1110,10 @@ mod tests {
             json!({"capability_defaults": {"search": ""}}),
             json!({"capability_defaults": {"rerank": " cohere"}}),
             json!({"capability_defaults": {"embeddings": over}}),
+            json!({"capability_defaults": {"analysis": 7}}),
+            json!({"capability_defaults": {"analysis": ""}}),
+            json!({"capability_defaults": {"analysis": " openai/gpt-4.1"}}),
+            json!({"capability_defaults": {"analysis": over}}),
         ] {
             assert!(validate(bad.as_object().expect("object")).is_err(), "{bad}");
         }
@@ -1003,7 +1122,7 @@ mod tests {
     #[test]
     fn capability_defaults_deep_merge_and_reach_the_request_path() {
         let current = json!({"search": "claude", "rerank": "cohere/rerank-v3.5"});
-        let patch = json!({"search": "openai/gpt-5-mini"});
+        let patch = json!({"search": "openai/gpt-5-mini", "analysis": "openai/gpt-4.1"});
         let merged = merge_capability_defaults(Some(&current), patch.as_object().expect("object"));
         assert_eq!(merged["search"], json!("openai/gpt-5-mini"));
         assert_eq!(
@@ -1012,6 +1131,7 @@ mod tests {
             "an unmentioned endpoint keeps its default"
         );
         assert_eq!(merged["embeddings"], Value::Null);
+        assert_eq!(merged["analysis"], json!("openai/gpt-4.1"));
 
         apply_capability_defaults(&json!({"capability_defaults": merged}));
         assert_eq!(
@@ -1023,8 +1143,91 @@ mod tests {
             Some("cohere/rerank-v3.5")
         );
         assert_eq!(capability_default(Embeddings), None);
+        assert_eq!(
+            capability_default(Analysis).as_deref(),
+            Some("openai/gpt-4.1")
+        );
 
         apply_capability_defaults(&json!({}));
         assert_eq!(capability_default(Search), None);
+        assert_eq!(capability_default(Analysis), None);
+    }
+
+    #[test]
+    fn doctor_settings_are_default_off_validated_deep_merged_and_mirrored() {
+        assert_eq!(
+            defaults()["doctor"],
+            json!({"enabled": false, "interval_hours": 24})
+        );
+        for ok in [
+            json!({"doctor": {"enabled": true}}),
+            json!({"doctor": {"interval_hours": 0}}),
+            json!({"doctor": {"interval_hours": 6}}),
+            json!({"doctor": {"interval_hours": 168}}),
+            json!({"doctor": {"enabled": false, "interval_hours": 12, "unknown": 1}}),
+            json!({"doctor": {}}),
+        ] {
+            assert!(validate(ok.as_object().expect("object")).is_ok(), "{ok}");
+        }
+        for bad in [
+            json!({"doctor": true}),
+            json!({"doctor": {"enabled": 1}}),
+            json!({"doctor": {"enabled": "yes"}}),
+            json!({"doctor": {"enabled": null}}),
+            json!({"doctor": {"interval_hours": 5}}),
+            json!({"doctor": {"interval_hours": 169}}),
+            json!({"doctor": {"interval_hours": -1}}),
+            json!({"doctor": {"interval_hours": 6.5}}),
+            json!({"doctor": {"interval_hours": "24"}}),
+            json!({"doctor": {"interval_hours": null}}),
+        ] {
+            assert!(validate(bad.as_object().expect("object")).is_err(), "{bad}");
+        }
+        let err = validate(
+            json!({"doctor": {"enabled": "yes"}})
+                .as_object()
+                .expect("object"),
+        )
+        .expect_err("bad enabled");
+        assert!(
+            err.to_string()
+                .contains("doctor.enabled must be true or false"),
+            "{err}"
+        );
+        let err = validate(
+            json!({"doctor": {"interval_hours": 5}})
+                .as_object()
+                .expect("object"),
+        )
+        .expect_err("bad interval");
+        assert!(
+            err.to_string()
+                .contains("doctor.interval_hours must be 0 or between 6 and 168"),
+            "{err}"
+        );
+        let err =
+            validate(json!({"doctor": true}).as_object().expect("object")).expect_err("bad doctor");
+        assert!(
+            err.to_string().contains("doctor must be an object"),
+            "{err}"
+        );
+
+        let merged = merge_doctor(
+            Some(&json!({"enabled": false, "interval_hours": 24})),
+            json!({"enabled": true}).as_object().expect("object"),
+        );
+        assert_eq!(merged, json!({"enabled": true, "interval_hours": 24}));
+        let merged = merge_doctor(
+            Some(&merged),
+            json!({"interval_hours": 0}).as_object().expect("object"),
+        );
+        assert_eq!(merged, json!({"enabled": true, "interval_hours": 0}));
+
+        apply_doctor(&json!({"doctor": {"enabled": true, "interval_hours": 12}}));
+        assert!(doctor_enabled());
+        assert_eq!(doctor_interval_hours(), 12);
+        apply_doctor(&json!({}));
+        assert!(!doctor_enabled());
+        assert_eq!(doctor_interval_hours(), 24);
     }
 }

@@ -366,7 +366,7 @@ fn spawn_run(
             let state = Arc::clone(&state);
             move |body: Value| {
                 let state = Arc::clone(&state);
-                async move { evals::gateway_chat(&state, body, None, PROBE_TIMEOUT).await }
+                async move { evals::gateway_chat(&state, body, None, PROBE_TIMEOUT, &[]).await }
             }
         };
         run_probe(&request, chat, |result| {
