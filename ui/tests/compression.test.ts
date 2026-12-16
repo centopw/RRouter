@@ -121,6 +121,7 @@ test("Compression page renders Context Mode card, pipeline order, controls, and 
   assert.match(htmlOff, /x-rrouter-context-mode: off/);
   assert.match(htmlOff, /What the model sees/);
   assert.match(htmlOff, /\[\.\.\. 212 lines omitted \.\.\.\]/);
+  assert.match(htmlOff, /kept 3912 of 48213 bytes/);
   assert.match(htmlOff, /tool results over 16 KB keep the best 8 KB/);
   assert.match(htmlOff, /over 8 KB keep the best 4 KB/);
   assert.match(htmlOff, /over 4 KB keep the best 1 KB/);

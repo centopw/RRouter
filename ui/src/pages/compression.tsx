@@ -354,7 +354,7 @@ export default function Compression() {
               <span className="text-faint">{"[... 212 lines omitted ...]\n"}</span>
               <span className="text-fg">{"test filters::tests::dedup_keeps_first ... FAILED\n"}</span>
               <span className="text-faint">
-                {'[context-mode: kept 3,912 of 48,213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Re-run the tool with a narrower filter or range to see the rest.]'}
+                {'[context-mode: kept 3912 of 48213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Re-run the tool with a narrower filter or range to see the rest.]'}
               </span>
             </pre>
           </div>
