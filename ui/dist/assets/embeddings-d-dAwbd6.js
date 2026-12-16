@@ -1,0 +1,1 @@
+import{t as e}from"./shared-DF0pTfcB.js";import{_t as t}from"./ui-BdepBbhb.js";var n=t();function r(){return(0,n.jsx)(e,{capability:`embeddings`,title:`Embeddings`,endpoint:`POST /v1/embeddings`,eligibilityNote:`These providers speak the OpenAI dialect. Check that your endpoint supports embeddings.`})}export{r as default};
