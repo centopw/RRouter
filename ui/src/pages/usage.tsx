@@ -36,6 +36,7 @@ import {
   QuotaAlertsCard,
   TrackedProvidersTable,
 } from "./usage/overview-panels";
+import { ContextDoctorCard } from "./usage/context-doctor-card";
 import { ContextEfficiencyCard } from "./usage/context-efficiency-card";
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
@@ -403,7 +404,8 @@ export default function UsagePage() {
         )}
       </div>
 
-      <ContextEfficiencyCard />
+      <ContextEfficiencyCard isAdmin={isAdmin} />
+      <ContextDoctorCard isAdmin={isAdmin} />
 
       <div id="requests" className="scroll-mt-4">
         <OverviewRequestLog

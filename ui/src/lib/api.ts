@@ -527,6 +527,8 @@ export type ContextWasteUnusedGroupFinding = {
   avg_tokens: number;
   est_usd_cached: number;
   est_usd_uncached: number;
+  fingerprint?: string;
+  dismissed?: boolean;
 };
 
 export type ContextWasteHeavyGroupFinding = {
@@ -540,6 +542,8 @@ export type ContextWasteHeavyGroupFinding = {
   avg_tokens: number;
   est_usd_cached: number;
   est_usd_uncached: number;
+  fingerprint?: string;
+  dismissed?: boolean;
 };
 
 export type ContextWasteHighToolShareFinding = {
@@ -547,6 +551,8 @@ export type ContextWasteHighToolShareFinding = {
   severity: ContextWasteFindingSeverity;
   share: number;
   requests: number;
+  fingerprint?: string;
+  dismissed?: boolean;
 };
 
 export type ContextWasteOversizedResultsFinding = {
@@ -555,6 +561,8 @@ export type ContextWasteOversizedResultsFinding = {
   requests: number;
   tokens: number;
   context_mode: boolean;
+  fingerprint?: string;
+  dismissed?: boolean;
 };
 
 export type ContextWasteFinding =
@@ -582,6 +590,67 @@ export type ContextWaste = {
   tool_groups: ContextWasteToolGroup[];
   by_client: ContextWasteClient[];
   findings: ContextWasteFinding[];
+};
+
+export type DoctorRunStatus = "ok" | "failed" | "running";
+
+export type DoctorRunMode = "llm" | "rules";
+
+export type DoctorFindingSource = "rule" | "llm";
+
+export type DoctorFindingSeverity = "warn" | "info" | (string & {});
+
+export type DoctorRun = {
+  id: string;
+  started_at: number;
+  finished_at: number | null;
+  status: DoctorRunStatus;
+  mode: DoctorRunMode;
+  model: string | null;
+  error: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  summary: string;
+};
+
+export type DoctorFinding = {
+  fingerprint: string;
+  source: DoctorFindingSource;
+  severity: DoctorFindingSeverity;
+  priority: number;
+  title: string;
+  explanation: string;
+  action: string;
+  est_tokens_saved: number | null;
+  est_usd_cached: number | null;
+  est_usd_uncached: number | null;
+  dismissed: boolean;
+};
+
+export type DoctorState = {
+  enabled: boolean;
+  interval_hours: number;
+  model: string | null;
+  running: boolean;
+  next_run_at: number | null;
+  last_run: DoctorRun | null;
+  findings: DoctorFinding[];
+};
+
+export type DoctorRunResponse = {
+  run_id: string;
+};
+
+export type DoctorPreview = {
+  model: string | null;
+  system_prompt: string;
+  input: unknown;
+  estimated_input_tokens: number;
+};
+
+export type DoctorDismissResult = {
+  fingerprint: string;
+  dismissed: boolean;
 };
 
 export type UsageEvent = {
