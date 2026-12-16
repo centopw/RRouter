@@ -60,7 +60,7 @@ impl Dispatcher {
         Fut: Future<Output = Result<ByteStream>>,
     {
         let deadline = self.retry_policy().deadline();
-        let (mut order, earliest) = self.attempt_order(plan).await;
+        let (mut order, earliest) = self.attempt_order(plan, deadline).await;
         if order.is_empty() {
             return Err(crate::dispatch::blocked_plan(plan, earliest));
         }
@@ -72,7 +72,8 @@ impl Dispatcher {
                 last.get_or_insert_with(crate::dispatch::deadline_error);
                 break;
             }
-            let Some((candidate, mut claim)) = self.next_claim(plan, &mut order).await else {
+            let Some((candidate, mut claim)) = self.next_claim(plan, &mut order, deadline).await
+            else {
                 break;
             };
             let mut retries = 0usize;
@@ -82,12 +83,13 @@ impl Dispatcher {
                 match opened {
                     Ok(stream) => {
                         let verdict = StreamVerdict::default();
+                        let ticket = claim.settle_probe_on_open(&candidate.model);
                         let committed = Committed::new(
                             stream,
                             self.breaker_arc(),
                             candidate.connection,
                             candidate.model.clone(),
-                            claim.take_ticket(),
+                            ticket,
                             verdict.clone(),
                         );
                         return Ok((candidate, Box::pin(committed), verdict));

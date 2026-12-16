@@ -11,6 +11,8 @@ pub(crate) use crate::retry::retry_after;
 use crate::retry::{FailurePolicy, RetryAction};
 
 pub(crate) const MAX_SKIP_WAIT: Duration = Duration::from_secs(2);
+const MAX_PROBE_WAIT: Duration = Duration::from_secs(10);
+const MAX_FAILOVER_WAIT: Duration = Duration::from_secs(5);
 pub const DEFAULT_MAX_ATTEMPTS: usize = 4;
 pub const DEFAULT_RETRY_ATTEMPTS: usize = 1;
 pub const MAX_RETRY_ATTEMPTS: usize = 5;
@@ -205,7 +207,7 @@ impl Dispatcher {
         Fut: Future<Output = Result<T>>,
     {
         let deadline = self.retry_policy().deadline();
-        let (mut order, earliest) = self.attempt_order(plan).await;
+        let (mut order, earliest) = self.attempt_order(plan, deadline).await;
         if order.is_empty() {
             return Err(blocked_plan(plan, earliest));
         }
@@ -244,7 +246,8 @@ impl Dispatcher {
                 last.get_or_insert_with(deadline_error);
                 break;
             }
-            let Some((candidate, mut claim)) = self.next_claim(plan, &mut order).await else {
+            let Some((candidate, mut claim)) = self.next_claim(plan, &mut order, deadline).await
+            else {
                 break;
             };
             let mut retries = 0usize;
@@ -526,57 +529,100 @@ impl Dispatcher {
         &self,
         plan: &Plan,
         order: &mut std::collections::VecDeque<usize>,
+        deadline: Option<Instant>,
     ) -> Option<(Candidate, ProbeClaim)> {
-        while let Some(idx) = order.pop_front() {
-            let candidate = plan.candidates[idx].clone();
-            if let Ok(ticket) = self
-                .breaker
-                .claim_candidate(candidate.connection, &candidate.model)
-            {
-                let claim = ProbeClaim {
-                    breaker: Arc::clone(&self.breaker),
-                    conn: candidate.connection,
-                    ticket,
-                };
-                return Some((candidate, claim));
+        let mut waited = Duration::ZERO;
+        loop {
+            let mut deferred: Vec<(usize, Duration)> = Vec::new();
+            let mut claimed: Option<(Candidate, ProbeClaim)> = None;
+            while let Some(idx) = order.pop_front() {
+                let candidate = &plan.candidates[idx];
+                match self
+                    .breaker
+                    .claim_candidate(candidate.connection, &candidate.model)
+                {
+                    Ok(ticket) => {
+                        claimed = Some((
+                            candidate.clone(),
+                            ProbeClaim {
+                                breaker: Arc::clone(&self.breaker),
+                                conn: candidate.connection,
+                                ticket,
+                            },
+                        ));
+                        break;
+                    }
+                    Err(wait) if wait <= MAX_FAILOVER_WAIT => deferred.push((idx, wait)),
+                    Err(_) => {}
+                }
             }
+            for (idx, _) in deferred.iter().rev() {
+                order.push_front(*idx);
+            }
+            if claimed.is_some() {
+                return claimed;
+            }
+            let &(_, wait) = deferred.iter().min_by_key(|(_, wait)| *wait)?;
+            let step = wait.max(Duration::from_millis(10));
+            if waited.saturating_add(step) > MAX_FAILOVER_WAIT || !within_budget(deadline, step) {
+                return None;
+            }
+            tokio::time::sleep(step).await;
+            waited = waited.saturating_add(step);
         }
-        None
     }
 
     pub(crate) async fn attempt_order(
         &self,
         plan: &Plan,
+        deadline: Option<Instant>,
     ) -> (std::collections::VecDeque<usize>, Option<Duration>) {
         let mut eligible = std::collections::VecDeque::with_capacity(plan.candidates.len());
-        let mut skipped: Vec<(usize, Duration)> = Vec::new();
+        let mut remaining: Vec<usize> = (0..plan.candidates.len()).collect();
         let mut earliest: Option<Duration> = None;
-        for (idx, c) in plan.candidates.iter().enumerate() {
-            match self.breaker.check_candidate(c.connection, &c.model) {
-                None => eligible.push_back(idx),
-                Some(wait) => {
-                    earliest = Some(earliest.map_or(wait, |seen| seen.min(wait)));
-                    if wait <= MAX_SKIP_WAIT {
-                        skipped.push((idx, wait));
+        let give_up_at = Instant::now() + MAX_PROBE_WAIT;
+        loop {
+            let mut blocked: Vec<(usize, Duration)> = Vec::new();
+            for idx in remaining.drain(..) {
+                let candidate = &plan.candidates[idx];
+                match self
+                    .breaker
+                    .check_candidate(candidate.connection, &candidate.model)
+                {
+                    None => eligible.push_back(idx),
+                    Some(wait) => {
+                        earliest = Some(earliest.map_or(wait, |seen| seen.min(wait)));
+                        blocked.push((idx, wait));
                     }
                 }
             }
-        }
-        if eligible.is_empty() && !skipped.is_empty() {
-            skipped.sort_by_key(|(_, wait)| *wait);
-            let (idx, wait) = skipped[0];
-            tokio::time::sleep(wait.min(MAX_SKIP_WAIT)).await;
-            let candidate = &plan.candidates[idx];
-            if let Some(wait) = self
-                .breaker
-                .check_candidate(candidate.connection, &candidate.model)
-            {
-                earliest = Some(earliest.map_or(wait, |seen| seen.min(wait)));
-            } else {
-                eligible.push_back(idx);
+            if !eligible.is_empty() {
+                blocked.sort_by_key(|(_, wait)| *wait);
+                for (idx, _) in blocked {
+                    eligible.push_back(idx);
+                }
+                return (eligible, earliest);
             }
+            if blocked.is_empty() {
+                return (eligible, earliest);
+            }
+            let Some(&(_, wait)) = blocked.iter().min_by_key(|(_, wait)| *wait) else {
+                return (eligible, earliest);
+            };
+            let now = Instant::now();
+            if wait > MAX_SKIP_WAIT || now >= give_up_at || expired(deadline) {
+                return (eligible, earliest);
+            }
+            let mut step = wait.max(Duration::from_millis(10)).min(give_up_at - now);
+            if let Some(at) = deadline {
+                step = step.min(at.saturating_duration_since(now));
+            }
+            remaining = blocked.into_iter().map(|(idx, _)| idx).collect();
+            if step.is_zero() {
+                return (eligible, earliest);
+            }
+            tokio::time::sleep(step).await;
         }
-        (eligible, earliest)
     }
 }
 
@@ -599,6 +645,16 @@ impl ProbeClaim {
 
     pub(crate) fn take_ticket(&mut self) -> ProbeTicket {
         std::mem::replace(&mut self.ticket, ProbeTicket::None)
+    }
+
+    pub(crate) fn settle_probe_on_open(&mut self, model: &str) -> ProbeTicket {
+        match self.ticket {
+            ProbeTicket::Probe { .. } => {
+                self.succeed(model);
+                ProbeTicket::None
+            }
+            _ => self.take_ticket(),
+        }
     }
 }
 

@@ -2919,6 +2919,7 @@ fn body_retry_after(body: &str) -> Option<u64> {
         "retry_after",
         "retryAfterSeconds",
         "retry_after_seconds",
+        "resets_in_seconds",
     ];
     let mut stack = vec![(&value, 0usize)];
     let mut visited = 0usize;
@@ -3650,6 +3651,12 @@ mod tests {
         let empty = reqwest::header::HeaderMap::new();
         let json_body = r#"{"error":{"message":"slow down","retry_after": 30}}"#;
         assert_eq!(retry_hint(&empty, json_body), Some(30), "body field");
+        let codex = r#"{"detail":{"type":"usage_limit_reached","message":"The usage limit has been reached","plan_type":"team","resets_at":1765000000,"resets_in_seconds":1366}}"#;
+        assert_eq!(
+            retry_hint(&empty, codex),
+            Some(1366),
+            "Codex resets_in_seconds"
+        );
 
         let gemini = r#"{"error":{"code":429,"status":"RESOURCE_EXHAUSTED","message":"exhausted","a":1,"b":2,"c":3,"d":4,"e":5,"f":6,"g":7,"h":8,"details":[{"@type":"type.googleapis.com/google.rpc.RetryInfo","retryDelay":"45s"}]}}"#;
         assert_eq!(retry_hint(&empty, gemini), Some(45), "Gemini RetryInfo 45s");

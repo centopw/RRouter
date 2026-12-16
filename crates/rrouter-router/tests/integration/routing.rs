@@ -2981,3 +2981,160 @@ async fn all_candidates_cooling_down_is_a_429_not_a_404() {
         .expect_err("empty plan");
     assert_eq!(error.status(), 404, "{error:?}");
 }
+
+#[tokio::test]
+async fn a_request_waits_for_an_in_flight_probe() {
+    let connection = Uuid::new_v4();
+    let plan = plan_models(connection, &["a"]);
+    let breaker = Arc::new(Breaker::with_policy(1, Duration::ZERO, 1));
+    breaker.record_failure(connection, 500, None);
+    let probe = breaker.claim(connection).expect("half-open probe");
+    assert!(matches!(probe, ProbeTicket::Probe { .. }));
+    let release = Arc::clone(&breaker);
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(120)).await;
+        release.record_success_for_ticket(connection, "a", probe);
+    });
+    let dispatcher =
+        Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_retry_policy(RetryPolicy {
+            attempts: 0,
+            budget: Some(Duration::from_secs(3)),
+            ..RetryPolicy::default()
+        });
+    let started = Instant::now();
+    let outcome = dispatcher
+        .run(&plan, |_| async { Ok::<_, Error>(resp("a")) })
+        .await
+        .expect("waits for the probe instead of failing");
+    assert_eq!(outcome.candidate.connection, connection);
+    assert!(
+        started.elapsed() >= Duration::from_millis(100),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_probe_still_in_flight_reports_a_short_retry() {
+    let connection = Uuid::new_v4();
+    let plan = plan_models(connection, &["a"]);
+    let breaker = Arc::new(Breaker::with_policy(1, Duration::ZERO, 1));
+    breaker.record_failure(connection, 500, None);
+    let _probe = breaker.claim(connection).expect("half-open probe");
+    let dispatcher =
+        Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_retry_policy(RetryPolicy {
+            attempts: 0,
+            budget: Some(Duration::from_millis(300)),
+            ..RetryPolicy::default()
+        });
+    let started = Instant::now();
+    let error = dispatcher
+        .run(&plan, |_| async { Ok::<_, Error>(resp("a")) })
+        .await
+        .expect_err("probe still held");
+    assert_eq!(
+        error.code(),
+        Some("all_candidates_cooling_down"),
+        "{error:?}"
+    );
+    assert!(
+        error.retry_after_secs().is_some_and(|secs| secs <= 2),
+        "{error:?}"
+    );
+    assert!(
+        started.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+#[tokio::test]
+async fn a_short_cooldown_after_failover_is_waited_for() {
+    let first = Uuid::new_v4();
+    let second = Uuid::new_v4();
+    let plan = Plan {
+        model: "m".into(),
+        candidates: vec![
+            Candidate {
+                provider: "p".into(),
+                model: "m".into(),
+                connection: first,
+                priority: 0,
+                dialect: rrouter_core::Dialect::OpenAiChat,
+            },
+            Candidate {
+                provider: "p".into(),
+                model: "m".into(),
+                connection: second,
+                priority: 1,
+                dialect: rrouter_core::Dialect::OpenAiChat,
+            },
+        ],
+        stream: false,
+        route: Vec::new(),
+    };
+    let breaker = Arc::new(Breaker::new());
+    breaker.record_failure_for_at(
+        second,
+        "m",
+        429,
+        Some(Duration::from_millis(400)),
+        Instant::now(),
+    );
+    let dispatcher =
+        Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_retry_policy(RetryPolicy {
+            attempts: 0,
+            budget: Some(Duration::from_secs(3)),
+            ..RetryPolicy::default()
+        });
+    let sent: Arc<Mutex<Vec<Uuid>>> = Arc::default();
+    let started = Instant::now();
+    let outcome = dispatcher
+        .run(&plan, |candidate| {
+            let sent = Arc::clone(&sent);
+            async move {
+                sent.lock().unwrap().push(candidate.connection);
+                if candidate.connection == first {
+                    Err::<ChatResponse, Error>(upstream(503))
+                } else {
+                    Ok(resp("m"))
+                }
+            }
+        })
+        .await
+        .expect("second answers once its cooldown ends");
+    assert_eq!(outcome.candidate.connection, second);
+    assert!(
+        started.elapsed() >= Duration::from_millis(300),
+        "{:?}",
+        started.elapsed()
+    );
+    assert_eq!(sent.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn a_streamed_probe_closes_the_breaker_when_the_stream_opens() {
+    let breaker = Arc::new(Breaker::with_policy(1, Duration::from_millis(50), 1));
+    let connection = Uuid::new_v4();
+    let plan = plan_models(connection, &["a"]);
+    breaker.record_failure(connection, 500, None);
+    assert!(matches!(
+        breaker.state(connection),
+        BreakerState::Open { .. }
+    ));
+    let (_, stream, _) = Dispatcher::with_shared_breaker(Arc::clone(&breaker))
+        .run_streaming(&plan, |_c| async {
+            Ok(byte_stream(futures_util::stream::iter(vec![Ok(
+                Bytes::from_static(b"data: x\n\n"),
+            )])))
+        })
+        .await
+        .expect("probe accepted");
+    assert!(
+        matches!(breaker.state(connection), BreakerState::Closed),
+        "got {:?}",
+        breaker.state(connection)
+    );
+    assert!(breaker.check(connection).is_none());
+    drop(stream);
+}
