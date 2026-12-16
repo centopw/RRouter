@@ -85,6 +85,7 @@ type SettingsState = "loading" | "error" | "ready";
 type CaptureSettings = {
   capture_bodies?: boolean;
   capture_retention_days?: number | null;
+  context_analytics?: boolean;
 };
 
 type HistorySettings = {
@@ -182,6 +183,7 @@ export default function RuntimeSettings() {
   const [tab, setTab] = useState<RuntimeTab>("system");
 
   const [savingCapture, setSavingCapture] = useState(false);
+  const [savingContextAnalytics, setSavingContextAnalytics] = useState(false);
   const [captureError, setCaptureError] = useState<unknown>(null);
   const [captureNote, setCaptureNote] = useState<string | null>(null);
   const [savingCaptureDays, setSavingCaptureDays] = useState(false);
@@ -194,6 +196,7 @@ export default function RuntimeSettings() {
   const [draft, setDraft] = useState<RetentionDraft | null>(null);
   const [captureRetention, setCaptureRetention] = useState("");
   const captureHintId = useId();
+  const contextAnalyticsHintId = useId();
 
   const counts = system.data?.counts;
   const version = system.data?.version ?? "—";
@@ -202,6 +205,7 @@ export default function RuntimeSettings() {
   const settingsState: SettingsState =
     blob !== undefined ? "ready" : settings.isError ? "error" : "loading";
   const captureOn = blob?.capture_bodies === true;
+  const contextAnalyticsOn = blob?.context_analytics ?? true;
   const captureStatus =
     settingsState === "ready"
       ? captureOn
@@ -308,6 +312,26 @@ export default function RuntimeSettings() {
       setCaptureError(e);
     } finally {
       setSavingCapture(false);
+    }
+  };
+
+  const toggleContextAnalytics = async (next: boolean) => {
+    setSavingContextAnalytics(true);
+    setCaptureError(null);
+    setCaptureNote(null);
+    try {
+      const saved = await api.put<Brand>("/api/settings", { context_analytics: next });
+      client.setQueryData<Brand>(GATEWAY_SETTINGS_KEY, (old) => ({
+        ...(old ?? {}),
+        ...(saved ?? {}),
+        context_analytics: saved?.context_analytics ?? next,
+      }));
+      await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
+      await client.invalidateQueries({ queryKey: ["context-waste"] });
+    } catch (e) {
+      setCaptureError(e);
+    } finally {
+      setSavingContextAnalytics(false);
     }
   };
 
@@ -518,6 +542,27 @@ export default function RuntimeSettings() {
                   }
                   disabled={savingCapture || settingsState !== "ready"}
                   onChange={(next) => void toggleCapture(next)}
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-3">
+                <div className="max-w-[62ch]">
+                  <p className="text-small font-semibold text-bgw-ink">Context analytics</p>
+                  <p id={contextAnalyticsHintId} className="mt-0.5 text-small leading-relaxed text-bgw-muted">
+                    Stores names, counts and sizes of tools and prompt sections per request, never
+                    text, and powers Usage → Context efficiency.
+                  </p>
+                </div>
+                <Toggle
+                  checked={contextAnalyticsOn}
+                  aria-describedby={contextAnalyticsHintId}
+                  label={
+                    settingsState === "ready"
+                      ? "Context analytics"
+                      : "Context analytics (unknown — settings did not load)"
+                  }
+                  disabled={savingContextAnalytics || settingsState !== "ready"}
+                  onChange={(next) => void toggleContextAnalytics(next)}
                 />
               </div>
 
