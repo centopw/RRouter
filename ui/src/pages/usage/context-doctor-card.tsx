@@ -9,7 +9,6 @@ import {
   Stethoscope,
   WarningCircle,
 } from "@phosphor-icons/react";
-import { ModelSelect } from "../../components/model-select";
 import { useToast } from "../../components/toast";
 import {
   AlertBanner,
@@ -22,15 +21,18 @@ import {
   Modal,
   Select,
   Toggle,
+  control,
   cx,
 } from "../../components/ui";
 import { api, type DoctorFinding, type DoctorState } from "../../lib/api";
 import { compact, when } from "../../lib/format";
 import {
   qk,
+  useCombos,
   useDismissDoctorFinding,
   useDoctor,
   useDoctorPreview,
+  useModels,
   useRunDoctor,
 } from "../../lib/queries";
 import { GATEWAY_SETTINGS_KEY, type Brand } from "../settings/gateway-settings";
@@ -143,18 +145,29 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
   const toast = useToast();
   const enabledId = useId();
   const modelId = useId();
+  const modelListId = useId();
   const intervalId = useId();
 
   const query = useDoctor();
   const runDoctor = useRunDoctor();
   const preview = useDoctorPreview();
   const dismissFinding = useDismissDoctorFinding();
+  const models = useModels(isAdmin);
+  const combos = useCombos(isAdmin);
 
   const [saving, setSaving] = useState<SavingControl | null>(null);
   const [saveError, setSaveError] = useState<unknown>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [showDismissed, setShowDismissed] = useState(false);
   const [pendingFingerprint, setPendingFingerprint] = useState<string | null>(null);
+  const [modelDraft, setModelDraft] = useState<string | null>(null);
+
+  const modelSuggestions = useMemo(() => {
+    const refs = new Set<string>();
+    for (const model of models.data ?? []) refs.add(model.ref);
+    for (const combo of combos.data ?? []) refs.add(`combo:${combo.name}`);
+    return [...refs].sort((a, b) => a.localeCompare(b));
+  }, [models.data, combos.data]);
 
   const data = query.data;
   const { active: activeFindings, dismissed: dismissedFindings } = useMemo(
@@ -172,7 +185,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
   const saveSettings = async (
     control: SavingControl,
     patch: { doctor?: { enabled?: boolean; interval_hours?: number }; capability_defaults?: { analysis: string | null } },
-  ) => {
+  ): Promise<boolean> => {
     setSaving(control);
     setSaveError(null);
     try {
@@ -196,11 +209,25 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
       if (patch.capability_defaults !== undefined) {
         void client.invalidateQueries({ queryKey: qk.capabilities });
       }
+      return true;
     } catch (cause) {
       setSaveError(cause);
+      return false;
     } finally {
       setSaving(null);
     }
+  };
+
+  const saveModel = async () => {
+    const value = (modelDraft ?? data?.model ?? "").trim();
+    if (!data || value === (data.model ?? "")) {
+      setModelDraft(null);
+      return;
+    }
+    const saved = await saveSettings("model", {
+      capability_defaults: { analysis: value || null },
+    });
+    if (saved) setModelDraft(null);
   };
 
   const handleRunNow = () => {
@@ -322,18 +349,46 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
                       <label htmlFor={modelId} className="text-caption font-medium text-muted">
                         Analysis model
                       </label>
-                      <ModelSelect
-                        id={modelId}
-                        value={data.model ?? ""}
-                        disabled={saving !== null}
-                        ariaLabel="Analysis model"
-                        allowEmpty="Rules only (no model calls)"
-                        onChange={(next) =>
-                          void saveSettings("model", {
-                            capability_defaults: { analysis: next || null },
-                          })
-                        }
-                      />
+                      <form
+                        className="flex min-w-0 items-center gap-2"
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          void saveModel();
+                        }}
+                      >
+                        <input
+                          id={modelId}
+                          list={modelListId}
+                          value={modelDraft ?? data.model ?? ""}
+                          maxLength={200}
+                          disabled={saving !== null}
+                          onChange={(event) => setModelDraft(event.target.value)}
+                          placeholder="provider/model or combo:name"
+                          autoComplete="off"
+                          spellCheck={false}
+                          aria-label="Analysis model"
+                          className={control + " min-w-0 flex-1 font-mono"}
+                        />
+                        <datalist id={modelListId}>
+                          {modelSuggestions.map((ref) => (
+                            <option key={ref} value={ref} />
+                          ))}
+                        </datalist>
+                        <Button
+                          type="submit"
+                          variant="secondary"
+                          size="sm"
+                          disabled={
+                            saving !== null ||
+                            (modelDraft ?? data.model ?? "").trim() === (data.model ?? "")
+                          }
+                          loading={saving === "model"}
+                        >
+                          {modelDraft !== null && modelDraft.trim() === ""
+                            ? "Clear"
+                            : "Save"}
+                        </Button>
+                      </form>
                     </div>
 
                     <div className="flex flex-col gap-1.5 md:w-40">
@@ -421,8 +476,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
                   <p className="max-w-[66ch] text-caption leading-relaxed text-muted">
                     Context Doctor analyzes your aggregated tool-group and client metrics to
                     highlight wasted context and rank the highest-impact fixes. It reuses exact
-                    Phase 1 numbers and only sends aggregate names, counts, and sizes when an
-                    analysis model is selected.
+                    Phase 1 numbers. {DOCTOR_PRIVACY_NOTE}
                   </p>
                   {isAdmin ? (
                     <Button
@@ -448,6 +502,11 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
                   {data.last_run.status === "failed" && data.last_run.error ? (
                     <AlertBanner tone="warn" title="Last run reported an error">
                       {data.last_run.error}
+                    </AlertBanner>
+                  ) : data.last_run.mode === "rules" && data.last_run.error ? (
+                    <AlertBanner tone="info" title="Rule-based findings">
+                      The analysis model was not used: {data.last_run.error}. Showing
+                      rule-based findings.
                     </AlertBanner>
                   ) : null}
 

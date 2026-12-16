@@ -610,7 +610,7 @@ export type DoctorRun = {
   error: string | null;
   input_tokens: number;
   output_tokens: number;
-  summary: string;
+  summary: string | null;
 };
 
 export type DoctorFinding = {
