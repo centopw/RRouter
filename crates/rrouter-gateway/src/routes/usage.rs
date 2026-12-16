@@ -1,3 +1,4 @@
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -779,6 +780,400 @@ async fn unrouted_json(state: &Arc<AppState>, since: Option<i64>, teams: Option<
             tracing::warn!(error = %e, "unrouted breakdown failed");
             json!({ "requests": 0, "reasons": [] })
         }
+    }
+}
+
+const CONTEXT_DEFAULT_HOURS: i64 = 168;
+const CONTEXT_MAX_HOURS: i64 = 8_760;
+const CONTEXT_TOP_GROUPS: usize = 50;
+const UNUSED_MIN_REQUESTS: u64 = 50;
+const UNUSED_MIN_SESSIONS: u64 = 5;
+const HEAVY_AVG_TOKENS: u64 = 5_000;
+const HIGH_TOOL_SHARE: f64 = 0.5;
+const HIGH_TOOL_SHARE_MIN_REQUESTS: u64 = 50;
+
+fn rounded_avg(sum: u64, count: u64) -> u64 {
+    if count == 0 {
+        return 0;
+    }
+    (sum as f64 / count as f64).round() as u64
+}
+
+fn money(value: f64) -> f64 {
+    if !value.is_finite() || value <= 0.0 {
+        return 0.0;
+    }
+    (value * 1_000_000.0).round() / 1_000_000.0
+}
+
+fn median_limit_offset(requests: u64) -> (i64, i64) {
+    if requests == 0 {
+        (0, 0)
+    } else if requests % 2 == 1 {
+        (1, (requests / 2) as i64)
+    } else {
+        (2, (requests / 2 - 1) as i64)
+    }
+}
+
+fn context_waste_empty(hours: i64, enabled: bool) -> Value {
+    json!({
+        "hours": hours,
+        "enabled": enabled,
+        "requests": 0,
+        "sessions": 0,
+        "avg_total_tokens": 0,
+        "avg_system_tokens": 0,
+        "avg_tools_tokens": 0,
+        "tool_share_median": 0.0,
+        "unused_group_tokens": 0,
+        "est_wasted_usd_cached": 0.0,
+        "est_wasted_usd_uncached": 0.0,
+        "oversized_results": {"requests": 0, "tokens": 0},
+        "tool_groups": [],
+        "by_client": [],
+        "findings": [],
+    })
+}
+
+struct ContextGroupAccum {
+    name: String,
+    kind: String,
+    requests: u64,
+    sessions: u64,
+    declared_tools: u64,
+    total_tokens: u64,
+    calls: u64,
+    called_sessions: u64,
+    est_cached: f64,
+    est_uncached: f64,
+}
+
+fn group_bucket_usd(
+    bucket: &rrouter_store::ContextToolGroupPricing,
+    rates: &HashMap<(String, String), Option<crate::models_registry::Cost>>,
+) -> (f64, f64) {
+    let priced = bucket
+        .provider
+        .as_ref()
+        .zip(bucket.usage_model.as_ref())
+        .and_then(|(provider, model)| {
+            rates
+                .get(&(provider.clone(), model.clone()))
+                .and_then(|cost| cost.as_ref())
+        });
+    if let Some(cost) = priced {
+        let (input, cache_read) = cost.token_rates();
+        let tokens = bucket.declared_tokens as f64;
+        let uncached = tokens * input / 1_000_000.0;
+        let cached = tokens * cache_read.unwrap_or(input) / 1_000_000.0;
+        return (cached, uncached);
+    }
+    (bucket.fallback_usd, bucket.fallback_usd)
+}
+
+async fn context_waste_body(
+    state: &Arc<AppState>,
+    hours: i64,
+    since: i64,
+    teams: Option<&[Uuid]>,
+    key_id: Option<Uuid>,
+    client: Option<&str>,
+) -> rrouter_core::Result<Value> {
+    let summary = state
+        .store
+        .context_snapshot_summary(since, teams, key_id, client)
+        .await?;
+    let mut client_summaries = state
+        .store
+        .context_client_summaries(since, teams, key_id, client)
+        .await?;
+    let group_summaries = state
+        .store
+        .context_tool_group_summaries(since, teams, key_id, client)
+        .await?;
+    let pricing_buckets = state
+        .store
+        .context_tool_group_pricing(since, teams, key_id, client)
+        .await?;
+    let client_unused_rows = state
+        .store
+        .context_client_unused_group_tokens(since, teams, key_id, client)
+        .await?;
+
+    let mut rates: HashMap<(String, String), Option<crate::models_registry::Cost>> = HashMap::new();
+    let mut pairs: Vec<(String, String)> = Vec::new();
+    let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
+    for bucket in &pricing_buckets {
+        if let (Some(provider), Some(model)) = (&bucket.provider, &bucket.usage_model) {
+            let pair = (provider.clone(), model.clone());
+            if seen_pairs.insert(pair.clone()) {
+                pairs.push(pair);
+            }
+        }
+    }
+    for (provider, model) in pairs {
+        let cost = crate::models_registry::model_cost_cached(
+            &state.planner,
+            &state.store,
+            &provider,
+            &model,
+        )
+        .await;
+        rates.insert((provider, model), cost);
+    }
+
+    let (median_limit, median_offset) = median_limit_offset(summary.requests);
+    let share_median = state
+        .store
+        .context_tool_share_median(since, teams, key_id, client, median_limit, median_offset)
+        .await?;
+
+    let mut groups: HashMap<String, ContextGroupAccum> = group_summaries
+        .into_iter()
+        .map(|group| {
+            (
+                group.group_name.clone(),
+                ContextGroupAccum {
+                    name: group.group_name,
+                    kind: group.group_kind,
+                    requests: group.requests,
+                    sessions: group.sessions,
+                    declared_tools: group.declared_tools,
+                    total_tokens: group.total_tokens,
+                    calls: group.calls,
+                    called_sessions: group.called_sessions,
+                    est_cached: 0.0,
+                    est_uncached: 0.0,
+                },
+            )
+        })
+        .collect();
+    for bucket in &pricing_buckets {
+        let (cached, uncached) = group_bucket_usd(bucket, &rates);
+        if let Some(entry) = groups.get_mut(&bucket.group_name) {
+            entry.est_cached += cached;
+            entry.est_uncached += uncached;
+        }
+    }
+
+    let mut group_list: Vec<&ContextGroupAccum> = groups.values().collect();
+    group_list.sort_by(|a, b| {
+        b.total_tokens
+            .cmp(&a.total_tokens)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+
+    let mut unused_group_tokens = 0u64;
+    let mut wasted_cached = 0.0;
+    let mut wasted_uncached = 0.0;
+    let mut findings: Vec<Value> = Vec::new();
+    let mut tool_groups_json: Vec<Value> = Vec::new();
+    for (index, group) in group_list.iter().enumerate() {
+        let unused = group.called_sessions == 0;
+        let avg_tokens = rounded_avg(group.total_tokens, group.requests);
+        if unused {
+            unused_group_tokens += group.total_tokens;
+            wasted_cached += group.est_cached;
+            wasted_uncached += group.est_uncached;
+        }
+        if index < CONTEXT_TOP_GROUPS {
+            tool_groups_json.push(json!({
+                "name": group.name,
+                "kind": group.kind,
+                "requests": group.requests,
+                "sessions": group.sessions,
+                "declared_tools": group.declared_tools,
+                "avg_tokens": avg_tokens,
+                "total_tokens": group.total_tokens,
+                "calls": group.calls,
+                "called_sessions": group.called_sessions,
+                "unused": unused,
+                "est_usd_cached": money(group.est_cached),
+                "est_usd_uncached": money(group.est_uncached),
+            }));
+        }
+        if unused
+            && (group.requests >= UNUSED_MIN_REQUESTS || group.sessions >= UNUSED_MIN_SESSIONS)
+        {
+            findings.push(json!({
+                "kind": "unused_group",
+                "severity": if avg_tokens >= HEAVY_AVG_TOKENS { "warn" } else { "info" },
+                "group": group.name,
+                "client": null,
+                "requests": group.requests,
+                "sessions": group.sessions,
+                "tokens": group.total_tokens,
+                "avg_tokens": avg_tokens,
+                "est_usd_cached": money(group.est_cached),
+                "est_usd_uncached": money(group.est_uncached),
+            }));
+        }
+        if !unused && avg_tokens >= HEAVY_AVG_TOKENS {
+            findings.push(json!({
+                "kind": "heavy_group",
+                "severity": "info",
+                "group": group.name,
+                "client": null,
+                "requests": group.requests,
+                "sessions": group.sessions,
+                "tokens": group.total_tokens,
+                "avg_tokens": avg_tokens,
+                "est_usd_cached": money(group.est_cached),
+                "est_usd_uncached": money(group.est_uncached),
+            }));
+        }
+    }
+
+    if summary.requests >= HIGH_TOOL_SHARE_MIN_REQUESTS && share_median >= HIGH_TOOL_SHARE {
+        findings.push(json!({
+            "kind": "high_tool_share",
+            "severity": "info",
+            "share": share_median,
+            "requests": summary.requests,
+        }));
+    }
+    let context_mode = crate::settings::context_mode();
+    if summary.oversized_tokens > 0 {
+        findings.push(json!({
+            "kind": "oversized_results",
+            "severity": if context_mode { "info" } else { "warn" },
+            "requests": summary.oversized_requests,
+            "tokens": summary.oversized_tokens,
+            "context_mode": context_mode,
+        }));
+    }
+    findings.sort_by(|a, b| {
+        let rank = |value: &Value| {
+            if value.get("severity").and_then(Value::as_str) == Some("warn") {
+                0
+            } else {
+                1
+            }
+        };
+        let tokens = |value: &Value| value.get("tokens").and_then(Value::as_u64).unwrap_or(0);
+        rank(a)
+            .cmp(&rank(b))
+            .then_with(|| tokens(b).cmp(&tokens(a)))
+            .then_with(|| {
+                a.get("kind")
+                    .and_then(Value::as_str)
+                    .cmp(&b.get("kind").and_then(Value::as_str))
+            })
+            .then_with(|| {
+                a.get("group")
+                    .and_then(Value::as_str)
+                    .cmp(&b.get("group").and_then(Value::as_str))
+            })
+    });
+
+    client_summaries.sort_by(|a, b| {
+        b.requests
+            .cmp(&a.requests)
+            .then_with(|| a.client.cmp(&b.client))
+    });
+    let client_unused: HashMap<String, u64> = client_unused_rows
+        .into_iter()
+        .map(|row| (row.client, row.tokens))
+        .collect();
+    let mut by_client: Vec<Value> = Vec::with_capacity(client_summaries.len());
+    for client_row in &client_summaries {
+        let (limit, offset) = median_limit_offset(client_row.requests);
+        let client_median = state
+            .store
+            .context_tool_share_median(
+                since,
+                teams,
+                key_id,
+                Some(&client_row.client),
+                limit,
+                offset,
+            )
+            .await?;
+        let unused = client_unused.get(&client_row.client).copied().unwrap_or(0);
+        by_client.push(json!({
+            "client": client_row.client,
+            "requests": client_row.requests,
+            "sessions": client_row.sessions,
+            "avg_total_tokens": rounded_avg(client_row.total_tokens, client_row.requests),
+            "tool_share_median": client_median,
+            "unused_group_tokens": unused,
+        }));
+    }
+
+    Ok(json!({
+        "hours": hours,
+        "enabled": true,
+        "requests": summary.requests,
+        "sessions": summary.sessions,
+        "avg_total_tokens": rounded_avg(summary.total_tokens, summary.requests),
+        "avg_system_tokens": rounded_avg(summary.system_tokens, summary.requests),
+        "avg_tools_tokens": rounded_avg(summary.tools_tokens, summary.requests),
+        "tool_share_median": share_median,
+        "unused_group_tokens": unused_group_tokens,
+        "est_wasted_usd_cached": money(wasted_cached),
+        "est_wasted_usd_uncached": money(wasted_uncached),
+        "oversized_results": {
+            "requests": summary.oversized_requests,
+            "tokens": summary.oversized_tokens,
+        },
+        "tool_groups": tool_groups_json,
+        "by_client": by_client,
+        "findings": findings,
+    }))
+}
+
+pub async fn context_waste(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Query(query): Query<Vec<(String, String)>>,
+) -> Response {
+    let hours = match param(&query, "hours").filter(|raw| !raw.is_empty()) {
+        None => CONTEXT_DEFAULT_HOURS,
+        Some(raw) => match raw.parse::<i64>() {
+            Ok(value) => value.clamp(1, CONTEXT_MAX_HOURS),
+            Err(_) => {
+                return admin_error(&Error::BadRequest("hours must be a number".into()));
+            }
+        },
+    };
+    let requested = match param(&query, "team_id").filter(|raw| !raw.is_empty()) {
+        None => None,
+        Some(raw) => match Uuid::parse_str(raw) {
+            Ok(id) => Some(id),
+            Err(_) => return admin_error(&Error::BadRequest("team_id must be a uuid".into())),
+        },
+    };
+    let key_id = match param(&query, "key_id").filter(|raw| !raw.is_empty()) {
+        None => None,
+        Some(raw) => match Uuid::parse_str(raw) {
+            Ok(id) => Some(id),
+            Err(_) => return admin_error(&Error::BadRequest("key_id must be a uuid".into())),
+        },
+    };
+    let client = param(&query, "client")
+        .filter(|raw| !raw.is_empty())
+        .map(str::to_string);
+    let teams = match super::teams::scoped_teams(&state, &headers, requested).await {
+        Ok(scope) => scope,
+        Err(response) => return *response,
+    };
+    if !crate::settings::context_analytics() {
+        return ok_json(context_waste_empty(hours, false));
+    }
+    let since = crate::now_unix() - hours * 3600;
+    match context_waste_body(
+        &state,
+        hours,
+        since,
+        teams.as_deref(),
+        key_id,
+        client.as_deref(),
+    )
+    .await
+    {
+        Ok(value) => ok_json(value),
+        Err(e) => admin_error(&e),
     }
 }
 

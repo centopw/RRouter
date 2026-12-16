@@ -13,7 +13,41 @@ const PG_MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
     V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59,
+    V60,
 ];
+
+const V60: &str = r#"
+CREATE TABLE IF NOT EXISTS context_snapshots (
+  request_id               TEXT PRIMARY KEY,
+  ts                       BIGINT NOT NULL,
+  key_id                   TEXT,
+  team_id                  TEXT,
+  session_key              TEXT NOT NULL,
+  client                   TEXT NOT NULL,
+  dialect                  TEXT NOT NULL,
+  model                    TEXT NOT NULL,
+  total_tokens             BIGINT NOT NULL DEFAULT 0,
+  system_tokens            BIGINT NOT NULL DEFAULT 0,
+  tools_tokens             BIGINT NOT NULL DEFAULT 0,
+  messages_count           BIGINT NOT NULL DEFAULT 0,
+  results_tokens           BIGINT NOT NULL DEFAULT 0,
+  oversized_results_count  BIGINT NOT NULL DEFAULT 0,
+  oversized_results_tokens BIGINT NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_context_snapshots_ts_team
+  ON context_snapshots(ts, team_id);
+CREATE TABLE IF NOT EXISTS context_tool_groups (
+  request_id      TEXT NOT NULL,
+  group_name      TEXT NOT NULL,
+  group_kind      TEXT NOT NULL,
+  declared_tools  BIGINT NOT NULL DEFAULT 0,
+  declared_tokens BIGINT NOT NULL DEFAULT 0,
+  called_count    BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (request_id, group_name)
+);
+CREATE INDEX IF NOT EXISTS idx_context_tool_groups_name
+  ON context_tool_groups(group_name, request_id);
+"#;
 
 const V59: &str = r#"
 ALTER TABLE compression_events ADD COLUMN IF NOT EXISTS context_before BIGINT NOT NULL DEFAULT 0;
