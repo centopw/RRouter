@@ -41,7 +41,7 @@ call right now, from connected providers.
 - **Thinking effort** — reasoning models advertise a normalized `reasoning` object and
   accept `reasoning_effort` / a `reasoning` object / Anthropic `thinking`. See
   [Thinking effort](REASONING.md).
-- **Combining providers** — a combo (`Routing → Combos`) is the way to fail over or
+- **Combining providers** — a combo (`Combos`) is the way to fail over or
   spread requests across providers. Models stay one row per provider.
 - **Test** — a real 16-token completion through the planner, dispatcher and reassembly path.
 

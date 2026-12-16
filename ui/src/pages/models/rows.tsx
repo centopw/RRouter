@@ -749,7 +749,11 @@ export function NameRowMenu({
           </Popover.Close>
           <Popover.Close asChild>
             <Link
-              to={`${kind === "alias" ? "/routing/aliases" : "/routing/combos"}?edit=${encodeURIComponent(name)}`}
+              to={
+                kind === "alias"
+                  ? `/routing/aliases?edit=${encodeURIComponent(name)}`
+                  : `/combos/edit/${encodeURIComponent(name)}`
+              }
               role="menuitem"
               tabIndex={-1}
               className={MENU_ITEM}
