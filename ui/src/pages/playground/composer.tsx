@@ -21,111 +21,10 @@ import {
   Select,
   Textarea,
 } from "../../components/ui";
-import { playgroundHeaders, rewritePrompt, type Template, type TemplateVersion } from "../../lib/api";
+import { rewritePrompt, type Template, type TemplateVersion } from "../../lib/api";
 import { ago, when } from "../../lib/format";
 import { useCreateTemplate, useTemplateVersions, useTemplates } from "../../lib/queries";
-import type { Turn } from "./turn-card";
-
-export const DIALECTS = [
-  { id: "chat", label: "Chat" },
-  { id: "messages", label: "Messages" },
-] as const;
-
-export type Dialect = (typeof DIALECTS)[number]["id"];
-
-export const ENDPOINTS: Record<Dialect, string> = {
-  chat: "/v1/chat/completions",
-  messages: "/v1/messages",
-};
-
-export const MAX_OUTPUT_TOKENS = 2048;
-
-export function parseTemperature(value: string, max = 2): number {
-  const parsed = Number.parseFloat(value);
-  if (!Number.isFinite(parsed)) return Math.min(1, max);
-  return Math.min(max, Math.max(0, parsed));
-}
-
-export function describeTemperature(
-  selected: { provider: string } | undefined,
-  dialect: Dialect,
-  reasoningOn: boolean,
-): { max: number; supported: boolean; hint?: string } {
-  const claude = selected?.provider === "claude" || selected?.provider === "anthropic";
-  const max = claude || dialect === "messages" ? 1 : 2;
-  const supported =
-    selected !== undefined && selected.provider !== "codex" && !(claude && reasoningOn);
-  const hint = !selected
-    ? "Choose a model first."
-    : selected.provider === "codex"
-      ? "Codex rejects sampling controls; the gateway omits temperature."
-      : claude && reasoningOn
-        ? "Claude omits temperature while thinking is on."
-        : dialect === "messages"
-          ? "Messages accepts 0–1."
-          : undefined;
-  return { max, supported, hint };
-}
-
-export function buildWireRequest({
-  dialect,
-  model,
-  text,
-  turns,
-  systemText,
-  temperature,
-  effort,
-  authKey,
-  maxTokens,
-  topP,
-  stream,
-}: {
-  dialect: Dialect;
-  model: string;
-  text: string;
-  turns: Turn[];
-  systemText: string;
-  temperature: number | undefined;
-  effort: string;
-  authKey: string;
-  maxTokens: number;
-  topP: number | undefined;
-  stream: boolean;
-}) {
-  const history = turns
-    .filter((turn) => turn.role === "user" || turn.status === "done")
-    .filter((turn) => turn.text.trim() !== "")
-    .map((turn) => ({ role: turn.role, content: turn.text }));
-  const messages = [...history, { role: "user" as const, content: text }];
-
-  const wire: Record<string, unknown> = { model, stream };
-  if (temperature !== undefined) wire.temperature = temperature;
-  if (topP !== undefined) wire.top_p = topP;
-  if (dialect === "chat") wire.max_tokens = maxTokens;
-  if (effort !== "") {
-    if (dialect === "chat") wire.reasoning_effort = effort;
-    else if (effort === "none") wire.thinking = { type: "disabled" };
-    else wire.output_config = { effort };
-  }
-  if (dialect === "chat") {
-    wire.messages = systemText ? [{ role: "system", content: systemText }, ...messages] : messages;
-  } else {
-    wire.max_tokens = maxTokens;
-    wire.messages = messages;
-    if (systemText) wire.system = systemText;
-  }
-
-  const headers: Record<string, string> = {
-    "content-type": "application/json",
-    ...playgroundHeaders(ENDPOINTS[dialect]),
-  };
-  if (dialect === "messages") headers["anthropic-version"] = "2023-06-01";
-  if (authKey) {
-    if (dialect === "messages") headers["x-api-key"] = authKey;
-    else headers.authorization = `Bearer ${authKey}`;
-  }
-  return { wire, headers };
-}
+import { DIALECTS, ENDPOINTS, type Dialect } from "./request";
 
 const KBD_CLASS =
   "rounded border border-line bg-surface-2 px-1 py-0.5 font-sans text-caption text-muted";
@@ -143,8 +42,6 @@ export type ComposerProps = {
   mandatory: boolean;
   dialect: Dialect;
   onDialectChange: (value: Dialect) => void;
-  temp: string;
-  temperatureMax: number;
   systemPrompt: string;
   onSystemPromptChange: (value: string) => void;
   activeTemplateId: string | null;
@@ -172,8 +69,6 @@ export function Composer({
   mandatory,
   dialect,
   onDialectChange,
-  temp,
-  temperatureMax,
   systemPrompt,
   onSystemPromptChange,
   activeTemplateId,
@@ -202,8 +97,7 @@ export function Composer({
 
   const enhanceAbortRef = useRef<AbortController | null>(null);
   const keyMissing = needsKey && apiKey.trim() === "";
-  const hasCustomParams =
-    systemPrompt.trim() !== "" || dialect !== "chat" || parseTemperature(temp, temperatureMax) !== 1;
+  const hasCustomParams = systemPrompt.trim() !== "" || dialect !== "chat";
 
   useEffect(() => {
     if (!enhancing) return;
@@ -307,7 +201,7 @@ export function Composer({
         </p>
       ) : null}
 
-      <div className="flex flex-col gap-2.5 border-t border-bgw-border bg-bgw-elevated p-4">
+      <div className="flex shrink-0 flex-col gap-2 border-t border-bgw-border bg-bgw-elevated p-3 sm:p-4">
           <textarea
             value={draft}
             onChange={(event) => {
@@ -318,10 +212,9 @@ export function Composer({
             rows={2}
             aria-label="message"
             placeholder={
-              model ? `Message ${modelLabel}…` : "Choose a model in Parameters to start…"
+              model ? `Message ${modelLabel}…` : "Choose a model to start…"
             }
-            style={{ outline: "none" }}
-            className="block min-h-[84px] max-h-[45vh] w-full resize-y overflow-y-auto rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-body leading-relaxed text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none focus-visible:outline-none"
+            className="block min-h-[72px] max-h-[30dvh] w-full resize-y overflow-y-auto rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-body leading-relaxed text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           />
           <div className="flex flex-wrap items-center gap-2">
             <Popover.Root open={settingsOpen} onOpenChange={onSettingsOpenChange}>
@@ -501,7 +394,7 @@ export function Composer({
               </Popover.Portal>
             </Popover.Root>
 
-            <span className="ml-auto hidden items-center gap-1 text-caption text-faint min-[820px]:flex">
+            <span className="ml-auto flex items-center gap-1 text-caption text-faint">
               <kbd className={KBD_CLASS}>⌘↵</kbd> send · <kbd className={KBD_CLASS}>Esc</kbd> stop
             </span>
 

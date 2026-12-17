@@ -29,6 +29,7 @@
     "docs/decisions/0101-context-mode-excerpt-only.md",
     "docs/decisions/0102-context-analytics-without-capture.md",
     "docs/decisions/0103-context-doctor.md",
+    "docs/decisions/0104-strip-claude-sampling.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -3845,6 +3846,7 @@
         "docs/REASONING.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
+        "docs/decisions/0104-strip-claude-sampling.md",
         "docs/deploy/EGRESS.md",
         "docs/redesign/DESIGN.md"
       ],
@@ -4139,6 +4141,7 @@
         "ui/src/pages/models/price.ts": 2,
         "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/playground/composer.tsx": 1,
+        "ui/src/pages/playground/request.ts": 1,
         "ui/src/pages/playground/turn-card.tsx": 1
       },
       "docs": [
@@ -4252,6 +4255,7 @@
         "ui/src/pages/models/price.ts",
         "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/playground/composer.tsx",
+        "ui/src/pages/playground/request.ts",
         "ui/src/pages/playground/turn-card.tsx"
       ],
       "tests": [
@@ -4273,6 +4277,7 @@
         "ui/tests/browser/readme-shots.spec.ts",
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts",
+        "ui/tests/playground-request.test.ts",
         "ui/tests/usage-board.test.ts"
       ]
     },
@@ -4698,6 +4703,7 @@
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
         "docs/decisions/0001-no-prepaid-credits.md",
+        "docs/decisions/0104-strip-claude-sampling.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -8299,6 +8305,7 @@
     "ui/tests/onboarding.test.ts",
     "ui/tests/pace.test.ts",
     "ui/tests/payload-model.test.ts",
+    "ui/tests/playground-request.test.ts",
     "ui/tests/provider-currency.test.ts",
     "ui/tests/recipes.test.ts",
     "ui/tests/refusal.test.ts",
