@@ -3,10 +3,19 @@ import { api } from "../../lib/api";
 
 export type CompressionLevel = "lite" | "full" | "ultra";
 
+export type ContextModeLevel = "gentle" | "balanced" | "aggressive";
+
 export type CompressionSettings = {
   rtk?: boolean;
   caveman?: boolean;
   caveman_level?: CompressionLevel;
+  context_mode?: boolean;
+  context_mode_level?: ContextModeLevel;
+};
+
+export type DoctorSettings = {
+  enabled?: boolean;
+  interval_hours?: number;
 };
 
 export type Brand = {
@@ -15,6 +24,9 @@ export type Brand = {
   logo_url?: string;
   footer_text?: string;
   compression?: CompressionSettings;
+  context_analytics?: boolean;
+  doctor?: DoctorSettings;
+  capability_defaults?: Record<string, string | null | undefined>;
 };
 
 export const GATEWAY_SETTINGS_KEY = ["gateway-settings"] as const;

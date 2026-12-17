@@ -54,6 +54,7 @@ pub async fn stats(
     {
         Ok(summary) => {
             let saved = summary.rtk_before.saturating_sub(summary.rtk_after);
+            let context_saved = summary.context_before.saturating_sub(summary.context_after);
             ok_json(json!({
                 "hours": hours,
                 "requests": summary.requests,
@@ -63,6 +64,11 @@ pub async fn stats(
                 "rtk_saved": saved,
                 "rtk_saved_tokens_estimate": saved / BYTES_PER_TOKEN,
                 "caveman_requests": summary.caveman_requests,
+                "context_requests": summary.context_requests,
+                "context_before": summary.context_before,
+                "context_after": summary.context_after,
+                "context_saved": context_saved,
+                "context_saved_tokens_estimate": context_saved / BYTES_PER_TOKEN,
             }))
         }
         Err(e) => admin_error(&e),

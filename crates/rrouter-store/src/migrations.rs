@@ -4,13 +4,99 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
-pub const SCHEMA_VERSION: i64 = 58;
+pub const SCHEMA_VERSION: i64 = 62;
 
 const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
-    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58,
+    V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59,
+    V60, V61, V62,
 ];
+
+const V62: &str = r#"
+CREATE TABLE IF NOT EXISTS doctor_schedule (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  attempted_at INTEGER,
+  usage_cursor INTEGER
+);
+"#;
+
+const V61: &str = r#"
+CREATE TABLE IF NOT EXISTS doctor_runs (
+  id            TEXT PRIMARY KEY,
+  started_at    INTEGER NOT NULL,
+  finished_at   INTEGER,
+  status        TEXT NOT NULL,
+  mode          TEXT NOT NULL,
+  model         TEXT,
+  error         TEXT,
+  input_tokens  INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  summary       TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_doctor_runs_started
+  ON doctor_runs(started_at DESC, id DESC);
+CREATE TABLE IF NOT EXISTS doctor_findings (
+  run_id           TEXT NOT NULL,
+  fingerprint      TEXT NOT NULL,
+  source           TEXT NOT NULL,
+  severity         TEXT NOT NULL,
+  priority         INTEGER NOT NULL,
+  title            TEXT NOT NULL,
+  explanation      TEXT NOT NULL,
+  action           TEXT NOT NULL,
+  est_tokens_saved INTEGER,
+  est_usd_cached   REAL,
+  est_usd_uncached REAL,
+  PRIMARY KEY (run_id, fingerprint)
+);
+CREATE INDEX IF NOT EXISTS idx_doctor_findings_run
+  ON doctor_findings(run_id, priority, fingerprint);
+CREATE TABLE IF NOT EXISTS doctor_dismissals (
+  fingerprint         TEXT PRIMARY KEY,
+  dismissed_at        INTEGER NOT NULL,
+  dismissed_by        TEXT,
+  tokens_at_dismissal INTEGER NOT NULL DEFAULT 0
+);
+"#;
+
+const V60: &str = r#"
+CREATE TABLE IF NOT EXISTS context_snapshots (
+  request_id               TEXT PRIMARY KEY,
+  ts                       INTEGER NOT NULL,
+  key_id                   TEXT,
+  team_id                  TEXT,
+  session_key              TEXT NOT NULL,
+  client                   TEXT NOT NULL,
+  dialect                  TEXT NOT NULL,
+  model                    TEXT NOT NULL,
+  total_tokens             INTEGER NOT NULL DEFAULT 0,
+  system_tokens            INTEGER NOT NULL DEFAULT 0,
+  tools_tokens             INTEGER NOT NULL DEFAULT 0,
+  messages_count           INTEGER NOT NULL DEFAULT 0,
+  results_tokens           INTEGER NOT NULL DEFAULT 0,
+  oversized_results_count  INTEGER NOT NULL DEFAULT 0,
+  oversized_results_tokens INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_context_snapshots_ts_team
+  ON context_snapshots(ts, team_id);
+CREATE TABLE IF NOT EXISTS context_tool_groups (
+  request_id      TEXT NOT NULL,
+  group_name      TEXT NOT NULL,
+  group_kind      TEXT NOT NULL,
+  declared_tools  INTEGER NOT NULL DEFAULT 0,
+  declared_tokens INTEGER NOT NULL DEFAULT 0,
+  called_count    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (request_id, group_name)
+);
+CREATE INDEX IF NOT EXISTS idx_context_tool_groups_name
+  ON context_tool_groups(group_name, request_id);
+"#;
+
+const V59: &str = r#"
+ALTER TABLE compression_events ADD COLUMN context_before INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE compression_events ADD COLUMN context_after INTEGER NOT NULL DEFAULT 0;
+"#;
 
 const V58: &str = r#"
 ALTER TABLE request_captures ADD COLUMN request_anatomy TEXT;
@@ -734,6 +820,19 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
         let tx = conn.transaction().map_err(db_err)?;
         if target == 58 {
             ensure_column(&tx, "request_captures", "request_anatomy", V58)?;
+        } else if target == 59 {
+            ensure_column(
+                &tx,
+                "compression_events",
+                "context_before",
+                "ALTER TABLE compression_events ADD COLUMN context_before INTEGER NOT NULL DEFAULT 0;",
+            )?;
+            ensure_column(
+                &tx,
+                "compression_events",
+                "context_after",
+                "ALTER TABLE compression_events ADD COLUMN context_after INTEGER NOT NULL DEFAULT 0;",
+            )?;
         } else {
             tx.execute_batch(sql).map_err(db_err)?;
         }

@@ -62,7 +62,7 @@ fn instant_from_unix_ms(until_unix_ms: i64, now: Instant) -> Option<Instant> {
 const OPEN_AUTH_ERROR: Duration = Duration::from_secs(300);
 const BACKOFF_BASE: Duration = Duration::from_secs(30);
 const BACKOFF_CAP: Duration = Duration::from_secs(3600);
-const PROBE_TAKEN: Duration = Duration::from_secs(3600);
+const PROBE_IN_FLIGHT_WAIT: Duration = Duration::from_millis(200);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeTicket {
@@ -335,7 +335,7 @@ impl Breaker {
             Some(BreakerState::Open { until }) if now >= until => None,
             Some(BreakerState::Open { until }) => Some(until.duration_since(now)),
             Some(BreakerState::HalfOpen { probes }) if probes < self.policy.probes => None,
-            Some(BreakerState::HalfOpen { .. }) => Some(PROBE_TAKEN),
+            Some(BreakerState::HalfOpen { .. }) => Some(PROBE_IN_FLIGHT_WAIT),
         }
     }
 
@@ -358,7 +358,7 @@ impl Breaker {
                 entry.state = BreakerState::HalfOpen { probes: probes + 1 };
                 Ok(ProbeTicket::Probe { epoch: entry.epoch })
             }
-            BreakerState::HalfOpen { .. } => Err(PROBE_TAKEN),
+            BreakerState::HalfOpen { .. } => Err(PROBE_IN_FLIGHT_WAIT),
             BreakerState::Open { until } => Err(until.duration_since(now)),
         }
     }

@@ -16,6 +16,7 @@ const Keys = page(() => import("../pages/keys"));
 const QuickStart = page(() => import("../pages/quickstart"));
 const Aliases = page(() => import("../pages/aliases"));
 const Combos = page(() => import("../pages/combos"));
+const ComboEditor = page(() => import("../pages/combos/editor"));
 const Compression = page(() => import("../pages/compression"));
 const CapabilitySearch = page(() => import("../pages/capability/search"));
 const CapabilityRerank = page(() => import("../pages/capability/rerank"));
@@ -130,6 +131,14 @@ export const router = createBrowserRouter(
             },
             { path: "models", element: <Models /> },
             { path: "providers", element: <Providers /> },
+            {
+              path: "combos",
+              children: [
+                { index: true, element: <RequireAdmin><Combos /></RequireAdmin> },
+                { path: "new", element: <RequireAdmin><ComboEditor /></RequireAdmin> },
+                { path: "edit/:name", element: <RequireAdmin><ComboEditor /></RequireAdmin> },
+              ],
+            },
             { path: "free-mode", element: <Legacy to="/routing/free-mode" /> },
             { path: "quickstart", element: <QuickStart /> },
             {
@@ -142,7 +151,7 @@ export const router = createBrowserRouter(
                 },
                 { path: "presets", element: <RequireAdmin><Presets /></RequireAdmin> },
                 { path: "aliases", element: <RequireAdmin><Aliases /></RequireAdmin> },
-                { path: "combos", element: <RequireAdmin><Combos /></RequireAdmin> },
+                { path: "combos", element: <Legacy to="/combos" /> },
                 { path: "free-mode", element: <RequireAdmin><FreeMode /></RequireAdmin> },
                 { path: "topology", element: <Topology /> },
               ],
@@ -194,7 +203,6 @@ export const router = createBrowserRouter(
             },
             { path: "connections", element: <Legacy to="/providers" /> },
             { path: "aliases", element: <Legacy to="/routing/aliases" /> },
-            { path: "combos", element: <Legacy to="/routing/combos" /> },
             { path: "keys", element: <Legacy to="/access/keys" /> },
             { path: "teams", element: <Legacy to="/access/teams" /> },
             { path: "users", element: <Legacy to="/access/users" /> },

@@ -505,6 +505,18 @@ fn cost_from(value: &Value, input: f64, output: f64) -> Cost {
 }
 
 impl Cost {
+    pub fn token_rates(&self) -> (f64, Option<f64>) {
+        let picked = self.tiers.as_ref().and_then(|tiers| {
+            self.default_tier
+                .as_deref()
+                .and_then(|name| tiers.get(name))
+        });
+        match picked {
+            Some(tier) => (tier.input, tier.cache_read),
+            None => (self.input, self.cache_read),
+        }
+    }
+
     pub fn micros(&self, usage: rrouter_core::Usage, tier: Option<&str>) -> u64 {
         let billable = usage.input_tokens
             | usage.output_tokens
@@ -546,12 +558,7 @@ fn bare_model<'a>(provider: &str, model: &'a str) -> &'a str {
         .unwrap_or(model)
 }
 
-pub fn cost_from_rows(
-    rows: &[rrouter_store::ModelCost],
-    provider: &str,
-    usage: rrouter_core::Usage,
-    tier: Option<&str>,
-) -> u64 {
+fn best_cost(rows: &[rrouter_store::ModelCost], provider: &str) -> Option<Cost> {
     let mut best: Option<((u8, u8), Cost)> = None;
     for row in rows {
         let Some(cost) = rates(&row.cost) else {
@@ -566,7 +573,50 @@ pub fn cost_from_rows(
             best = Some((key, cost));
         }
     }
-    best.map_or(0, |(_, cost)| cost.micros(usage, tier))
+    best.map(|(_, cost)| cost)
+}
+
+pub fn cost_from_rows(
+    rows: &[rrouter_store::ModelCost],
+    provider: &str,
+    usage: rrouter_core::Usage,
+    tier: Option<&str>,
+) -> u64 {
+    best_cost(rows, provider).map_or(0, |cost| cost.micros(usage, tier))
+}
+
+pub async fn model_cost_cached(
+    planner: &rrouter_router::Planner,
+    store: &Store,
+    provider: &str,
+    model: &str,
+) -> Option<Cost> {
+    let config = match planner.config(store).await {
+        Ok(config) => config,
+        Err(e) => {
+            tracing::warn!(error = %e, provider, model, "price lookup failed; waste cost counted as 0");
+            return None;
+        }
+    };
+    let vendor = rrouter_router::catalog::models_dev_provider(provider);
+    let bare = bare_model(provider, model);
+    let rows = match config.costs(store, bare, &[provider, vendor]).await {
+        Ok(rows) if rows.is_empty() && bare != model => {
+            match config.costs(store, model, &[provider, vendor]).await {
+                Ok(rows) => rows,
+                Err(e) => {
+                    tracing::warn!(error = %e, provider, model, "price lookup failed; waste cost counted as 0");
+                    return None;
+                }
+            }
+        }
+        Ok(rows) => rows,
+        Err(e) => {
+            tracing::warn!(error = %e, provider, model, "price lookup failed; waste cost counted as 0");
+            return None;
+        }
+    };
+    best_cost(&rows, provider)
 }
 
 pub async fn cost_micros(

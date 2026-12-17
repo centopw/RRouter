@@ -464,8 +464,91 @@ const TABLES: &[(&str, &[&str], bool)] = &[
             "rtk_before",
             "rtk_after",
             "caveman",
+            "context_before",
+            "context_after",
         ],
         true,
+    ),
+    (
+        "context_snapshots",
+        &[
+            "request_id",
+            "ts",
+            "key_id",
+            "team_id",
+            "session_key",
+            "client",
+            "dialect",
+            "model",
+            "total_tokens",
+            "system_tokens",
+            "tools_tokens",
+            "messages_count",
+            "results_tokens",
+            "oversized_results_count",
+            "oversized_results_tokens",
+        ],
+        false,
+    ),
+    (
+        "context_tool_groups",
+        &[
+            "request_id",
+            "group_name",
+            "group_kind",
+            "declared_tools",
+            "declared_tokens",
+            "called_count",
+        ],
+        false,
+    ),
+    (
+        "doctor_schedule",
+        &["id", "attempted_at", "usage_cursor"],
+        false,
+    ),
+    (
+        "doctor_runs",
+        &[
+            "id",
+            "started_at",
+            "finished_at",
+            "status",
+            "mode",
+            "model",
+            "error",
+            "input_tokens",
+            "output_tokens",
+            "summary",
+        ],
+        false,
+    ),
+    (
+        "doctor_findings",
+        &[
+            "run_id",
+            "fingerprint",
+            "source",
+            "severity",
+            "priority",
+            "title",
+            "explanation",
+            "action",
+            "est_tokens_saved",
+            "est_usd_cached",
+            "est_usd_uncached",
+        ],
+        false,
+    ),
+    (
+        "doctor_dismissals",
+        &[
+            "fingerprint",
+            "dismissed_at",
+            "dismissed_by",
+            "tokens_at_dismissal",
+        ],
+        false,
     ),
     (
         "usage",
@@ -661,4 +744,39 @@ fn migrate_sqlite_to_postgres_inner(
     }
 
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::TABLES;
+    use crate::migrations;
+
+    #[test]
+    fn export_tables_cover_migrations_columns_and_context_analytics() {
+        let mut conn = rusqlite::Connection::open_in_memory().expect("sqlite");
+        migrations::migrate(&mut conn).expect("migrate");
+        for table in ["context_snapshots", "context_tool_groups"] {
+            assert!(
+                TABLES.iter().any(|(name, _, _)| *name == table),
+                "{table} must be exported"
+            );
+        }
+        for (table, columns, _) in TABLES {
+            let mut stmt = conn
+                .prepare(&format!("PRAGMA table_info({table})"))
+                .expect("pragma");
+            let actual: Vec<String> = stmt
+                .query_map([], |row| row.get::<_, String>(1))
+                .expect("rows")
+                .map(|row| row.expect("column"))
+                .collect();
+            assert!(!actual.is_empty(), "{table} exists");
+            for column in *columns {
+                assert!(
+                    actual.iter().any(|name| name == column),
+                    "{table}.{column} is listed for export"
+                );
+            }
+        }
+    }
 }

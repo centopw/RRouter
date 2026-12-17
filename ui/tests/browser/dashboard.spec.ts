@@ -11,7 +11,7 @@ const pages = [
   ["compression", "Compression"], ["capability/search", "Search"],
   ["capability/rerank", "Rerank"], ["capability/embeddings", "Embeddings"],
   ["playground/chat", "Playground"], ["playground/templates", "Templates"], ["playground/evals", "Evals"],
-  ["routing/presets", "Presets"], ["routing/combos", "Combos"], ["routing/aliases", "Aliases"],
+  ["routing/presets", "Presets"], ["combos", "Combos"], ["routing/aliases", "Aliases"],
   ["routing/topology", "Topology"], ["access/keys", "API keys"], ["access/teams", "Teams"],
   ["access/users", "Users"], ["access/audit", "Audit"], ["system/health", "Health"],
   ["system/logs", "System logs"], ["system/webhooks", "Webhooks"], ["settings/general", "General"],
@@ -187,7 +187,7 @@ test("the overview request log pages, opens the inspector, and leaves the shell 
     await operator.getByRole("button", { name: "Next page" }).filter({ visible: true }).click();
     await expect(operator.getByText(/11–16 of 16 requests/).filter({ visible: true })).toBeVisible();
 
-    await operator.locator("tbody tr").first().click();
+    await operator.locator("#requests tbody tr").first().click();
     await expect(operator.getByRole("dialog")).toBeVisible();
     const nav = operator.locator("aside").getByRole("link", { name: "Models", exact: true });
     await expect(nav).toBeVisible();
@@ -284,8 +284,8 @@ test("the request inspector renders a structured payload with a context breakdow
     await operator
       .getByLabel("Filter requests by trace ID, model, or provider")
       .fill(requestId);
-    await expect(operator.locator("tbody tr")).toHaveCount(1);
-    await operator.locator("tbody tr").first().click();
+    await expect(operator.locator("#requests tbody tr")).toHaveCount(1);
+    await operator.locator("#requests tbody tr").first().click();
     const dialog = operator.getByRole("dialog");
     await expect(dialog).toBeVisible();
 

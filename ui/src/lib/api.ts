@@ -472,6 +472,185 @@ export type CompressionStats = {
   rtk_saved: number;
   rtk_saved_tokens_estimate: number;
   caveman_requests: number;
+  context_requests?: number;
+  context_before?: number;
+  context_after?: number;
+  context_saved?: number;
+  context_saved_tokens_estimate?: number;
+};
+
+export type ContextToolGroupKind = "mcp" | "namespace" | "builtin";
+
+export type ContextClientKind =
+  | "claude-code"
+  | "codex"
+  | "opencode"
+  | "omp"
+  | "cursor"
+  | "cline"
+  | "other";
+
+export type ContextWasteToolGroup = {
+  name: string;
+  kind: ContextToolGroupKind;
+  requests: number;
+  sessions: number;
+  declared_tools: number;
+  avg_tokens: number;
+  total_tokens: number;
+  calls: number;
+  called_sessions: number;
+  unused: boolean;
+  est_usd_cached: number;
+  est_usd_uncached: number;
+};
+
+export type ContextWasteClient = {
+  client: ContextClientKind | string;
+  requests: number;
+  sessions: number;
+  avg_total_tokens: number;
+  tool_share_median: number;
+  unused_group_tokens: number;
+};
+
+export type ContextWasteFindingSeverity = "warn" | "info";
+
+export type ContextWasteUnusedGroupFinding = {
+  kind: "unused_group";
+  severity: ContextWasteFindingSeverity;
+  group: string;
+  client?: string | null;
+  requests: number;
+  sessions: number;
+  tokens: number;
+  avg_tokens: number;
+  est_usd_cached: number;
+  est_usd_uncached: number;
+  fingerprint?: string;
+  dismissed?: boolean;
+};
+
+export type ContextWasteHeavyGroupFinding = {
+  kind: "heavy_group";
+  severity: ContextWasteFindingSeverity;
+  group: string;
+  client?: string | null;
+  requests: number;
+  sessions: number;
+  tokens: number;
+  avg_tokens: number;
+  est_usd_cached: number;
+  est_usd_uncached: number;
+  fingerprint?: string;
+  dismissed?: boolean;
+};
+
+export type ContextWasteHighToolShareFinding = {
+  kind: "high_tool_share";
+  severity: ContextWasteFindingSeverity;
+  share: number;
+  requests: number;
+  fingerprint?: string;
+  dismissed?: boolean;
+};
+
+export type ContextWasteOversizedResultsFinding = {
+  kind: "oversized_results";
+  severity: ContextWasteFindingSeverity;
+  requests: number;
+  tokens: number;
+  context_mode: boolean;
+  fingerprint?: string;
+  dismissed?: boolean;
+};
+
+export type ContextWasteFinding =
+  | ContextWasteUnusedGroupFinding
+  | ContextWasteHeavyGroupFinding
+  | ContextWasteHighToolShareFinding
+  | ContextWasteOversizedResultsFinding;
+
+export type ContextWaste = {
+  hours: number;
+  enabled: boolean;
+  requests: number;
+  sessions: number;
+  avg_total_tokens: number;
+  avg_system_tokens: number;
+  avg_tools_tokens: number;
+  tool_share_median: number;
+  unused_group_tokens: number;
+  est_wasted_usd_cached: number;
+  est_wasted_usd_uncached: number;
+  oversized_results: {
+    requests: number;
+    tokens: number;
+  };
+  tool_groups: ContextWasteToolGroup[];
+  by_client: ContextWasteClient[];
+  findings: ContextWasteFinding[];
+};
+
+export type DoctorRunStatus = "ok" | "failed" | "running";
+
+export type DoctorRunMode = "llm" | "rules";
+
+export type DoctorFindingSource = "rule" | "llm";
+
+export type DoctorFindingSeverity = "warn" | "info" | (string & {});
+
+export type DoctorRun = {
+  id: string;
+  started_at: number;
+  finished_at: number | null;
+  status: DoctorRunStatus;
+  mode: DoctorRunMode;
+  model: string | null;
+  error: string | null;
+  input_tokens: number;
+  output_tokens: number;
+  summary: string | null;
+};
+
+export type DoctorFinding = {
+  fingerprint: string;
+  source: DoctorFindingSource;
+  severity: DoctorFindingSeverity;
+  priority: number;
+  title: string;
+  explanation: string;
+  action: string;
+  est_tokens_saved: number | null;
+  est_usd_cached: number | null;
+  est_usd_uncached: number | null;
+  dismissed: boolean;
+};
+
+export type DoctorState = {
+  enabled: boolean;
+  interval_hours: number;
+  model: string | null;
+  running: boolean;
+  next_run_at: number | null;
+  last_run: DoctorRun | null;
+  findings: DoctorFinding[];
+};
+
+export type DoctorRunResponse = {
+  run_id: string;
+};
+
+export type DoctorPreview = {
+  model: string | null;
+  system_prompt: string;
+  input: unknown;
+  estimated_input_tokens: number;
+};
+
+export type DoctorDismissResult = {
+  fingerprint: string;
+  dismissed: boolean;
 };
 
 export type UsageEvent = {

@@ -4,6 +4,9 @@ use rrouter_core::{ChatRequest, Dialect, Message, Part, Role};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+mod context;
+pub use context::ContextLevel;
+
 pub const MIN_COMPRESS_SIZE: usize = 500;
 pub const RAW_CAP: usize = 10 * 1024 * 1024;
 pub const CROSS_TURN_DEDUP_FILTER: &str = "cross-turn-dedup";
@@ -15,6 +18,9 @@ pub struct Stats {
     pub after: usize,
     pub hits: u32,
     pub dedup_hits: u32,
+    pub context_before: usize,
+    pub context_after: usize,
+    pub context_hits: u32,
     pub filters: Vec<&'static str>,
 }
 
@@ -33,9 +39,30 @@ impl Stats {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Policy {
+    pub rtk: bool,
+    pub context: Option<ContextLevel>,
+}
+
+impl Policy {
+    const OFF: Self = Self {
+        rtk: false,
+        context: None,
+    };
+    const RTK_ONLY: Self = Self {
+        rtk: true,
+        context: None,
+    };
+
+    pub fn is_active(self) -> bool {
+        self.rtk || self.context.is_some()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PolicySegment {
     pub end: usize,
-    pub rtk_enabled: bool,
+    pub policy: Policy,
 }
 
 #[derive(Default)]
@@ -101,127 +128,131 @@ fn has_cache_control(value: &Value) -> bool {
     value.get("cache_control").is_some_and(|v| !v.is_null())
 }
 
-fn enabled_for_index(
-    index: usize,
-    prefix_segments: &[PolicySegment],
-    tail_rtk_enabled: bool,
-) -> bool {
-    for segment in prefix_segments {
-        if index < segment.end {
-            return segment.rtk_enabled;
-        }
-    }
-    tail_rtk_enabled
+fn policy_for_index(index: usize, prefix_segments: &[PolicySegment], tail: Policy) -> Policy {
+    prefix_segments
+        .iter()
+        .find(|segment| index < segment.end)
+        .map_or(tail, |segment| segment.policy)
 }
 
 pub fn compress_source(body: &mut Value, dialect: Dialect) -> Option<Stats> {
-    compress_source_with_policy(body, dialect, &[], true)
+    compress_source_with_policy(body, dialect, &[], Policy::RTK_ONLY)
 }
 
 pub fn compress_source_with_policy(
     body: &mut Value,
-    _dialect: Dialect,
+    dialect: Dialect,
     prefix_segments: &[PolicySegment],
-    tail_rtk_enabled: bool,
+    tail: Policy,
 ) -> Option<Stats> {
     let mut stats = Stats::default();
     let mut dedup = DedupIndex::default();
+    let index_calls =
+        tail.context.is_some() || prefix_segments.iter().any(|s| s.policy.context.is_some());
     if let Some(messages) = body.get_mut("messages").and_then(Value::as_array_mut) {
+        let mut calls = context::Calls::new();
         for (idx, message) in messages.iter_mut().enumerate() {
-            let enabled = enabled_for_index(idx, prefix_segments, tail_rtk_enabled);
-            compress_wire_message(message, enabled, &mut dedup, &mut stats);
+            let policy = policy_for_index(idx, prefix_segments, tail);
+            compress_wire_message(message, policy, &calls, &mut dedup, &mut stats);
+            if index_calls && message["role"] == "assistant" {
+                context::index_message(&mut calls, message, dialect);
+            }
         }
     }
     if let Some(items) = body.get_mut("input").and_then(Value::as_array_mut) {
+        let mut calls = context::Calls::new();
         for (idx, item) in items.iter_mut().enumerate() {
-            if item.get("type").and_then(Value::as_str) != Some("function_call_output") {
+            if index_calls && dialect == Dialect::OpenAiResponses && item["type"] == "function_call"
+            {
+                if let Some(id) = item["call_id"].as_str() {
+                    calls.insert(id, item);
+                }
                 continue;
             }
-            if item.get("is_error").and_then(Value::as_bool) == Some(true) {
+            if item["type"] != "function_call_output" || item["is_error"] == true {
                 continue;
             }
-            let enabled = enabled_for_index(idx, prefix_segments, tail_rtk_enabled);
-            let read_only = !enabled || has_cache_control(item);
-            let tool_id = dedup.resolve_id(
-                item.get("call_id")
-                    .and_then(Value::as_str)
-                    .or_else(|| item.get("id").and_then(Value::as_str)),
+            let policy = policy_for_index(idx, prefix_segments, tail);
+            let tool_id =
+                dedup.resolve_id(item["call_id"].as_str().or_else(|| item["id"].as_str()));
+            compress_output_value(
+                item, "output", &tool_id, policy, &calls, &mut dedup, &mut stats,
             );
-            if let Some(output) = item.get_mut("output") {
-                compress_output_value(output, &tool_id, read_only, &mut dedup, &mut stats);
-            }
         }
     }
-    (stats.hits > 0).then_some(stats)
+    (stats.hits > 0 || stats.context_hits > 0).then_some(stats)
 }
 
 fn compress_wire_message(
     message: &mut Value,
-    enabled: bool,
+    policy: Policy,
+    calls: &context::Calls,
     dedup: &mut DedupIndex,
     stats: &mut Stats,
 ) {
-    let role = message.get("role").and_then(Value::as_str).unwrap_or("");
-    if role == "tool" {
-        if message.get("is_error").and_then(Value::as_bool) == Some(true) {
-            return;
-        }
-        let read_only = !enabled || has_cache_control(message);
-        let tool_id = dedup.resolve_id(message.get("tool_call_id").and_then(Value::as_str));
-        if let Some(content) = message.get_mut("content") {
-            compress_output_value(content, &tool_id, read_only, dedup, stats);
+    if message["role"] == "tool" {
+        if message["is_error"] != true {
+            let tool_id = dedup.resolve_id(message["tool_call_id"].as_str());
+            compress_output_value(message, "content", &tool_id, policy, calls, dedup, stats);
         }
         return;
     }
-    let msg_cache_control = has_cache_control(message);
+    let policy = if has_cache_control(message) {
+        Policy::OFF
+    } else {
+        policy
+    };
     let Some(parts) = message.get_mut("content").and_then(Value::as_array_mut) else {
         return;
     };
     for part in parts {
-        if part.get("type").and_then(Value::as_str) != Some("tool_result") {
+        if part["type"] != "tool_result" || part["is_error"] == true {
             continue;
         }
-        if part.get("is_error").and_then(Value::as_bool) == Some(true) {
-            continue;
-        }
-        let read_only = !enabled || msg_cache_control || has_cache_control(part);
-        let tool_id = dedup.resolve_id(part.get("tool_use_id").and_then(Value::as_str));
-        if let Some(content) = part.get_mut("content") {
-            compress_output_value(content, &tool_id, read_only, dedup, stats);
-        }
+        let tool_id = dedup.resolve_id(part["tool_use_id"].as_str());
+        compress_output_value(part, "content", &tool_id, policy, calls, dedup, stats);
     }
 }
 
 fn compress_output_value(
-    value: &mut Value,
+    result: &mut Value,
+    key: &str,
     tool_id: &str,
-    read_only: bool,
+    policy: Policy,
+    calls: &context::Calls,
     dedup: &mut DedupIndex,
     stats: &mut Stats,
 ) {
-    if let Some(text) = value.as_str() {
-        if let Some(compressed) = process_tool_text(text, tool_id, read_only, dedup, stats, "wire")
+    let pinned = has_cache_control(result);
+    let mut process = |text: &mut String, pinned: bool, shape: &str| {
+        if let Some(output) =
+            process_tool_text(text, tool_id, pinned || !policy.rtk, dedup, stats, shape)
         {
-            *value = Value::String(compressed);
+            *text = output;
         }
-        return;
-    }
-    if let Some(parts) = value.as_array_mut() {
-        for part in parts {
-            let kind = part.get("type").and_then(Value::as_str);
-            if !matches!(kind, Some("text") | Some("input_text")) {
-                continue;
+        if let Some(level) = policy.context.filter(|_| !pinned) {
+            stats.context_before += text.len();
+            if let Some(cut) = context::cut(text, level, calls.get(tool_id).copied()) {
+                *text = cut;
+                stats.context_hits += 1;
             }
-            let part_read_only = read_only || has_cache_control(part);
-            let replacement = part.get("text").and_then(Value::as_str).and_then(|text| {
-                process_tool_text(text, tool_id, part_read_only, dedup, stats, "wire-array")
-            });
-            if let Some(compressed) = replacement {
-                if let Some(object) = part.as_object_mut() {
-                    object.insert("text".into(), Value::String(compressed));
+            stats.context_after += text.len();
+        }
+    };
+    match result.get_mut(key) {
+        Some(Value::String(text)) => process(text, pinned, "wire"),
+        Some(Value::Array(parts)) => {
+            for part in parts {
+                if !matches!(part["type"].as_str(), Some("text" | "input_text")) {
+                    continue;
+                }
+                let part_pinned = pinned || has_cache_control(part);
+                if let Some(Value::String(text)) = part.get_mut("text") {
+                    process(text, part_pinned, "wire-array");
                 }
             }
         }
+        _ => {}
     }
 }
 
@@ -1198,10 +1229,15 @@ mod tests {
 
         let segments = [PolicySegment {
             end: 2,
-            rtk_enabled: false,
+            policy: Policy::OFF,
         }];
-        let stats = compress_source_with_policy(&mut body, Dialect::OpenAiChat, &segments, true)
-            .expect("compressed");
+        let stats = compress_source_with_policy(
+            &mut body,
+            Dialect::OpenAiChat,
+            &segments,
+            Policy::RTK_ONLY,
+        )
+        .expect("compressed");
         assert_eq!(
             body["messages"][1]["content"].as_str(),
             Some(payload.as_str()),

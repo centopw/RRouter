@@ -103,6 +103,7 @@ pub enum KeyKind {
     #[default]
     User,
     Playground,
+    Doctor,
 }
 
 impl KeyKind {
@@ -110,12 +111,14 @@ impl KeyKind {
         match self {
             Self::User => "user",
             Self::Playground => "playground",
+            Self::Doctor => "doctor",
         }
     }
 
     pub fn from_stored(raw: &str) -> Self {
         match raw {
             "user" => Self::User,
+            "doctor" => Self::Doctor,
             _ => Self::Playground,
         }
     }
@@ -918,6 +921,8 @@ pub struct CompressionEvent {
     pub rtk_before: u64,
     pub rtk_after: u64,
     pub caveman: bool,
+    pub context_before: u64,
+    pub context_after: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -927,6 +932,165 @@ pub struct CompressionSummary {
     pub rtk_before: u64,
     pub rtk_after: u64,
     pub caveman_requests: u64,
+    pub context_requests: u64,
+    pub context_before: u64,
+    pub context_after: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextSnapshotRecord {
+    pub request_id: Uuid,
+    pub ts: i64,
+    pub key_id: Option<Uuid>,
+    pub session_key: String,
+    pub client: String,
+    pub dialect: String,
+    pub model: String,
+    pub total_tokens: u64,
+    pub system_tokens: u64,
+    pub tools_tokens: u64,
+    pub messages_count: u64,
+    pub results_tokens: u64,
+    pub oversized_results_count: u64,
+    pub oversized_results_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextToolGroupRecord {
+    pub request_id: Uuid,
+    pub group_name: String,
+    pub group_kind: String,
+    pub declared_tools: u64,
+    pub declared_tokens: u64,
+    pub called_count: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextSnapshotRow {
+    pub request_id: Uuid,
+    pub ts: i64,
+    pub key_id: Option<Uuid>,
+    pub team_id: Option<Uuid>,
+    pub session_key: String,
+    pub client: String,
+    pub dialect: String,
+    pub model: String,
+    pub total_tokens: u64,
+    pub system_tokens: u64,
+    pub tools_tokens: u64,
+    pub messages_count: u64,
+    pub results_tokens: u64,
+    pub oversized_results_count: u64,
+    pub oversized_results_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextToolGroupRow {
+    pub request_id: Uuid,
+    pub session_key: String,
+    pub client: String,
+    pub group_name: String,
+    pub group_kind: String,
+    pub declared_tools: u64,
+    pub declared_tokens: u64,
+    pub called_count: u64,
+    pub provider: Option<String>,
+    pub usage_model: Option<String>,
+    pub cost_micros: u64,
+    pub usage_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct ContextSnapshotSummary {
+    pub requests: u64,
+    pub sessions: u64,
+    pub total_tokens: u64,
+    pub system_tokens: u64,
+    pub tools_tokens: u64,
+    pub oversized_requests: u64,
+    pub oversized_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextClientSummary {
+    pub client: String,
+    pub requests: u64,
+    pub sessions: u64,
+    pub total_tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextToolGroupSummary {
+    pub group_name: String,
+    pub group_kind: String,
+    pub requests: u64,
+    pub sessions: u64,
+    pub declared_tools: u64,
+    pub total_tokens: u64,
+    pub calls: u64,
+    pub called_sessions: u64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ContextToolGroupPricing {
+    pub group_name: String,
+    pub provider: Option<String>,
+    pub usage_model: Option<String>,
+    pub declared_tokens: u64,
+    pub fallback_usd: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ContextClientUnused {
+    pub client: String,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DoctorStart {
+    Started(DoctorRun),
+    Running,
+    Cooldown(i64),
+    Skipped,
+}
+
+const DOCTOR_LEASE: i64 = 300;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorRun {
+    pub id: Uuid,
+    pub started_at: i64,
+    pub finished_at: Option<i64>,
+    pub status: String,
+    pub mode: String,
+    pub model: Option<String>,
+    pub error: Option<String>,
+    pub input_tokens: u64,
+    pub output_tokens: u64,
+    pub summary: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoctorFinding {
+    pub run_id: Uuid,
+    pub fingerprint: String,
+    pub source: String,
+    pub severity: String,
+    pub priority: u32,
+    pub title: String,
+    pub explanation: String,
+    pub action: String,
+    pub est_tokens_saved: Option<u64>,
+    pub est_usd_cached: Option<f64>,
+    pub est_usd_uncached: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DoctorDismissal {
+    pub fingerprint: String,
+    pub dismissed_at: i64,
+    pub dismissed_by: Option<String>,
+    pub tokens_at_dismissal: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -2156,7 +2320,7 @@ impl Store {
                 db_params![kind.as_str()],
                 |r| Ok((row_to_api_key(r)?, r.get(19)?)),
             )?;
-            if let Some((key, sealed)) = existing {
+            if let Some((mut key, sealed)) = existing {
                 let sealed = sealed.ok_or_else(|| {
                     Error::Store(format!("system key {} has no sealed secret", key.id))
                 })?;
@@ -2168,6 +2332,13 @@ impl Store {
                         "system key {} secret does not match its hash",
                         key.id
                     )));
+                }
+                if !key.is_active {
+                    conn.execute(
+                        "UPDATE api_keys SET is_active = 1 WHERE id = ?1",
+                        db_params![key.id.to_string()],
+                    )?;
+                    key.is_active = true;
                 }
                 return Ok((plaintext, key, false));
             }
@@ -3390,6 +3561,42 @@ impl Store {
             let n = conn.execute("DELETE FROM models WHERE source = ?1", db_params![source])?;
             s.bump_config();
             Ok(n)
+        })
+        .await
+    }
+
+    pub async fn prune_upstream_models(&self, provider: &str, keep: &[String]) -> Result<usize> {
+        if keep.is_empty() {
+            return Ok(0);
+        }
+        let provider_owned = provider.to_string();
+        let keep_owned = keep.to_vec();
+        crate::store::db(self, move |s| -> Result<usize> {
+            let provider = provider_owned.as_str();
+            let keep: std::collections::HashSet<&str> =
+                keep_owned.iter().map(String::as_str).collect();
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let existing: Vec<String> = tx.query_all(
+                "SELECT model FROM models WHERE provider = ?1 AND source = 'upstream'",
+                db_params![provider],
+                |r| r.get::<String>(0),
+            )?;
+            let mut removed = 0usize;
+            for model in existing {
+                if keep.contains(model.as_str()) {
+                    continue;
+                }
+                removed += tx.execute(
+                    "DELETE FROM models WHERE provider = ?1 AND model = ?2 AND source = 'upstream'",
+                    db_params![provider, model.as_str()],
+                )?;
+            }
+            tx.commit()?;
+            if removed > 0 {
+                s.bump_config();
+            }
+            Ok(removed)
         })
         .await
     }
@@ -4674,8 +4881,9 @@ impl Store {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO compression_events \
-                 (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman) \
-                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6)",
+                 (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman, \
+                  context_before, context_after) \
+                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6, ?7, ?8)",
                 db_params![
                     event.ts,
                     event.request_id.map(|id| id.to_string()),
@@ -4683,6 +4891,8 @@ impl Store {
                     sql_u64(event.rtk_before),
                     sql_u64(event.rtk_after),
                     event.caveman as i64,
+                    sql_u64(event.context_before),
+                    sql_u64(event.context_after),
                 ],
             )?;
             Ok(())
@@ -4709,7 +4919,10 @@ impl Store {
                             CAST(COALESCE(sum(CASE WHEN rtk_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
                             CAST(COALESCE(sum(rtk_before), 0) AS BIGINT), \
                             CAST(COALESCE(sum(rtk_after), 0) AS BIGINT), \
-                            CAST(COALESCE(sum(caveman), 0) AS BIGINT) \
+                            CAST(COALESCE(sum(caveman), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(CASE WHEN context_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_before), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_after), 0) AS BIGINT) \
                      FROM compression_events \
                      WHERE {} {team_sql}",
                     since_filter(1)
@@ -4722,8 +4935,775 @@ impl Store {
                         rtk_before: r.get_u64(2)?,
                         rtk_after: r.get_u64(3)?,
                         caveman_requests: r.get_u64(4)?,
+                        context_requests: r.get_u64(5)?,
+                        context_before: r.get_u64(6)?,
+                        context_after: r.get_u64(7)?,
                     })
                 },
+            )
+        })
+        .await
+    }
+
+    pub async fn record_context_snapshot(
+        &self,
+        snapshot: &ContextSnapshotRecord,
+        groups: &[ContextToolGroupRecord],
+    ) -> Result<()> {
+        let snapshot_owned = snapshot.clone();
+        let groups_owned = groups.to_vec();
+        crate::store::db(self, move |s| -> Result<()> {
+            let snapshot = &snapshot_owned;
+            let request_id = snapshot.request_id.to_string();
+            let key_id = snapshot.key_id.map(|id| id.to_string());
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            tx.execute(
+                "INSERT INTO context_snapshots \
+                 (request_id, ts, key_id, team_id, session_key, client, dialect, model, \
+                  total_tokens, system_tokens, tools_tokens, messages_count, results_tokens, \
+                  oversized_results_count, oversized_results_tokens) \
+                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, \
+                         ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
+                db_params![
+                    request_id.as_str(),
+                    snapshot.ts,
+                    key_id,
+                    snapshot.session_key.as_str(),
+                    snapshot.client.as_str(),
+                    snapshot.dialect.as_str(),
+                    snapshot.model.as_str(),
+                    sql_u64(snapshot.total_tokens),
+                    sql_u64(snapshot.system_tokens),
+                    sql_u64(snapshot.tools_tokens),
+                    sql_u64(snapshot.messages_count),
+                    sql_u64(snapshot.results_tokens),
+                    sql_u64(snapshot.oversized_results_count),
+                    sql_u64(snapshot.oversized_results_tokens),
+                ],
+            )?;
+            for group in &groups_owned {
+                tx.execute(
+                    "INSERT INTO context_tool_groups \
+                     (request_id, group_name, group_kind, declared_tools, declared_tokens, \
+                      called_count) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    db_params![
+                        request_id.as_str(),
+                        group.group_name.as_str(),
+                        group.group_kind.as_str(),
+                        sql_u64(group.declared_tools),
+                        sql_u64(group.declared_tokens),
+                        sql_u64(group.called_count),
+                    ],
+                )?;
+            }
+            tx.commit()?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn context_snapshot_rows(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextSnapshotRow>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextSnapshotRow>> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            conn.query_all(
+                &format!(
+                    "SELECT s.request_id, s.ts, s.key_id, s.team_id, s.session_key, s.client, \
+                            s.dialect, s.model, s.total_tokens, s.system_tokens, s.tools_tokens, \
+                            s.messages_count, s.results_tokens, s.oversized_results_count, \
+                            s.oversized_results_tokens \
+                     FROM context_snapshots s WHERE {where_sql} \
+                     ORDER BY s.ts ASC, s.request_id ASC"
+                ),
+                &args,
+                |r| {
+                    let request_id: String = r.get(0)?;
+                    let key_id: Option<String> = r.get(2)?;
+                    let team_id: Option<String> = r.get(3)?;
+                    Ok(ContextSnapshotRow {
+                        request_id: uuid_col(request_id)?,
+                        ts: r.get(1)?,
+                        key_id: opt_uuid_col(key_id)?,
+                        team_id: opt_uuid_col(team_id)?,
+                        session_key: r.get(4)?,
+                        client: r.get(5)?,
+                        dialect: r.get(6)?,
+                        model: r.get(7)?,
+                        total_tokens: r.get_u64(8)?,
+                        system_tokens: r.get_u64(9)?,
+                        tools_tokens: r.get_u64(10)?,
+                        messages_count: r.get_u64(11)?,
+                        results_tokens: r.get_u64(12)?,
+                        oversized_results_count: r.get_u64(13)?,
+                        oversized_results_tokens: r.get_u64(14)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn context_tool_group_rows(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextToolGroupRow>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextToolGroupRow>> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            conn.query_all(
+                &format!(
+                    "SELECT g.request_id, s.session_key, s.client, g.group_name, g.group_kind, \
+                            g.declared_tools, g.declared_tokens, g.called_count, \
+                            u.provider, u.model, \
+                            CAST(COALESCE(u.cost_micros, 0) AS BIGINT), \
+                            CAST(COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) + \
+                                 COALESCE(u.cache_read_tokens, 0) + \
+                                 COALESCE(u.cache_write_tokens, 0) AS BIGINT) \
+                     FROM context_tool_groups g \
+                     JOIN context_snapshots s ON s.request_id = g.request_id \
+                     LEFT JOIN usage u ON u.request_id = s.request_id \
+                     WHERE {where_sql} \
+                     ORDER BY g.request_id ASC, g.group_name ASC"
+                ),
+                &args,
+                |r| {
+                    let request_id: String = r.get(0)?;
+                    Ok(ContextToolGroupRow {
+                        request_id: uuid_col(request_id)?,
+                        session_key: r.get(1)?,
+                        client: r.get(2)?,
+                        group_name: r.get(3)?,
+                        group_kind: r.get(4)?,
+                        declared_tools: r.get_u64(5)?,
+                        declared_tokens: r.get_u64(6)?,
+                        called_count: r.get_u64(7)?,
+                        provider: r.get(8)?,
+                        usage_model: r.get(9)?,
+                        cost_micros: r.get_u64(10)?,
+                        usage_tokens: r.get_u64(11)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn context_snapshot_summary(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<ContextSnapshotSummary> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<ContextSnapshotSummary> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            let rows = conn.query_all(
+                &format!(
+                    "SELECT COUNT(*), \
+                            CAST(COUNT(DISTINCT s.session_key) AS BIGINT), \
+                            CAST(COALESCE(SUM(s.total_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(SUM(s.system_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(SUM(s.tools_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(SUM(CASE WHEN s.oversized_results_count > 0 \
+                                THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(SUM(s.oversized_results_tokens), 0) AS BIGINT) \
+                     FROM context_snapshots s WHERE {where_sql}"
+                ),
+                &args,
+                |r| {
+                    Ok(ContextSnapshotSummary {
+                        requests: r.get_u64(0)?,
+                        sessions: r.get_u64(1)?,
+                        total_tokens: r.get_u64(2)?,
+                        system_tokens: r.get_u64(3)?,
+                        tools_tokens: r.get_u64(4)?,
+                        oversized_requests: r.get_u64(5)?,
+                        oversized_tokens: r.get_u64(6)?,
+                    })
+                },
+            )?;
+            Ok(rows.into_iter().next().unwrap_or_default())
+        })
+        .await
+    }
+
+    pub async fn context_client_summaries(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextClientSummary>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextClientSummary>> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            conn.query_all(
+                &format!(
+                    "SELECT s.client, COUNT(*), \
+                            CAST(COUNT(DISTINCT s.session_key) AS BIGINT), \
+                            CAST(COALESCE(SUM(s.total_tokens), 0) AS BIGINT) \
+                     FROM context_snapshots s WHERE {where_sql} \
+                     GROUP BY s.client \
+                     ORDER BY COUNT(*) DESC, s.client ASC"
+                ),
+                &args,
+                |r| {
+                    Ok(ContextClientSummary {
+                        client: r.get(0)?,
+                        requests: r.get_u64(1)?,
+                        sessions: r.get_u64(2)?,
+                        total_tokens: r.get_u64(3)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn context_tool_group_summaries(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextToolGroupSummary>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(
+            self,
+            move |_s, conn| -> Result<Vec<ContextToolGroupSummary>> {
+                let (where_sql, args) = context_filter(
+                    "s",
+                    since,
+                    teams_owned.as_deref(),
+                    key_id,
+                    client_owned.as_deref(),
+                );
+                conn.query_all(
+                    &format!(
+                        "WITH filtered AS ( \
+                            SELECT g.group_name, g.group_kind, g.declared_tools, \
+                                   g.declared_tokens, g.called_count, s.session_key \
+                            FROM context_tool_groups g \
+                            JOIN context_snapshots s ON s.request_id = g.request_id \
+                            WHERE {where_sql} \
+                         ), session_calls AS ( \
+                            SELECT group_name, session_key, MAX(called_count) AS max_calls \
+                            FROM filtered GROUP BY group_name, session_key \
+                         ), totals AS ( \
+                            SELECT group_name, MAX(group_kind) AS group_kind, \
+                                   CAST(COUNT(*) AS BIGINT) AS requests, \
+                                   CAST(COUNT(DISTINCT session_key) AS BIGINT) AS sessions, \
+                                   CAST(MAX(declared_tools) AS BIGINT) AS declared_tools, \
+                                   CAST(COALESCE(SUM(declared_tokens), 0) AS BIGINT) AS total_tokens \
+                            FROM filtered GROUP BY group_name \
+                         ) \
+                         SELECT t.group_name, t.group_kind, t.requests, t.sessions, \
+                                t.declared_tools, t.total_tokens, \
+                                CAST(COALESCE(SUM(sc.max_calls), 0) AS BIGINT), \
+                                CAST(COALESCE(SUM(CASE WHEN sc.max_calls > 0 \
+                                    THEN 1 ELSE 0 END), 0) AS BIGINT) \
+                         FROM totals t \
+                         JOIN session_calls sc ON sc.group_name = t.group_name \
+                         GROUP BY t.group_name, t.group_kind, t.requests, t.sessions, \
+                                  t.declared_tools, t.total_tokens \
+                         ORDER BY t.group_name ASC"
+                    ),
+                    &args,
+                    |r| {
+                        Ok(ContextToolGroupSummary {
+                            group_name: r.get(0)?,
+                            group_kind: r.get(1)?,
+                            requests: r.get_u64(2)?,
+                            sessions: r.get_u64(3)?,
+                            declared_tools: r.get_u64(4)?,
+                            total_tokens: r.get_u64(5)?,
+                            calls: r.get_u64(6)?,
+                            called_sessions: r.get_u64(7)?,
+                        })
+                    },
+                )
+            },
+        )
+        .await
+    }
+
+    pub async fn context_tool_group_pricing(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextToolGroupPricing>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(
+            self,
+            move |_s, conn| -> Result<Vec<ContextToolGroupPricing>> {
+                let (where_sql, args) = context_filter(
+                    "s",
+                    since,
+                    teams_owned.as_deref(),
+                    key_id,
+                    client_owned.as_deref(),
+                );
+                conn.query_all(
+                    &format!(
+                        "SELECT g.group_name, u.provider, u.model, \
+                            CAST(COALESCE(SUM(g.declared_tokens), 0) AS BIGINT), \
+                            CAST(COALESCE(SUM(CASE WHEN \
+                                (COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) + \
+                                 COALESCE(u.cache_read_tokens, 0) + \
+                                 COALESCE(u.cache_write_tokens, 0)) > 0 THEN \
+                                CAST(g.declared_tokens AS DOUBLE PRECISION) * \
+                                (CAST(COALESCE(u.cost_micros, 0) AS DOUBLE PRECISION) / \
+                                 CAST(COALESCE(u.input_tokens, 0) + \
+                                      COALESCE(u.output_tokens, 0) + \
+                                      COALESCE(u.cache_read_tokens, 0) + \
+                                      COALESCE(u.cache_write_tokens, 0) \
+                                      AS DOUBLE PRECISION)) / 1000000.0 \
+                                ELSE 0.0 END), 0.0) AS DOUBLE PRECISION) \
+                     FROM context_tool_groups g \
+                     JOIN context_snapshots s ON s.request_id = g.request_id \
+                     LEFT JOIN usage u ON u.request_id = s.request_id \
+                     WHERE {where_sql} \
+                     GROUP BY g.group_name, u.provider, u.model \
+                     ORDER BY g.group_name ASC, u.provider ASC, u.model ASC"
+                    ),
+                    &args,
+                    |r| {
+                        Ok(ContextToolGroupPricing {
+                            group_name: r.get(0)?,
+                            provider: r.get(1)?,
+                            usage_model: r.get(2)?,
+                            declared_tokens: r.get_u64(3)?,
+                            fallback_usd: r.get(4)?,
+                        })
+                    },
+                )
+            },
+        )
+        .await
+    }
+
+    pub async fn context_client_unused_group_tokens(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+    ) -> Result<Vec<ContextClientUnused>> {
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextClientUnused>> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            conn.query_all(
+                &format!(
+                    "WITH per AS ( \
+                        SELECT s.client AS client, g.group_name AS group_name, \
+                               CAST(COALESCE(SUM(g.declared_tokens), 0) AS BIGINT) AS tokens, \
+                               CASE WHEN MAX(CASE WHEN g.called_count > 0 \
+                                   THEN 1 ELSE 0 END) > 0 THEN 1 ELSE 0 END AS called \
+                        FROM context_tool_groups g \
+                        JOIN context_snapshots s ON s.request_id = g.request_id \
+                        WHERE {where_sql} \
+                        GROUP BY s.client, g.group_name \
+                     ) \
+                     SELECT client, \
+                            CAST(COALESCE(SUM(CASE WHEN called = 0 THEN tokens ELSE 0 END), 0) \
+                                AS BIGINT) \
+                     FROM per GROUP BY client ORDER BY client ASC"
+                ),
+                &args,
+                |r| {
+                    Ok(ContextClientUnused {
+                        client: r.get(0)?,
+                        tokens: r.get_u64(1)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn context_tool_share_median(
+        &self,
+        since: i64,
+        teams: Option<&[Uuid]>,
+        key_id: Option<Uuid>,
+        client: Option<&str>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<f64> {
+        if limit <= 0 || offset < 0 {
+            return Ok(0.0);
+        }
+        let teams_owned = teams.map(Vec::from);
+        let client_owned = client.map(str::to_string);
+        crate::store::db_read_conn(self, move |_s, conn| -> Result<f64> {
+            let (where_sql, mut args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            let limit_idx = args.len() + 1;
+            let offset_idx = args.len() + 2;
+            args.push(DbValue::from(limit));
+            args.push(DbValue::from(offset));
+            let rows = conn.query_all(
+                &format!(
+                    "SELECT CAST(COALESCE(AVG(ratio), 0.0) AS DOUBLE PRECISION) FROM ( \
+                        SELECT CASE WHEN s.total_tokens > 0 THEN \
+                            CASE WHEN CAST(s.tools_tokens AS DOUBLE PRECISION) / \
+                                CAST(s.total_tokens AS DOUBLE PRECISION) > 1.0 THEN 1.0 \
+                                ELSE CAST(s.tools_tokens AS DOUBLE PRECISION) / \
+                                     CAST(s.total_tokens AS DOUBLE PRECISION) END \
+                            ELSE 0.0 END AS ratio \
+                        FROM context_snapshots s WHERE {where_sql} \
+                        ORDER BY ratio ASC LIMIT ?{limit_idx} OFFSET ?{offset_idx} \
+                     ) m"
+                ),
+                &args,
+                |r| {
+                    let value: f64 = r.get(0)?;
+                    Ok(value)
+                },
+            )?;
+            Ok(rows.into_iter().next().unwrap_or(0.0))
+        })
+        .await
+    }
+
+    pub async fn arm_doctor(&self, now: i64, reset: bool) -> Result<()> {
+        db(self, move |s| {
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO doctor_schedule (id, attempted_at, usage_cursor) \
+                 VALUES (1, ?1, (SELECT COALESCE(MAX(id), 0) FROM usage)) \
+                 ON CONFLICT(id) DO UPDATE SET attempted_at = excluded.attempted_at, \
+                    usage_cursor = CASE WHEN ?2 = 1 OR doctor_schedule.attempted_at IS NULL THEN excluded.usage_cursor ELSE doctor_schedule.usage_cursor END \
+                 WHERE doctor_schedule.attempted_at IS NULL OR ?2 = 1",
+                db_params![now, i64::from(reset)],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn next_doctor_run(&self, interval: i64) -> Result<Option<i64>> {
+        db_read_conn(self, move |_, conn| {
+            conn.query_optional(
+                "SELECT attempted_at FROM doctor_schedule WHERE attempted_at IS NOT NULL",
+                db_params![],
+                |r| Ok(r.get::<i64>(0)?.saturating_add(interval)),
+            )
+        })
+        .await
+    }
+
+    pub async fn start_doctor_run(
+        &self,
+        started_at: i64,
+        model: Option<&str>,
+        scheduled_interval: Option<i64>,
+    ) -> Result<DoctorStart> {
+        let model_owned = model.map(str::to_string);
+        db(self, move |s| {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            tx.execute("INSERT INTO doctor_schedule (id) VALUES (1)
+                ON CONFLICT(id) DO UPDATE SET id = excluded.id", db_params![])?;
+            tx.execute("UPDATE doctor_runs SET status = 'failed', finished_at = ?1, error = 'doctor lease expired' WHERE status = 'running' AND started_at < ?2", db_params![started_at, started_at.saturating_sub(DOCTOR_LEASE)])?;
+            if tx.query_optional("SELECT id FROM doctor_runs WHERE status = 'running' LIMIT 1",db_params![], |_| Ok(()))?.is_some() {
+                return Ok(DoctorStart::Running);
+            }
+            let last = tx.query_row("SELECT MAX(started_at) FROM doctor_runs",db_params![],|r|r.get::<Option<i64>>(0))?;
+            if let Some(interval) = scheduled_interval {
+                let anchor = tx.query_row("SELECT attempted_at FROM doctor_schedule WHERE id = 1",db_params![], |r|r.get::<Option<i64>>(0))?;
+                let Some(anchor) = anchor else {return Ok(DoctorStart::Skipped)};
+                if started_at < anchor.saturating_add(interval) {return Ok(DoctorStart::Skipped)}
+                let cursor = tx.query_row(
+                    "SELECT usage_cursor FROM doctor_schedule WHERE id = 1",
+                    db_params![],
+                    |r| r.get::<Option<i64>>(0),
+                )?;
+                let count = if let Some(cursor) = cursor {
+                    tx.query_row(
+                        "SELECT COUNT(*) FROM usage u \
+                         LEFT JOIN api_keys k ON k.id = u.key_id \
+                         WHERE u.id > ?1 \
+                         AND COALESCE(k.kind, '') <> 'doctor' \
+                         AND COALESCE(u.tag, '') <> 'doctor'",
+                        db_params![cursor],
+                        |r| r.get::<i64>(0),
+                    )?
+                } else {
+                    tx.query_row(
+                        "SELECT COUNT(*) FROM usage u \
+                         LEFT JOIN api_keys k ON k.id = u.key_id \
+                         WHERE u.ts >= ?1 \
+                         AND COALESCE(k.kind, '') <> 'doctor' \
+                         AND COALESCE(u.tag, '') <> 'doctor'",
+                        db_params![anchor],
+                        |r| r.get::<i64>(0),
+                    )?
+                };
+                let next_cursor = tx.query_row(
+                    "SELECT COALESCE(MAX(id), 0) FROM usage",
+                    db_params![],
+                    |r| r.get::<i64>(0),
+                )?;
+                tx.execute(
+                    "UPDATE doctor_schedule SET attempted_at = ?1, usage_cursor = ?2 WHERE id = 1",
+                    db_params![started_at, next_cursor],
+                )?;
+                if count < 20 {
+                    tx.commit()?;
+                    return Ok(DoctorStart::Skipped)
+                }
+            } else if let Some(last) = last {
+                let retry = last.saturating_add(900).saturating_sub(started_at);
+                if retry > 0 {tx.commit()?;return Ok(DoctorStart::Cooldown(retry))}
+            }
+            let id = Uuid::new_v4();
+            tx.execute(
+                "INSERT INTO doctor_runs \
+                 (id, started_at, status, mode, model, input_tokens, output_tokens) \
+                 VALUES (?1, ?2, 'running', 'rules', ?3, 0, 0)",
+                db_params![id.to_string(), started_at, model_owned.as_deref()],
+            )?;
+            tx.commit()?;
+            Ok(DoctorStart::Started(DoctorRun {
+                id,
+                started_at,
+                finished_at: None,
+                status: "running".to_string(),
+                mode: "rules".to_string(),
+                model: model_owned,
+                error: None,
+                input_tokens: 0,
+                output_tokens: 0,
+                summary: None,
+            }))
+        })
+        .await
+    }
+
+    pub async fn finish_doctor_run(
+        &self,
+        run: &DoctorRun,
+        findings: &[DoctorFinding],
+    ) -> Result<()> {
+        let run_owned = run.clone();
+        let findings_owned = findings.to_vec();
+        let result = crate::store::db(self, move |s| -> Result<()> {
+            let run = &run_owned;
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            let updated = tx.execute(
+                "UPDATE doctor_runs SET finished_at = ?3, status = ?4, \
+                 mode = ?5, model = ?6, error = ?7, input_tokens = ?8, output_tokens = ?9, \
+                 summary = ?10 WHERE id = ?1 AND started_at = ?2 AND status = 'running'",
+                db_params![
+                    run.id.to_string(),
+                    run.started_at,
+                    run.finished_at,
+                    run.status.as_str(),
+                    run.mode.as_str(),
+                    run.model.as_deref(),
+                    run.error.as_deref(),
+                    sql_u64(run.input_tokens),
+                    sql_u64(run.output_tokens),
+                    run.summary.as_deref(),
+                ],
+            )?;
+            if updated == 0 {
+                return Ok(());
+            }
+            for finding in &findings_owned {
+                tx.execute(
+                    "INSERT INTO doctor_findings \
+                     (run_id, fingerprint, source, severity, priority, title, explanation, action, \
+                      est_tokens_saved, est_usd_cached, est_usd_uncached) \
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+                    db_params![
+                        run.id.to_string(),
+                        finding.fingerprint.as_str(),
+                        finding.source.as_str(),
+                        finding.severity.as_str(),
+                        i64::from(finding.priority),
+                        finding.title.as_str(),
+                        finding.explanation.as_str(),
+                        finding.action.as_str(),
+                        finding.est_tokens_saved.map(sql_u64),
+                        finding.est_usd_cached,
+                        finding.est_usd_uncached,
+                    ],
+                )?;
+            }
+            tx.commit()
+        })
+        .await;
+        if result.is_err() {
+            let id = run.id.to_string();
+            db(self, move |s| {
+                s.db_conn()?.execute("UPDATE doctor_runs SET status = 'failed', finished_at = ?1, error = 'could not store findings' WHERE id = ?2 AND status = 'running'", db_params![now(), id])?;
+                Ok(())
+            }).await?;
+        }
+        result
+    }
+
+    pub async fn latest_doctor_run(&self) -> Result<Option<DoctorRun>> {
+        crate::store::db_read_conn(self, |_s, conn| {
+            conn.query_optional(
+                "SELECT id, started_at, finished_at, status, mode, model, error, \
+                        input_tokens, output_tokens, summary \
+                 FROM doctor_runs ORDER BY started_at DESC, id DESC LIMIT 1",
+                db_params![],
+                doctor_run_from_row,
+            )
+        })
+        .await
+    }
+
+    pub async fn doctor_findings(&self, run_id: Uuid) -> Result<Vec<DoctorFinding>> {
+        crate::store::db_read_conn(self, move |_s, conn| {
+            conn.query_all(
+                "SELECT run_id, fingerprint, source, severity, priority, title, explanation, \
+                        action, est_tokens_saved, est_usd_cached, est_usd_uncached \
+                 FROM doctor_findings WHERE run_id = ?1 \
+                 ORDER BY priority ASC, fingerprint ASC",
+                db_params![run_id.to_string()],
+                doctor_finding_from_row,
+            )
+        })
+        .await
+    }
+
+    pub async fn doctor_dismissals(&self) -> Result<Vec<DoctorDismissal>> {
+        crate::store::db_read_conn(self, |_s, conn| {
+            conn.query_all(
+                "SELECT fingerprint, dismissed_at, dismissed_by, tokens_at_dismissal \
+                 FROM doctor_dismissals ORDER BY fingerprint ASC",
+                db_params![],
+                |r| {
+                    Ok(DoctorDismissal {
+                        fingerprint: r.get(0)?,
+                        dismissed_at: r.get(1)?,
+                        dismissed_by: r.get(2)?,
+                        tokens_at_dismissal: r.get_u64(3)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn set_doctor_dismissal(
+        &self,
+        fingerprint: &str,
+        dismissed_by: Option<&str>,
+        dismissed_at: i64,
+        tokens_at_dismissal: u64,
+    ) -> Result<()> {
+        let fingerprint_owned = fingerprint.to_string();
+        let actor_owned = dismissed_by.map(str::to_string);
+        crate::store::db(self, move |s| -> Result<()> {
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO doctor_dismissals \
+                 (fingerprint, dismissed_at, dismissed_by, tokens_at_dismissal) \
+                 VALUES (?1, ?2, ?3, ?4) \
+                 ON CONFLICT (fingerprint) DO UPDATE SET \
+                 dismissed_at = excluded.dismissed_at, \
+                 dismissed_by = excluded.dismissed_by, \
+                 tokens_at_dismissal = excluded.tokens_at_dismissal",
+                db_params![
+                    fingerprint_owned.as_str(),
+                    dismissed_at,
+                    actor_owned.as_deref(),
+                    sql_u64(tokens_at_dismissal),
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn clear_doctor_dismissal(&self, fingerprint: &str) -> Result<()> {
+        let fingerprint_owned = fingerprint.to_string();
+        crate::store::db(self, move |s| -> Result<()> {
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "DELETE FROM doctor_dismissals WHERE fingerprint = ?1",
+                db_params![fingerprint_owned.as_str()],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn fail_orphan_doctor_runs(&self, now: i64, message: &str) -> Result<usize> {
+        let message_owned = message.to_string();
+        crate::store::db(self, move |s| -> Result<usize> {
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "UPDATE doctor_runs SET status = 'failed', finished_at = ?1, error = ?2 \
+                 WHERE status = 'running' AND started_at < ?3",
+                db_params![
+                    now,
+                    message_owned.as_str(),
+                    now.saturating_sub(DOCTOR_LEASE)
+                ],
             )
         })
         .await
@@ -5416,6 +6396,52 @@ impl Store {
         self.prune_chunked("compression_events", "id", cutoff).await
     }
 
+    pub async fn prune_doctor(&self, cutoff: i64) -> Result<usize> {
+        crate::store::db(self, move |s| -> Result<usize> {
+            let mut conn = s.db_conn()?;
+            let mut tx = conn.transaction()?;
+            tx.execute(
+                "DELETE FROM doctor_findings WHERE run_id IN ( \
+                    SELECT id FROM doctor_runs WHERE started_at < ?1 AND id NOT IN ( \
+                        SELECT id FROM doctor_runs ORDER BY started_at DESC, id DESC LIMIT 30 \
+                    ) \
+                 )",
+                db_params![cutoff],
+            )?;
+            let deleted = tx.execute(
+                "DELETE FROM doctor_runs WHERE started_at < ?1 AND id NOT IN ( \
+                    SELECT id FROM doctor_runs ORDER BY started_at DESC, id DESC LIMIT 30 \
+                 )",
+                db_params![cutoff],
+            )?;
+            tx.commit()?;
+            Ok(deleted)
+        })
+        .await
+    }
+
+    pub async fn prune_context(&self, cutoff: i64) -> Result<usize> {
+        loop {
+            let n = crate::store::db(self, move |s| -> Result<usize> {
+                let mut conn = s.db_conn()?;
+                conn.execute(
+                    "DELETE FROM context_tool_groups WHERE request_id IN \
+                     (SELECT g.request_id FROM context_tool_groups g \
+                      JOIN context_snapshots s ON s.request_id = g.request_id \
+                      WHERE s.ts < ?1 LIMIT ?2)",
+                    db_params![cutoff, PRUNE_CHUNK],
+                )
+            })
+            .await?;
+            if n < PRUNE_CHUNK as usize {
+                break;
+            }
+            tokio::time::sleep(PRUNE_PAUSE).await;
+        }
+        self.prune_chunked("context_snapshots", "request_id", cutoff)
+            .await
+    }
+
     pub async fn prune_expired_cache(&self, now: i64) -> Result<usize> {
         crate::store::db(self, move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
@@ -5593,6 +6619,41 @@ fn since_filter(param: usize) -> String {
     format!("ts >= coalesce(?{param}, -9223372036854775808)")
 }
 
+fn context_filter(
+    alias: &str,
+    since: i64,
+    teams: Option<&[Uuid]>,
+    key_id: Option<Uuid>,
+    client: Option<&str>,
+) -> (String, Vec<DbValue>) {
+    let mut sql = format!("{alias}.ts >= ?1");
+    let mut args = vec![DbValue::from(since)];
+    let mut next = 2;
+    match teams {
+        None => {}
+        Some([]) => sql.push_str(" AND 1 = 0"),
+        Some(ids) => {
+            let holes = (next..next + ids.len())
+                .map(|n| format!("?{n}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            sql.push_str(&format!(" AND {alias}.team_id IN ({holes})"));
+            args.extend(ids.iter().map(|id| DbValue::from(id.to_string())));
+            next += ids.len();
+        }
+    }
+    if let Some(key) = key_id {
+        sql.push_str(&format!(" AND {alias}.key_id = ?{next}"));
+        args.push(DbValue::from(key.to_string()));
+        next += 1;
+    }
+    if let Some(client) = client {
+        sql.push_str(&format!(" AND {alias}.client = ?{next}"));
+        args.push(DbValue::from(client));
+    }
+    (sql, args)
+}
+
 fn team_filter(teams: Option<&[Uuid]>, first: usize) -> (String, Vec<DbValue>) {
     match teams {
         None => (String::new(), Vec::new()),
@@ -5627,6 +6688,40 @@ const USAGE_COLUMNS: &str = "id, ts, request_id, provider, model, connection_id,
      status, streamed, error, key_id, cost_micros, upstream_ms, trace_id, requested_model, \
      finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
      fallback_reason, unrouted_reason, resolved_ref, route_trail";
+
+fn doctor_run_from_row(r: &DbRow<'_>) -> Result<DoctorRun> {
+    let id: String = r.get(0)?;
+    Ok(DoctorRun {
+        id: uuid_col(id)?,
+        started_at: r.get(1)?,
+        finished_at: r.get(2)?,
+        status: r.get(3)?,
+        mode: r.get(4)?,
+        model: r.get(5)?,
+        error: r.get(6)?,
+        input_tokens: r.get_u64(7)?,
+        output_tokens: r.get_u64(8)?,
+        summary: r.get(9)?,
+    })
+}
+
+fn doctor_finding_from_row(r: &DbRow<'_>) -> Result<DoctorFinding> {
+    let run_id: String = r.get(0)?;
+    let priority = r.get_u64(4)?;
+    Ok(DoctorFinding {
+        run_id: uuid_col(run_id)?,
+        fingerprint: r.get(1)?,
+        source: r.get(2)?,
+        severity: r.get(3)?,
+        priority: u32::try_from(priority).unwrap_or(u32::MAX),
+        title: r.get(5)?,
+        explanation: r.get(6)?,
+        action: r.get(7)?,
+        est_tokens_saved: r.get::<Option<i64>>(8)?.map(|value| value.max(0) as u64),
+        est_usd_cached: r.get(9)?,
+        est_usd_uncached: r.get(10)?,
+    })
+}
 
 fn row_to_usage(r: &DbRow<'_>) -> Result<UsageRecord> {
     let cid: Option<String> = r.get(5)?;
@@ -6550,7 +7645,7 @@ mod capture_tests {
             .block_on(f)
     }
 
-    fn usage(request_id: Uuid, ts: i64) -> UsageRecord {
+    pub(super) fn usage(request_id: Uuid, ts: i64) -> UsageRecord {
         UsageRecord {
             id: None,
             ts,
@@ -6732,6 +7827,8 @@ mod compression_tests {
         before: u64,
         after: u64,
         caveman: bool,
+        context_before: u64,
+        context_after: u64,
     ) -> CompressionEvent {
         CompressionEvent {
             ts,
@@ -6740,21 +7837,25 @@ mod compression_tests {
             rtk_before: before,
             rtk_after: after,
             caveman,
+            context_before,
+            context_after,
         }
     }
 
     #[test]
     fn records_and_sums_compression() {
         let store = Store::open_in_memory().expect("store");
-        block(store.record_compression(&event(100, None, 1000, 400, false))).expect("rtk");
-        block(store.record_compression(&event(200, None, 0, 0, true))).expect("caveman");
-        block(store.record_compression(&event(300, None, 800, 700, true))).expect("both");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0))).expect("rtk");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman");
+        block(store.record_compression(&event(300, None, 800, 700, true, 0, 0))).expect("both");
 
         let all = block(store.compression_summary(None, None)).expect("summary");
         assert_eq!(all.requests, 3);
         assert_eq!(all.rtk_requests, 2, "only rows where RTK removed something");
         assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
         assert_eq!(all.caveman_requests, 2);
+        assert_eq!(all.context_requests, 0);
+        assert_eq!((all.context_before, all.context_after), (0, 0));
 
         let recent = block(store.compression_summary(Some(200), None)).expect("recent");
         assert_eq!(recent.requests, 2);
@@ -6762,6 +7863,31 @@ mod compression_tests {
 
         let none = block(store.compression_summary(None, Some(&[]))).expect("scoped to none");
         assert_eq!(none, super::CompressionSummary::default());
+    }
+
+    #[test]
+    fn records_and_sums_context_mode() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0)))
+            .expect("rtk only");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman only");
+        block(store.record_compression(&event(300, None, 0, 0, false, 5000, 2000)))
+            .expect("context only");
+        block(store.record_compression(&event(400, None, 800, 700, true, 1200, 300)))
+            .expect("all three");
+
+        let all = block(store.compression_summary(None, None)).expect("summary");
+        assert_eq!(all.requests, 4);
+        assert_eq!(all.context_requests, 2, "only rows with context_before > 0");
+        assert_eq!((all.context_before, all.context_after), (6200, 2300));
+        assert_eq!(all.rtk_requests, 2);
+        assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
+        assert_eq!(all.caveman_requests, 2);
+
+        let recent = block(store.compression_summary(Some(300), None)).expect("recent");
+        assert_eq!(recent.requests, 2);
+        assert_eq!(recent.context_requests, 2);
+        assert_eq!((recent.context_before, recent.context_after), (6200, 2300));
     }
 
     #[test]
@@ -6775,11 +7901,11 @@ mod compression_tests {
             block(store.create_api_key_in_team(Some("b"), Some(beta.id))).expect("beta key");
         let (_, global_key) = block(store.create_api_key(Some("g"))).expect("global key");
 
-        block(store.record_compression(&event(100, Some(alpha_key.id), 100, 50, false)))
+        block(store.record_compression(&event(100, Some(alpha_key.id), 100, 50, false, 0, 0)))
             .expect("alpha row");
-        block(store.record_compression(&event(100, Some(beta_key.id), 10, 5, true)))
+        block(store.record_compression(&event(100, Some(beta_key.id), 10, 5, true, 0, 0)))
             .expect("beta row");
-        block(store.record_compression(&event(100, Some(global_key.id), 1, 1, true)))
+        block(store.record_compression(&event(100, Some(global_key.id), 1, 1, true, 0, 0)))
             .expect("unowned row");
 
         let only_alpha =
@@ -6804,8 +7930,8 @@ mod compression_tests {
     #[test]
     fn retention_prunes_compression_by_cutoff() {
         let store = Store::open_in_memory().expect("store");
-        block(store.record_compression(&event(100, None, 10, 5, false))).expect("old");
-        block(store.record_compression(&event(10_000, None, 10, 5, false))).expect("kept");
+        block(store.record_compression(&event(100, None, 10, 5, false, 0, 0))).expect("old");
+        block(store.record_compression(&event(10_000, None, 10, 5, false, 0, 0))).expect("kept");
         assert_eq!(block(store.prune_compression(500)).expect("prune"), 1);
         assert_eq!(
             block(store.compression_summary(None, None))
@@ -6813,6 +7939,330 @@ mod compression_tests {
                 .requests,
             1
         );
+    }
+}
+
+#[cfg(test)]
+mod context_tests {
+    use std::future::Future;
+
+    use super::{ContextSnapshotRecord, ContextToolGroupRecord, Store, UsageRecord};
+    use crate::BudgetWindow;
+    use uuid::Uuid;
+
+    fn block<F: Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(f)
+    }
+
+    fn snapshot(
+        request_id: Uuid,
+        ts: i64,
+        key_id: Option<Uuid>,
+        session_key: &str,
+        client: &str,
+    ) -> ContextSnapshotRecord {
+        ContextSnapshotRecord {
+            request_id,
+            ts,
+            key_id,
+            session_key: session_key.to_string(),
+            client: client.to_string(),
+            dialect: "openai_chat".to_string(),
+            model: "gpt-4.1".to_string(),
+            total_tokens: 100,
+            system_tokens: 10,
+            tools_tokens: 60,
+            messages_count: 4,
+            results_tokens: 20,
+            oversized_results_count: 1,
+            oversized_results_tokens: 15,
+        }
+    }
+
+    fn group(
+        request_id: Uuid,
+        name: &str,
+        kind: &str,
+        declared_tools: u64,
+        declared_tokens: u64,
+        called_count: u64,
+    ) -> ContextToolGroupRecord {
+        ContextToolGroupRecord {
+            request_id,
+            group_name: name.to_string(),
+            group_kind: kind.to_string(),
+            declared_tools,
+            declared_tokens,
+            called_count,
+        }
+    }
+
+    #[test]
+    fn context_snapshots_and_groups_insert_filter_and_aggregate() {
+        let store = Store::open_in_memory().expect("store");
+        let team = block(store.create_team("alpha", 0, 0, BudgetWindow::Total)).expect("team");
+        let (_, team_key) =
+            block(store.create_api_key_in_team(Some("t"), Some(team.id))).expect("team key");
+        let (_, global_key) = block(store.create_api_key(Some("g"))).expect("key");
+
+        let first = Uuid::new_v4();
+        let second = Uuid::new_v4();
+        let old = Uuid::new_v4();
+        block(store.record_context_snapshot(
+            &snapshot(first, 1_000, Some(team_key.id), "s1", "claude-code"),
+            &[
+                group(first, "linear", "mcp", 2, 60, 0),
+                group(first, "github", "mcp", 3, 200, 2),
+            ],
+        ))
+        .expect("first");
+        block(store.record_context_snapshot(
+            &snapshot(second, 2_000, Some(global_key.id), "s2", "codex"),
+            &[group(second, "linear", "mcp", 2, 60, 1)],
+        ))
+        .expect("second");
+        block(store.record_context_snapshot(
+            &snapshot(old, 100, Some(team_key.id), "s3", "claude-code"),
+            &[group(old, "linear", "mcp", 2, 60, 0)],
+        ))
+        .expect("old");
+        block(store.record_usage(&UsageRecord {
+            ts: 1_000,
+            request_id: Some(first),
+            provider: "openai".to_string(),
+            model: "gpt-4.1".to_string(),
+            key_id: Some(team_key.id),
+            cost_micros: 900_000,
+            input_tokens: 300_000,
+            status: 200,
+            ..Default::default()
+        }))
+        .expect("usage");
+
+        let rows = block(store.context_snapshot_rows(500, None, None, None)).expect("rows");
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].request_id, first);
+        assert_eq!(rows[0].team_id, Some(team.id));
+        assert_eq!(rows[0].session_key, "s1");
+        assert_eq!(rows[0].total_tokens, 100);
+        assert_eq!(rows[0].oversized_results_tokens, 15);
+        let scoped = block(store.context_snapshot_rows(500, Some(&[team.id]), None, None))
+            .expect("team rows");
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].request_id, first);
+        assert!(
+            block(store.context_snapshot_rows(500, Some(&[]), None, None))
+                .expect("empty")
+                .is_empty()
+        );
+        assert_eq!(
+            block(store.context_snapshot_rows(500, None, Some(global_key.id), None))
+                .expect("key rows")
+                .len(),
+            1
+        );
+        assert_eq!(
+            block(store.context_snapshot_rows(500, None, None, Some("codex")))
+                .expect("client rows")
+                .len(),
+            1
+        );
+
+        let groups = block(store.context_tool_group_rows(500, Some(&[team.id]), None, None))
+            .expect("groups");
+        assert_eq!(groups.len(), 2);
+        let github = groups
+            .iter()
+            .find(|row| row.group_name == "github")
+            .expect("github");
+        assert_eq!(github.group_kind, "mcp");
+        assert_eq!(github.declared_tools, 3);
+        assert_eq!(github.declared_tokens, 200);
+        assert_eq!(github.called_count, 2);
+        assert_eq!(github.provider.as_deref(), Some("openai"));
+        assert_eq!(github.usage_model.as_deref(), Some("gpt-4.1"));
+        assert_eq!(github.cost_micros, 900_000);
+        assert_eq!(github.usage_tokens, 300_000);
+        let linear = groups
+            .iter()
+            .find(|row| row.group_name == "linear")
+            .expect("linear");
+        assert_eq!(linear.called_count, 0);
+        let total_declared: u64 = groups.iter().map(|row| row.declared_tokens).sum();
+        let calls: u64 = groups.iter().map(|row| row.called_count).sum();
+        assert_eq!(total_declared, 260);
+        assert_eq!(calls, 2);
+
+        assert_eq!(block(store.prune_context(500)).expect("prune"), 1);
+        assert_eq!(
+            block(store.context_snapshot_rows(0, None, None, None))
+                .expect("after prune")
+                .len(),
+            2
+        );
+        assert!(
+            block(store.context_tool_group_rows(0, None, None, None))
+                .expect("groups after prune")
+                .iter()
+                .all(|row| row.request_id != old),
+            "groups of pruned snapshots must be removed"
+        );
+    }
+
+    #[test]
+    fn context_sql_aggregates_match_window_semantics() {
+        let store = Store::open_in_memory().expect("store");
+        let (_, key) = block(store.create_api_key(Some("k"))).expect("key");
+        let ids: Vec<Uuid> = (0..5).map(|_| Uuid::new_v4()).collect();
+        let specs = [
+            (100, "s1", "claude-code", 100, 10, 60, 1, 15),
+            (200, "s1", "claude-code", 80, 5, 20, 0, 0),
+            (300, "s2", "claude-code", 60, 2, 42, 1, 5),
+            (400, "s3", "claude-code", 40, 0, 0, 0, 0),
+            (500, "s4", "codex", 100, 7, 50, 0, 0),
+        ];
+        for (index, (ts, session, client, total, system, tools, over_count, over_tokens)) in
+            specs.iter().enumerate()
+        {
+            let mut snap = snapshot(ids[index], *ts, Some(key.id), session, client);
+            snap.total_tokens = *total;
+            snap.system_tokens = *system;
+            snap.tools_tokens = *tools;
+            snap.oversized_results_count = *over_count;
+            snap.oversized_results_tokens = *over_tokens;
+            let groups = match index {
+                0 => vec![
+                    group(ids[0], "linear", "mcp", 2, 30, 0),
+                    group(ids[0], "github", "mcp", 1, 5, 0),
+                ],
+                1 => vec![
+                    group(ids[1], "linear", "mcp", 2, 20, 2),
+                    group(ids[1], "github", "mcp", 1, 5, 0),
+                ],
+                2 => vec![
+                    group(ids[2], "linear", "mcp", 3, 40, 1),
+                    group(ids[2], "github", "mcp", 1, 5, 0),
+                ],
+                3 => vec![
+                    group(ids[3], "linear", "mcp", 1, 10, 0),
+                    group(ids[3], "github", "mcp", 1, 5, 0),
+                ],
+                _ => vec![
+                    group(ids[4], "linear", "mcp", 4, 50, 0),
+                    group(ids[4], "github", "mcp", 1, 5, 0),
+                ],
+            };
+            block(store.record_context_snapshot(&snap, &groups)).expect("snapshot");
+        }
+        block(store.record_usage(&UsageRecord {
+            ts: 100,
+            request_id: Some(ids[0]),
+            provider: "openai".to_string(),
+            model: "gpt-4.1".to_string(),
+            key_id: Some(key.id),
+            cost_micros: 300_000,
+            input_tokens: 300_000,
+            status: 200,
+            ..Default::default()
+        }))
+        .expect("usage one");
+        block(store.record_usage(&UsageRecord {
+            ts: 200,
+            request_id: Some(ids[1]),
+            provider: "openai".to_string(),
+            model: "gpt-4.1".to_string(),
+            key_id: Some(key.id),
+            cost_micros: 600_000,
+            input_tokens: 200_000,
+            status: 200,
+            ..Default::default()
+        }))
+        .expect("usage two");
+
+        let summary = block(store.context_snapshot_summary(0, None, None, None)).expect("summary");
+        assert_eq!(summary.requests, 5);
+        assert_eq!(summary.sessions, 4);
+        assert_eq!(summary.total_tokens, 380);
+        assert_eq!(summary.system_tokens, 24);
+        assert_eq!(summary.tools_tokens, 172);
+        assert_eq!(summary.oversized_requests, 2);
+        assert_eq!(summary.oversized_tokens, 20);
+
+        let clients = block(store.context_client_summaries(0, None, None, None)).expect("clients");
+        assert_eq!(clients.len(), 2);
+        assert_eq!(clients[0].client, "claude-code");
+        assert_eq!(clients[0].requests, 4);
+        assert_eq!(clients[0].sessions, 3);
+        assert_eq!(clients[0].total_tokens, 280);
+        assert_eq!(clients[1].client, "codex");
+        assert_eq!(clients[1].requests, 1);
+        assert_eq!(clients[1].sessions, 1);
+        assert_eq!(clients[1].total_tokens, 100);
+
+        let groups =
+            block(store.context_tool_group_summaries(0, None, None, None)).expect("groups");
+        let linear = groups
+            .iter()
+            .find(|row| row.group_name == "linear")
+            .expect("linear");
+        assert_eq!(linear.group_kind, "mcp");
+        assert_eq!(linear.requests, 5);
+        assert_eq!(linear.sessions, 4);
+        assert_eq!(linear.declared_tools, 4);
+        assert_eq!(linear.total_tokens, 150);
+        assert_eq!(linear.calls, 3);
+        assert_eq!(linear.called_sessions, 2);
+        let github = groups
+            .iter()
+            .find(|row| row.group_name == "github")
+            .expect("github");
+        assert_eq!(github.requests, 5);
+        assert_eq!(github.sessions, 4);
+        assert_eq!(github.total_tokens, 25);
+        assert_eq!(github.calls, 0);
+        assert_eq!(github.called_sessions, 0);
+
+        let pricing =
+            block(store.context_tool_group_pricing(0, None, None, None)).expect("pricing");
+        let linear_priced = pricing
+            .iter()
+            .find(|row| {
+                row.group_name == "linear"
+                    && row.provider.as_deref() == Some("openai")
+                    && row.usage_model.as_deref() == Some("gpt-4.1")
+            })
+            .expect("linear priced");
+        assert_eq!(linear_priced.declared_tokens, 50);
+        assert!((linear_priced.fallback_usd - 0.00009).abs() < 1e-12);
+        let linear_unpriced = pricing
+            .iter()
+            .find(|row| row.group_name == "linear" && row.provider.is_none())
+            .expect("linear unpriced");
+        assert_eq!(linear_unpriced.declared_tokens, 100);
+        assert_eq!(linear_unpriced.fallback_usd, 0.0);
+
+        let unused =
+            block(store.context_client_unused_group_tokens(0, None, None, None)).expect("unused");
+        assert_eq!(unused.len(), 2);
+        assert_eq!(unused[0].client, "claude-code");
+        assert_eq!(unused[0].tokens, 20);
+        assert_eq!(unused[1].client, "codex");
+        assert_eq!(unused[1].tokens, 55);
+
+        let overall_median = block(store.context_tool_share_median(0, None, None, None, 1, 2))
+            .expect("overall median");
+        assert!((overall_median - 0.5).abs() < 1e-12);
+        let claude_median =
+            block(store.context_tool_share_median(0, None, None, Some("claude-code"), 2, 1))
+                .expect("claude median");
+        assert!((claude_median - 0.425).abs() < 1e-12);
+        let codex_median =
+            block(store.context_tool_share_median(0, None, None, Some("codex"), 1, 0))
+                .expect("codex median");
+        assert!((codex_median - 0.5).abs() < 1e-12);
     }
 }
 
@@ -6894,6 +8344,341 @@ mod model_source_tests {
         let after = get(&store);
         assert_eq!(after.source, "custom");
         assert_eq!(after.context, Some(16_000));
+    }
+}
+
+#[cfg(test)]
+mod doctor_tests {
+    use std::future::Future;
+
+    use super::{DoctorFinding, DoctorRun, DoctorStart, KeyKind, Store};
+    use uuid::Uuid;
+
+    fn block<F: Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(f)
+    }
+
+    fn finding(run_id: Uuid, fingerprint: &str, priority: u32) -> DoctorFinding {
+        DoctorFinding {
+            run_id,
+            fingerprint: fingerprint.to_string(),
+            source: "rule".to_string(),
+            severity: "warn".to_string(),
+            priority,
+            title: "title".to_string(),
+            explanation: "explanation".to_string(),
+            action: "action".to_string(),
+            est_tokens_saved: Some(500),
+            est_usd_cached: Some(0.1),
+            est_usd_uncached: Some(0.4),
+        }
+    }
+
+    fn start(store: &Store, at: i64, model: Option<&str>) -> DoctorRun {
+        let DoctorStart::Started(run) =
+            block(store.start_doctor_run(at, model, None)).expect("start")
+        else {
+            panic!("expected run")
+        };
+        run
+    }
+
+    #[test]
+    fn doctor_starts_serialize_across_replicas() {
+        let path = std::env::temp_dir().join(Uuid::new_v4().to_string());
+        let open = || Store::open(&path.join("doctor.db"), None).expect("open");
+        let first = open();
+        let second = open();
+        let barrier = std::sync::Barrier::new(2);
+        let attempt = |store: &Store| {
+            barrier.wait();
+            block(store.start_doctor_run(1000, None, None)).expect("attempt")
+        };
+        let (a, b) = std::thread::scope(|scope| {
+            let peer = scope.spawn(|| attempt(&second));
+            (attempt(&first), peer.join().expect("peer"))
+        });
+        assert!(matches!(
+            (a, b),
+            (DoctorStart::Running, DoctorStart::Started(_))
+                | (DoctorStart::Started(_), DoctorStart::Running)
+        ));
+        drop((first, second));
+        std::fs::remove_dir_all(path).expect("cleanup");
+    }
+
+    #[test]
+    fn doctor_schedule_persists_skips_and_counts_only_external_usage() {
+        let store = Store::open_in_memory().expect("store");
+        let (_, key, _) =
+            block(store.ensure_system_api_key(KeyKind::Doctor, "Doctor")).expect("key");
+        block(store.arm_doctor(1000, true)).expect("enable");
+        block(store.arm_doctor(2000, false)).expect("restart");
+        assert_eq!(
+            block(store.next_doctor_run(21600)).expect("next"),
+            Some(22600)
+        );
+        assert_eq!(
+            block(store.next_doctor_run(86400)).expect("changed"),
+            Some(87400)
+        );
+        for i in 0..20 {
+            let mut record = super::capture_tests::usage(Uuid::new_v4(), 1100);
+            if i == 0 {
+                record.key_id = Some(key.id)
+            }
+            block(store.record_usage(&record)).expect("usage");
+        }
+        let scheduled = |at| block(store.start_doctor_run(at, None, Some(21600))).expect("tick");
+        assert_eq!(scheduled(22600), DoctorStart::Skipped);
+        assert_eq!(
+            block(store.next_doctor_run(21600)).expect("next"),
+            Some(44200)
+        );
+        for _ in 0..20 {
+            block(store.record_usage(&super::capture_tests::usage(Uuid::new_v4(), 23000)))
+                .expect("usage");
+        }
+        assert_eq!(scheduled(44199), DoctorStart::Skipped);
+        let DoctorStart::Started(mut run) = scheduled(44200) else {
+            panic!("due")
+        };
+        assert_eq!(
+            block(store.start_doctor_run(44201, None, None)).expect("peer"),
+            DoctorStart::Running
+        );
+        run.status = "ok".into();
+        block(store.finish_doctor_run(&run, &[])).expect("finish");
+        assert_eq!(scheduled(44201), DoctorStart::Skipped);
+        assert_eq!(
+            block(store.start_doctor_run(44201, None, None)).expect("manual"),
+            DoctorStart::Cooldown(899)
+        );
+    }
+
+    #[test]
+    fn doctor_finish_failure_marks_row_failed() {
+        let store = Store::open_in_memory().expect("store");
+        let mut run = start(&store, 1000, None);
+        run.status = "ok".into();
+        let duplicate = finding(run.id, "duplicate", 1);
+        assert!(block(store.finish_doctor_run(&run, &[duplicate.clone(), duplicate])).is_err());
+        assert_eq!(
+            block(store.latest_doctor_run())
+                .expect("latest")
+                .expect("row")
+                .status,
+            "failed"
+        );
+        assert!(block(store.doctor_findings(run.id))
+            .expect("rollback")
+            .is_empty());
+    }
+
+    #[test]
+    fn doctor_runs_findings_dismissals_and_orphan_sweep_round_trip() {
+        let store = Store::open_in_memory().expect("store");
+        let created = start(&store, 1_000, Some("openai/gpt-4.1"));
+        assert_eq!(created.status, "running");
+        assert_eq!(created.mode, "rules");
+        assert_eq!(created.id.to_string().len(), 36);
+        let latest = block(store.latest_doctor_run())
+            .expect("latest")
+            .expect("run");
+        assert_eq!(latest, created);
+
+        let mut finished = created.clone();
+        finished.finished_at = Some(1_010);
+        finished.status = "ok".to_string();
+        finished.mode = "llm".to_string();
+        finished.input_tokens = 118;
+        finished.output_tokens = 64;
+        finished.summary = Some("summary".to_string());
+        block(store.finish_doctor_run(
+            &finished,
+            &[
+                finding(created.id, "second:-:-", 2),
+                finding(created.id, "first:-:-", 1),
+            ],
+        ))
+        .expect("finish");
+        let latest = block(store.latest_doctor_run())
+            .expect("latest")
+            .expect("run");
+        assert_eq!(latest, finished);
+        let findings = block(store.doctor_findings(created.id)).expect("findings");
+        assert_eq!(findings.len(), 2);
+        assert_eq!(findings[0].fingerprint, "first:-:-");
+        assert_eq!(findings[0].priority, 1);
+        assert_eq!(findings[1].fingerprint, "second:-:-");
+        assert_eq!(findings[0].est_tokens_saved, Some(500));
+        assert_eq!(findings[0].est_usd_cached, Some(0.1));
+        assert!(block(store.doctor_dismissals())
+            .expect("dismissals")
+            .is_empty());
+        block(store.set_doctor_dismissal("first:-:-", Some("ada@example.com"), 2_000, 500))
+            .expect("dismiss");
+        block(store.set_doctor_dismissal("first:-:-", Some("ada@example.com"), 2_100, 600))
+            .expect("redismiss");
+        let dismissals = block(store.doctor_dismissals()).expect("dismissals");
+        assert_eq!(dismissals.len(), 1);
+        assert_eq!(dismissals[0].fingerprint, "first:-:-");
+        assert_eq!(
+            dismissals[0].dismissed_by.as_deref(),
+            Some("ada@example.com")
+        );
+        assert_eq!(dismissals[0].dismissed_at, 2_100);
+        assert_eq!(dismissals[0].tokens_at_dismissal, 600);
+        block(store.clear_doctor_dismissal("first:-:-")).expect("clear");
+        assert!(block(store.doctor_dismissals())
+            .expect("dismissals")
+            .is_empty());
+
+        let mut stale = start(&store, 3_000, None);
+        assert_eq!(
+            block(store.fail_orphan_doctor_runs(3_300, "restart")).expect("live"),
+            0
+        );
+        assert_eq!(
+            block(store.fail_orphan_doctor_runs(3_301, "restart")).expect("sweep"),
+            1
+        );
+        stale.status = "ok".into();
+        block(store.finish_doctor_run(&stale, &[finding(stale.id, "late", 1)])).expect("late");
+        assert!(block(store.doctor_findings(stale.id))
+            .expect("late findings")
+            .is_empty());
+        let after = block(store.latest_doctor_run())
+            .expect("latest")
+            .expect("run");
+        assert_eq!(after.id, stale.id);
+        assert_eq!(after.status, "failed");
+        assert_eq!(after.finished_at, Some(3_301));
+        assert_eq!(after.error.as_deref(), Some("restart"));
+    }
+
+    #[test]
+    fn prune_doctor_keeps_last_30_runs_and_their_findings() {
+        let store = Store::open_in_memory().expect("store");
+        let mut ids = Vec::new();
+        for index in 1..=35i64 {
+            let run = start(&store, index * 900, None);
+            let mut finished = DoctorRun {
+                finished_at: Some(index * 900),
+                status: "ok".to_string(),
+                mode: "rules".to_string(),
+                error: Some("no model".to_string()),
+                ..run.clone()
+            };
+            finished.summary = None;
+            block(
+                store.finish_doctor_run(&finished, &[finding(run.id, "unused_group:linear:-", 1)]),
+            )
+            .expect("finish");
+            ids.push(run.id);
+        }
+        assert_eq!(block(store.prune_doctor(100 * 900)).expect("prune"), 5);
+        let count: i64 = store
+            .conn()
+            .query_row("SELECT COUNT(*) FROM doctor_runs", [], |r| r.get(0))
+            .expect("count runs");
+        assert_eq!(count, 30);
+        let finding_count: i64 = store
+            .conn()
+            .query_row("SELECT COUNT(*) FROM doctor_findings", [], |r| r.get(0))
+            .expect("count findings");
+        assert_eq!(finding_count, 30);
+        for id in &ids[..5] {
+            assert!(
+                block(store.doctor_findings(*id))
+                    .expect("findings")
+                    .is_empty(),
+                "findings of a pruned run are removed"
+            );
+        }
+        assert_eq!(
+            block(store.doctor_findings(ids[34]))
+                .expect("findings")
+                .len(),
+            1
+        );
+        let latest = block(store.latest_doctor_run())
+            .expect("latest")
+            .expect("run");
+        assert_eq!(latest.started_at, 35 * 900);
+        assert_eq!(latest.id, ids[34]);
+        assert_eq!(
+            block(store.prune_doctor(100 * 900)).expect("prune again"),
+            0
+        );
+    }
+
+    #[test]
+    fn doctor_key_kind_is_system_and_distinct() {
+        let store = Store::open_in_memory().expect("store");
+        let (_, key, created) =
+            block(store.ensure_system_api_key(KeyKind::Doctor, "Context Doctor"))
+                .expect("ensure doctor key");
+        assert!(created);
+        assert_eq!(key.kind, KeyKind::Doctor);
+        assert_eq!(key.kind.as_str(), "doctor");
+        assert!(key.kind.is_system());
+        assert_eq!(KeyKind::from_stored("doctor"), KeyKind::Doctor);
+        assert!(block(store.list_api_keys())
+            .expect("list keys")
+            .iter()
+            .any(|row| row.id == key.id && row.kind == KeyKind::Doctor));
+        block(store.update_api_key(
+            key.id,
+            &super::ApiKeyPatch {
+                is_active: Some(false),
+                ..Default::default()
+            },
+        ))
+        .expect("disable");
+        let (_, active, created) =
+            block(store.ensure_system_api_key(KeyKind::Doctor, "Doctor")).expect("reactivate");
+        assert!(active.is_active && !created);
+        assert_eq!(active.id, key.id);
+        assert!(block(store.delete_api_key(key.id)).expect("delete"));
+        let (_, next, created) =
+            block(store.ensure_system_api_key(KeyKind::Doctor, "Doctor")).expect("recreate");
+        assert!(created && next.is_active);
+        assert_ne!(next.id, key.id);
+        let (_, user) = block(store.create_api_key(Some("user"))).expect("user key");
+        assert_eq!(block(store.count_api_keys()).expect("count"), 1);
+        assert_ne!(user.id, key.id);
+    }
+
+    #[test]
+    fn doctor_schedule_cursor_counts_only_new_external_usage() {
+        let store = Store::open_in_memory().expect("store");
+        let (_, key, _) =
+            block(store.ensure_system_api_key(KeyKind::Doctor, "Doctor")).expect("key");
+        block(store.arm_doctor(1_000, true)).expect("enable");
+        let mut keyed = super::capture_tests::usage(Uuid::new_v4(), 1_100);
+        keyed.key_id = Some(key.id);
+        block(store.record_usage(&keyed)).expect("keyed doctor usage");
+        let mut tagged = super::capture_tests::usage(Uuid::new_v4(), 1_100);
+        tagged.tag = Some("doctor".to_string());
+        block(store.record_usage(&tagged)).expect("tagged doctor usage");
+        for _ in 0..19 {
+            block(store.record_usage(&super::capture_tests::usage(Uuid::new_v4(), 22_600)))
+                .expect("usage");
+        }
+        let scheduled = |at| block(store.start_doctor_run(at, None, Some(21_600))).expect("tick");
+        assert_eq!(scheduled(22_600), DoctorStart::Skipped);
+        block(store.record_usage(&super::capture_tests::usage(Uuid::new_v4(), 22_600)))
+            .expect("same-second usage");
+        assert_eq!(scheduled(44_200), DoctorStart::Skipped);
+        for _ in 0..20 {
+            block(store.record_usage(&super::capture_tests::usage(Uuid::new_v4(), 22_600)))
+                .expect("usage");
+        }
+        assert!(matches!(scheduled(65_800), DoctorStart::Started(_)));
     }
 }
 

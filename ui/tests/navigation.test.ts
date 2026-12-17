@@ -49,7 +49,7 @@ test("a section opens the same first accessible page from its index and its navi
   assert.equal(sectionHome("settings", true), "/settings/general");
   assert.deepEqual(
     sectionTabs("routing", true).map((tab) => tab.to),
-    ["/routing/presets", "/routing/combos", "/routing/aliases", "/routing/free-mode", "/routing/topology"],
+    ["/routing/presets", "/routing/aliases", "/routing/free-mode", "/routing/topology"],
   );
   assert.deepEqual(
     sectionTabs("routing", false).map((tab) => tab.to),
@@ -65,7 +65,7 @@ test("members can search all their settings and playground pages and go directly
   for (const path of ["/settings/profile", "/settings/security", "/settings/sessions", "/settings/appearance", "/playground/templates", "/playground/evals", "/routing/topology"]) {
     assert.ok(paths.includes(path), path);
   }
-  for (const path of ["/access/keys", "/settings/runtime", "/settings/general", "/playground/chat", "/routing/combos", "/routing/free-mode"]) {
+  for (const path of ["/access/keys", "/settings/runtime", "/settings/general", "/playground/chat", "/combos", "/routing/free-mode"]) {
     assert.ok(!paths.includes(path), path);
   }
 });
@@ -124,7 +124,7 @@ test("the rail organizes primary routes under Workspace and secondary routes und
   const adminByLabel = new Map(
     navigationFor(true).map((group) => [group.label, group.leaves.map((leaf) => leaf.prefix)]),
   );
-  for (const path of ["/quickstart", "/playground", "/routing", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings"]) {
+  for (const path of ["/quickstart", "/combos", "/playground", "/routing", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings"]) {
     assert.ok(adminByLabel.get(ROUTING_GROUP)?.includes(path), path);
   }
   assert.ok(!adminByLabel.get(ROUTING_GROUP)?.includes("/free-mode"));
@@ -135,7 +135,7 @@ test("the rail organizes primary routes under Workspace and secondary routes und
     assert.ok(adminByLabel.get(SYSTEM_GROUP)?.includes(path), path);
   }
   const memberSecondary = navigationFor(false).slice(1).flatMap((group) => group.leaves.map((leaf) => leaf.prefix));
-  for (const path of ["/free-mode", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings", "/access/keys", "/access/users", "/access/audit", "/system/health", "/system/logs", "/system/webhooks"]) {
+  for (const path of ["/free-mode", "/combos", "/compression", "/capability/search", "/capability/rerank", "/capability/embeddings", "/access/keys", "/access/users", "/access/audit", "/system/health", "/system/logs", "/system/webhooks"]) {
     assert.ok(!memberSecondary.includes(path), path);
   }
 });

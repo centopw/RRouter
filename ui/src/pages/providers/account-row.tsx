@@ -18,6 +18,7 @@ import {
   type OAuthProvider,
 } from "../../lib/api";
 import { compact, ms } from "../../lib/format";
+import { useMedia } from "../../lib/media";
 import { refusalView } from "../../lib/refusal";
 import { accountRisk } from "../usage/pace";
 import { quotaBars, resetsIn, worstQuotaBar, type QuotaBar } from "../usage/quota";
@@ -1092,9 +1093,15 @@ export function ProviderInventory({
   const [page, setPage] = useState(1);
   const [size, setSize] = useState(DEFAULT_PAGE_SIZE);
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set());
+  const wide = useMedia("(min-width: 1280px)");
+  const medium = useMedia("(min-width: 768px)");
+  const columnCount = wide ? 3 : medium ? 2 : 1;
   const lastPage = Math.max(1, Math.ceil(groups.length / size));
   const current = Math.min(page, lastPage);
   const visible = groups.slice((current - 1) * size, current * size);
+  const columns = Array.from({ length: columnCount }, (_, column) =>
+    visible.filter((_, index) => index % columnCount === column),
+  );
   const previousTotal = useRef(groups.length);
 
   useEffect(() => {
@@ -1164,43 +1171,48 @@ export function ProviderInventory({
         </div>
       ) : (
         <>
-          <ul
-            className="grid grid-cols-1 items-stretch gap-4 md:grid-cols-2 xl:grid-cols-3"
+          <div
+            role="group"
             aria-label="Provider accounts"
+            className="grid grid-cols-1 items-start gap-4 md:grid-cols-2 xl:grid-cols-3"
           >
-            {visible.map((group) => (
-              <ProviderCard
-                key={group.key}
-                group={group}
-                expanded={expanded.has(group.key)}
-                onToggleExpanded={() => toggleExpanded(group.key)}
-                quotas={quotas}
-                subscriptions={subscriptions}
-                quotaLoaded={quotaLoaded}
-                quotaFailed={quotaFailed}
-                quotaError={quotaError}
-                trafficById={trafficById}
-                trafficLoaded={trafficLoaded}
-                trafficFailed={trafficFailed}
-                providers={providers}
-                oauth={oauth}
-                isAdmin={isAdmin}
-                testingId={testingId}
-                testsById={testsById}
-                inspectHrefFor={inspectHrefFor}
-                displayOf={displayOf}
-                teamName={teamName}
-                selectedId={selectedId}
-                onConfigure={onConfigure}
-                onAdd={onAdd}
-                onTest={onTest}
-                onToggle={onToggle}
-                onRemove={onRemove}
-                onRetryLimits={onRetryLimits}
-                onRetryTraffic={onRetryTraffic}
-              />
+            {columns.map((column, columnIndex) => (
+              <ul key={columnIndex} className="flex min-w-0 flex-col gap-4">
+                {column.map((group) => (
+                  <ProviderCard
+                    key={group.key}
+                    group={group}
+                    expanded={expanded.has(group.key)}
+                    onToggleExpanded={() => toggleExpanded(group.key)}
+                    quotas={quotas}
+                    subscriptions={subscriptions}
+                    quotaLoaded={quotaLoaded}
+                    quotaFailed={quotaFailed}
+                    quotaError={quotaError}
+                    trafficById={trafficById}
+                    trafficLoaded={trafficLoaded}
+                    trafficFailed={trafficFailed}
+                    providers={providers}
+                    oauth={oauth}
+                    isAdmin={isAdmin}
+                    testingId={testingId}
+                    testsById={testsById}
+                    inspectHrefFor={inspectHrefFor}
+                    displayOf={displayOf}
+                    teamName={teamName}
+                    selectedId={selectedId}
+                    onConfigure={onConfigure}
+                    onAdd={onAdd}
+                    onTest={onTest}
+                    onToggle={onToggle}
+                    onRemove={onRemove}
+                    onRetryLimits={onRetryLimits}
+                    onRetryTraffic={onRetryTraffic}
+                  />
+                ))}
+              </ul>
             ))}
-          </ul>
+          </div>
           {groups.length > size ? (
             <div className="rounded-2xl border border-bgw-border bg-bgw-surface">
               <PaginationBar

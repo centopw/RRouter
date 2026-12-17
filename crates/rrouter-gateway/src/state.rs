@@ -98,21 +98,21 @@ impl RtkWatermarks {
         &self,
         affinity: u64,
         body: &serde_json::Value,
-        current_rtk: bool,
-    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
-        self.resolve_and_update_at(affinity, body, current_rtk, Instant::now())
+        current: rrouter_rtk::Policy,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, rrouter_rtk::Policy) {
+        self.resolve_and_update_at(affinity, body, current, Instant::now())
     }
 
     fn resolve_and_update_at(
         &self,
         affinity: u64,
         body: &serde_json::Value,
-        current_rtk: bool,
+        current: rrouter_rtk::Policy,
         now: Instant,
-    ) -> (Vec<rrouter_rtk::PolicySegment>, bool) {
+    ) -> (Vec<rrouter_rtk::PolicySegment>, rrouter_rtk::Policy) {
         let raw_len = rrouter_rtk::history_len(body);
         if raw_len == 0 {
-            return (Vec::new(), current_rtk);
+            return (Vec::new(), current);
         }
         let full_digest = rrouter_rtk::prefix_digest(body, raw_len);
         let mut entries = self
@@ -130,7 +130,7 @@ impl RtkWatermarks {
                     let extend_same = entry
                         .segments
                         .last()
-                        .is_some_and(|seg| seg.rtk_enabled == current_rtk);
+                        .is_some_and(|seg| seg.policy == current);
                     if extend_same {
                         if let Some(last) = entry.segments.last_mut() {
                             last.end = raw_len;
@@ -138,31 +138,28 @@ impl RtkWatermarks {
                     } else if entry.segments.len() < RTK_MAX_SEGMENTS {
                         entry.segments.push(rrouter_rtk::PolicySegment {
                             end: raw_len,
-                            rtk_enabled: current_rtk,
+                            policy: current,
                         });
                     } else {
                         entry.segments = vec![rrouter_rtk::PolicySegment {
                             end: raw_len,
-                            rtk_enabled: current_rtk,
+                            policy: current,
                         }];
                         entry.prefix_len = raw_len;
                         entry.prefix_digest = full_digest;
                         entry.last_seen = now;
-                        return (Vec::new(), current_rtk);
+                        return (Vec::new(), current);
                     }
                     entry.prefix_len = raw_len;
                     entry.prefix_digest = full_digest;
                     entry.last_seen = now;
-                    return (prefix_segments, current_rtk);
+                    return (prefix_segments, current);
                 }
                 if raw_len == entry.prefix_len && full_digest == entry.prefix_digest {
-                    let last_enabled = entry
-                        .segments
-                        .last()
-                        .map_or(current_rtk, |seg| seg.rtk_enabled);
-                    if current_rtk == last_enabled {
+                    let last_policy = entry.segments.last().map_or(current, |seg| seg.policy);
+                    if current == last_policy {
                         entry.last_seen = now;
-                        return (entry.segments.clone(), current_rtk);
+                        return (entry.segments.clone(), current);
                     }
                 }
             }
@@ -188,12 +185,12 @@ impl RtkWatermarks {
                 prefix_digest: full_digest,
                 segments: vec![rrouter_rtk::PolicySegment {
                     end: raw_len,
-                    rtk_enabled: current_rtk,
+                    policy: current,
                 }],
                 last_seen: now,
             },
         );
-        (Vec::new(), current_rtk)
+        (Vec::new(), current)
     }
 
     #[cfg(test)]
@@ -293,6 +290,8 @@ pub struct InternalCall;
 pub struct RetentionReport {
     pub usage: usize,
     pub compression: usize,
+    pub context: usize,
+    pub doctor: usize,
     pub attempts: usize,
     pub captures: usize,
     pub audit: usize,
@@ -395,6 +394,20 @@ impl AppState {
                     0
                 }
             };
+            report.context = match self.store.prune_context(usage_cutoff).await {
+                Ok(deleted) => deleted,
+                Err(e) => {
+                    tracing::warn!(error = %e, "context retention delete failed");
+                    0
+                }
+            };
+            report.doctor = match self.store.prune_doctor(usage_cutoff).await {
+                Ok(deleted) => deleted,
+                Err(e) => {
+                    tracing::warn!(error = %e, "doctor retention delete failed");
+                    0
+                }
+            };
         }
         if retention.attempts_days > 0 {
             report.attempts = match self
@@ -455,6 +468,8 @@ impl AppState {
         tracing::info!(
             usage = report.usage,
             compression = report.compression,
+            context = report.context,
+            doctor = report.doctor,
             attempts = report.attempts,
             captures = report.captures,
             audit = report.audit,
@@ -709,6 +724,12 @@ impl AppState {
                     .to_string(),
             });
         }
+        if key.kind == KeyKind::Doctor && !self.is_doctor_request(headers) {
+            return Err(Error::Forbidden {
+                code: "key_scope",
+                message: "the doctor key is accepted only from the context doctor".to_string(),
+            });
+        }
         self.touch_key_last_used(&key);
         Ok(Caller::Key(key))
     }
@@ -760,6 +781,13 @@ impl AppState {
         let target = models.iter().find(|m| m.from == from).map(|m| m.to.clone());
         self.auth.cache.put_models(key_id, models);
         Ok(target)
+    }
+
+    fn is_doctor_request(&self, headers: &HeaderMap) -> bool {
+        headers
+            .get(crate::headers::TAG_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim() == "doctor")
     }
 
     async fn is_playground_request(&self, headers: &HeaderMap) -> bool {
@@ -1756,6 +1784,53 @@ mod tests {
         assert_eq!(counters.try_admit(Uuid::new_v4(), 0, 100), Ok(()));
     }
 
+    const RTK_OFF: rrouter_rtk::Policy = rrouter_rtk::Policy {
+        rtk: false,
+        context: None,
+    };
+    const RTK_ON: rrouter_rtk::Policy = rrouter_rtk::Policy {
+        rtk: true,
+        context: None,
+    };
+
+    #[test]
+    fn rtk_watermarks_split_on_context_level_and_extend_equal_policies() {
+        use rrouter_rtk::{ContextLevel, Policy, PolicySegment};
+
+        let table = RtkWatermarks::default();
+        let gentle = Policy {
+            context: Some(ContextLevel::Gentle),
+            ..RTK_OFF
+        };
+        let balanced = Policy {
+            context: Some(ContextLevel::Balanced),
+            ..RTK_OFF
+        };
+        let mut body = serde_json::json!({"input": []});
+        for policy in [gentle, balanced, balanced] {
+            body["input"]
+                .as_array_mut()
+                .unwrap()
+                .push(serde_json::json!({"type":"message"}));
+            table.resolve_and_update(1, &body, policy);
+        }
+        let (segments, tail) = table.resolve_and_update(1, &body, balanced);
+        assert_eq!(tail, balanced);
+        assert_eq!(
+            segments,
+            [
+                PolicySegment {
+                    end: 1,
+                    policy: gentle
+                },
+                PolicySegment {
+                    end: 3,
+                    policy: balanced
+                },
+            ]
+        );
+    }
+
     #[test]
     fn rtk_watermarks_freeze_prefix_across_toggles_and_reset_on_edit() {
         let table = RtkWatermarks::with_limits(8, Duration::from_secs(60));
@@ -1766,9 +1841,9 @@ mod tests {
                 {"role": "tool", "tool_call_id": "t1", "content": "payload"}
             ]
         });
-        let (segs, tail) = table.resolve_and_update_at(42, &turn1, false, t0);
+        let (segs, tail) = table.resolve_and_update_at(42, &turn1, RTK_OFF, t0);
         assert!(segs.is_empty());
-        assert!(!tail);
+        assert_eq!(tail, RTK_OFF);
 
         let turn2 = serde_json::json!({
             "messages": [
@@ -1779,15 +1854,15 @@ mod tests {
             ]
         });
         let (segs, tail) =
-            table.resolve_and_update_at(42, &turn2, true, t0 + Duration::from_secs(5));
+            table.resolve_and_update_at(42, &turn2, RTK_ON, t0 + Duration::from_secs(5));
         assert_eq!(
             segs,
             vec![rrouter_rtk::PolicySegment {
                 end: 2,
-                rtk_enabled: false
+                policy: RTK_OFF
             }]
         );
-        assert!(tail);
+        assert_eq!(tail, RTK_ON);
 
         let turn3_edited = serde_json::json!({
             "messages": [
@@ -1799,9 +1874,9 @@ mod tests {
             ]
         });
         let (segs, tail) =
-            table.resolve_and_update_at(42, &turn3_edited, true, t0 + Duration::from_secs(10));
+            table.resolve_and_update_at(42, &turn3_edited, RTK_ON, t0 + Duration::from_secs(10));
         assert!(segs.is_empty());
-        assert!(tail);
+        assert_eq!(tail, RTK_ON);
     }
 
     #[test]
@@ -1812,11 +1887,11 @@ mod tests {
             "messages": [{"role": "user", "content": "hi"}]
         });
 
-        table.resolve_and_update_at(1, &body, true, t0);
-        table.resolve_and_update_at(2, &body, true, t0 + Duration::from_secs(1));
+        table.resolve_and_update_at(1, &body, RTK_ON, t0);
+        table.resolve_and_update_at(2, &body, RTK_ON, t0 + Duration::from_secs(1));
         assert_eq!(table.len(), 2);
 
-        table.resolve_and_update_at(3, &body, true, t0 + Duration::from_secs(2));
+        table.resolve_and_update_at(3, &body, RTK_ON, t0 + Duration::from_secs(2));
         assert_eq!(table.len(), 2);
 
         let turn2 = serde_json::json!({
@@ -1825,7 +1900,8 @@ mod tests {
                 {"role": "assistant", "content": "hello"}
             ]
         });
-        let (segs, _) = table.resolve_and_update_at(2, &turn2, false, t0 + Duration::from_secs(60));
+        let (segs, _) =
+            table.resolve_and_update_at(2, &turn2, RTK_OFF, t0 + Duration::from_secs(60));
         assert!(segs.is_empty(), "expired watermark must reset");
     }
 
