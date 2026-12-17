@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rrouter_core::{Error, Result};
 use uuid::Uuid;
 
-use crate::breaker::{Breaker, ProbeTicket};
+use crate::breaker::{Blocked, Breaker, ProbeTicket};
 use crate::candidate::{Candidate, Plan};
 pub(crate) use crate::retry::retry_after;
 use crate::retry::{FailurePolicy, RetryAction};
@@ -290,11 +290,10 @@ impl Dispatcher {
                         }
                         Verdict::Failover => {
                             claim.disarm();
-                            self.breaker.record_failure_for(
+                            self.breaker.record_error_for(
                                 candidate.connection,
                                 &candidate.model,
-                                status_of(&err),
-                                retry_after(&err),
+                                &err,
                             );
                             last = Some(err);
                             break;
@@ -393,12 +392,8 @@ impl Dispatcher {
                         }
                         _ => {
                             p_claim.disarm();
-                            self.breaker.record_failure_for(
-                                primary.connection,
-                                &primary.model,
-                                status_of(&err),
-                                retry_after(&err),
-                            );
+                            self.breaker
+                                .record_error_for(primary.connection, &primary.model, &err);
                             let result = hedge_fut.await;
                             self.settle_hedge(secondary, &mut h_claim, result, last)
                         }
@@ -425,12 +420,8 @@ impl Dispatcher {
                     }
                     _ => {
                         h_claim.disarm();
-                        self.breaker.record_failure_for(
-                            secondary.connection,
-                            &secondary.model,
-                            status_of(&err),
-                            retry_after(&err),
-                        );
+                        self.breaker
+                            .record_error_for(secondary.connection, &secondary.model, &err);
                         let result = primary_fut.await;
                         self.settle_hedge(primary, &mut p_claim, result, last)
                     }
@@ -459,12 +450,8 @@ impl Dispatcher {
                 }
                 _ => {
                     p_claim.disarm();
-                    self.breaker.record_failure_for(
-                        primary.connection,
-                        &primary.model,
-                        status_of(&err),
-                        retry_after(&err),
-                    );
+                    self.breaker
+                        .record_error_for(primary.connection, &primary.model, &err);
                     *last = Some(err);
                     drop(h_claim);
                     order.push_front(b);
@@ -499,12 +486,8 @@ impl Dispatcher {
                 }
                 _ => {
                     claim.disarm();
-                    self.breaker.record_failure_for(
-                        candidate.connection,
-                        &candidate.model,
-                        status_of(&err),
-                        retry_after(&err),
-                    );
+                    self.breaker
+                        .record_error_for(candidate.connection, &candidate.model, &err);
                     *last = Some(err);
                     None
                 }
@@ -576,10 +559,10 @@ impl Dispatcher {
         &self,
         plan: &Plan,
         deadline: Option<Instant>,
-    ) -> (std::collections::VecDeque<usize>, Option<Duration>) {
+    ) -> (std::collections::VecDeque<usize>, Option<Blocked>) {
         let mut eligible = std::collections::VecDeque::with_capacity(plan.candidates.len());
         let mut remaining: Vec<usize> = (0..plan.candidates.len()).collect();
-        let mut earliest: Option<Duration> = None;
+        let mut earliest: Option<Blocked> = None;
         let give_up_at = Instant::now() + MAX_PROBE_WAIT;
         loop {
             let mut blocked: Vec<(usize, Duration)> = Vec::new();
@@ -587,11 +570,15 @@ impl Dispatcher {
                 let candidate = &plan.candidates[idx];
                 match self
                     .breaker
-                    .check_candidate(candidate.connection, &candidate.model)
+                    .block_reason(candidate.connection, &candidate.model)
                 {
                     None => eligible.push_back(idx),
-                    Some(wait) => {
-                        earliest = Some(earliest.map_or(wait, |seen| seen.min(wait)));
+                    Some(info) => {
+                        let wait = info.wait;
+                        earliest = Some(match earliest {
+                            Some(seen) if seen.wait <= wait => seen,
+                            _ => info,
+                        });
                         blocked.push((idx, wait));
                     }
                 }
@@ -671,18 +658,36 @@ pub(crate) fn no_route(plan: &Plan, detail: &str) -> Error {
     }
 }
 
-pub(crate) fn blocked_plan(plan: &Plan, wait: Option<Duration>) -> Error {
+pub(crate) fn blocked_plan(plan: &Plan, blocked: Option<Blocked>) -> Error {
     if plan.candidates.is_empty() {
         return no_route(plan, "no candidates");
     }
-    let secs = wait.unwrap_or(Duration::from_secs(1)).as_secs().max(1);
-    Error::Limited {
-        code: "all_candidates_cooling_down",
-        message: format!(
+    let secs = blocked
+        .as_ref()
+        .map_or(1, |info| info.wait.as_secs())
+        .max(1);
+    let message = match blocked.as_ref().and_then(|info| info.cause.as_deref()) {
+        Some(cause) => format!(
+            "every candidate for model {} is cooling down after {cause}; retry in {secs}s",
+            plan.model
+        ),
+        None => format!(
             "every candidate for model {} is cooling down; retry in {secs}s",
             plan.model
         ),
-        retry_after_secs: secs,
+    };
+    if blocked.as_ref().is_some_and(|info| info.rate_limited) {
+        Error::Limited {
+            code: "all_candidates_cooling_down",
+            message,
+            retry_after_secs: secs,
+        }
+    } else {
+        Error::Unavailable {
+            code: "all_candidates_unavailable",
+            message,
+            retry_after_secs: secs,
+        }
     }
 }
 
@@ -714,14 +719,6 @@ fn within_budget(deadline: Option<Instant>, wait: Duration) -> bool {
     Instant::now()
         .checked_add(wait)
         .is_some_and(|at| at <= deadline)
-}
-
-pub(crate) fn status_of(err: &Error) -> u16 {
-    match err {
-        Error::Upstream { status, .. } => *status,
-        Error::Timeout(_) | Error::Transport(_) => 0,
-        _ => err.upstream_status(),
-    }
 }
 
 #[cfg(test)]

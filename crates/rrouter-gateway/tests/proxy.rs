@@ -7877,6 +7877,49 @@ async fn all_candidates_cooling_down_is_429_with_retry_after() {
 }
 
 #[tokio::test]
+async fn model_access_cooldown_is_503_with_cause_and_retry_after() {
+    let mock = Mock::start(vec![]).await;
+    let h = harness(false);
+    let connection = h.connect("openai", &mock).await;
+    h.state.dispatcher.breaker_arc().record_error_for(
+        connection,
+        "gpt-4.1",
+        &rrouter_core::Error::Upstream {
+            provider: "vilao".into(),
+            status: 403,
+            body: r#"{"error":{"code":"FORBIDDEN","message":"Please subscribe to model in the API Key: cy-deepseek-v4.1-flash","type":"permission_error"}}"#.into(),
+            payload: None,
+        },
+    );
+
+    let (status, headers, body) = h.chat(None, "gpt-4.1").await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    assert_eq!(
+        body["error"]["code"], "all_candidates_unavailable",
+        "{body}"
+    );
+    let message = body["error"]["message"].as_str().unwrap_or_default();
+    assert!(
+        message.contains(
+            "cooling down after upstream 403 from vilao: Please subscribe to model in the API Key"
+        ),
+        "{body}"
+    );
+    let retry_after: u64 = headers
+        .get("retry-after")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|v| v.parse().ok())
+        .expect("Retry-After header");
+    assert!(
+        (290..=300).contains(&retry_after),
+        "Retry-After reflects the auth window: {retry_after} {body}"
+    );
+    assert_eq!(mock.hits(), 0, "a cooling candidate is not sent");
+    let row = wait_for_unrouted(&h, "gpt-4.1").await;
+    assert_eq!(row.unrouted_reason.as_deref(), Some("no_healthy_candidate"));
+}
+
+#[tokio::test]
 async fn account_quota_returns_429_when_every_account_is_exhausted() {
     let mock = Mock::start(vec![openai_reply("never sent")]).await;
     let h = harness(false);
