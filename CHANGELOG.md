@@ -2,6 +2,23 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.48.0 — 2026-12-16
+
+### Features
+
+- feat(usage): add the Context Doctor, a scheduled advisor on a router model ([`8b736c9`](https://github.com/centopw/RRouter/commit/8b736c909674f4f83a99558c4c6f38555f42baef))
+- feat(ui): add the Context Doctor card ([`7909436`](https://github.com/centopw/RRouter/commit/790943658bae932924cf92c4d23ad38ad4735708))
+- feat(usage): add context analytics and the context-waste report ([`dde81f2`](https://github.com/centopw/RRouter/commit/dde81f2cc51f75ebee782854fb73b43bbc399549))
+- feat(ui): add the Context efficiency card and tool-call counts ([`6f61f13`](https://github.com/centopw/RRouter/commit/6f61f135d2235d8e944385fd110d8f9a3afcc135))
+- feat(compression): add Context Mode, an intent-ranked cut for large tool results ([`626497c`](https://github.com/centopw/RRouter/commit/626497c946a213b0b7fa4da31572c6520d6b6a3e))
+- feat(ui): add Context Mode to the compression page ([`dd98429`](https://github.com/centopw/RRouter/commit/dd984291a7e46bcbd801049b45fe9941130afda0))
+
+### Bug Fixes
+
+- fix(ui): Context Doctor combos, fallback errors and accurate privacy copy ([`efc8477`](https://github.com/centopw/RRouter/commit/efc8477cecaf387fb3ad168e472728eda90e7072))
+- fix(ui): match the Context Mode sample marker to the engine output ([`64a1ec5`](https://github.com/centopw/RRouter/commit/64a1ec5a0388b80f061bd71b4bdeec65af1d70f8))
+- fix(ui): clarify why Context Mode keeps prompt caches valid ([`44f1b20`](https://github.com/centopw/RRouter/commit/44f1b2060a755f86dfd69a106e8d335e8be514aa))
+
 ## 0.47.0 — 2026-12-16
 
 ### Features
