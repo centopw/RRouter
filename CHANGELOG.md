@@ -2,6 +2,21 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.48.1 — 2026-12-17
+
+### Features
+
+- feat(gateway): add Hyper graceful shutdown and bounded edge connection lifecycle (#64) ([`f544b77`](https://github.com/centopw/RRouter/commit/f544b77534d9f9b6c570289010aa17db836f3e1c))
+
+### Bug Fixes
+
+- fix(router): model-scoped 403 cooldowns and explained blocked plans (#66) ([`7e3a28a`](https://github.com/centopw/RRouter/commit/7e3a28aae1242750d03d31a87c54669150755329))
+- fix: Claude sampling parameters and Playground redesign (#65) ([`33c4271`](https://github.com/centopw/RRouter/commit/33c4271c792338249eb9cbf1a0bbd0657f43cf40))
+
+### Other Changes
+
+- test: deterministic lifecycle tests and CI workflow fixes (#67) ([`784b495`](https://github.com/centopw/RRouter/commit/784b4954346f7febb2530153f9a0d73ff512b918))
+
 ## 0.48.0 — 2026-12-16
 
 ### Features
