@@ -11,17 +11,20 @@ use rrouter_core::{Error, Result};
 
 use crate::breaker::{Breaker, ProbeTicket};
 use crate::candidate::Candidate;
-use crate::dispatch::{no_route, retry_after, status_of, Verdict};
+use crate::dispatch::{no_route, Verdict};
+use crate::retry::{classify, failure_cause, failure_status, retry_after, ErrorClass};
 use crate::Dispatcher;
 
 pub type ByteStream = BoxStream<'static, Result<Bytes>>;
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 enum Settled {
     Ok,
     Failed {
         status: u16,
         retry_after: Option<Duration>,
+        class: Option<ErrorClass>,
+        cause: Option<String>,
     },
 }
 
@@ -37,11 +40,22 @@ impl StreamVerdict {
         *self.slot() = Some(Settled::Failed {
             status,
             retry_after,
+            class: None,
+            cause: None,
+        });
+    }
+
+    pub fn fail_error(&self, err: &Error) {
+        *self.slot() = Some(Settled::Failed {
+            status: failure_status(err),
+            retry_after: retry_after(err),
+            class: Some(classify(err)),
+            cause: Some(failure_cause(err)),
         });
     }
 
     fn get(&self) -> Option<Settled> {
-        *self.slot()
+        self.slot().clone()
     }
 
     fn slot(&self) -> std::sync::MutexGuard<'_, Option<Settled>> {
@@ -118,11 +132,10 @@ impl Dispatcher {
                         }
                         Verdict::Failover => {
                             claim.disarm();
-                            self.breaker.record_failure_for(
+                            self.breaker.record_error_for(
                                 candidate.connection,
                                 &candidate.model,
-                                status_of(&err),
-                                retry_after(&err),
+                                &err,
                             );
                             last = Some(err);
                             break;
@@ -176,9 +189,16 @@ impl Committed {
             Some(Settled::Failed {
                 status,
                 retry_after,
-            }) => self
-                .breaker
-                .record_failure_for(self.conn, &self.model, status, retry_after),
+                class,
+                cause,
+            }) => self.breaker.record_failure_for_detail(
+                self.conn,
+                &self.model,
+                status,
+                retry_after,
+                class,
+                cause.as_deref(),
+            ),
             Some(Settled::Ok) => {
                 self.breaker
                     .record_success_for_ticket(self.conn, &self.model, self.ticket)
@@ -210,7 +230,7 @@ impl Stream for Committed {
         match this.inner.poll_next_unpin(cx) {
             Poll::Ready(Some(Ok(chunk))) => Poll::Ready(Some(Ok(chunk))),
             Poll::Ready(Some(Err(err))) => {
-                this.verdict.fail(status_of(&err), retry_after(&err));
+                this.verdict.fail_error(&err);
                 this.settle(false);
                 Poll::Ready(Some(Err(err)))
             }

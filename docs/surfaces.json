@@ -30,6 +30,7 @@
     "docs/decisions/0102-context-analytics-without-capture.md",
     "docs/decisions/0103-context-doctor.md",
     "docs/decisions/0104-strip-claude-sampling.md",
+    "docs/decisions/0105-model-scoped-access-cooldowns.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -3847,6 +3848,7 @@
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
         "docs/decisions/0104-strip-claude-sampling.md",
+        "docs/decisions/0105-model-scoped-access-cooldowns.md",
         "docs/deploy/EGRESS.md",
         "docs/redesign/DESIGN.md"
       ],

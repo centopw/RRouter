@@ -68,10 +68,17 @@ resolution, so a client can keep a stable name while the operator repoints it.
 ## Breakers and fallback
 
 - A retryable failure moves to the next candidate after bounded retries.
-- 401/403, 5xx and transport failures are connection-wide breaker failures.
+- 401/403, 5xx and transport failures are connection-wide breaker failures, except a
+  401/403 whose upstream message says the key lacks access to that one model (for example
+  "not subscribed to model" or "no access to model"): that cools only `(connection, model)`
+  for the same auth window, leaves the connection closed and keeps other models routing.
 - A 429 cooldown is scoped to `(connection, model)`: a free-tier model limit does not block
   another model on the same account.
-- Exhausted plans return `429 all_candidates_cooling_down` with `Retry-After`, not 404.
+- Cooldowns remember the upstream status, provider and message (single line, 200 chars);
+  an exhausted plan repeats the cause of the candidate that frees first.
+- Exhausted plans return `429 all_candidates_cooling_down` with `Retry-After` when the
+  soonest-freeing candidate was rate limited, otherwise
+  `503 all_candidates_unavailable` with `Retry-After`; never 404.
 - Half-open probes bring recovered accounts back without a thundering herd.
 
 Team-scoped keys are planned only from their own team's connections; shared instance-wide

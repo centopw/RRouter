@@ -59,6 +59,13 @@ pub enum Error {
         retry_after_secs: u64,
     },
 
+    #[error("{message}")]
+    Unavailable {
+        code: &'static str,
+        message: String,
+        retry_after_secs: u64,
+    },
+
     #[error("no eligible upstream for model {model}: {detail}")]
     NoRoute { model: String, detail: String },
 
@@ -102,6 +109,7 @@ impl Error {
             Self::Forbidden { .. } => 403,
             Self::NotFound(_) | Self::NoRoute { .. } => 404,
             Self::Limited { .. } => 429,
+            Self::Unavailable { .. } => 503,
             Self::AccountRefused { refusal, .. } => refusal.status(),
             Self::Upstream { status, .. } => *status,
             Self::Timeout(_) => 504,
@@ -111,7 +119,9 @@ impl Error {
 
     pub fn code(&self) -> Option<&'static str> {
         match self {
-            Self::Forbidden { code, .. } | Self::Limited { code, .. } => Some(code),
+            Self::Forbidden { code, .. }
+            | Self::Limited { code, .. }
+            | Self::Unavailable { code, .. } => Some(code),
             Self::AccountRefused { refusal, .. } => Some(refusal.code()),
             _ => None,
         }
@@ -120,6 +130,9 @@ impl Error {
     pub fn retry_after_secs(&self) -> Option<u64> {
         match self {
             Self::Limited {
+                retry_after_secs, ..
+            }
+            | Self::Unavailable {
                 retry_after_secs, ..
             } => Some(*retry_after_secs),
             _ => None,

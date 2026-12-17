@@ -58,6 +58,8 @@ Opt-in (`fallback_on_quota`, default `false`). Fires only when **all** hold:
    `provider.allow_fallbacks: false`,
 3. the paid route failed with a budget/quota limit (`quota`), an upstream `429` or
    `all_candidates_cooling_down` (`rate_limit`), or an upstream `402` (`payment_required`).
+   `503 all_candidates_unavailable` (auth, model access, server or overload cooldowns) is
+   not a rate-limit reason and does not trigger free fallback.
 
 On fallback the response carries `x-rrouter-fallback: free`,
 `x-rrouter-fallback-reason: <quota|rate_limit|payment_required>` and
