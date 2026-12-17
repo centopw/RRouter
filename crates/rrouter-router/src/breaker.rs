@@ -5,6 +5,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
 use crate::health::{Health, HealthConfig, HealthSignal};
+use crate::retry::{classify, failure_cause, failure_status, retry_after, ErrorClass};
+use rrouter_core::Error;
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -14,6 +16,10 @@ pub enum BreakerEvent {
         until_unix_ms: i64,
         consecutive_failures: u32,
         rate_limit_strikes: u32,
+        #[serde(default)]
+        status: u16,
+        #[serde(default)]
+        cause: Option<String>,
     },
     ConnClosed {
         conn: Uuid,
@@ -23,6 +29,10 @@ pub enum BreakerEvent {
         model: String,
         until_unix_ms: i64,
         strikes: u32,
+        #[serde(default)]
+        status: u16,
+        #[serde(default)]
+        cause: Option<String>,
     },
     ModelCleared {
         conn: Uuid,
@@ -83,9 +93,18 @@ struct Policy {
     probes: u8,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Blocked {
+    pub wait: Duration,
+    pub rate_limited: bool,
+    pub cause: Option<String>,
+}
+
 struct ModelEntry {
     until: Instant,
     strikes: u32,
+    status: u16,
+    cause: Option<String>,
 }
 
 struct Entry {
@@ -93,6 +112,8 @@ struct Entry {
     consecutive_failures: u32,
     rate_limit_strikes: u32,
     epoch: u64,
+    status: u16,
+    cause: Option<String>,
 }
 
 impl Entry {
@@ -102,6 +123,8 @@ impl Entry {
             consecutive_failures: 0,
             rate_limit_strikes: 0,
             epoch: 0,
+            status: 0,
+            cause: None,
         }
     }
 }
@@ -187,6 +210,8 @@ impl Breaker {
                 until_unix_ms,
                 consecutive_failures,
                 rate_limit_strikes,
+                status,
+                cause,
             } => {
                 let Some(until) = instant_from_unix_ms(until_unix_ms, now) else {
                     return;
@@ -199,6 +224,12 @@ impl Breaker {
                 };
                 if should_update {
                     entry.state = BreakerState::Open { until };
+                    if status != 0 {
+                        entry.status = status;
+                    }
+                    if cause.is_some() {
+                        entry.cause = cause;
+                    }
                 }
                 entry.consecutive_failures = entry.consecutive_failures.max(consecutive_failures);
                 entry.rate_limit_strikes = entry.rate_limit_strikes.max(rate_limit_strikes);
@@ -209,12 +240,16 @@ impl Breaker {
                 entry.state = BreakerState::Closed;
                 entry.consecutive_failures = 0;
                 entry.rate_limit_strikes = 0;
+                entry.status = 0;
+                entry.cause = None;
             }
             BreakerEvent::ModelCooldown {
                 conn,
                 model,
                 until_unix_ms,
                 strikes,
+                status,
+                cause,
             } => {
                 let Some(until) = instant_from_unix_ms(until_unix_ms, now) else {
                     return;
@@ -223,9 +258,17 @@ impl Breaker {
                 let entry = map.entry((conn, model)).or_insert(ModelEntry {
                     until: now,
                     strikes: 0,
+                    status: 0,
+                    cause: None,
                 });
                 entry.until = entry.until.max(until);
                 entry.strikes = entry.strikes.max(strikes);
+                if status != 0 {
+                    entry.status = status;
+                }
+                if cause.is_some() {
+                    entry.cause = cause;
+                }
             }
             BreakerEvent::ModelCleared { conn, model } => {
                 self.model_lock().remove(&(conn, model));
@@ -298,14 +341,62 @@ impl Breaker {
     }
 
     pub fn check_candidate_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Duration> {
-        let connection = self.check_at(conn, now);
-        let model_cooldown = self.check_model_at(conn, model, now);
-        let health = self.health.signal_at(conn, model, now).benched_for;
-        connection
-            .into_iter()
-            .chain(model_cooldown)
-            .chain(health)
-            .max()
+        self.block_reason_at(conn, model, now)
+            .map(|blocked| blocked.wait)
+    }
+
+    pub fn block_reason(&self, conn: Uuid, model: &str) -> Option<Blocked> {
+        self.block_reason_at(conn, model, Instant::now())
+    }
+
+    pub fn block_reason_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Blocked> {
+        let mut blocked = self.block_for_connection(conn, now);
+        if let Some(info) = self.block_for_model(conn, model, now) {
+            blocked = Some(match blocked {
+                Some(existing) if existing.wait >= info.wait => existing,
+                _ => info,
+            });
+        }
+        if let Some(wait) = self.health.signal_at(conn, model, now).benched_for {
+            let info = Blocked {
+                wait,
+                rate_limited: false,
+                cause: None,
+            };
+            blocked = Some(match blocked {
+                Some(existing) if existing.wait >= info.wait => existing,
+                _ => info,
+            });
+        }
+        blocked
+    }
+
+    fn block_for_connection(&self, conn: Uuid, now: Instant) -> Option<Blocked> {
+        let wait = self.check_at(conn, now)?;
+        let map = self.lock();
+        let (status, cause) = map
+            .get(&conn)
+            .map(|entry| (entry.status, entry.cause.clone()))
+            .unwrap_or((0, None));
+        Some(Blocked {
+            wait,
+            rate_limited: status == 429,
+            cause,
+        })
+    }
+
+    fn block_for_model(&self, conn: Uuid, model: &str, now: Instant) -> Option<Blocked> {
+        let wait = self.check_model_at(conn, model, now)?;
+        let map = self.model_lock();
+        let (status, cause) = map
+            .get(&(conn, model.to_string()))
+            .map(|entry| (entry.status, entry.cause.clone()))
+            .unwrap_or((0, None));
+        Some(Blocked {
+            wait,
+            rate_limited: status == 429,
+            cause,
+        })
     }
 
     pub fn claim_candidate(&self, conn: Uuid, model: &str) -> Result<ProbeTicket, Duration> {
@@ -373,6 +464,8 @@ impl Breaker {
             entry.state = BreakerState::Closed;
             entry.consecutive_failures = 0;
             entry.rate_limit_strikes = 0;
+            entry.status = 0;
+            entry.cause = None;
             was_open
         };
         if changed {
@@ -447,6 +540,8 @@ impl Breaker {
                 entry.state = BreakerState::Closed;
                 entry.consecutive_failures = 0;
                 entry.rate_limit_strikes = 0;
+                entry.status = 0;
+                entry.cause = None;
             }
             (current, changed)
         };
@@ -576,6 +671,60 @@ impl Breaker {
         retry_after: Option<Duration>,
         now: Instant,
     ) {
+        self.record_failure_for_detail_at(conn, model, status, retry_after, None, None, now);
+    }
+
+    pub fn record_error_for(&self, conn: Uuid, model: &str, err: &Error) {
+        self.record_error_for_at(conn, model, err, Instant::now());
+    }
+
+    pub fn record_error_for_at(&self, conn: Uuid, model: &str, err: &Error, now: Instant) {
+        let class = classify(err);
+        let status = failure_status(err);
+        let hint = retry_after(err);
+        let cause = failure_cause(err);
+        self.record_failure_for_detail_at(
+            conn,
+            model,
+            status,
+            hint,
+            Some(class),
+            Some(&cause),
+            now,
+        );
+    }
+
+    pub(crate) fn record_failure_for_detail(
+        &self,
+        conn: Uuid,
+        model: &str,
+        status: u16,
+        retry_after: Option<Duration>,
+        class: Option<ErrorClass>,
+        cause: Option<&str>,
+    ) {
+        self.record_failure_for_detail_at(
+            conn,
+            model,
+            status,
+            retry_after,
+            class,
+            cause,
+            Instant::now(),
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_failure_for_detail_at(
+        &self,
+        conn: Uuid,
+        model: &str,
+        status: u16,
+        retry_after: Option<Duration>,
+        class: Option<ErrorClass>,
+        cause: Option<&str>,
+        now: Instant,
+    ) {
         self.health.record_at(conn, model, false, None, now);
         self.emit(BreakerEvent::HealthSample {
             conn,
@@ -583,12 +732,40 @@ impl Breaker {
             ok: false,
             latency_ms: None,
         });
+        if class == Some(ErrorClass::ModelAccess) {
+            let hinted = retry_after.unwrap_or(Duration::ZERO).min(BACKOFF_CAP);
+            let wait = OPEN_AUTH_ERROR.max(hinted);
+            let strikes = {
+                let mut map = self.model_lock();
+                let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
+                    until: now,
+                    strikes: 0,
+                    status: 0,
+                    cause: None,
+                });
+                entry.until = entry.until.max(now + wait);
+                entry.status = status;
+                entry.cause = cause.map(str::to_string);
+                entry.strikes
+            };
+            self.emit(BreakerEvent::ModelCooldown {
+                conn,
+                model: model.to_string(),
+                until_unix_ms: unix_ms_after(wait),
+                strikes,
+                status,
+                cause: cause.map(str::to_string),
+            });
+            return;
+        }
         if status == 429 {
             let (wait, strikes) = {
                 let mut map = self.model_lock();
                 let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
                     until: now,
                     strikes: 0,
+                    status: 0,
+                    cause: None,
                 });
                 entry.strikes = entry.strikes.saturating_add(1);
                 let exponential = BACKOFF_BASE
@@ -597,6 +774,8 @@ impl Breaker {
                     .min(BACKOFF_CAP);
                 let wait = retry_after.unwrap_or(exponential).min(BACKOFF_CAP);
                 entry.until = now + wait;
+                entry.status = status;
+                entry.cause = cause.map(str::to_string);
                 (wait, entry.strikes)
             };
             self.emit(BreakerEvent::ModelCooldown {
@@ -604,6 +783,8 @@ impl Breaker {
                 model: model.to_string(),
                 until_unix_ms: unix_ms_after(wait),
                 strikes,
+                status,
+                cause: cause.map(str::to_string),
             });
             self.record_rate_limit_answered(conn);
             return;
@@ -615,8 +796,12 @@ impl Breaker {
                 let entry = map.entry((conn, model.to_string())).or_insert(ModelEntry {
                     until: now,
                     strikes: 0,
+                    status: 0,
+                    cause: None,
                 });
                 entry.until = entry.until.max(now + wait);
+                entry.status = status;
+                entry.cause = cause.map(str::to_string);
                 entry.strikes
             };
             self.emit(BreakerEvent::ModelCooldown {
@@ -624,9 +809,11 @@ impl Breaker {
                 model: model.to_string(),
                 until_unix_ms: unix_ms_after(wait),
                 strikes,
+                status,
+                cause: cause.map(str::to_string),
             });
         }
-        self.record_failure_at(conn, status, retry_after, now);
+        self.record_failure_at_detail(conn, status, retry_after, cause, now);
     }
 
     pub fn release_probe(&self, conn: Uuid, ticket: ProbeTicket) {
@@ -654,6 +841,17 @@ impl Breaker {
         conn: Uuid,
         status: u16,
         retry_after: Option<Duration>,
+        now: Instant,
+    ) {
+        self.record_failure_at_detail(conn, status, retry_after, None, now);
+    }
+
+    fn record_failure_at_detail(
+        &self,
+        conn: Uuid,
+        status: u16,
+        retry_after: Option<Duration>,
+        cause: Option<&str>,
         now: Instant,
     ) {
         let mut map = self.lock();
@@ -684,6 +882,8 @@ impl Breaker {
             entry.state = BreakerState::Open {
                 until: now + open_for,
             };
+            entry.status = status;
+            entry.cause = cause.map(str::to_string);
             Some((
                 entry.consecutive_failures,
                 entry.rate_limit_strikes,
@@ -699,6 +899,8 @@ impl Breaker {
                 until_unix_ms: unix_ms_after(open_for),
                 consecutive_failures,
                 rate_limit_strikes,
+                status,
+                cause: cause.map(str::to_string),
             });
         }
     }
@@ -762,5 +964,43 @@ mod tests {
         let conn = Uuid::new_v4();
         breaker.record_success_ticket(conn, ProbeTicket::None);
         assert!(breaker.check(conn).is_none());
+    }
+
+    #[test]
+    fn legacy_breaker_events_round_trip_without_cause_fields() {
+        let conn = Uuid::new_v4();
+        let legacy_cooldown = format!(
+            r#"{{"kind":"model_cooldown","conn":"{conn}","model":"m","until_unix_ms":123,"strikes":2}}"#
+        );
+        match serde_json::from_str::<BreakerEvent>(&legacy_cooldown).unwrap() {
+            BreakerEvent::ModelCooldown { status, cause, .. } => {
+                assert_eq!(status, 0);
+                assert!(cause.is_none());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let legacy_open = format!(
+            r#"{{"kind":"conn_open","conn":"{conn}","until_unix_ms":123,"consecutive_failures":1,"rate_limit_strikes":0}}"#
+        );
+        match serde_json::from_str::<BreakerEvent>(&legacy_open).unwrap() {
+            BreakerEvent::ConnOpen { status, cause, .. } => {
+                assert_eq!(status, 0);
+                assert!(cause.is_none());
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+        let current = BreakerEvent::ModelCooldown {
+            conn,
+            model: "m".into(),
+            until_unix_ms: 456,
+            strikes: 1,
+            status: 403,
+            cause: Some("upstream 403 from vilao: not subscribed".into()),
+        };
+        let encoded = serde_json::to_string(&current).unwrap();
+        assert_eq!(
+            serde_json::from_str::<BreakerEvent>(&encoded).unwrap(),
+            current
+        );
     }
 }

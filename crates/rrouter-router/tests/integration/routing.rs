@@ -3032,9 +3032,10 @@ async fn a_probe_still_in_flight_reports_a_short_retry() {
         .run(&plan, |_| async { Ok::<_, Error>(resp("a")) })
         .await
         .expect_err("probe still held");
+    assert_eq!(error.status(), 503, "{error:?}");
     assert_eq!(
         error.code(),
-        Some("all_candidates_cooling_down"),
+        Some("all_candidates_unavailable"),
         "{error:?}"
     );
     assert!(

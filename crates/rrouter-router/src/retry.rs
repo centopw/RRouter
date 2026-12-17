@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use rrouter_core::Error;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 pub const DEFAULT_RETRY_AFTER_CEILING_SECS: u64 = 60;
 
@@ -16,6 +17,16 @@ const CONTEXT_MARKERS: &[&str] = &[
     "input is too long",
     "reduce the length",
     "maximum tokens",
+];
+
+const MODEL_ACCESS_MARKERS: &[&str] = &[
+    "subscribe to model",
+    "not subscribed",
+    "does not have access to model",
+    "no access to model",
+    "model is not available for your",
+    "not allowed to use model",
+    "model_not_found",
 ];
 
 const POLICY_MARKERS: &[&str] = &[
@@ -34,6 +45,7 @@ const POLICY_MARKERS: &[&str] = &[
 #[serde(rename_all = "snake_case")]
 pub enum ErrorClass {
     Auth,
+    ModelAccess,
     RateLimit,
     Overload,
     Server,
@@ -58,6 +70,7 @@ pub enum RetryAction {
 #[serde(default, deny_unknown_fields)]
 pub struct ClassRules {
     pub auth: RetryAction,
+    pub model_access: RetryAction,
     pub rate_limit: RetryAction,
     pub overload: RetryAction,
     pub server: RetryAction,
@@ -74,6 +87,7 @@ impl Default for ClassRules {
     fn default() -> Self {
         Self {
             auth: RetryAction::RetrySame,
+            model_access: RetryAction::Failover,
             rate_limit: RetryAction::Failover,
             overload: RetryAction::RetrySame,
             server: RetryAction::RetrySame,
@@ -92,6 +106,7 @@ impl ClassRules {
     pub fn action(&self, class: ErrorClass) -> RetryAction {
         match class {
             ErrorClass::Auth => self.auth,
+            ErrorClass::ModelAccess => self.model_access,
             ErrorClass::RateLimit => self.rate_limit,
             ErrorClass::Overload => self.overload,
             ErrorClass::Server => self.server,
@@ -161,20 +176,124 @@ pub fn classify(err: &Error) -> ErrorClass {
         Error::Timeout(_) => ErrorClass::Timeout,
         Error::Transport(_) => ErrorClass::Transport,
         Error::BadRequest(message) => classify_text(message),
-        Error::Upstream { status, body, .. } => classify_status(*status, body),
+        Error::Upstream {
+            status,
+            body,
+            payload,
+            ..
+        } => classify_status(*status, body, payload.as_ref()),
         _ => ErrorClass::Other,
     }
 }
 
-fn classify_status(status: u16, body: &str) -> ErrorClass {
+fn classify_status(status: u16, body: &str, payload: Option<&Value>) -> ErrorClass {
+    let message = upstream_message(body, payload);
+    let detail = match message {
+        Some(message) if !body.contains(&message) => format!("{body} {message}"),
+        _ => body.to_string(),
+    };
+    let model_access = has_model_access_marker(&detail);
     match status {
-        401 | 403 => ErrorClass::Auth,
+        401 | 403 => {
+            if model_access {
+                ErrorClass::ModelAccess
+            } else {
+                ErrorClass::Auth
+            }
+        }
+        404 => {
+            if model_access {
+                ErrorClass::ModelAccess
+            } else {
+                classify_text(&detail)
+            }
+        }
         429 => ErrorClass::RateLimit,
         503 | 529 => ErrorClass::Overload,
         408 | 409 | 425 => ErrorClass::Server,
         413 => ErrorClass::ContextLength,
-        400..=499 => classify_text(body),
+        400..=499 => classify_text(&detail),
         _ => ErrorClass::Server,
+    }
+}
+
+fn has_model_access_marker(text: &str) -> bool {
+    let lower = text.to_ascii_lowercase();
+    MODEL_ACCESS_MARKERS
+        .iter()
+        .any(|marker| lower.contains(marker))
+}
+
+fn payload_message(payload: &Value) -> Option<&str> {
+    for key in ["message", "detail"] {
+        if let Some(text) = payload.get(key).and_then(Value::as_str) {
+            if !text.trim().is_empty() {
+                return Some(text);
+            }
+        }
+    }
+    match payload.get("error") {
+        Some(Value::String(text)) if !text.trim().is_empty() => Some(text.as_str()),
+        Some(error) => error
+            .get("message")
+            .and_then(Value::as_str)
+            .filter(|text| !text.trim().is_empty()),
+        None => None,
+    }
+}
+
+fn upstream_message(body: &str, payload: Option<&Value>) -> Option<String> {
+    if let Some(text) = payload.and_then(payload_message) {
+        return Some(text.to_string());
+    }
+    if let Ok(parsed) = serde_json::from_str::<Value>(body) {
+        if let Some(text) = payload_message(&parsed) {
+            return Some(text.to_string());
+        }
+    }
+    body.lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .map(str::to_string)
+}
+
+pub const MAX_CAUSE_CHARS: usize = 200;
+
+fn sanitize_cause(raw: &str) -> String {
+    raw.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(MAX_CAUSE_CHARS)
+        .collect()
+}
+
+pub fn failure_cause(err: &Error) -> String {
+    let raw = match err {
+        Error::Upstream {
+            provider,
+            status,
+            body,
+            payload,
+        } => {
+            let message =
+                upstream_message(body, payload.as_ref()).unwrap_or_else(|| "upstream error".into());
+            if provider.is_empty() {
+                format!("upstream {status}: {message}")
+            } else {
+                format!("upstream {status} from {provider}: {message}")
+            }
+        }
+        other => other.to_string(),
+    };
+    sanitize_cause(&raw)
+}
+
+pub fn failure_status(err: &Error) -> u16 {
+    match err {
+        Error::Upstream { status, .. } => *status,
+        Error::Timeout(_) | Error::Transport(_) => 0,
+        _ => err.upstream_status(),
     }
 }
 
@@ -236,6 +355,36 @@ mod tests {
         let cases = [
             (401, "", ErrorClass::Auth),
             (403, "", ErrorClass::Auth),
+            (
+                403,
+                r#"{"error":{"code":"FORBIDDEN","message":"Please subscribe to model in the API Key: cy-deepseek-v4.1-flash","type":"permission_error"}}"#,
+                ErrorClass::ModelAccess,
+            ),
+            (
+                401,
+                r#"{"error":{"message":"This key does not have access to model gpt-6"}}"#,
+                ErrorClass::ModelAccess,
+            ),
+            (
+                403,
+                r#"{"error":{"message":"Model is not available for your plan"}}"#,
+                ErrorClass::ModelAccess,
+            ),
+            (
+                403,
+                r#"{"error":{"message":"not allowed to use model"}}"#,
+                ErrorClass::ModelAccess,
+            ),
+            (
+                404,
+                r#"{"error":{"code":"model_not_found","message":"The model does not exist"}}"#,
+                ErrorClass::ModelAccess,
+            ),
+            (
+                403,
+                r#"{"error":{"message":"invalid api key","type":"authentication_error"}}"#,
+                ErrorClass::Auth,
+            ),
             (429, "", ErrorClass::RateLimit),
             (503, "", ErrorClass::Overload),
             (529, "", ErrorClass::Overload),
@@ -292,6 +441,49 @@ mod tests {
             }),
             ErrorClass::RateLimit
         );
+    }
+
+    #[test]
+    fn failure_cause_is_a_single_bounded_line() {
+        let long = format!("line one\nline two {}", "x".repeat(400));
+        let err = Error::Upstream {
+            provider: "vilao".into(),
+            status: 403,
+            body: long,
+            payload: None,
+        };
+        assert_eq!(
+            failure_cause(&err),
+            "upstream 403 from vilao: line one",
+            "only the first body line is kept"
+        );
+        assert_eq!(failure_status(&err), 403);
+
+        let long_line = format!("Please subscribe to model {}", "x".repeat(400));
+        let err = Error::Upstream {
+            provider: "vilao".into(),
+            status: 403,
+            body: long_line,
+            payload: None,
+        };
+        let cause = failure_cause(&err);
+        assert!(cause.starts_with("upstream 403 from vilao: Please subscribe to model "));
+        assert!(!cause.contains('\n'));
+        assert_eq!(cause.chars().count(), MAX_CAUSE_CHARS);
+
+        let payload = Error::Upstream {
+            provider: "vilao".into(),
+            status: 403,
+            body: "ignored".into(),
+            payload: Some(json!({
+                "error": { "message": "Please subscribe to model in the API Key: k" }
+            })),
+        };
+        assert_eq!(
+            failure_cause(&payload),
+            "upstream 403 from vilao: Please subscribe to model in the API Key: k"
+        );
+        assert_eq!(classify(&payload), ErrorClass::ModelAccess);
     }
 
     #[test]

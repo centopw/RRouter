@@ -3724,23 +3724,13 @@ fn first_frame_commits(
     }))
 }
 
-fn breaker_status(err: &Error) -> u16 {
-    match err.refusal() {
-        Some(refusal) => refusal.upstream_status(),
-        None => err.status(),
-    }
-}
-
 fn settle_verdict(
     verdict: &rrouter_router::StreamVerdict,
     result: &Result<rrouter_core::ChatResponse>,
 ) {
     match result {
         Ok(_) => verdict.ok(),
-        Err(err) => verdict.fail(
-            breaker_status(err),
-            crate::error::retry_after_secs(err).map(Duration::from_secs),
-        ),
+        Err(err) => verdict.fail_error(err),
     }
 }
 
@@ -5954,6 +5944,10 @@ fn classify_unrouted(err: &Error) -> &'static str {
             "rate_limited" => "rate_limited",
             _ => "governance",
         },
+        Error::Unavailable { code, .. } => match *code {
+            "all_candidates_unavailable" => "no_healthy_candidate",
+            _ => "upstream",
+        },
         Error::NoRoute { detail, .. } => {
             if detail.contains("no candidate was declared")
                 || detail.contains("no connection declares this model")
@@ -6208,7 +6202,7 @@ impl Wire {
                     Ok(None) => {}
                     Err(e) => {
                         self.failed = true;
-                        self.verdict.fail(breaker_status(&e), None);
+                        self.verdict.fail_error(&e);
                         self.pending.clear();
                         return Some(join(out, Bytes::from(error_frame(self.inbound, &e))));
                     }
@@ -6224,7 +6218,7 @@ impl Wire {
                 Ok(bytes) => out = Some(join(out, bytes)),
                 Err(e) => {
                     self.failed = true;
-                    self.verdict.fail(breaker_status(&e), None);
+                    self.verdict.fail_error(&e);
                     self.stream_redactor = None;
                     self.pending.clear();
                     return Some(join(out, Bytes::from(error_frame(self.inbound, &e))));
@@ -6261,10 +6255,7 @@ impl Wire {
     }
 
     fn close_with_error(&mut self, err: Error) -> Bytes {
-        self.verdict.fail(
-            breaker_status(&err),
-            crate::error::retry_after_secs(&err).map(Duration::from_secs),
-        );
+        self.verdict.fail_error(&err);
         self.terminal_error = Some((err.status(), err.to_string()));
         self.terminal_refusal = err.refusal();
         let tail = match self.flush_stream_tail_mode(true) {
