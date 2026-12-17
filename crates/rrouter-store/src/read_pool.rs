@@ -1,7 +1,7 @@
 use std::ffi::c_int;
 use std::ops::Deref;
 use std::path::Path;
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Once};
 use std::time::Duration;
 
@@ -47,6 +47,8 @@ pub(crate) struct ReadPool {
     idle: Mutex<Vec<Sql>>,
     ready: Condvar,
     size: usize,
+    in_flight: AtomicUsize,
+    peak_in_flight: AtomicUsize,
 }
 
 impl ReadPool {
@@ -60,11 +62,17 @@ impl ReadPool {
             idle: Mutex::new(conns),
             ready: Condvar::new(),
             size,
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
         }))
     }
 
     pub(crate) fn size(&self) -> usize {
         self.size
+    }
+
+    pub(crate) fn peak_in_flight(&self) -> usize {
+        self.peak_in_flight.load(Ordering::Relaxed)
     }
 
     #[cfg(test)]
@@ -78,6 +86,8 @@ impl ReadPool {
         let mut idle = self.idle.lock().unwrap_or_else(|p| p.into_inner());
         loop {
             if let Some(conn) = idle.pop() {
+                let in_flight = pool.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
+                pool.peak_in_flight.fetch_max(in_flight, Ordering::Relaxed);
                 return PooledReader {
                     pool,
                     conn: Some(conn),
@@ -103,6 +113,9 @@ impl Deref for PooledReader {
 
 impl Drop for PooledReader {
     fn drop(&mut self) {
+        if self.conn.is_some() {
+            self.pool.in_flight.fetch_sub(1, Ordering::Relaxed);
+        }
         if let Some(conn) = self.conn.take() {
             let mut idle = self.pool.idle.lock().unwrap_or_else(|p| p.into_inner());
             idle.push(conn);

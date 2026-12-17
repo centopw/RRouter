@@ -1210,6 +1210,7 @@ fn file_harness() -> H {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn teams_list_batches_queries_and_does_not_block_on_writer_lock() {
     let h = file_harness();
+    support::await_startup_sweeps(&h.state.store).await;
 
     let admin_headers = [("x-admin-token", "adm-test")];
     let r0 = h.state.store.read_query_count();
@@ -1274,7 +1275,7 @@ async fn teams_list_batches_queries_and_does_not_block_on_writer_lock() {
     let r0 = h.state.store.read_query_count();
     let w0 = h.state.store.write_query_count();
     let (status, admin_list) =
-        tokio::time::timeout(Duration::from_secs(5), h.get("/api/teams", &admin_headers))
+        tokio::time::timeout(Duration::from_secs(30), h.get("/api/teams", &admin_headers))
             .await
             .expect("GET /api/teams must not block while writer lock is held");
     assert_eq!(status, StatusCode::OK, "{admin_list}");

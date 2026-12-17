@@ -1,4 +1,5 @@
 use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
@@ -689,6 +690,8 @@ pub(crate) struct PgPool {
     idle: Mutex<Vec<PgWorker>>,
     ready: Condvar,
     size: usize,
+    in_flight: AtomicUsize,
+    peak_in_flight: AtomicUsize,
 }
 
 impl PgPool {
@@ -703,11 +706,17 @@ impl PgPool {
             idle: Mutex::new(conns),
             ready: Condvar::new(),
             size,
+            in_flight: AtomicUsize::new(0),
+            peak_in_flight: AtomicUsize::new(0),
         }))
     }
 
     pub(crate) fn size(&self) -> usize {
         self.size
+    }
+
+    pub(crate) fn peak_in_flight(&self) -> usize {
+        self.peak_in_flight.load(Ordering::Relaxed)
     }
 
     pub(crate) fn lease(self: &Arc<Self>) -> Result<PooledPg> {
@@ -733,6 +742,8 @@ impl PgPool {
                 }
             };
         }
+        let in_flight = pool.in_flight.fetch_add(1, Ordering::Relaxed) + 1;
+        pool.peak_in_flight.fetch_max(in_flight, Ordering::Relaxed);
         Ok(PooledPg {
             pool,
             conn: Some(conn),
@@ -761,6 +772,9 @@ impl DerefMut for PooledPg {
 
 impl Drop for PooledPg {
     fn drop(&mut self) {
+        if self.conn.is_some() {
+            self.pool.in_flight.fetch_sub(1, Ordering::Relaxed);
+        }
         if let Some(conn) = self.conn.take() {
             let mut idle = self.pool.idle.lock().unwrap_or_else(|p| p.into_inner());
             idle.push(conn);
