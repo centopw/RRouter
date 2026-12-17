@@ -1,4 +1,4 @@
-# 0104 — Model-scoped access cooldowns and explained cooldowns
+# 0105 — Model-scoped access cooldowns and explained cooldowns
 
 - **Status:** Accepted
 - **Date:** 2026-12-17
