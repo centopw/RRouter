@@ -839,6 +839,7 @@ fn file_harness() -> H {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn eval_endpoints_batch_counts_and_do_not_block_on_writer_lock() {
     let h = file_harness();
+    support::await_startup_sweeps(&h.state.store).await;
     let admin_headers = [("x-admin-token", "adm-test")];
 
     let r0 = h.state.store.read_query_count();

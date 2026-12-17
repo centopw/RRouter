@@ -35,6 +35,7 @@ impl Drop for TempDir {
 }
 
 const SEED_CONNECTION: &str = "8c9f0f2e-4a1b-4c3d-9e8f-1a2b3c4d5e6f";
+const OVERLAP_ROWS: u64 = 20_000;
 
 static RT: LazyLock<Runtime> = LazyLock::new(|| {
     tokio::runtime::Builder::new_multi_thread()
@@ -158,8 +159,7 @@ fn reads_observe_committed_writes() {
     );
 }
 
-fn elapsed_for(store: &Store, key_id: Uuid, tasks: usize) -> Duration {
-    let start = Instant::now();
+fn spend_burst(store: &Store, key_id: Uuid, tasks: usize) {
     rt().block_on(async {
         let mut handles = Vec::with_capacity(tasks);
         for _ in 0..tasks {
@@ -172,14 +172,6 @@ fn elapsed_for(store: &Store, key_id: Uuid, tasks: usize) -> Duration {
             handle.await.expect("join");
         }
     });
-    start.elapsed()
-}
-
-fn best_elapsed(store: &Store, key_id: Uuid, tasks: usize, rounds: usize) -> Duration {
-    (0..rounds)
-        .map(|_| elapsed_for(store, key_id, tasks))
-        .min()
-        .expect("at least one round")
 }
 
 #[test]
@@ -197,21 +189,28 @@ fn concurrent_reads_overlap_across_the_pool() {
     let (_, serial_key) = rt()
         .block_on(serial.create_api_key(Some("serial")))
         .expect("key");
-    seed_usage(&pooled_dir.db(), pooled_key.id, 120_000);
-    seed_usage(&serial_dir.db(), serial_key.id, 120_000);
+    seed_usage(&pooled_dir.db(), pooled_key.id, OVERLAP_ROWS);
+    seed_usage(&serial_dir.db(), serial_key.id, OVERLAP_ROWS);
 
     rt().block_on(pooled.api_key_spend(pooled_key.id, None))
         .expect("warm pooled");
     rt().block_on(serial.api_key_spend(serial_key.id, None))
         .expect("warm serial");
 
-    let pooled_four = best_elapsed(&pooled, pooled_key.id, 4, 3);
-    let serial_four = best_elapsed(&serial, serial_key.id, 4, 3);
+    for _ in 0..5 {
+        spend_burst(&pooled, pooled_key.id, 4);
+        spend_burst(&serial, serial_key.id, 4);
+    }
 
+    assert_eq!(
+        serial.read_peak_in_flight(),
+        1,
+        "one-connection store must never have two reads in flight"
+    );
     assert!(
-        pooled_four * 4 < serial_four * 3,
-        "four reads did not overlap on a four-connection pool: {pooled_four:?} vs \
-         one-connection {serial_four:?}"
+        pooled.read_peak_in_flight() >= 2,
+        "four reads never overlapped on a four-connection pool: peak {} in flight",
+        pooled.read_peak_in_flight()
     );
 }
 
@@ -445,8 +444,7 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
     );
 }
 
-fn analytics_elapsed_for(store: &Store, tasks: usize) -> Duration {
-    let start = Instant::now();
+fn analytics_burst(store: &Store, tasks: usize) {
     rt().block_on(async {
         let mut handles = Vec::with_capacity(tasks);
         for _ in 0..tasks {
@@ -467,14 +465,6 @@ fn analytics_elapsed_for(store: &Store, tasks: usize) -> Duration {
             handle.await.expect("join");
         }
     });
-    start.elapsed()
-}
-
-fn best_analytics_elapsed(store: &Store, tasks: usize, rounds: usize) -> Duration {
-    (0..rounds)
-        .map(|_| analytics_elapsed_for(store, tasks))
-        .min()
-        .expect("at least one round")
 }
 
 #[test]
@@ -492,21 +482,28 @@ fn usage_analytics_reads_overlap_across_the_pool() {
     let (_, serial_key) = rt()
         .block_on(serial.create_api_key(Some("serial")))
         .expect("key");
-    seed_usage(&pooled_dir.db(), pooled_key.id, 120_000);
-    seed_usage(&serial_dir.db(), serial_key.id, 120_000);
+    seed_usage(&pooled_dir.db(), pooled_key.id, OVERLAP_ROWS);
+    seed_usage(&serial_dir.db(), serial_key.id, OVERLAP_ROWS);
 
     rt().block_on(pooled.usage_summary(None))
         .expect("warm pooled");
     rt().block_on(serial.usage_summary(None))
         .expect("warm serial");
 
-    let pooled_four = best_analytics_elapsed(&pooled, 4, 3);
-    let serial_four = best_analytics_elapsed(&serial, 4, 3);
+    for _ in 0..5 {
+        analytics_burst(&pooled, 4);
+        analytics_burst(&serial, 4);
+    }
 
+    assert_eq!(
+        serial.read_peak_in_flight(),
+        1,
+        "one-connection store must never have two analytics reads in flight"
+    );
     assert!(
-        pooled_four * 4 < serial_four * 3,
-        "four usage analytics reads did not overlap on a four-connection pool: {pooled_four:?} vs \
-         one-connection {serial_four:?}"
+        pooled.read_peak_in_flight() >= 2,
+        "four usage analytics reads never overlapped on a four-connection pool: peak {} in flight",
+        pooled.read_peak_in_flight()
     );
 }
 

@@ -40,7 +40,7 @@ jobs:
       - name: Registry and manifest tests
         if: always()
         run: |
-          cargo test -p rrouter-auth --test manifests
+          cargo test -p rrouter-auth --test integration manifests::
           cargo test -p rrouter-auth registry::tests
           cargo test -p rrouter-router catalog::tests
 
@@ -48,7 +48,7 @@ jobs:
       # never open a second report.
       - name: Track the failure in one issue
         if: failure()
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const title = 'Upstream validation failed';
@@ -84,7 +84,7 @@ jobs:
       # Recovery is part of the report: an issue left open after a green run is noise.
       - name: Close the tracking issue after a green run
         if: success()
-        uses: actions/github-script@v7
+        uses: actions/github-script@v8
         with:
           script: |
             const title = 'Upstream validation failed';
