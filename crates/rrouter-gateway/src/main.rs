@@ -794,6 +794,7 @@ async fn serve(
     );
 
     let stop = Arc::new(tokio::sync::Notify::new());
+    let (shutdown_tx, shutdown_rx) = tokio::sync::watch::channel(false);
     let mut webhooks = rrouter_gateway::webhooks::spawn_with_coord(
         Arc::clone(&state.store),
         state.http.clone(),
@@ -804,6 +805,7 @@ async fn serve(
         let stop = Arc::clone(&stop);
         async move {
             shutdown_signal().await;
+            let _ = shutdown_tx.send(true);
             stop.notify_one();
             stop.notify_waiters();
         }
@@ -813,7 +815,8 @@ async fn serve(
         listener,
         app(Arc::clone(&state)),
         header_timeout,
-        Arc::clone(&stop),
+        config.shutdown_grace_secs,
+        shutdown_rx.clone(),
     ));
 
     let watchers = tokio::spawn(graceful);
@@ -825,7 +828,7 @@ async fn serve(
                 Err(e) => Err(format!("connection loop: {e}")),
             }
         },
-        Arc::clone(&stop),
+        shutdown_rx,
         config.shutdown_grace_secs,
     )
     .await;
@@ -854,9 +857,20 @@ async fn serve(
     Ok(())
 }
 
+async fn wait_for_shutdown(stop: &mut tokio::sync::watch::Receiver<bool>) {
+    if *stop.borrow_and_update() {
+        return;
+    }
+    while stop.changed().await.is_ok() {
+        if *stop.borrow_and_update() {
+            return;
+        }
+    }
+}
+
 async fn serve_until_shutdown<F, E>(
     server: F,
-    stop: Arc<tokio::sync::Notify>,
+    mut stop: tokio::sync::watch::Receiver<bool>,
     grace_secs: u64,
 ) -> std::result::Result<(), E>
 where
@@ -869,7 +883,7 @@ where
     }
     tokio::select! {
         result = &mut server => result,
-        () = stop.notified() => {
+        () = wait_for_shutdown(&mut stop) => {
             match tokio::time::timeout(Duration::from_secs(grace_secs), &mut server).await {
                 Ok(result) => result,
                 Err(_) => {
@@ -913,12 +927,11 @@ mod tests {
 
     #[tokio::test]
     async fn grace_starts_at_the_signal_not_at_startup() {
-        let stop = Arc::new(tokio::sync::Notify::new());
-        let waiter = Arc::clone(&stop);
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let handle = tokio::spawn(async move {
             serve_until_shutdown(
                 std::future::pending::<Result<(), &'static str>>(),
-                waiter,
+                stop_rx,
                 1,
             )
             .await
@@ -930,7 +943,7 @@ mod tests {
             "no signal yet: the server must keep running"
         );
 
-        stop.notify_one();
+        stop_tx.send(true).expect("send stop");
         let result = tokio::time::timeout(Duration::from_secs(3), handle)
             .await
             .expect("the drain is bounded by the grace period")
@@ -940,11 +953,28 @@ mod tests {
 
     #[tokio::test]
     async fn a_finished_server_exits_without_waiting() {
-        let stop = Arc::new(tokio::sync::Notify::new());
+        let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
         let started = Instant::now();
-        serve_until_shutdown(async { Ok::<(), &'static str>(()) }, stop, 30)
+        serve_until_shutdown(async { Ok::<(), &'static str>(()) }, stop_rx, 30)
             .await
             .expect("no error");
         assert!(started.elapsed() < Duration::from_secs(5));
+    }
+
+    #[tokio::test]
+    async fn pre_signaled_shutdown_is_not_missed() {
+        let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        stop_tx.send(true).expect("send stop");
+        let result = tokio::time::timeout(
+            Duration::from_secs(3),
+            serve_until_shutdown(
+                std::future::pending::<Result<(), &'static str>>(),
+                stop_rx,
+                1,
+            ),
+        )
+        .await
+        .expect("pre-signaled shutdown must trigger grace period immediately");
+        assert!(result.is_ok());
     }
 }
