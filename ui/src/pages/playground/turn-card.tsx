@@ -229,9 +229,6 @@ export const STATUS_LABEL: Record<TurnStatus, string> = {
   error: "failed",
 };
 
-const KBD_CLASS =
-  "rounded border border-bgw-border bg-bgw-surface px-1 py-0.5 font-sans text-caption text-bgw-muted";
-
 export function TurnCard({ turn }: { turn: Turn }) {
   const [rawOpen, setRawOpen] = useState(false);
   const [reasoningToggled, setReasoningToggled] = useState<boolean | null>(null);
@@ -513,32 +510,29 @@ export function EmptyPlayground({
     "Draft a one-paragraph changelog for a retry policy.",
   ];
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-6 pb-8 pt-6 text-center">
+    <div className="flex flex-1 flex-col items-center justify-center gap-3.5 py-3 text-center">
       <div>
-        <Heading level={2} className="text-title font-semibold tracking-[-0.02em] text-bgw-ink">
+        <Heading level={2} className="text-base font-semibold tracking-[-0.01em] text-bgw-ink">
           What do you want to test?
         </Heading>
-        <p className="mx-auto mt-2 max-w-[46ch] text-body leading-relaxed text-bgw-muted">
+        <p className="mx-auto mt-1 max-w-[48ch] text-small leading-relaxed text-bgw-muted">
           {model
             ? `Messages go to ${model} through the real gateway. Nothing is simulated.`
-            : "Pick a model in Parameters, then send a message to see the real reply stream."}
+            : "Pick a model in the target picker above, then send a message to see the real reply stream."}
         </p>
       </div>
-      <div className="grid w-full max-w-[560px] gap-2 min-[640px]:grid-cols-2">
+      <div className="grid w-full max-w-[540px] gap-1.5 min-[560px]:grid-cols-2">
         {prompts.map((prompt) => (
           <button
             key={prompt}
             type="button"
             onClick={() => onPick(prompt)}
-            className="rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-left text-small leading-relaxed text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-elevated"
+            className="rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2 text-left text-caption leading-snug text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
             {prompt}
           </button>
         ))}
       </div>
-      <p className="text-caption text-bgw-muted">
-        <kbd className={KBD_CLASS}>⌘↵</kbd> send · <kbd className={KBD_CLASS}>Esc</kbd> stop a stream
-      </p>
     </div>
   );
 }
