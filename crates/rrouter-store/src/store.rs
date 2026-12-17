@@ -1390,6 +1390,15 @@ impl Store {
         self.read_queries.load(Ordering::Relaxed)
     }
 
+    pub fn read_peak_in_flight(&self) -> usize {
+        match &self.inner {
+            StoreInner::Sqlite { readers, .. } => {
+                readers.as_ref().map_or(0, |pool| pool.peak_in_flight())
+            }
+            StoreInner::Postgres { pool } => pool.peak_in_flight(),
+        }
+    }
+
     pub fn write_query_count(&self) -> u64 {
         self.write_queries.load(Ordering::Relaxed)
     }

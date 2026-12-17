@@ -12,6 +12,24 @@ pub async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
     SETTINGS_LOCK.lock().await
 }
 
+pub async fn await_startup_sweeps(store: &rrouter_store::Store) {
+    const SWEEPS: u64 = 3;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let recorded = store.write_query_count();
+        if recorded >= SWEEPS {
+            return;
+        }
+        if std::time::Instant::now() >= deadline {
+            panic!(
+                "startup sweeps (evals, probes, doctor fail_orphan_runs) recorded {recorded} of \
+                 {SWEEPS} writes; the writer queue never observed all three"
+            );
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+}
+
 pub fn temp_path(tag: &str) -> PathBuf {
     std::env::temp_dir().join(format!("rrouter-{tag}-{}", uuid::Uuid::new_v4()))
 }
