@@ -982,6 +982,9 @@ async fn send_special(
     let url = rrouter_auth::with_query(&url, spec);
     let mut wire = body.clone();
     wire["model"] = Value::String(candidate.model.clone());
+    if kind.dialect() == Dialect::AnthropicMessages {
+        drop_unsupported_sampling(&candidate.provider, &candidate.model, &mut wire);
+    }
     let resp = state
         .http_for(&creds)?
         .post(&url)
@@ -3433,7 +3436,7 @@ fn affinity_of(req: &ChatRequest) -> u64 {
     hasher.finish()
 }
 
-fn drop_unsupported_sampling(provider: &str, body: &mut Value) {
+fn drop_unsupported_sampling(provider: &str, model: &str, body: &mut Value) {
     let thinking = body
         .get("thinking")
         .and_then(Value::as_object)
@@ -3450,12 +3453,16 @@ fn drop_unsupported_sampling(provider: &str, body: &mut Value) {
             .and_then(|config| config.get("effort"))
             .is_some();
     let claude_thinking = matches!(provider, "anthropic" | "claude") && (thinking || effort);
-    if provider != "codex" && !claude_thinking {
+    let claude_sampling = rrouter_translate::anthropic::claude_sampling_removed(model);
+    if provider != "codex" && !claude_thinking && !claude_sampling {
         return;
     }
     if let Some(obj) = body.as_object_mut() {
         obj.remove("temperature");
         obj.remove("top_p");
+        if claude_thinking || claude_sampling {
+            obj.remove("top_k");
+        }
     }
 }
 
@@ -4413,7 +4420,7 @@ impl Attempt<'_> {
                 .with_auto_cache(false);
             rrouter_translate::build_request_with(dialect, &request, self.upstream_stream, &wire)?
         };
-        drop_unsupported_sampling(&candidate.provider, &mut body);
+        drop_unsupported_sampling(&candidate.provider, &candidate.model, &mut body);
         let mut extra_beta = None;
         if dialect == Dialect::AnthropicMessages {
             crate::claude_code::inject_identity(self.provider(candidate)?, &mut body);
@@ -7573,7 +7580,7 @@ mod tests {
             "temperature": 0.2,
             "top_p": 0.9,
         });
-        drop_unsupported_sampling("claude", &mut body);
+        drop_unsupported_sampling("claude", "claude-sonnet-4-6", &mut body);
         assert!(body.get("temperature").is_none());
         assert!(body.get("top_p").is_none());
 
@@ -7581,14 +7588,14 @@ mod tests {
             "thinking": {"type": "disabled"},
             "temperature": 0.2,
         });
-        drop_unsupported_sampling("claude", &mut disabled);
+        drop_unsupported_sampling("claude", "claude-sonnet-4-6", &mut disabled);
         assert_eq!(disabled["temperature"], 0.2);
 
         let mut effort = serde_json::json!({
             "output_config": {"effort": "high"},
             "temperature": 0.2,
         });
-        drop_unsupported_sampling("claude", &mut effort);
+        drop_unsupported_sampling("claude", "claude-sonnet-4-6", &mut effort);
         assert!(effort.get("temperature").is_none());
     }
 

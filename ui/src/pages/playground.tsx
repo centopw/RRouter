@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Code, Trash } from "@phosphor-icons/react";
-import { Button, ErrorNote, Toggle, useCopy } from "../components/ui";
+import { Button, ErrorNote, Segmented, Toggle, useCopy } from "../components/ui";
 import { Heading } from "../components/atoms";
 import { EffortPicker } from "../components/effort-picker";
 import { ModelSelect } from "../components/model-select";
 import { findModelRef } from "../lib/model-ref";
 import { useModels, usePlaygroundKey, useSystem, useTemplates } from "../lib/queries";
+import { Composer } from "./playground/composer";
 import {
-  Composer,
+  DIALECTS,
   ENDPOINTS,
   MAX_OUTPUT_TOKENS,
   buildWireRequest,
   describeTemperature,
   parseTemperature,
   type Dialect,
-} from "./playground/composer";
+} from "./playground/request";
 import {
   EmptyPlayground,
   TurnCard,
@@ -49,9 +50,10 @@ export default function Playground() {
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [temp, setTemp] = useState("1");
-  const [temperatureOn, setTemperatureOn] = useState(() => !/claude/i.test(model));
+  const [temperatureOn, setTemperatureOn] = useState(false);
   const [maxTokens, setMaxTokens] = useState(MAX_OUTPUT_TOKENS);
   const [topP, setTopP] = useState("1");
+  const [topPOn, setTopPOn] = useState(false);
   const [stream, setStream] = useState(true);
   const [effort, setEffort] = useState("");
   const [draft, setDraft] = useState("");
@@ -143,10 +145,6 @@ export default function Playground() {
   }, [temp, tempInfo.max]);
 
   useEffect(() => {
-    setTemperatureOn(!/claude/i.test(model));
-  }, [model]);
-
-  useEffect(() => {
     if (!streaming) return;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") abortRef.current?.abort();
@@ -211,7 +209,7 @@ export default function Playground() {
       effort,
       authKey: apiKey.trim(),
       maxTokens,
-      topP: Number.parseFloat(topP),
+      topP: topPOn && tempInfo.supported ? Number.parseFloat(topP) : undefined,
       stream,
     });
 
@@ -412,22 +410,19 @@ export default function Playground() {
     ...(dialect === "messages" ? [shellQuote("anthropic-version: 2023-06-01")] : []),
     shellQuote("x-rrouter-playground: 1"),
   ];
-  const curlMessages = systemPrompt.trim()
-    ? [{ role: "system", content: systemPrompt.trim() }, { role: "user", content: draft }]
-    : [{ role: "user", content: draft }];
-  const curlBody = {
+  const curlBody = buildWireRequest({
+    dialect,
     model: model || "<model>",
+    text: draft,
+    turns: [],
+    systemText: systemPrompt.trim(),
+    temperature: temperatureOn && tempInfo.supported ? temperature : undefined,
+    effort,
+    authKey: "",
+    maxTokens,
+    topP: topPOn && tempInfo.supported ? topPValue : undefined,
     stream,
-    ...(temperatureOn ? { temperature } : {}),
-    max_tokens: maxTokens,
-    top_p: topPValue,
-    ...(dialect === "messages"
-      ? {
-          messages: [{ role: "user", content: draft }],
-          ...(systemPrompt.trim() ? { system: systemPrompt.trim() } : {}),
-        }
-      : { messages: curlMessages }),
-  };
+  }).wire;
   const curlCommand = [
     `curl -sS ${shellQuote(`${window.location.origin}${ENDPOINTS[dialect]}`)}`,
     ...curlHeaders.map((header) => `  -H ${header}`),
@@ -435,7 +430,7 @@ export default function Playground() {
   ].join(" \\\n");
 
   return (
-    <div className="flex w-full flex-col gap-4 lg:h-[calc(100vh-14.5rem)] lg:min-h-[560px]">
+    <div className="flex w-full flex-col gap-3 lg:h-[calc(100dvh-15.5rem)] lg:min-h-[440px]">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Heading level={1} className="text-title font-bold tracking-tight text-bgw-ink">
@@ -488,9 +483,9 @@ export default function Playground() {
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-        <section className="flex min-h-0 flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border bg-bgw-elevated px-5 py-3.5">
+      <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-4 lg:grid-cols-12 lg:items-stretch">
+        <section className="flex h-[calc(100dvh-18rem)] min-h-[380px] min-w-0 flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8 lg:h-auto lg:min-h-0">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border bg-bgw-elevated px-4 py-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <span className="shrink-0 text-xs font-medium text-bgw-muted">Target:</span>
               <div className="min-w-0 max-w-[280px] flex-1">
@@ -518,11 +513,11 @@ export default function Playground() {
             </span>
           </div>
 
-          <div className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden">
+          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
             <div
               ref={transcriptRef}
               onScroll={handleTranscriptScroll}
-              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-5"
+              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 sm:p-5"
             >
               {turns.length === 0 ? (
                 <EmptyPlayground model={modelLabel} onPick={setDraft} />
@@ -557,8 +552,6 @@ export default function Playground() {
             mandatory={mandatory}
             dialect={dialect}
             onDialectChange={setDialect}
-            temp={temp}
-            temperatureMax={tempInfo.max}
             systemPrompt={systemPrompt}
             onSystemPromptChange={setSystemPrompt}
             activeTemplateId={activeTemplateId}
@@ -574,129 +567,180 @@ export default function Playground() {
           />
         </section>
 
-        <aside className="flex flex-col justify-between gap-5 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-4">
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center justify-between">
+        <aside className="flex min-w-0 flex-col gap-3 self-start rounded-2xl border border-bgw-border bg-bgw-surface p-4 lg:col-span-4 lg:max-h-full lg:overflow-y-auto">
+          <div className="flex items-center justify-between gap-2">
+            <div>
               <h2 className="text-sm font-bold text-bgw-ink">Parameters</h2>
-              <button
-                type="button"
-                onClick={() => {
-                  setTemp("1");
-                  setTemperatureOn(!/claude/i.test(model));
-                  setMaxTokens(MAX_OUTPUT_TOKENS);
-                  setTopP("1");
-                  setStream(true);
-                }}
-                className="text-xs font-medium text-bgw-primary hover:underline"
-              >
-                Reset
-              </button>
+              <p className="text-[11px] text-bgw-muted">
+                Sampling is omitted from the request and cURL until enabled.
+              </p>
             </div>
-
-            <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="flex items-center gap-2 font-medium text-bgw-muted">
-                  Temperature
-                  <Toggle
-                    checked={temperatureOn}
-                    onChange={setTemperatureOn}
-                    label="send temperature"
-                    size="sm"
-                    disabled={!tempInfo.supported}
-                  />
-                </span>
-                <span
-                  className={
-                    temperatureOn
-                      ? "font-mono font-semibold tabular-nums text-bgw-ink"
-                      : "font-mono font-semibold tabular-nums text-bgw-muted"
-                  }
-                >
-                  {temperatureOn ? temperature.toFixed(2) : "Omitted"}
-                </span>
-              </div>
-              <input
-                type="range"
-                min={0}
-                max={tempInfo.max}
-                step={0.05}
-                value={temperature}
-                disabled={!temperatureOn || !tempInfo.supported}
-                onChange={(event) => setTemp(event.target.value)}
-                aria-label="temperature"
-                className="w-full accent-[var(--color-accent)] disabled:opacity-40"
-              />
-              <span className="text-[11px] text-bgw-muted">
-                {!temperatureOn
-                  ? "Omitted from the request and the cURL export."
-                  : (tempInfo.hint ?? (tempInfo.supported ? "Lower is more deterministic." : "Unsupported for this model."))}
-              </span>
-            </div>
-
-            <label className="flex flex-col gap-1.5">
-              <span className="flex items-center justify-between text-xs">
-                <span className="font-medium text-bgw-muted">Max Output Tokens</span>
-                <span className="font-mono font-semibold tabular-nums text-bgw-ink">
-                  {maxTokens.toLocaleString()}
-                </span>
-              </span>
-              <input
-                type="range"
-                min={256}
-                max={MAX_OUTPUT_TOKENS}
-                step={256}
-                value={maxTokens}
-                onChange={(event) => setMaxTokens(Number(event.target.value))}
-                aria-label="max output tokens"
-                className="w-full accent-[var(--color-accent)]"
-              />
-              <span className="text-[11px] text-bgw-muted">Capped at {MAX_OUTPUT_TOKENS.toLocaleString()} for the playground.</span>
-            </label>
-
-            <label className="flex flex-col gap-1.5">
-              <span className="flex items-center justify-between text-xs">
-                <span className="font-medium text-bgw-muted">Top-P</span>
-                <span className="font-mono font-semibold tabular-nums text-bgw-ink">
-                  {topPValue.toFixed(2)}
-                </span>
-              </span>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.05}
-                value={topP}
-                onChange={(event) => setTopP(event.target.value)}
-                aria-label="top p"
-                className="w-full accent-[var(--color-accent)]"
-              />
-              <span className="text-[11px] text-bgw-muted">Nucleus sampling cutoff.</span>
-            </label>
-
-            <div className="flex items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-              <div>
-                <div className="text-xs font-semibold text-bgw-ink">Stream</div>
-                <div className="text-[11px] text-bgw-muted">SSE frames, live tokens</div>
-              </div>
-              <Toggle checked={stream} onChange={setStream} label="stream responses" size="sm" />
-            </div>
-          </div>
-
-          <div className="flex flex-col gap-1.5">
             <button
               type="button"
-              onClick={() => copyCurl(curlCommand)}
-              className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
+              onClick={() => {
+                setTemp("1");
+                setTemperatureOn(false);
+                setMaxTokens(MAX_OUTPUT_TOKENS);
+                setTopP("1");
+                setTopPOn(false);
+                setStream(true);
+              }}
+              className="text-xs font-medium text-bgw-primary hover:underline"
             >
-              <Code size={14} aria-hidden />
-              {copiedCurl !== null ? "Copied cURL" : "Export as cURL"}
+              Reset
             </button>
-            <span className="text-center font-mono text-[10px] text-bgw-muted">
-              {ENDPOINTS[dialect]}
-            </span>
           </div>
+
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-bgw-muted">Endpoint</span>
+            <Segmented
+              options={DIALECTS}
+              value={dialect}
+              onChange={setDialect}
+              ariaLabel="endpoint dialect"
+            />
+          </div>
+
+          <SamplingControl
+            label="Temperature"
+            toggleLabel="send temperature"
+            enabled={temperatureOn}
+            onEnabledChange={setTemperatureOn}
+            disabled={!tempInfo.supported}
+            valueText={temperature.toFixed(2)}
+            hint={
+              tempInfo.hint ?? (tempInfo.supported ? "Lower is more deterministic." : "Unsupported for this model.")
+            }
+            min={0}
+            max={tempInfo.max}
+            step={0.05}
+            value={temp}
+            onChange={setTemp}
+          />
+
+          <SamplingControl
+            label="Top-P"
+            toggleLabel="send top p"
+            enabled={topPOn}
+            onEnabledChange={setTopPOn}
+            disabled={!tempInfo.supported}
+            valueText={topPValue.toFixed(2)}
+            hint="Nucleus sampling cutoff."
+            min={0}
+            max={1}
+            step={0.05}
+            value={topP}
+            onChange={setTopP}
+          />
+
+          <label className="flex flex-col gap-1">
+            <span className="flex items-center justify-between text-xs">
+              <span className="font-medium text-bgw-muted">Max Output Tokens</span>
+              <span className="font-mono font-semibold tabular-nums text-bgw-ink">
+                {maxTokens.toLocaleString()}
+              </span>
+            </span>
+            <input
+              type="range"
+              min={256}
+              max={MAX_OUTPUT_TOKENS}
+              step={256}
+              value={maxTokens}
+              onChange={(event) => setMaxTokens(Number(event.target.value))}
+              aria-label="max output tokens"
+              className="w-full accent-[var(--color-accent)]"
+            />
+            <span className="text-[11px] text-bgw-muted">
+              Capped at {MAX_OUTPUT_TOKENS.toLocaleString()} for the playground.
+            </span>
+          </label>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-1.5">
+            <div>
+              <div className="text-xs font-semibold text-bgw-ink">Stream</div>
+              <div className="text-[11px] text-bgw-muted">SSE frames, live tokens</div>
+            </div>
+            <Toggle checked={stream} onChange={setStream} label="stream responses" size="sm" />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => copyCurl(curlCommand)}
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          >
+            <Code size={14} aria-hidden />
+            {copiedCurl !== null ? "Copied cURL" : "Export as cURL"}
+          </button>
         </aside>
       </div>
+    </div>
+  );
+}
+
+function SamplingControl({
+  label,
+  toggleLabel,
+  enabled,
+  onEnabledChange,
+  disabled,
+  valueText,
+  hint,
+  min,
+  max,
+  step,
+  value,
+  onChange,
+}: {
+  label: string;
+  toggleLabel: string;
+  enabled: boolean;
+  onEnabledChange: (next: boolean) => void;
+  disabled: boolean;
+  valueText: string;
+  hint: string;
+  min: number;
+  max: number;
+  step: number;
+  value: string;
+  onChange: (next: string) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-1">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className="flex items-center gap-2 font-medium text-bgw-muted">
+          {label}
+          <Toggle
+            checked={enabled}
+            onChange={onEnabledChange}
+            label={toggleLabel}
+            size="sm"
+            disabled={disabled}
+          />
+        </span>
+        <span
+          className={
+            enabled
+              ? "font-mono font-semibold tabular-nums text-bgw-ink"
+              : "font-mono font-semibold tabular-nums text-bgw-muted"
+          }
+        >
+          {enabled ? valueText : "Omitted"}
+        </span>
+      </div>
+      <input
+        type="range"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={!enabled || disabled}
+        onChange={(event) => onChange(event.target.value)}
+        aria-label={label.toLowerCase()}
+        className="w-full accent-[var(--color-accent)] disabled:opacity-40"
+      />
+      {enabled ? (
+        <span className="text-[11px] leading-snug text-bgw-muted">{hint}</span>
+      ) : null}
     </div>
   );
 }

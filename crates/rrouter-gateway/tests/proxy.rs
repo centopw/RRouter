@@ -1301,6 +1301,135 @@ async fn anthropic_non_streaming_round_trip() {
     assert_eq!(seen[0]["system"][1]["text"], "be terse");
 }
 
+#[tokio::test]
+async fn newer_claude_models_drop_sampling_controls() {
+    let reply = MockReply::Json(
+        200,
+        json!({
+            "id": "msg_sampling",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-opus-4-7",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 3, "output_tokens": 1}
+        }),
+    );
+    let mock = Mock::start(vec![reply]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let body = json!({
+        "model": "claude/claude-opus-4-7",
+        "max_tokens": 64,
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "top_k": 40,
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let (status, out) = h.post("/v1/messages", body).await;
+    assert_eq!(status, StatusCode::OK, "body: {out}");
+    let seen = mock.seen();
+    assert_eq!(seen[0]["model"], "claude-opus-4-7");
+    assert!(seen[0].get("temperature").is_none(), "{seen:?}");
+    assert!(seen[0].get("top_p").is_none(), "{seen:?}");
+    assert!(seen[0].get("top_k").is_none(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn older_claude_models_keep_sampling_controls_in_passthrough() {
+    let reply = MockReply::Json(
+        200,
+        json!({
+            "id": "msg_sampling_old",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-4-6",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 3, "output_tokens": 1}
+        }),
+    );
+    let mock = Mock::start(vec![reply]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let body = json!({
+        "model": "claude/claude-sonnet-4-6",
+        "max_tokens": 64,
+        "temperature": 0.3,
+        "top_p": 0.8,
+        "top_k": 20,
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let (status, out) = h.post("/v1/messages", body).await;
+    assert_eq!(status, StatusCode::OK, "body: {out}");
+    let seen = mock.seen();
+    assert_eq!(seen[0]["model"], "claude-sonnet-4-6");
+    assert_eq!(seen[0]["temperature"], 0.3, "{seen:?}");
+    assert_eq!(seen[0]["top_p"], 0.8, "{seen:?}");
+    assert_eq!(seen[0]["top_k"], 20, "{seen:?}");
+}
+
+#[tokio::test]
+async fn newer_claude_models_drop_sampling_controls_after_translation() {
+    let reply = MockReply::Json(
+        200,
+        json!({
+            "id": "msg_translated",
+            "type": "message",
+            "role": "assistant",
+            "model": "claude-sonnet-5",
+            "content": [{"type": "text", "text": "ok"}],
+            "stop_reason": "end_turn",
+            "usage": {"input_tokens": 3, "output_tokens": 1}
+        }),
+    );
+    let mock = Mock::start(vec![reply]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let body = json!({
+        "model": "claude/claude-sonnet-5",
+        "max_tokens": 64,
+        "temperature": 1.0,
+        "top_p": 1.0,
+        "messages": [{"role": "user", "content": "hi"}]
+    });
+    let (status, out) = h.post("/v1/chat/completions", body).await;
+    assert_eq!(status, StatusCode::OK, "body: {out}");
+    let seen = mock.seen();
+    assert_eq!(seen[0]["model"], "claude-sonnet-5");
+    assert!(seen[0].get("temperature").is_none(), "{seen:?}");
+    assert!(seen[0].get("top_p").is_none(), "{seen:?}");
+}
+
+#[tokio::test]
+async fn count_tokens_drops_sampling_for_newer_claude_models() {
+    let mock = Mock::start(vec![MockReply::Json(200, json!({"input_tokens": 7}))]).await;
+    let h = harness(false);
+    h.connect("claude", &mock).await;
+
+    let (status, body) = h
+        .post(
+            "/v1/messages/count_tokens",
+            json!({
+                "model": "claude/claude-opus-4-7",
+                "temperature": 1.0,
+                "top_p": 1.0,
+                "top_k": 40,
+                "messages": [{"role": "user", "content": "hello"}]
+            }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "body: {body}");
+    let seen = mock.seen();
+    assert_eq!(seen[0]["model"], "claude-opus-4-7");
+    assert!(seen[0].get("temperature").is_none(), "{seen:?}");
+    assert!(seen[0].get("top_p").is_none(), "{seen:?}");
+    assert!(seen[0].get("top_k").is_none(), "{seen:?}");
+}
+
 fn claude_request(stream: bool) -> Value {
     json!({
         "model": "claude/sonnet-4-5",
