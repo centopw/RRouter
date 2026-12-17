@@ -104,4 +104,7 @@ field.
 
 Send `temperature` only when the target model accepts it. Some providers reject it
 outright (ChatGPT-backed Codex accounts do; RRouter already strips temperature/top_p for
-that provider). A missing temperature is sent as absent, never as `0`.
+that provider). RRouter also strips `temperature`, `top_p` and `top_k` for Claude models
+except the older allowlist (Opus/Sonnet 4.6 and below, Haiku 4.5 and below, Claude 3.x),
+keyed on the resolved upstream model id — see ADR 0104. A missing temperature is sent as
+absent, never as `0`.

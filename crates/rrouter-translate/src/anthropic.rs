@@ -208,6 +208,66 @@ fn parse_tool_choice(body: &Value) -> Option<ToolChoice> {
     }
 }
 
+enum ClaudeFamily {
+    Opus,
+    Sonnet,
+    Haiku,
+    Fable,
+    Mythos,
+    Unknown,
+}
+
+fn claude_family(model: &str) -> Option<(ClaudeFamily, u32, u32)> {
+    let lower = model.to_ascii_lowercase();
+    let rest = match lower.find("claude") {
+        Some(index) => &lower[index + "claude".len()..],
+        None => {
+            let first = lower.split(['-', '/', '_', '.']).next().unwrap_or("");
+            match first {
+                "opus" | "sonnet" | "haiku" | "fable" | "mythos" => lower.as_str(),
+                _ => return None,
+            }
+        }
+    };
+    let normalized: String = rest
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect();
+    let tokens: Vec<&str> = normalized
+        .split('-')
+        .filter(|token| !token.is_empty())
+        .collect();
+    let family = tokens
+        .iter()
+        .find_map(|token| match *token {
+            "opus" => Some(ClaudeFamily::Opus),
+            "sonnet" => Some(ClaudeFamily::Sonnet),
+            "haiku" => Some(ClaudeFamily::Haiku),
+            "fable" => Some(ClaudeFamily::Fable),
+            "mythos" => Some(ClaudeFamily::Mythos),
+            _ => None,
+        })
+        .unwrap_or(ClaudeFamily::Unknown);
+    let mut numbers = tokens
+        .iter()
+        .filter_map(|token| token.parse::<u32>().ok())
+        .filter(|number| *number < 19_000_000);
+    let major = numbers.next().unwrap_or(0);
+    let minor = numbers.next().unwrap_or(0);
+    Some((family, major, minor))
+}
+
+pub fn claude_sampling_removed(model: &str) -> bool {
+    let Some((family, major, minor)) = claude_family(model) else {
+        return false;
+    };
+    match family {
+        ClaudeFamily::Opus | ClaudeFamily::Sonnet => !(major < 4 || (major == 4 && minor <= 6)),
+        ClaudeFamily::Haiku => !(major < 4 || (major == 4 && minor <= 5)),
+        ClaudeFamily::Fable | ClaudeFamily::Mythos | ClaudeFamily::Unknown => true,
+    }
+}
+
 pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Result<Value> {
     let mut messages: Vec<Value> = Vec::with_capacity(req.messages.len());
     for msg in &req.messages {
@@ -283,6 +343,13 @@ pub fn build_request(req: &ChatRequest, stream: bool, wire: &WireProfile) -> Res
     }
     let mut value = Value::Object(body);
     merge_extra(&mut value, req, D);
+    if claude_sampling_removed(&req.model) {
+        if let Some(obj) = value.as_object_mut() {
+            obj.remove("temperature");
+            obj.remove("top_p");
+            obj.remove("top_k");
+        }
+    }
     if wire.auto_cache {
         crate::cache::anthropic_breakpoints(&mut value);
     }
@@ -1020,6 +1087,96 @@ mod tests {
         assert!(out.get("temperature").is_none(), "{out}");
         assert!(out.get("top_p").is_none(), "{out}");
         assert_eq!(out["thinking"]["type"], "enabled");
+    }
+
+    #[test]
+    fn newer_claude_models_omit_sampling_controls() {
+        for model in [
+            "claude-opus-4-7",
+            "claude-opus-5-5",
+            "claude-sonnet-5",
+            "claude-sonnet-5-5",
+            "claude-haiku-5-5",
+            "claude-fable-5-2",
+            "anthropic.claude-mythos-5-1-v1:0",
+            "claude-opus-4-7@20260101",
+            "sonnet-4-7",
+        ] {
+            let body = json!({
+                "model": model,
+                "max_tokens": 64,
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "top_k": 40,
+                "messages": [{"role": "user", "content": "hi"}],
+            });
+            let req = super::parse_request(&body).expect("request");
+            let out = super::build_request(&req, false, &WireProfile::default()).expect("body");
+            assert!(out.get("temperature").is_none(), "{model}: {out}");
+            assert!(out.get("top_p").is_none(), "{model}: {out}");
+            assert!(out.get("top_k").is_none(), "{model}: {out}");
+        }
+    }
+
+    #[test]
+    fn older_claude_models_keep_sampling_controls() {
+        for model in [
+            "claude-opus-4-6",
+            "claude-sonnet-4-6",
+            "claude-haiku-4-5-20251001",
+            "claude-3-5-sonnet-20241022",
+            "claude-opus-4-1",
+            "anthropic.claude-sonnet-4-6-v1:0",
+            "sonnet-4-6",
+        ] {
+            let body = json!({
+                "model": model,
+                "max_tokens": 64,
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "top_k": 40,
+                "messages": [{"role": "user", "content": "hi"}],
+            });
+            let req = super::parse_request(&body).expect("request");
+            let out = super::build_request(&req, false, &WireProfile::default()).expect("body");
+            assert_eq!(out["temperature"], 0.2, "{model}: {out}");
+            assert_eq!(out["top_p"], 0.9, "{model}: {out}");
+            assert_eq!(out["top_k"], 40, "{model}: {out}");
+        }
+    }
+
+    #[test]
+    fn non_claude_models_keep_sampling_controls() {
+        for model in ["gpt-4.1", "gemini-2.5-pro", "deepseek-v4.1-flash"] {
+            let body = json!({
+                "model": model,
+                "max_tokens": 64,
+                "temperature": 0.2,
+                "top_p": 0.9,
+                "messages": [{"role": "user", "content": "hi"}],
+            });
+            let req = super::parse_request(&body).expect("request");
+            let out = super::build_request(&req, false, &WireProfile::default()).expect("body");
+            assert_eq!(out["temperature"], 0.2, "{model}: {out}");
+            assert_eq!(out["top_p"], 0.9, "{model}: {out}");
+        }
+    }
+
+    #[test]
+    fn unknown_claude_families_default_to_stripped_sampling() {
+        let body = json!({
+            "model": "claude-future-9",
+            "max_tokens": 64,
+            "temperature": 0.2,
+            "top_p": 0.9,
+            "top_k": 40,
+            "messages": [{"role": "user", "content": "hi"}],
+        });
+        let req = super::parse_request(&body).expect("request");
+        let out = super::build_request(&req, false, &WireProfile::default()).expect("body");
+        assert!(out.get("temperature").is_none(), "{out}");
+        assert!(out.get("top_p").is_none(), "{out}");
+        assert!(out.get("top_k").is_none(), "{out}");
     }
 
     fn sse(event: &str, data: Value) -> String {
