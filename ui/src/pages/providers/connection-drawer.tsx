@@ -50,6 +50,7 @@ import {
   needsBaseUrlOverride,
   OTHER_CURRENCY,
   proxyProblem,
+  subscriptionUnavailableText,
   unitsProblem,
   usdRateToUnits,
   useInvalidateProviders,
@@ -486,7 +487,7 @@ export function ConnectionDrawer({
           ) : (
             <p className="text-xs text-bgw-muted">
               {subscription?.error
-                ? "Limits unavailable — the provider did not answer."
+                ? subscriptionUnavailableText(subscription.error)
                 : quotaLoaded
                   ? "No quota window is reported for this account."
                   : "Loading quota windows…"}

@@ -1,8 +1,10 @@
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use rrouter_auth::Credentials;
 use rrouter_core::{Error, Result};
 use rrouter_router::{CapacityHint, CapacityHints};
 use rrouter_store::Connection;
@@ -240,7 +242,32 @@ async fn fetch(state: &AppState, conn: &Connection) -> Result<Windows> {
             state.http_for(creds)
         })
         .await?;
-    let http = state.http_for(&creds)?;
+    with_one_reauth(
+        creds,
+        |creds| async move { probe_usage(state, spec, conn, &creds).await },
+        |creds| async move {
+            state
+                .refresher
+                .fresh_after_rejection_via(
+                    state.store.as_ref(),
+                    spec,
+                    conn.id,
+                    creds.access_token.as_deref(),
+                    |creds| state.http_for(creds),
+                )
+                .await
+        },
+    )
+    .await
+}
+
+async fn probe_usage(
+    state: &AppState,
+    spec: &'static rrouter_auth::ProviderSpec,
+    conn: &Connection,
+    creds: &Credentials,
+) -> Result<Windows> {
+    let http = state.http_for(creds)?;
     let token = creds
         .access_token
         .as_deref()
@@ -249,11 +276,41 @@ async fn fetch(state: &AppState, conn: &Connection) -> Result<Windows> {
     match conn.provider.as_str() {
         "claude" => claude(&http, token).await,
         "codex" => codex(&http, token, creds.id_token.as_deref(), &creds.extra).await,
-        "github" => github(&http, spec, &creds).await,
+        "github" => github(&http, spec, creds).await,
         provider => Err(Error::BadRequest(format!(
             "{provider} does not expose subscription usage"
         ))),
     }
+}
+
+async fn with_one_reauth<P, PFut, R, RFut>(
+    creds: Credentials,
+    probe: P,
+    reauth: R,
+) -> Result<Windows>
+where
+    P: Fn(Credentials) -> PFut,
+    PFut: Future<Output = Result<Windows>>,
+    R: FnOnce(Credentials) -> RFut,
+    RFut: Future<Output = Result<Credentials>>,
+{
+    let result = probe(creds.clone()).await;
+    if !matches!(
+        &result,
+        Err(Error::Upstream {
+            status: 401 | 403,
+            ..
+        })
+    ) {
+        return result;
+    }
+    let Ok(fresh) = reauth(creds.clone()).await else {
+        return result;
+    };
+    if fresh.access_token == creds.access_token {
+        return result;
+    }
+    probe(fresh).await
 }
 
 async fn opencode_go(http: &reqwest::Client, key: &str) -> Result<Windows> {
@@ -966,5 +1023,131 @@ mod capacity_tests {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&broken_id);
+    }
+}
+
+#[cfg(test)]
+mod reauth_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    fn creds(token: &str) -> Credentials {
+        Credentials {
+            access_token: Some(token.to_string()),
+            ..Credentials::default()
+        }
+    }
+
+    fn windows() -> Windows {
+        Windows {
+            plan: Some("team".into()),
+            windows: vec![UsageWindow {
+                id: "five_hour".into(),
+                label: "5 hour".into(),
+                used_percent: 25.0,
+                window_seconds: Some(18_000),
+                resets_at: Some(1_800_000_000),
+            }],
+        }
+    }
+
+    fn rejected(status: u16) -> Error {
+        Error::Upstream {
+            provider: "codex".into(),
+            status,
+            body: "token_revoked".into(),
+            payload: None,
+        }
+    }
+
+    async fn assert_reauth_retries(status: u16) {
+        let seen = Mutex::new(Vec::new());
+        let probes = AtomicUsize::new(0);
+        let reauths = AtomicUsize::new(0);
+        let result = with_one_reauth(
+            creds("old"),
+            |c| {
+                let n = probes.fetch_add(1, Ordering::SeqCst);
+                let token = c.access_token.unwrap_or_default();
+                seen.lock().unwrap_or_else(|e| e.into_inner()).push(token);
+                async move {
+                    if n == 0 {
+                        Err(rejected(status))
+                    } else {
+                        Ok(windows())
+                    }
+                }
+            },
+            |_| {
+                reauths.fetch_add(1, Ordering::SeqCst);
+                async { Ok(creds("new")) }
+            },
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(
+            *seen.lock().unwrap_or_else(|e| e.into_inner()),
+            vec!["old".to_string(), "new".to_string()]
+        );
+        assert_eq!(reauths.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_rejected_probe_refreshes_once_and_retries() {
+        assert_reauth_retries(401).await;
+        assert_reauth_retries(403).await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_refresh_returns_the_original_error_without_a_replay() {
+        let probes = AtomicUsize::new(0);
+        let result = with_one_reauth(
+            creds("old"),
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                async { Err(rejected(401)) }
+            },
+            |_| async { Err(Error::Unauthorized("refresh_token_invalidated".into())) },
+        )
+        .await;
+        assert!(matches!(result, Err(Error::Upstream { status: 401, .. })));
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_refresh_that_returns_the_same_token_is_not_replayed() {
+        let probes = AtomicUsize::new(0);
+        let result = with_one_reauth(
+            creds("old"),
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                async { Err(rejected(401)) }
+            },
+            |_| async { Ok(creds("old")) },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_non_auth_failure_does_not_trigger_a_refresh() {
+        let probes = AtomicUsize::new(0);
+        let reauths = AtomicUsize::new(0);
+        let result = with_one_reauth(
+            creds("old"),
+            |_| {
+                probes.fetch_add(1, Ordering::SeqCst);
+                async { Err(rejected(500)) }
+            },
+            |_| {
+                reauths.fetch_add(1, Ordering::SeqCst);
+                async { Ok(creds("new")) }
+            },
+        )
+        .await;
+        assert!(result.is_err());
+        assert_eq!(probes.load(Ordering::SeqCst), 1);
+        assert_eq!(reauths.load(Ordering::SeqCst), 0);
     }
 }

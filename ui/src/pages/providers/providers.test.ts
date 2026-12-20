@@ -25,6 +25,7 @@ import {
   providerLabel,
   providerOptions,
   providerSentence,
+  subscriptionUnavailableText,
   summarizeProviders,
   until,
 } from "./types.ts";
@@ -336,6 +337,17 @@ test("providers exports (until, providerLabel) stay intact", () => {
   assert.equal(until(1000 + 12 * 86_400 - 5, 1000), "11d 23h");
   assert.equal(until(1000 + 3595, 1000), "59m");
   assert.equal(until(1000 + 20, 1000), "1m");
+});
+
+test("subscriptionUnavailableText keeps the provider's reason behind the limit lead", () => {
+  assert.equal(
+    subscriptionUnavailableText("the provider rejected this account's token; sign in again"),
+    "Limits unavailable — the provider rejected this account's token; sign in again",
+  );
+  assert.equal(
+    subscriptionUnavailableText(null),
+    "Limits unavailable — the provider did not answer.",
+  );
 });
 
 test("summary filters pick whole provider cards by state, never a subset of accounts", () => {

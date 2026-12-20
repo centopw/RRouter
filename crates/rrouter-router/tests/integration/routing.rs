@@ -1878,8 +1878,8 @@ async fn dead_credential_falls_through_to_the_next_account() {
         .unwrap();
     assert_eq!(
         seen.load(Ordering::SeqCst),
-        3,
-        "one retry, then the next account"
+        2,
+        "a rejected credential fails over instead of replaying the dead account"
     );
     assert_eq!(outcome.candidate.connection, plan.candidates[1].connection);
     assert_eq!(outcome.result.unwrap().model, "m");

@@ -86,7 +86,7 @@ pub struct ClassRules {
 impl Default for ClassRules {
     fn default() -> Self {
         Self {
-            auth: RetryAction::RetrySame,
+            auth: RetryAction::Failover,
             model_access: RetryAction::Failover,
             rate_limit: RetryAction::Failover,
             overload: RetryAction::RetrySame,
@@ -503,6 +503,13 @@ mod tests {
         assert_eq!(policy.action(&upstream(400, ""), None), RetryAction::Stop);
         assert_eq!(policy.action(&upstream(404, ""), None), RetryAction::Stop);
         assert_eq!(
+            policy.action(
+                &Error::Unauthorized("refresh_token_invalidated".into()),
+                None
+            ),
+            RetryAction::Failover
+        );
+        assert_eq!(
             policy.action(&Error::Timeout("t".into()), None),
             RetryAction::RetrySame
         );
@@ -522,8 +529,8 @@ mod tests {
         );
         assert_eq!(
             policy.action(&upstream(401, ""), None),
-            RetryAction::RetrySame,
-            "the legacy one same-candidate retry before failover"
+            RetryAction::Failover,
+            "a rejected credential fails over instead of replaying the same account"
         );
         assert_eq!(
             policy.action(
@@ -600,8 +607,8 @@ mod tests {
         );
         assert_eq!(
             policy.action(&upstream(401, ""), None),
-            RetryAction::RetrySame,
-            "the legacy one same-candidate retry before failover"
+            RetryAction::Failover,
+            "a rejected credential fails over instead of replaying the same account"
         );
     }
 

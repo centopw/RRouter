@@ -539,6 +539,12 @@ export function subscriptionUsagePercent(row?: AccountSubscription): number | nu
   return Math.round(Math.max(...row.windows.map((window) => window.used_percent)));
 }
 
+export function subscriptionUnavailableText(error?: string | null): string {
+  return error
+    ? `Limits unavailable — ${error}`
+    : "Limits unavailable — the provider did not answer.";
+}
+
 export function until(ts: number | null, nowSec = Math.floor(Date.now() / 1000)): string {
   if (!ts) return "";
   const secs = Math.max(0, ts - nowSec);

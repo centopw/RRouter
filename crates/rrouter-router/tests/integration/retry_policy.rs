@@ -127,7 +127,7 @@ async fn rate_limit_fails_over_without_replaying_the_same_candidate() {
 }
 
 #[tokio::test]
-async fn auth_errors_keep_the_legacy_replay_then_fail_over() {
+async fn auth_errors_fail_over_without_replaying_the_same_account() {
     let dispatcher = policy_dispatcher(1, 4);
     let plan = plan_of(&["a", "b"]);
     let seen = Arc::new(AtomicUsize::new(0));
@@ -148,8 +148,8 @@ async fn auth_errors_keep_the_legacy_replay_then_fail_over() {
     assert_eq!(outcome.candidate.provider, "b");
     assert_eq!(
         seen.load(Ordering::SeqCst),
-        3,
-        "one same-credential retry, then the next account; a configured override can drop it"
+        2,
+        "a rejected credential fails over instead of replaying the dead account"
     );
 }
 

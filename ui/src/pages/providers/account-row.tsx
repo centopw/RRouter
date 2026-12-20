@@ -33,6 +33,7 @@ import {
   protocolLabel,
   providerOptions,
   providerSentence,
+  subscriptionUnavailableText,
   type AccountStatus,
   type AccountTraffic24h,
   type ConnectionTestResult,
@@ -385,7 +386,11 @@ function LimitBars({
     );
   }
   if (subscription?.error) {
-    return <span className="text-caption text-faint">Limits unavailable — the provider did not answer.</span>;
+    return (
+      <span className="text-caption text-faint">
+        {subscriptionUnavailableText(subscription.error)}
+      </span>
+    );
   }
   if (quotaFailed) {
     return (
