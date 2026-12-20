@@ -2,6 +2,12 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.48.2 — 2026-12-20
+
+### Bug Fixes
+
+- fix(gateway): re-authorize usage probes and fail over dead auth ([`ee112a2`](https://github.com/centopw/RRouter/commit/ee112a26ca738bc53c7f295d95908990dcbe529c))
+
 ## 0.48.1 — 2026-12-17
 
 ### Features
