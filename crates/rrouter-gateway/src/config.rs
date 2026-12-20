@@ -545,7 +545,7 @@ pub struct ConfigSnapshot {
 
 impl ConfigSnapshot {
     pub fn new(config: Config) -> Self {
-        let egress = crate::egress::EgressPool::seeded(&config);
+        let egress = crate::egress::EgressPool::seeded(&config.data_dir);
         Self {
             config: RwLock::new(Arc::new(config)),
             routing: RwLock::new(Arc::new(RoutingSettings::default())),

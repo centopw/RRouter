@@ -541,12 +541,12 @@ impl EgressPool {
         Self::default()
     }
 
-    pub fn seeded(config: &crate::config::Config) -> Self {
+    pub fn seeded(data_dir: &Path) -> Self {
         let pool = Self {
             state: RwLock::new(PoolState::default()),
-            data_dir: Some(config.data_dir.clone()),
+            data_dir: Some(data_dir.to_path_buf()),
         };
-        let specs = match read_persisted(&config.data_dir) {
+        let specs = match read_persisted(data_dir) {
             Ok(Some(specs)) => specs,
             Ok(None) => match specs_from_env() {
                 Ok(specs) => specs,
