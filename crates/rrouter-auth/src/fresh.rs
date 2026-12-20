@@ -10,8 +10,9 @@ use tokio::sync::Mutex as AsyncMutex;
 use uuid::Uuid;
 
 use crate::credentials::Credentials;
+use crate::oauth::{RefreshBody, RefreshSpec};
 use crate::overrides::{oauth_client, override_for, OverrideKind};
-use crate::registry::{ProviderKind, ProviderSpec, RefreshBody, RefreshSpec};
+use crate::registry::{ProviderKind, ProviderSpec};
 
 pub const LEAD_SECS: i64 = 300;
 

@@ -11,11 +11,10 @@ use crate::antigravity;
 use crate::credentials::Credentials;
 use crate::fresh::TokenResponse;
 use crate::loopback::{self, LoopbackServer, PageContext};
+use crate::oauth::{DeviceFlow, LoginFlow, PkceFlow, RefreshBody};
 use crate::overrides::oauth_client;
 use crate::pkce;
-use crate::registry::{
-    get, login_flow_for, DeviceFlow, LoginFlow, PkceFlow, ProviderSpec, RefreshBody,
-};
+use crate::registry::{get, login_flow_for, ProviderSpec};
 
 pub const PENDING_TTL: Duration = Duration::from_secs(15 * 60);
 const COMPLETE_WAIT: Duration = Duration::from_secs(20);
@@ -979,7 +978,8 @@ fn truncate(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::registry::{DeviceFlow, LoginFlow, PkceFlow as P, ProviderKind, RefreshBody};
+    use crate::oauth::{DeviceFlow, LoginFlow, PkceFlow as P, RefreshBody};
+    use crate::registry::ProviderKind;
     use axum::extract::State;
     use axum::routing::post;
     use axum::{Json, Router};

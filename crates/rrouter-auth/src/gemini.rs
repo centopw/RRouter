@@ -4,7 +4,7 @@ use rrouter_core::{Error, Result};
 use serde_json::{json, Value};
 
 use crate::antigravity::extract_project;
-use crate::registry::{LoginFlow, PkceFlow, RefreshBody, RefreshSpec};
+use crate::oauth::{LoginFlow, PkceFlow, RefreshBody, RefreshSpec};
 
 pub const PROVIDER_ID: &str = "gemini-cli";
 

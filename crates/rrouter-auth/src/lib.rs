@@ -8,6 +8,7 @@ pub mod gemini;
 pub mod headers;
 pub mod loopback;
 pub mod manifest;
+pub mod oauth;
 pub mod overrides;
 pub mod pkce;
 pub mod qoder;
@@ -25,11 +26,12 @@ pub use fresh::{
 };
 pub use headers::{build_headers, merge_client_headers, resolve_base_url};
 pub use loopback::LoopbackServer;
+pub use oauth::{DeviceFlow, LoginFlow, PkceFlow, RefreshBody, RefreshSpec};
 pub use overrides::{invalid_overrides, override_for, reload_overrides, OverrideKind};
 pub use query::with_query;
 pub use registry::{
-    all, get, is_oauth, login_flow_for, search_spec, AuthStyle, DeviceFlow, LoginFlow, PkceFlow,
-    ProviderKind, ProviderSpec, RefreshBody, RefreshSpec, SearchSpec, PROVIDERS,
+    all, get, is_oauth, login_flow_for, search_spec, AuthStyle, ProviderKind, ProviderSpec,
+    SearchSpec, PROVIDERS,
 };
 
 #[cfg(test)]

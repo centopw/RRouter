@@ -1,4 +1,4 @@
-use crate::registry::{DeviceFlow, LoginFlow, RefreshBody, RefreshSpec};
+use crate::oauth::{DeviceFlow, LoginFlow, RefreshBody, RefreshSpec};
 
 pub const PROVIDER_ID: &str = "qwen-code";
 
