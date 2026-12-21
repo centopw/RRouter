@@ -61,7 +61,7 @@ check("/api/connections" in endpoints, "/api/connections is missing from the map
 missing = [h for v in endpoints.values() for h in v["handlers"] if not sm.is_file(h)]
 check(not missing, f"handlers that do not exist: {missing[:3]}")
 check(
-    endpoints["/api/connections"]["handlers"] == ["crates/rrouter-gateway/src/routes/connections.rs"],
+    endpoints["/api/connections"]["handlers"] == ["crates/rrouter-gateway/src/routes/accounts/connections.rs"],
     "a route module is not resolved to rrouter-gateway/src",
 )
 
@@ -126,7 +126,7 @@ grep -q "docs/screenshots/providers.png" <<<"$out" || fail "provider-icon did no
 grep -q "^  ui/src/components/provider-icon.tsx$" <<<"$out" || fail "provider-icon did not name itself as shared"
 pass "provider-icon -> providers page, tests, docs and screenshot"
 
-out=$(python3 scripts/surface-map.py --affected crates/rrouter-gateway/src/routes/connections.rs)
+out=$(python3 scripts/surface-map.py --affected crates/rrouter-gateway/src/routes/accounts/connections.rs)
 grep -q "^Endpoints:$" <<<"$out" || fail "a handler change listed no endpoint"
 grep -q "/api/connections" <<<"$out" || fail "/api/connections missing from the handler's surfaces"
 grep -q "^Pages:$" <<<"$out" || fail "the handler's dashboard pages are missing"

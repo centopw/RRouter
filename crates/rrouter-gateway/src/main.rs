@@ -740,7 +740,8 @@ async fn serve(
         tracing::warn!(error = %e, "settings could not be primed; Token Saver defaults on");
     }
 
-    match rrouter_gateway::routes::providers::migrate_legacy_custom_endpoints(&state).await {
+    match rrouter_gateway::routes::catalog::providers::migrate_legacy_custom_endpoints(&state).await
+    {
         Ok(report) if report.migrated > 0 || report.skipped > 0 => tracing::info!(
             migrated = report.migrated,
             skipped = report.skipped,

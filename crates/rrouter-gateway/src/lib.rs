@@ -47,7 +47,7 @@ use axum::http::header::{
 use axum::http::{HeaderMap, HeaderValue};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, patch, post, put};
+use axum::routing::{get, post};
 use axum::Router;
 
 pub use config::Config;
@@ -86,258 +86,39 @@ pub fn app(state: Arc<AppState>) -> Router {
     spawn_doctor(&state);
     state.spawn_egress_health(std::time::Duration::from_secs(5));
     updates::spawn_daily(&state);
-    routes::evals::sweep_orphan_runs(&state);
-    routes::probes::sweep_orphan_runs(&state);
+    routes::playground::evals::sweep_orphan_runs(&state);
+    routes::operations::probes::sweep_orphan_runs(&state);
     doctor::sweep_orphan_runs(&state);
     let api_read = Router::new()
-        .route("/usage", get(routes::usage::list))
-        .route("/usage/export.csv", get(routes::usage::export_csv))
-        .route("/usage/summary", get(routes::usage::summary))
-        .route("/usage/series", get(routes::usage::series))
-        .route("/usage/context-waste", get(routes::usage::context_waste))
-        .route("/usage/{request_id}", get(routes::usage::detail))
-        .route("/doctor", get(routes::doctor::get))
-        .route("/compression/stats", get(routes::compression::stats))
-        .route("/models", get(routes::models::registry_list))
-        .route("/models/count", get(routes::models::registry_count))
-        .route("/model-presets", get(routes::model_presets::list))
-        .route("/model-presets/active", get(routes::model_presets::active))
-        .route("/model-presets/{id}", get(routes::model_presets::get))
-        .route("/models/providers", get(routes::models::providers))
-        .route("/templates", get(routes::templates::list))
-        .route("/templates/{id}", get(routes::templates::get))
-        .route("/templates/{id}/versions", get(routes::templates::versions))
-        .route("/evals/suites", get(routes::evals::list_suites))
-        .route("/evals/suites/{id}", get(routes::evals::get_suite))
-        .route("/evals/runs", get(routes::evals::list_runs))
-        .route("/evals/runs/{id}", get(routes::evals::get_run))
-        .route("/probes/runs/{id}", get(routes::probes::get_run))
-        .route("/probes/latest", get(routes::probes::latest))
-        .route("/connections", get(routes::connections::list))
-        .route("/connections/{id}", get(routes::connections::get))
-        .route("/teams", get(routes::teams::list))
-        .route("/teams/{id}", get(routes::teams::get))
-        .route("/teams/{id}/members", get(routes::teams::members))
-        .route("/teams/{id}/keys", get(routes::teams::keys))
+        .merge(routes::usage::api_read())
+        .merge(routes::operations::api_read())
+        .merge(routes::routing::api_read())
+        .merge(routes::catalog::api_read())
+        .merge(routes::playground::api_read())
+        .merge(routes::accounts::api_read())
+        .merge(routes::access::api_read())
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             require_reader,
         ));
 
     let api_team_admin = Router::new()
-        .route("/teams/{id}/members", post(routes::teams::add_member))
-        .route(
-            "/teams/{id}/members/{user_id}",
-            axum::routing::delete(routes::teams::remove_member),
-        )
+        .merge(routes::access::api_team_admin())
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             require_team_admin,
         ));
 
     let api = Router::new()
-        .route("/connections", post(routes::connections::create))
-        .route(
-            "/connections/{id}",
-            patch(routes::connections::update).delete(routes::connections::remove),
-        )
-        .route("/connections/{id}/test", post(routes::connections::test))
-        .route("/keys", get(routes::keys::list).post(routes::keys::create))
-        .route(
-            "/keys/{id}",
-            patch(routes::keys::update).delete(routes::keys::remove),
-        )
-        .route(
-            "/keys/{id}/models",
-            get(routes::keys::list_models).put(routes::keys::put_models),
-        )
-        .route("/playground/key", post(routes::keys::ensure_playground))
-        .route(
-            "/aliases",
-            get(routes::models::list_aliases)
-                .post(routes::models::create_alias)
-                .put(routes::models::update_alias)
-                .delete(routes::models::delete_alias),
-        )
-        .route("/disabled/{model}", put(routes::models::disable))
-        .route("/disabled/{model}/enable", put(routes::models::enable))
-        .route("/model-presets", post(routes::model_presets::create))
-        .route(
-            "/model-presets/{id}",
-            patch(routes::model_presets::update).delete(routes::model_presets::remove),
-        )
-        .route(
-            "/model-presets/{id}/duplicate",
-            post(routes::model_presets::duplicate),
-        )
-        .route(
-            "/model-presets/{id}/layout",
-            put(routes::model_presets::save_layout),
-        )
-        .route(
-            "/model-groups/{group_id}/access",
-            put(routes::model_presets::set_group_access),
-        )
-        .route(
-            "/model-presets/{id}/default",
-            post(routes::model_presets::set_default),
-        )
-        .route(
-            "/models/sync",
-            post(routes::models::sync).get(routes::models::sync_status),
-        )
-        .route("/models/fetch", post(routes::models::fetch))
-        .route("/models/providers", post(routes::providers::create))
-        .route(
-            "/models/providers/{id}",
-            patch(routes::providers::patch).delete(routes::providers::delete),
-        )
-        .route(
-            "/models/custom",
-            post(routes::models::custom).delete(routes::models::delete_custom),
-        )
-        .route("/models/test", post(routes::models::test))
-        .route(
-            "/free-mode",
-            get(routes::free_mode::get)
-                .patch(routes::free_mode::patch)
-                .delete(routes::free_mode::remove),
-        )
-        .route(
-            "/egress",
-            get(routes::egress::list).post(routes::egress::create),
-        )
-        .route("/egress/pool", get(routes::egress::list))
-        .route("/egress/health", post(routes::egress::health))
-        .route("/egress/onboard", post(routes::egress::onboard))
+        .merge(routes::accounts::api())
+        .merge(routes::access::api())
+        .merge(routes::catalog::api())
+        .merge(routes::routing::api())
+        .merge(routes::playground::api())
+        .merge(routes::operations::api())
+        .merge(routes::usage::api())
         .route("/egress/deploy", post(egress_deploy::deploy))
-        .route(
-            "/egress/{id}",
-            get(routes::egress::get)
-                .patch(routes::egress::patch)
-                .delete(routes::egress::remove),
-        )
-        .route("/free-mode/models", patch(routes::free_mode::patch_model))
-        .route("/free-mode/probe", post(routes::free_mode::probe))
-        .route("/free-mode/import", post(routes::free_mode::import))
-        .route("/free-mode/discover", post(routes::free_mode::discover))
         .route("/route/explain", post(routes::explain::explain))
-        .route("/capabilities", get(routes::capabilities::list))
-        .route(
-            "/combos",
-            get(routes::combos::list)
-                .post(routes::combos::create)
-                .delete(routes::combos::remove),
-        )
-        .route("/templates", post(routes::templates::create))
-        .route(
-            "/templates/{id}",
-            put(routes::templates::update).delete(routes::templates::remove),
-        )
-        .route("/evals/suites", post(routes::evals::create_suite))
-        .route(
-            "/evals/suites/{id}",
-            patch(routes::evals::update_suite).delete(routes::evals::delete_suite),
-        )
-        .route("/evals/suites/{id}/cases", post(routes::evals::create_case))
-        .route(
-            "/evals/suites/{id}/cases/{case_id}",
-            axum::routing::delete(routes::evals::delete_case),
-        )
-        .route("/evals/runs", post(routes::evals::start_run))
-        .route("/probes", post(routes::probes::start))
-        .route("/probes/runs/{id}/apply", post(routes::probes::apply))
-        .route("/teams", post(routes::teams::create))
-        .route(
-            "/teams/{id}",
-            patch(routes::teams::update).delete(routes::teams::remove),
-        )
-        .route("/accounts/quotas", get(routes::quotas::list))
-        .route("/accounts/usage", get(routes::quotas::usage))
-        .route(
-            "/accounts/usage/{id}/history",
-            get(routes::quotas::usage_history),
-        )
-        .route("/quota-pings", get(routes::quota_pings::list))
-        .route(
-            "/quota-pings/{connection_id}",
-            put(routes::quota_pings::update),
-        )
-        .route(
-            "/accounts/quotas/{id}",
-            put(routes::quotas::update).delete(routes::quotas::remove),
-        )
-        .route("/audit", get(routes::audit::list))
-        .route(
-            "/usage/{request_id}",
-            axum::routing::delete(routes::usage::remove),
-        )
-        .route("/usage/{request_id}/capture", get(routes::usage::capture))
-        .route("/usage/{request_id}/replay", post(routes::replay::replay))
-        .route(
-            "/usage/requests/{request_id}/replay",
-            post(routes::replay::replay),
-        )
-        .route("/doctor/run", post(routes::doctor::start_run))
-        .route("/doctor/preview", get(routes::doctor::preview))
-        .route(
-            "/doctor/findings/{fingerprint}",
-            put(routes::doctor::dismiss_finding),
-        )
-        .route(
-            "/webhooks",
-            get(routes::webhooks::list).post(routes::webhooks::create),
-        )
-        .route("/webhooks/status", get(routes::webhooks::status))
-        .route(
-            "/webhooks/{id}",
-            patch(routes::webhooks::update).delete(routes::webhooks::remove),
-        )
-        .route("/users", get(routes::users::list))
-        .route(
-            "/users/{id}",
-            put(routes::users::update).delete(routes::users::remove),
-        )
-        .route(
-            "/users/invites",
-            get(routes::auth::list_invites).post(routes::auth::create_invite),
-        )
-        .route(
-            "/users/invites/{id}",
-            axum::routing::delete(routes::auth::revoke_invite),
-        )
-        .route("/system", get(routes::system::system))
-        .route(
-            "/system/logs",
-            get(routes::system_logs::list)
-                .put(routes::system_logs::update)
-                .delete(routes::system_logs::clear),
-        )
-        .route(
-            "/system/logs/{id}",
-            axum::routing::delete(routes::system_logs::remove),
-        )
-        .route(
-            "/settings",
-            get(routes::settings::get_settings).put(routes::settings::put_settings),
-        )
-        .route("/update", get(routes::updates::status))
-        .route("/update/check", post(routes::updates::check))
-        .route("/update/download", post(routes::updates::download))
-        .route("/update/apply", post(routes::updates::apply))
-        .route(
-            "/settings/retention/sweep",
-            axum::routing::post(routes::settings::sweep_now),
-        )
-        .route("/update/settings", put(routes::updates::settings))
-        .route("/oauth/providers", get(routes::oauth::providers))
-        .route("/oauth/{provider}/start", post(routes::oauth::start))
-        .route("/oauth/{provider}/status/{id}", get(routes::oauth::status))
-        .route("/oauth/{provider}/complete", post(routes::oauth::complete))
-        .route(
-            "/oauth/{provider}/{id}",
-            axum::routing::delete(routes::oauth::cancel),
-        )
         .route("/ui/panels", get(ui::panels))
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
@@ -347,44 +128,17 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(api_team_admin);
 
     let auth_api = Router::new()
-        .route("/api/auth/state", get(routes::auth::state))
-        .route("/api/auth/setup", post(routes::auth::setup))
-        .route("/api/auth/login", post(routes::auth::login))
-        .route("/api/auth/logout", post(routes::auth::logout))
-        .route("/api/auth/refresh", post(routes::auth::refresh))
-        .route("/api/auth/recover", post(routes::auth::recover))
-        .route("/api/auth/invites/{token}", get(routes::auth::invite))
-        .route(
-            "/api/auth/me",
-            get(routes::auth::me).put(routes::auth::update_me),
-        )
-        .route(
-            "/api/auth/me/sessions/revoke-others",
-            post(routes::auth::revoke_other_sessions),
-        )
-        .route(
-            "/api/auth/me/sessions/{id}",
-            axum::routing::delete(routes::auth::revoke_session),
-        )
-        .route("/api/auth/signup", post(routes::auth::signup))
-        .route(
-            "/api/model-presets/{id}/activate",
-            post(routes::model_presets::activate),
-        );
+        .merge(routes::access::auth_api())
+        .merge(routes::catalog::auth_api());
 
-    let ops = Router::new()
-        .route("/metrics", get(routes::metrics::scrape))
-        .route_layer(axum::middleware::from_fn_with_state(
-            Arc::clone(&state),
-            require_admin,
-        ));
+    let ops = Router::new().merge(routes::operations::ops()).route_layer(
+        axum::middleware::from_fn_with_state(Arc::clone(&state), require_admin),
+    );
 
     Router::new()
         .merge(auth_api)
-        .route("/health", get(routes::health::health))
-        .route("/ready", get(routes::health::ready))
+        .merge(routes::operations::public())
         .route("/v1/models", get(v1_models))
-        .route("/v1/models/search", get(routes::search::models))
         .route("/v1/models/{*id}", get(v1_model))
         .route("/v1/chat/completions", post(proxy::proxy))
         .route("/v1/messages", post(proxy::proxy))
@@ -392,20 +146,6 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/v1/responses/compact", post(proxy::compact))
         .route("/v1/messages/count_tokens", post(proxy::count_tokens))
         .route("/v1/embeddings", post(proxy::embeddings))
-        .route("/v1/rerank", post(routes::rerank::rerank))
-        .route("/v1/search", post(routes::search::search))
-        .route(
-            "/v1/files",
-            post(routes::files::upload).get(routes::files::list),
-        )
-        .route("/v1/files/{id}", get(routes::files::get))
-        .route("/v1/files/{id}/content", get(routes::files::content))
-        .route(
-            "/v1/batches",
-            post(routes::batches::create).get(routes::batches::list),
-        )
-        .route("/v1/batches/{id}", get(routes::batches::get))
-        .route("/v1/batches/{id}/cancel", post(routes::batches::cancel))
         .route("/v1/images/generations", post(proxy::images))
         .route("/v1/audio/speech", post(proxy::speech))
         .route("/v1/audio/transcriptions", post(proxy::transcriptions))
@@ -415,7 +155,8 @@ pub fn app(state: Arc<AppState>) -> Router {
         .route("/app/", get(ui::app_index))
         .route("/app/{*path}", get(ui::app_asset))
         .merge(ops)
-        .merge(routes::ollama::router())
+        .merge(routes::wire::public())
+        .merge(routes::wire::ollama::router())
         .route("/{*path}", get(ui::asset))
         .nest("/api", api)
         .with_state(Arc::clone(&state))
@@ -752,7 +493,7 @@ async fn v1_models(
         Ok(None) => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
         Err(e) => return error::error_response(rrouter_core::Dialect::OpenAiChat, &e),
     };
-    routes::models::list_models(axum::extract::State(state), headers).await
+    routes::catalog::models::list_models(axum::extract::State(state), headers).await
 }
 
 async fn v1_model(
@@ -765,7 +506,7 @@ async fn v1_model(
         Ok(None) => return overloaded_response(rrouter_core::Dialect::OpenAiChat),
         Err(e) => return error::error_response(rrouter_core::Dialect::OpenAiChat, &e),
     };
-    routes::models::get_model(
+    routes::catalog::models::get_model(
         axum::extract::State(state),
         headers,
         axum::extract::Path(id),

@@ -311,6 +311,65 @@ ROUTE_VERBS = ("get", "post", "put", "patch", "delete")
 VERB_HANDLER = re.compile(r"\b(get|post|put|patch|delete)\(\s*((?:\w+::)*\w+)")
 
 
+def handler_file(handler: str) -> str | None:
+    """The file a `get(...)`/`post(...)` handler lives in, `routes::a::b::c` or `ui::x`.
+
+    Every segment but the last names a folder, and a folder's module is its `mod.rs`, so
+    the path is tried as a file first and as a `mod.rs` second: `ui::panels` is
+    `src/ui.rs`, `routes::catalog::models::list` is `src/routes/catalog/models.rs` and
+    `routes::usage::list` is `src/routes/usage/mod.rs`.
+    """
+    pieces = handler.split("::")
+    if len(pieces) < 2:
+        return None
+    base = f"crates/rrouter-gateway/src/{'/'.join(pieces[:-1])}"
+    for candidate in (f"{base}.rs", f"{base}/mod.rs"):
+        if is_file(candidate):
+            return candidate
+    return None
+
+
+TIER_MERGE = re.compile(r"\.merge\(\s*routes::(\w+)::(\w+)\(\)")
+
+
+def topic_handler_file(topic: str, handler: str) -> str | None:
+    """A handler named in `routes/<topic>/mod.rs` is a child of that topic directory."""
+    pieces = handler.split("::")
+    if len(pieces) < 2:
+        return None
+    base = f"{ROUTES_DIR}/{topic}/{'/'.join(pieces[:-1])}"
+    for candidate in (f"{base}.rs", f"{base}/mod.rs"):
+        if is_file(candidate):
+            return candidate
+    return None
+
+
+def tier_routes(body: str) -> list[tuple[str, str, str]]:
+    """`.merge(routes::<topic>::<tier>())`: the tier's URL table lives in the topic's
+    `mod.rs`, so its `.route(...)` lines are read from there, as the ollama router is."""
+    routes: list[tuple[str, str, str]] = []
+    for topic, tier in TIER_MERGE.findall(body):
+        text = read(f"{ROUTES_DIR}/{topic}/mod.rs")
+        start = re.search(rf"\bfn\s+{tier}\s*\(", text)
+        if not start:
+            continue
+        text = text[start.end():]
+        end = re.search(r"\n\s{0,4}(?:pub\(crate\)\s+)?fn|#\[", text)
+        if end:
+            text = text[:end.start()]
+        calls = [m for m in re.finditer(r"\.route\(\s*\"([^\"]+)\"\s*,", text, re.S)]
+        for index, call in enumerate(calls):
+            stop = calls[index + 1].start() if index + 1 < len(calls) else len(text)
+            for verb, handler in VERB_HANDLER.findall(text[call.end():stop]):
+                if verb not in ROUTE_VERBS:
+                    continue
+                file = topic_handler_file(topic, handler)
+                if file is None:
+                    continue
+                routes.append((normalize(call.group(1)), verb.upper(), file))
+    return routes
+
+
 def snake(module: str) -> str:
     """`rrouter_gateway` -> `rrouter-gateway`: Cargo's directory name for a module."""
     return module.replace("_", "-")
@@ -343,18 +402,13 @@ def rust_router(variable: str) -> tuple[list[tuple[str, str, str]], list[tuple[s
         end = calls[index + 1].start() if index + 1 < len(calls) else len(text)
         body = text[call.end():end]
         for verb, handler in VERB_HANDLER.findall(body):
-            pieces = handler.split("::")
-            if verb not in ROUTE_VERBS or len(pieces) < 2:
+            if verb not in ROUTE_VERBS:
                 continue  # `headers.get(AUTHORIZATION)` is a header lookup, not a route.
-            # `routes::usage::list` lives in `src/routes/usage.rs`, `ui::panels` in
-            # `src/ui.rs`: the first module path segment is the file (or folder) either
-            # way, so nothing has to be guessed from the route's own path.
-            handler_file = f"crates/rrouter-gateway/src/{pieces[0]}.rs"
-            if len(pieces) >= 3:
-                handler_file = f"crates/rrouter-gateway/src/{pieces[0]}/{pieces[1]}.rs"
-            if not is_file(handler_file):
+            file = handler_file(handler)
+            if file is None:
                 continue  # `axum::http::StatusCode` is not a route module.
-            routes.append((normalize(call.group(1)), verb.upper(), handler_file))
+            routes.append((normalize(call.group(1)), verb.upper(), file))
+    routes.extend(tier_routes(text))
     nested: list[tuple[str, str]] = []
     for prefix, var in re.findall(r"\.nest\(\s*\"([^\"]*)\"\s*,\s*(\w+)", text):
         nested.append((normalize(prefix), var))
@@ -378,15 +432,13 @@ def app_router() -> tuple[list[tuple[str, str, str]], list[tuple[str, str]], lis
     for index, call in enumerate(calls):
         end = calls[index + 1].start() if index + 1 < len(calls) else len(body)
         for verb, handler in VERB_HANDLER.findall(body[call.end():end]):
-            pieces = handler.split("::")
-            if verb not in ROUTE_VERBS or len(pieces) < 2:
+            if verb not in ROUTE_VERBS:
                 continue
-            handler_file = f"crates/rrouter-gateway/src/{pieces[0]}.rs"
-            if len(pieces) >= 3:
-                handler_file = f"crates/rrouter-gateway/src/{pieces[0]}/{pieces[1]}.rs"
-            if not is_file(handler_file):
+            file = handler_file(handler)
+            if file is None:
                 continue  # `axum::http::StatusCode` is not a route module.
-            routes.append((normalize(call.group(1)), verb.upper(), handler_file))
+            routes.append((normalize(call.group(1)), verb.upper(), file))
+    routes.extend(tier_routes(body))
     nested = [(normalize(p), v) for p, v in re.findall(r"\.nest\(\s*\"([^\"]*)\"\s*,\s*(\w+)", body)]
     return routes, nested, re.findall(r"\.merge\(\s*(\w+)\s*\)", body)
 
@@ -434,7 +486,7 @@ def settings_surfaces(keys: list[str]) -> dict[str, dict[str, list[str]]]:
     """Which settings key is named where: the settings route, the dashboard files that
     carry it, and any doc that spells it."""
     surfaces: dict[str, dict[str, list[str]]] = {}
-    routes_settings = f"{ROUTES_DIR}/settings.rs"
+    routes_settings = f"{ROUTES_DIR}/operations/settings.rs"
     docs = [d for d in repo_files("docs/**/*.md") + ["README.md"] if d != MD]
     ui_files = repo_files(f"{UI}/**/*.tsx") + repo_files(f"{UI}/**/*.ts")
     for key in keys:
@@ -691,7 +743,7 @@ def affected(changed: list[str], data: dict) -> dict[str, list[str]]:
             # A settings key: the file that declares or writes it, its readers and docs.
             for key, where in data["settings"].items():
                 named = re.search(rf"\b{re.escape(key)}\b", read(file)) if is_file(file) else None
-                if file in (SETTINGS_RS, f"{ROUTES_DIR}/settings.rs") and named:
+                if file in (SETTINGS_RS, f"{ROUTES_DIR}/operations/settings.rs") and named:
                     hit = True
                     out["settings keys"].add(key)
                     out["docs"].update(where["docs"])

@@ -43,9 +43,9 @@
   ],
   "endpoints": {
     "/api/accounts/quotas": {
-      "handler": "crates/rrouter-gateway/src/routes/quotas.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quotas.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quotas.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quotas.rs"
       ],
       "pages": [],
       "verbs": [
@@ -53,9 +53,9 @@
       ]
     },
     "/api/accounts/quotas/*": {
-      "handler": "crates/rrouter-gateway/src/routes/quotas.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quotas.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quotas.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quotas.rs"
       ],
       "pages": [],
       "verbs": [
@@ -64,9 +64,9 @@
       ]
     },
     "/api/accounts/usage": {
-      "handler": "crates/rrouter-gateway/src/routes/quotas.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quotas.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quotas.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quotas.rs"
       ],
       "pages": [],
       "verbs": [
@@ -74,9 +74,9 @@
       ]
     },
     "/api/accounts/usage/*/history": {
-      "handler": "crates/rrouter-gateway/src/routes/quotas.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quotas.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quotas.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quotas.rs"
       ],
       "pages": [],
       "verbs": [
@@ -84,9 +84,9 @@
       ]
     },
     "/api/aliases": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "combos",
@@ -103,9 +103,9 @@
       ]
     },
     "/api/audit": {
-      "handler": "crates/rrouter-gateway/src/routes/audit.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/audit.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/audit.rs"
+        "crates/rrouter-gateway/src/routes/access/audit.rs"
       ],
       "pages": [],
       "verbs": [
@@ -113,9 +113,9 @@
       ]
     },
     "/api/auth/invites/*": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -123,9 +123,9 @@
       ]
     },
     "/api/auth/login": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -133,9 +133,9 @@
       ]
     },
     "/api/auth/logout": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -143,9 +143,9 @@
       ]
     },
     "/api/auth/me": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -154,9 +154,9 @@
       ]
     },
     "/api/auth/me/sessions/*": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -164,9 +164,9 @@
       ]
     },
     "/api/auth/me/sessions/revoke-others": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -174,9 +174,9 @@
       ]
     },
     "/api/auth/recover": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -184,9 +184,9 @@
       ]
     },
     "/api/auth/refresh": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -194,9 +194,9 @@
       ]
     },
     "/api/auth/setup": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -204,9 +204,9 @@
       ]
     },
     "/api/auth/signup": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -214,9 +214,9 @@
       ]
     },
     "/api/auth/state": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -224,9 +224,9 @@
       ]
     },
     "/api/capabilities": {
-      "handler": "crates/rrouter-gateway/src/routes/capabilities.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/capabilities.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/capabilities.rs"
+        "crates/rrouter-gateway/src/routes/catalog/capabilities.rs"
       ],
       "pages": [
         "capability/embeddings",
@@ -238,9 +238,9 @@
       ]
     },
     "/api/combos": {
-      "handler": "crates/rrouter-gateway/src/routes/combos.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/combos.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/combos.rs"
+        "crates/rrouter-gateway/src/routes/catalog/combos.rs"
       ],
       "pages": [
         "combos",
@@ -257,9 +257,9 @@
       ]
     },
     "/api/compression/stats": {
-      "handler": "crates/rrouter-gateway/src/routes/compression.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/compression.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/compression.rs"
+        "crates/rrouter-gateway/src/routes/routing/compression.rs"
       ],
       "pages": [
         "compression"
@@ -269,9 +269,9 @@
       ]
     },
     "/api/connections": {
-      "handler": "crates/rrouter-gateway/src/routes/connections.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/connections.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/connections.rs"
+        "crates/rrouter-gateway/src/routes/accounts/connections.rs"
       ],
       "pages": [
         "access/teams",
@@ -290,9 +290,9 @@
       ]
     },
     "/api/connections/*": {
-      "handler": "crates/rrouter-gateway/src/routes/connections.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/connections.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/connections.rs"
+        "crates/rrouter-gateway/src/routes/accounts/connections.rs"
       ],
       "pages": [
         "providers"
@@ -304,9 +304,9 @@
       ]
     },
     "/api/connections/*/test": {
-      "handler": "crates/rrouter-gateway/src/routes/connections.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/connections.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/connections.rs"
+        "crates/rrouter-gateway/src/routes/accounts/connections.rs"
       ],
       "pages": [
         "providers"
@@ -316,9 +316,9 @@
       ]
     },
     "/api/disabled/*": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [],
       "verbs": [
@@ -326,9 +326,9 @@
       ]
     },
     "/api/disabled/*/enable": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [],
       "verbs": [
@@ -336,9 +336,9 @@
       ]
     },
     "/api/doctor": {
-      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/doctor.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/doctor.rs"
+        "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
         "usage/overview"
@@ -348,9 +348,9 @@
       ]
     },
     "/api/doctor/findings/*": {
-      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/doctor.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/doctor.rs"
+        "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
         "usage/overview"
@@ -360,9 +360,9 @@
       ]
     },
     "/api/doctor/preview": {
-      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/doctor.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/doctor.rs"
+        "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
         "usage/overview"
@@ -372,9 +372,9 @@
       ]
     },
     "/api/doctor/run": {
-      "handler": "crates/rrouter-gateway/src/routes/doctor.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/doctor.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/doctor.rs"
+        "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
         "usage/overview"
@@ -384,9 +384,9 @@
       ]
     },
     "/api/egress": {
-      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/egress.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/egress.rs"
+        "crates/rrouter-gateway/src/routes/accounts/egress.rs"
       ],
       "pages": [
         "routing/free-mode"
@@ -397,9 +397,9 @@
       ]
     },
     "/api/egress/*": {
-      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/egress.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/egress.rs"
+        "crates/rrouter-gateway/src/routes/accounts/egress.rs"
       ],
       "pages": [
         "routing/free-mode"
@@ -423,9 +423,9 @@
       ]
     },
     "/api/egress/health": {
-      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/egress.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/egress.rs"
+        "crates/rrouter-gateway/src/routes/accounts/egress.rs"
       ],
       "pages": [
         "routing/free-mode"
@@ -435,9 +435,9 @@
       ]
     },
     "/api/egress/onboard": {
-      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/egress.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/egress.rs"
+        "crates/rrouter-gateway/src/routes/accounts/egress.rs"
       ],
       "pages": [
         "routing/free-mode"
@@ -447,9 +447,9 @@
       ]
     },
     "/api/egress/pool": {
-      "handler": "crates/rrouter-gateway/src/routes/egress.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/egress.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/egress.rs"
+        "crates/rrouter-gateway/src/routes/accounts/egress.rs"
       ],
       "pages": [],
       "verbs": [
@@ -457,9 +457,9 @@
       ]
     },
     "/api/evals/runs": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -470,9 +470,9 @@
       ]
     },
     "/api/evals/runs/*": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -482,9 +482,9 @@
       ]
     },
     "/api/evals/suites": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -495,9 +495,9 @@
       ]
     },
     "/api/evals/suites/*": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -509,9 +509,9 @@
       ]
     },
     "/api/evals/suites/*/cases": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -521,9 +521,9 @@
       ]
     },
     "/api/evals/suites/*/cases/*": {
-      "handler": "crates/rrouter-gateway/src/routes/evals.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/evals.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/evals.rs"
+        "crates/rrouter-gateway/src/routes/playground/evals.rs"
       ],
       "pages": [
         "playground/evals"
@@ -533,9 +533,9 @@
       ]
     },
     "/api/free-mode": {
-      "handler": "crates/rrouter-gateway/src/routes/free_mode.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/free_mode.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/free_mode.rs"
+        "crates/rrouter-gateway/src/routes/routing/free_mode.rs"
       ],
       "pages": [
         "models",
@@ -548,9 +548,9 @@
       ]
     },
     "/api/free-mode/discover": {
-      "handler": "crates/rrouter-gateway/src/routes/free_mode.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/free_mode.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/free_mode.rs"
+        "crates/rrouter-gateway/src/routes/routing/free_mode.rs"
       ],
       "pages": [],
       "verbs": [
@@ -558,9 +558,9 @@
       ]
     },
     "/api/free-mode/import": {
-      "handler": "crates/rrouter-gateway/src/routes/free_mode.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/free_mode.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/free_mode.rs"
+        "crates/rrouter-gateway/src/routes/routing/free_mode.rs"
       ],
       "pages": [],
       "verbs": [
@@ -568,9 +568,9 @@
       ]
     },
     "/api/free-mode/models": {
-      "handler": "crates/rrouter-gateway/src/routes/free_mode.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/free_mode.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/free_mode.rs"
+        "crates/rrouter-gateway/src/routes/routing/free_mode.rs"
       ],
       "pages": [],
       "verbs": [
@@ -578,9 +578,9 @@
       ]
     },
     "/api/free-mode/probe": {
-      "handler": "crates/rrouter-gateway/src/routes/free_mode.rs",
+      "handler": "crates/rrouter-gateway/src/routes/routing/free_mode.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/free_mode.rs"
+        "crates/rrouter-gateway/src/routes/routing/free_mode.rs"
       ],
       "pages": [],
       "verbs": [
@@ -588,9 +588,9 @@
       ]
     },
     "/api/keys": {
-      "handler": "crates/rrouter-gateway/src/routes/keys.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/keys.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/keys.rs"
+        "crates/rrouter-gateway/src/routes/access/keys.rs"
       ],
       "pages": [
         "access/keys",
@@ -604,9 +604,9 @@
       ]
     },
     "/api/keys/*": {
-      "handler": "crates/rrouter-gateway/src/routes/keys.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/keys.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/keys.rs"
+        "crates/rrouter-gateway/src/routes/access/keys.rs"
       ],
       "pages": [
         "access/keys"
@@ -617,9 +617,9 @@
       ]
     },
     "/api/keys/*/models": {
-      "handler": "crates/rrouter-gateway/src/routes/keys.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/keys.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/keys.rs"
+        "crates/rrouter-gateway/src/routes/access/keys.rs"
       ],
       "pages": [
         "access/keys"
@@ -630,9 +630,9 @@
       ]
     },
     "/api/model-groups/*/access": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [],
       "verbs": [
@@ -640,9 +640,9 @@
       ]
     },
     "/api/model-presets": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "combos/edit/:name",
@@ -657,9 +657,9 @@
       ]
     },
     "/api/model-presets/*": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "combos/edit/:name",
@@ -675,9 +675,9 @@
       ]
     },
     "/api/model-presets/*/activate": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "models"
@@ -687,9 +687,9 @@
       ]
     },
     "/api/model-presets/*/default": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "models",
@@ -700,9 +700,9 @@
       ]
     },
     "/api/model-presets/*/duplicate": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "models",
@@ -713,9 +713,9 @@
       ]
     },
     "/api/model-presets/*/layout": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [
         "models"
@@ -725,9 +725,9 @@
       ]
     },
     "/api/model-presets/active": {
-      "handler": "crates/rrouter-gateway/src/routes/model_presets.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/model_presets.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/model_presets.rs"
+        "crates/rrouter-gateway/src/routes/catalog/model_presets.rs"
       ],
       "pages": [],
       "verbs": [
@@ -735,9 +735,9 @@
       ]
     },
     "/api/models": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "access/keys",
@@ -763,9 +763,9 @@
       ]
     },
     "/api/models/count": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [],
       "verbs": [
@@ -773,9 +773,9 @@
       ]
     },
     "/api/models/custom": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "models"
@@ -786,9 +786,9 @@
       ]
     },
     "/api/models/fetch": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "models"
@@ -798,10 +798,10 @@
       ]
     },
     "/api/models/providers": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs",
-        "crates/rrouter-gateway/src/routes/providers.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs",
+        "crates/rrouter-gateway/src/routes/catalog/providers.rs"
       ],
       "pages": [
         "access/keys",
@@ -820,9 +820,9 @@
       ]
     },
     "/api/models/providers/*": {
-      "handler": "crates/rrouter-gateway/src/routes/providers.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/providers.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/providers.rs"
+        "crates/rrouter-gateway/src/routes/catalog/providers.rs"
       ],
       "pages": [
         "providers"
@@ -833,9 +833,9 @@
       ]
     },
     "/api/models/sync": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "models"
@@ -846,9 +846,9 @@
       ]
     },
     "/api/models/test": {
-      "handler": "crates/rrouter-gateway/src/routes/models.rs",
+      "handler": "crates/rrouter-gateway/src/routes/catalog/models.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/models.rs"
+        "crates/rrouter-gateway/src/routes/catalog/models.rs"
       ],
       "pages": [
         "models"
@@ -858,9 +858,9 @@
       ]
     },
     "/api/oauth/*/*": {
-      "handler": "crates/rrouter-gateway/src/routes/oauth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/oauth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/oauth.rs"
+        "crates/rrouter-gateway/src/routes/access/oauth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -868,9 +868,9 @@
       ]
     },
     "/api/oauth/*/complete": {
-      "handler": "crates/rrouter-gateway/src/routes/oauth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/oauth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/oauth.rs"
+        "crates/rrouter-gateway/src/routes/access/oauth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -878,9 +878,9 @@
       ]
     },
     "/api/oauth/*/start": {
-      "handler": "crates/rrouter-gateway/src/routes/oauth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/oauth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/oauth.rs"
+        "crates/rrouter-gateway/src/routes/access/oauth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -888,9 +888,9 @@
       ]
     },
     "/api/oauth/*/status/*": {
-      "handler": "crates/rrouter-gateway/src/routes/oauth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/oauth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/oauth.rs"
+        "crates/rrouter-gateway/src/routes/access/oauth.rs"
       ],
       "pages": [
         "providers",
@@ -901,9 +901,9 @@
       ]
     },
     "/api/oauth/providers": {
-      "handler": "crates/rrouter-gateway/src/routes/oauth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/oauth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/oauth.rs"
+        "crates/rrouter-gateway/src/routes/access/oauth.rs"
       ],
       "pages": [
         "providers",
@@ -914,9 +914,9 @@
       ]
     },
     "/api/playground/key": {
-      "handler": "crates/rrouter-gateway/src/routes/keys.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/keys.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/keys.rs"
+        "crates/rrouter-gateway/src/routes/access/keys.rs"
       ],
       "pages": [],
       "verbs": [
@@ -924,9 +924,9 @@
       ]
     },
     "/api/probes": {
-      "handler": "crates/rrouter-gateway/src/routes/probes.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/probes.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/probes.rs"
+        "crates/rrouter-gateway/src/routes/operations/probes.rs"
       ],
       "pages": [
         "models",
@@ -937,9 +937,9 @@
       ]
     },
     "/api/probes/latest": {
-      "handler": "crates/rrouter-gateway/src/routes/probes.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/probes.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/probes.rs"
+        "crates/rrouter-gateway/src/routes/operations/probes.rs"
       ],
       "pages": [
         "models"
@@ -949,9 +949,9 @@
       ]
     },
     "/api/probes/runs/*": {
-      "handler": "crates/rrouter-gateway/src/routes/probes.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/probes.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/probes.rs"
+        "crates/rrouter-gateway/src/routes/operations/probes.rs"
       ],
       "pages": [
         "models",
@@ -962,9 +962,9 @@
       ]
     },
     "/api/probes/runs/*/apply": {
-      "handler": "crates/rrouter-gateway/src/routes/probes.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/probes.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/probes.rs"
+        "crates/rrouter-gateway/src/routes/operations/probes.rs"
       ],
       "pages": [
         "models",
@@ -975,9 +975,9 @@
       ]
     },
     "/api/quota-pings": {
-      "handler": "crates/rrouter-gateway/src/routes/quota_pings.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quota_pings.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quota_pings.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quota_pings.rs"
       ],
       "pages": [],
       "verbs": [
@@ -985,9 +985,9 @@
       ]
     },
     "/api/quota-pings/*": {
-      "handler": "crates/rrouter-gateway/src/routes/quota_pings.rs",
+      "handler": "crates/rrouter-gateway/src/routes/accounts/quota_pings.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/quota_pings.rs"
+        "crates/rrouter-gateway/src/routes/accounts/quota_pings.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1005,9 +1005,9 @@
       ]
     },
     "/api/settings": {
-      "handler": "crates/rrouter-gateway/src/routes/settings.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/settings.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/settings.rs"
+        "crates/rrouter-gateway/src/routes/operations/settings.rs"
       ],
       "pages": [
         "compression",
@@ -1022,9 +1022,9 @@
       ]
     },
     "/api/settings/retention/sweep": {
-      "handler": "crates/rrouter-gateway/src/routes/settings.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/settings.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/settings.rs"
+        "crates/rrouter-gateway/src/routes/operations/settings.rs"
       ],
       "pages": [
         "settings/runtime"
@@ -1034,9 +1034,9 @@
       ]
     },
     "/api/system": {
-      "handler": "crates/rrouter-gateway/src/routes/system.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/system.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/system.rs"
+        "crates/rrouter-gateway/src/routes/operations/system.rs"
       ],
       "pages": [
         "access/keys",
@@ -1049,9 +1049,9 @@
       ]
     },
     "/api/system/logs": {
-      "handler": "crates/rrouter-gateway/src/routes/system_logs.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/system_logs.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/system_logs.rs"
+        "crates/rrouter-gateway/src/routes/operations/system_logs.rs"
       ],
       "pages": [
         "system/health",
@@ -1064,9 +1064,9 @@
       ]
     },
     "/api/system/logs/*": {
-      "handler": "crates/rrouter-gateway/src/routes/system_logs.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/system_logs.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/system_logs.rs"
+        "crates/rrouter-gateway/src/routes/operations/system_logs.rs"
       ],
       "pages": [
         "system/logs"
@@ -1076,9 +1076,9 @@
       ]
     },
     "/api/teams": {
-      "handler": "crates/rrouter-gateway/src/routes/teams.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/teams.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/teams.rs"
+        "crates/rrouter-gateway/src/routes/access/teams.rs"
       ],
       "pages": [
         "access/keys",
@@ -1093,9 +1093,9 @@
       ]
     },
     "/api/teams/*": {
-      "handler": "crates/rrouter-gateway/src/routes/teams.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/teams.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/teams.rs"
+        "crates/rrouter-gateway/src/routes/access/teams.rs"
       ],
       "pages": [
         "access/teams"
@@ -1107,9 +1107,9 @@
       ]
     },
     "/api/teams/*/keys": {
-      "handler": "crates/rrouter-gateway/src/routes/teams.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/teams.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/teams.rs"
+        "crates/rrouter-gateway/src/routes/access/teams.rs"
       ],
       "pages": [
         "access/teams"
@@ -1119,9 +1119,9 @@
       ]
     },
     "/api/teams/*/members": {
-      "handler": "crates/rrouter-gateway/src/routes/teams.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/teams.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/teams.rs"
+        "crates/rrouter-gateway/src/routes/access/teams.rs"
       ],
       "pages": [
         "access/teams"
@@ -1132,9 +1132,9 @@
       ]
     },
     "/api/teams/*/members/*": {
-      "handler": "crates/rrouter-gateway/src/routes/teams.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/teams.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/teams.rs"
+        "crates/rrouter-gateway/src/routes/access/teams.rs"
       ],
       "pages": [
         "access/teams"
@@ -1144,9 +1144,9 @@
       ]
     },
     "/api/templates": {
-      "handler": "crates/rrouter-gateway/src/routes/templates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/templates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/templates.rs"
+        "crates/rrouter-gateway/src/routes/playground/templates.rs"
       ],
       "pages": [
         "playground/chat",
@@ -1158,9 +1158,9 @@
       ]
     },
     "/api/templates/*": {
-      "handler": "crates/rrouter-gateway/src/routes/templates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/templates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/templates.rs"
+        "crates/rrouter-gateway/src/routes/playground/templates.rs"
       ],
       "pages": [
         "playground/templates"
@@ -1172,9 +1172,9 @@
       ]
     },
     "/api/templates/*/versions": {
-      "handler": "crates/rrouter-gateway/src/routes/templates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/playground/templates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/templates.rs"
+        "crates/rrouter-gateway/src/routes/playground/templates.rs"
       ],
       "pages": [
         "playground/chat",
@@ -1195,9 +1195,9 @@
       ]
     },
     "/api/update": {
-      "handler": "crates/rrouter-gateway/src/routes/updates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/updates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/updates.rs"
+        "crates/rrouter-gateway/src/routes/operations/updates.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1205,9 +1205,9 @@
       ]
     },
     "/api/update/apply": {
-      "handler": "crates/rrouter-gateway/src/routes/updates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/updates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/updates.rs"
+        "crates/rrouter-gateway/src/routes/operations/updates.rs"
       ],
       "pages": [
         "settings/runtime"
@@ -1217,9 +1217,9 @@
       ]
     },
     "/api/update/check": {
-      "handler": "crates/rrouter-gateway/src/routes/updates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/updates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/updates.rs"
+        "crates/rrouter-gateway/src/routes/operations/updates.rs"
       ],
       "pages": [
         "settings/runtime"
@@ -1229,9 +1229,9 @@
       ]
     },
     "/api/update/download": {
-      "handler": "crates/rrouter-gateway/src/routes/updates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/updates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/updates.rs"
+        "crates/rrouter-gateway/src/routes/operations/updates.rs"
       ],
       "pages": [
         "settings/runtime"
@@ -1241,9 +1241,9 @@
       ]
     },
     "/api/update/settings": {
-      "handler": "crates/rrouter-gateway/src/routes/updates.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/updates.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/updates.rs"
+        "crates/rrouter-gateway/src/routes/operations/updates.rs"
       ],
       "pages": [
         "settings/runtime"
@@ -1253,9 +1253,9 @@
       ]
     },
     "/api/usage": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [
         "providers",
@@ -1268,9 +1268,9 @@
       ]
     },
     "/api/usage/*": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [
         "playground/chat",
@@ -1282,9 +1282,9 @@
       ]
     },
     "/api/usage/*/capture": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [
         "usage/overview"
@@ -1294,9 +1294,9 @@
       ]
     },
     "/api/usage/*/replay": {
-      "handler": "crates/rrouter-gateway/src/routes/replay.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/replay.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/replay.rs"
+        "crates/rrouter-gateway/src/routes/usage/replay.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1304,9 +1304,9 @@
       ]
     },
     "/api/usage/context-waste": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1314,9 +1314,9 @@
       ]
     },
     "/api/usage/export.csv": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1324,9 +1324,9 @@
       ]
     },
     "/api/usage/requests/*/replay": {
-      "handler": "crates/rrouter-gateway/src/routes/replay.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/replay.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/replay.rs"
+        "crates/rrouter-gateway/src/routes/usage/replay.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1334,9 +1334,9 @@
       ]
     },
     "/api/usage/series": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [
         "usage/overview"
@@ -1346,9 +1346,9 @@
       ]
     },
     "/api/usage/summary": {
-      "handler": "crates/rrouter-gateway/src/routes/usage.rs",
+      "handler": "crates/rrouter-gateway/src/routes/usage/records.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/usage.rs"
+        "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
       "pages": [
         "providers",
@@ -1359,9 +1359,9 @@
       ]
     },
     "/api/users": {
-      "handler": "crates/rrouter-gateway/src/routes/users.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/users.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/users.rs"
+        "crates/rrouter-gateway/src/routes/access/users.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1369,9 +1369,9 @@
       ]
     },
     "/api/users/*": {
-      "handler": "crates/rrouter-gateway/src/routes/users.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/users.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/users.rs"
+        "crates/rrouter-gateway/src/routes/access/users.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1380,9 +1380,9 @@
       ]
     },
     "/api/users/invites": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1391,9 +1391,9 @@
       ]
     },
     "/api/users/invites/*": {
-      "handler": "crates/rrouter-gateway/src/routes/auth.rs",
+      "handler": "crates/rrouter-gateway/src/routes/access/auth.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/auth.rs"
+        "crates/rrouter-gateway/src/routes/access/auth.rs"
       ],
       "pages": [],
       "verbs": [
@@ -1401,9 +1401,9 @@
       ]
     },
     "/api/webhooks": {
-      "handler": "crates/rrouter-gateway/src/routes/webhooks.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/webhooks.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/webhooks.rs"
+        "crates/rrouter-gateway/src/routes/operations/webhooks.rs"
       ],
       "pages": [
         "system/webhooks"
@@ -1414,9 +1414,9 @@
       ]
     },
     "/api/webhooks/*": {
-      "handler": "crates/rrouter-gateway/src/routes/webhooks.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/webhooks.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/webhooks.rs"
+        "crates/rrouter-gateway/src/routes/operations/webhooks.rs"
       ],
       "pages": [
         "system/webhooks"
@@ -1427,9 +1427,9 @@
       ]
     },
     "/api/webhooks/status": {
-      "handler": "crates/rrouter-gateway/src/routes/webhooks.rs",
+      "handler": "crates/rrouter-gateway/src/routes/operations/webhooks.rs",
       "handlers": [
-        "crates/rrouter-gateway/src/routes/webhooks.rs"
+        "crates/rrouter-gateway/src/routes/operations/webhooks.rs"
       ],
       "pages": [
         "system/webhooks"
@@ -8262,7 +8262,7 @@
         "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [
-        "crates/rrouter-gateway/src/routes/settings.rs"
+        "crates/rrouter-gateway/src/routes/operations/settings.rs"
       ],
       "ui": []
     },

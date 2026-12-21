@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
 use rrouter_auth::Credentials;
-use rrouter_gateway::routes::providers::migrate_legacy_custom_endpoints;
+use rrouter_gateway::routes::catalog::providers::migrate_legacy_custom_endpoints;
 use rrouter_store::{FreeModel, ModelRow};
 use serde_json::json;
 

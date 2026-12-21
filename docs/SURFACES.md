@@ -84,12 +84,12 @@ graph LR
   h_models_rs["models.rs"]
   h_oauth_rs["oauth.rs"]
   h_probes_rs["probes.rs"]
+  h_records_rs["records.rs"]
   h_settings_rs["settings.rs"]
   h_system_logs_rs["system_logs.rs"]
   h_system_rs["system.rs"]
   h_teams_rs["teams.rs"]
   h_templates_rs["templates.rs"]
-  h_usage_rs["usage.rs"]
   h_webhooks_rs["webhooks.rs"]
   p_aliases["aliases"]
   p_appearance["appearance"]
@@ -211,11 +211,11 @@ graph LR
   e__api_templates --> h_templates_rs
   e__api_templates__ --> h_templates_rs
   e__api_templates___versions --> h_templates_rs
-  e__api_usage --> h_usage_rs
-  e__api_usage__ --> h_usage_rs
-  e__api_usage___capture --> h_usage_rs
-  e__api_usage_series --> h_usage_rs
-  e__api_usage_summary --> h_usage_rs
+  e__api_usage --> h_records_rs
+  e__api_usage__ --> h_records_rs
+  e__api_usage___capture --> h_records_rs
+  e__api_usage_series --> h_records_rs
+  e__api_usage_summary --> h_records_rs
   e__api_webhooks --> h_webhooks_rs
   e__api_webhooks__ --> h_webhooks_rs
   e__api_webhooks_status --> h_webhooks_rs
@@ -804,119 +804,119 @@ Page: `ui/src/pages/usage.tsx`
 
 | endpoint | verbs | handler | dashboard pages |
 | --- | --- | --- | --- |
-| `/api/accounts/quotas` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
-| `/api/accounts/quotas/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
-| `/api/accounts/usage` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
-| `/api/accounts/usage/*/history` | GET | `crates/rrouter-gateway/src/routes/quotas.rs` | — |
-| `/api/aliases` | DELETE GET POST PUT | `crates/rrouter-gateway/src/routes/models.rs` | `combos`, `combos/edit/:name`, `combos/new`, `models`, `routing/aliases` |
-| `/api/audit` | GET | `crates/rrouter-gateway/src/routes/audit.rs` | — |
-| `/api/auth/invites/*` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/login` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/logout` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/me` | GET PUT | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/me/sessions/*` | DELETE | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/me/sessions/revoke-others` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/recover` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/refresh` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/setup` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/signup` | POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/auth/state` | GET | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/capabilities` | GET | `crates/rrouter-gateway/src/routes/capabilities.rs` | `capability/embeddings`, `capability/rerank`, `capability/search` |
-| `/api/combos` | DELETE GET POST | `crates/rrouter-gateway/src/routes/combos.rs` | `combos`, `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `usage/overview` |
-| `/api/compression/stats` | GET | `crates/rrouter-gateway/src/routes/compression.rs` | `compression` |
-| `/api/connections` | GET POST | `crates/rrouter-gateway/src/routes/connections.rs` | `access/teams`, `capability/embeddings`, `capability/rerank`, `capability/search`, `providers`, `routing/topology`, `setup`, `system/health`, `usage/overview` |
-| `/api/connections/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
-| `/api/connections/*/test` | POST | `crates/rrouter-gateway/src/routes/connections.rs` | `providers` |
-| `/api/disabled/*` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
-| `/api/disabled/*/enable` | PUT | `crates/rrouter-gateway/src/routes/models.rs` | — |
-| `/api/doctor` | GET | `crates/rrouter-gateway/src/routes/doctor.rs` | `usage/overview` |
-| `/api/doctor/findings/*` | PUT | `crates/rrouter-gateway/src/routes/doctor.rs` | `usage/overview` |
-| `/api/doctor/preview` | GET | `crates/rrouter-gateway/src/routes/doctor.rs` | `usage/overview` |
-| `/api/doctor/run` | POST | `crates/rrouter-gateway/src/routes/doctor.rs` | `usage/overview` |
-| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
-| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
+| `/api/accounts/quotas` | GET | `crates/rrouter-gateway/src/routes/accounts/quotas.rs` | — |
+| `/api/accounts/quotas/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/accounts/quotas.rs` | — |
+| `/api/accounts/usage` | GET | `crates/rrouter-gateway/src/routes/accounts/quotas.rs` | — |
+| `/api/accounts/usage/*/history` | GET | `crates/rrouter-gateway/src/routes/accounts/quotas.rs` | — |
+| `/api/aliases` | DELETE GET POST PUT | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `combos`, `combos/edit/:name`, `combos/new`, `models`, `routing/aliases` |
+| `/api/audit` | GET | `crates/rrouter-gateway/src/routes/access/audit.rs` | — |
+| `/api/auth/invites/*` | GET | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/login` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/logout` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/me` | GET PUT | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/me/sessions/*` | DELETE | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/me/sessions/revoke-others` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/recover` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/refresh` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/setup` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/signup` | POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/auth/state` | GET | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/capabilities` | GET | `crates/rrouter-gateway/src/routes/catalog/capabilities.rs` | `capability/embeddings`, `capability/rerank`, `capability/search` |
+| `/api/combos` | DELETE GET POST | `crates/rrouter-gateway/src/routes/catalog/combos.rs` | `combos`, `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `usage/overview` |
+| `/api/compression/stats` | GET | `crates/rrouter-gateway/src/routes/routing/compression.rs` | `compression` |
+| `/api/connections` | GET POST | `crates/rrouter-gateway/src/routes/accounts/connections.rs` | `access/teams`, `capability/embeddings`, `capability/rerank`, `capability/search`, `providers`, `routing/topology`, `setup`, `system/health`, `usage/overview` |
+| `/api/connections/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/accounts/connections.rs` | `providers` |
+| `/api/connections/*/test` | POST | `crates/rrouter-gateway/src/routes/accounts/connections.rs` | `providers` |
+| `/api/disabled/*` | PUT | `crates/rrouter-gateway/src/routes/catalog/models.rs` | — |
+| `/api/disabled/*/enable` | PUT | `crates/rrouter-gateway/src/routes/catalog/models.rs` | — |
+| `/api/doctor` | GET | `crates/rrouter-gateway/src/routes/operations/doctor.rs` | `usage/overview` |
+| `/api/doctor/findings/*` | PUT | `crates/rrouter-gateway/src/routes/operations/doctor.rs` | `usage/overview` |
+| `/api/doctor/preview` | GET | `crates/rrouter-gateway/src/routes/operations/doctor.rs` | `usage/overview` |
+| `/api/doctor/run` | POST | `crates/rrouter-gateway/src/routes/operations/doctor.rs` | `usage/overview` |
+| `/api/egress` | GET POST | `crates/rrouter-gateway/src/routes/accounts/egress.rs` | `routing/free-mode` |
+| `/api/egress/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/accounts/egress.rs` | `routing/free-mode` |
 | `/api/egress/deploy` | POST | `crates/rrouter-gateway/src/egress_deploy.rs` | `routing/free-mode` |
-| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
-| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/egress.rs` | `routing/free-mode` |
-| `/api/egress/pool` | GET | `crates/rrouter-gateway/src/routes/egress.rs` | — |
-| `/api/evals/runs` | GET POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/runs/*` | GET | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites` | GET POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites/*/cases` | POST | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/evals/suites/*/cases/*` | DELETE | `crates/rrouter-gateway/src/routes/evals.rs` | `playground/evals` |
-| `/api/free-mode` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/free_mode.rs` | `models`, `providers` |
-| `/api/free-mode/discover` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
-| `/api/free-mode/import` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
-| `/api/free-mode/models` | PATCH | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
-| `/api/free-mode/probe` | POST | `crates/rrouter-gateway/src/routes/free_mode.rs` | — |
-| `/api/keys` | GET POST | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys`, `models`, `setup`, `usage/overview` |
-| `/api/keys/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
-| `/api/keys/*/models` | GET PUT | `crates/rrouter-gateway/src/routes/keys.rs` | `access/keys` |
-| `/api/model-groups/*/access` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/model-presets` | GET POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `routing/presets` |
-| `/api/model-presets/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/model_presets.rs` | `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `routing/presets` |
-| `/api/model-presets/*/activate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
-| `/api/model-presets/*/default` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
-| `/api/model-presets/*/duplicate` | POST | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models`, `routing/presets` |
-| `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/model_presets.rs` | `models` |
-| `/api/model-presets/active` | GET | `crates/rrouter-gateway/src/routes/model_presets.rs` | — |
-| `/api/models` | GET | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `capability/embeddings`, `capability/rerank`, `capability/search`, `combos/edit/:name`, `combos/new`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/free-mode`, `routing/presets`, `settings/runtime`, `setup`, `usage/overview` |
-| `/api/models/count` | GET | `crates/rrouter-gateway/src/routes/models.rs` | — |
-| `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
-| `/api/models/fetch` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
-| `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `access/keys`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/free-mode`, `routing/presets`, `setup`, `usage/overview` |
-| `/api/models/providers/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/providers.rs` | `providers` |
-| `/api/models/sync` | GET POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
-| `/api/models/test` | POST | `crates/rrouter-gateway/src/routes/models.rs` | `models` |
-| `/api/oauth/*/*` | DELETE | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
-| `/api/oauth/*/complete` | POST | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
-| `/api/oauth/*/start` | POST | `crates/rrouter-gateway/src/routes/oauth.rs` | — |
-| `/api/oauth/*/status/*` | GET | `crates/rrouter-gateway/src/routes/oauth.rs` | `providers`, `setup` |
-| `/api/oauth/providers` | GET | `crates/rrouter-gateway/src/routes/oauth.rs` | `providers`, `setup` |
-| `/api/playground/key` | POST | `crates/rrouter-gateway/src/routes/keys.rs` | — |
-| `/api/probes` | POST | `crates/rrouter-gateway/src/routes/probes.rs` | `models`, `providers` |
-| `/api/probes/latest` | GET | `crates/rrouter-gateway/src/routes/probes.rs` | `models` |
-| `/api/probes/runs/*` | GET | `crates/rrouter-gateway/src/routes/probes.rs` | `models`, `providers` |
-| `/api/probes/runs/*/apply` | POST | `crates/rrouter-gateway/src/routes/probes.rs` | `models`, `providers` |
-| `/api/quota-pings` | GET | `crates/rrouter-gateway/src/routes/quota_pings.rs` | — |
-| `/api/quota-pings/*` | PUT | `crates/rrouter-gateway/src/routes/quota_pings.rs` | — |
+| `/api/egress/health` | POST | `crates/rrouter-gateway/src/routes/accounts/egress.rs` | `routing/free-mode` |
+| `/api/egress/onboard` | POST | `crates/rrouter-gateway/src/routes/accounts/egress.rs` | `routing/free-mode` |
+| `/api/egress/pool` | GET | `crates/rrouter-gateway/src/routes/accounts/egress.rs` | — |
+| `/api/evals/runs` | GET POST | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/evals/runs/*` | GET | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/evals/suites` | GET POST | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*/cases` | POST | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/evals/suites/*/cases/*` | DELETE | `crates/rrouter-gateway/src/routes/playground/evals.rs` | `playground/evals` |
+| `/api/free-mode` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/routing/free_mode.rs` | `models`, `providers` |
+| `/api/free-mode/discover` | POST | `crates/rrouter-gateway/src/routes/routing/free_mode.rs` | — |
+| `/api/free-mode/import` | POST | `crates/rrouter-gateway/src/routes/routing/free_mode.rs` | — |
+| `/api/free-mode/models` | PATCH | `crates/rrouter-gateway/src/routes/routing/free_mode.rs` | — |
+| `/api/free-mode/probe` | POST | `crates/rrouter-gateway/src/routes/routing/free_mode.rs` | — |
+| `/api/keys` | GET POST | `crates/rrouter-gateway/src/routes/access/keys.rs` | `access/keys`, `models`, `setup`, `usage/overview` |
+| `/api/keys/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/access/keys.rs` | `access/keys` |
+| `/api/keys/*/models` | GET PUT | `crates/rrouter-gateway/src/routes/access/keys.rs` | `access/keys` |
+| `/api/model-groups/*/access` | PUT | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | — |
+| `/api/model-presets` | GET POST | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `routing/presets` |
+| `/api/model-presets/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `combos/edit/:name`, `combos/new`, `models`, `routing/aliases`, `routing/presets` |
+| `/api/model-presets/*/activate` | POST | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `models` |
+| `/api/model-presets/*/default` | POST | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*/duplicate` | POST | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `models`, `routing/presets` |
+| `/api/model-presets/*/layout` | PUT | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | `models` |
+| `/api/model-presets/active` | GET | `crates/rrouter-gateway/src/routes/catalog/model_presets.rs` | — |
+| `/api/models` | GET | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `access/keys`, `capability/embeddings`, `capability/rerank`, `capability/search`, `combos/edit/:name`, `combos/new`, `models`, `playground/chat`, `playground/evals`, `providers`, `quickstart`, `routing/aliases`, `routing/free-mode`, `routing/presets`, `settings/runtime`, `setup`, `usage/overview` |
+| `/api/models/count` | GET | `crates/rrouter-gateway/src/routes/catalog/models.rs` | — |
+| `/api/models/custom` | DELETE POST | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `models` |
+| `/api/models/fetch` | POST | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `models` |
+| `/api/models/providers` | GET POST | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `access/keys`, `models`, `playground/chat`, `providers`, `quickstart`, `routing/free-mode`, `routing/presets`, `setup`, `usage/overview` |
+| `/api/models/providers/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/catalog/providers.rs` | `providers` |
+| `/api/models/sync` | GET POST | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `models` |
+| `/api/models/test` | POST | `crates/rrouter-gateway/src/routes/catalog/models.rs` | `models` |
+| `/api/oauth/*/*` | DELETE | `crates/rrouter-gateway/src/routes/access/oauth.rs` | — |
+| `/api/oauth/*/complete` | POST | `crates/rrouter-gateway/src/routes/access/oauth.rs` | — |
+| `/api/oauth/*/start` | POST | `crates/rrouter-gateway/src/routes/access/oauth.rs` | — |
+| `/api/oauth/*/status/*` | GET | `crates/rrouter-gateway/src/routes/access/oauth.rs` | `providers`, `setup` |
+| `/api/oauth/providers` | GET | `crates/rrouter-gateway/src/routes/access/oauth.rs` | `providers`, `setup` |
+| `/api/playground/key` | POST | `crates/rrouter-gateway/src/routes/access/keys.rs` | — |
+| `/api/probes` | POST | `crates/rrouter-gateway/src/routes/operations/probes.rs` | `models`, `providers` |
+| `/api/probes/latest` | GET | `crates/rrouter-gateway/src/routes/operations/probes.rs` | `models` |
+| `/api/probes/runs/*` | GET | `crates/rrouter-gateway/src/routes/operations/probes.rs` | `models`, `providers` |
+| `/api/probes/runs/*/apply` | POST | `crates/rrouter-gateway/src/routes/operations/probes.rs` | `models`, `providers` |
+| `/api/quota-pings` | GET | `crates/rrouter-gateway/src/routes/accounts/quota_pings.rs` | — |
+| `/api/quota-pings/*` | PUT | `crates/rrouter-gateway/src/routes/accounts/quota_pings.rs` | — |
 | `/api/route/explain` | POST | `crates/rrouter-gateway/src/routes/explain.rs` | — |
-| `/api/settings` | GET PUT | `crates/rrouter-gateway/src/routes/settings.rs` | `compression`, `settings/general`, `settings/runtime`, `settings/security`, `usage/overview` |
-| `/api/settings/retention/sweep` | POST | `crates/rrouter-gateway/src/routes/settings.rs` | `settings/runtime` |
-| `/api/system` | GET | `crates/rrouter-gateway/src/routes/system.rs` | `access/keys`, `playground/chat`, `settings/runtime`, `system/health` |
-| `/api/system/logs` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/system_logs.rs` | `system/health`, `system/logs` |
-| `/api/system/logs/*` | DELETE | `crates/rrouter-gateway/src/routes/system_logs.rs` | `system/logs` |
-| `/api/teams` | GET POST | `crates/rrouter-gateway/src/routes/teams.rs` | `access/keys`, `access/teams`, `models`, `providers`, `quickstart` |
-| `/api/teams/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
-| `/api/teams/*/keys` | GET | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
-| `/api/teams/*/members` | GET POST | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
-| `/api/teams/*/members/*` | DELETE | `crates/rrouter-gateway/src/routes/teams.rs` | `access/teams` |
-| `/api/templates` | GET POST | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/chat`, `playground/templates` |
-| `/api/templates/*` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/templates` |
-| `/api/templates/*/versions` | GET | `crates/rrouter-gateway/src/routes/templates.rs` | `playground/chat`, `playground/templates` |
+| `/api/settings` | GET PUT | `crates/rrouter-gateway/src/routes/operations/settings.rs` | `compression`, `settings/general`, `settings/runtime`, `settings/security`, `usage/overview` |
+| `/api/settings/retention/sweep` | POST | `crates/rrouter-gateway/src/routes/operations/settings.rs` | `settings/runtime` |
+| `/api/system` | GET | `crates/rrouter-gateway/src/routes/operations/system.rs` | `access/keys`, `playground/chat`, `settings/runtime`, `system/health` |
+| `/api/system/logs` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/operations/system_logs.rs` | `system/health`, `system/logs` |
+| `/api/system/logs/*` | DELETE | `crates/rrouter-gateway/src/routes/operations/system_logs.rs` | `system/logs` |
+| `/api/teams` | GET POST | `crates/rrouter-gateway/src/routes/access/teams.rs` | `access/keys`, `access/teams`, `models`, `providers`, `quickstart` |
+| `/api/teams/*` | DELETE GET PATCH | `crates/rrouter-gateway/src/routes/access/teams.rs` | `access/teams` |
+| `/api/teams/*/keys` | GET | `crates/rrouter-gateway/src/routes/access/teams.rs` | `access/teams` |
+| `/api/teams/*/members` | GET POST | `crates/rrouter-gateway/src/routes/access/teams.rs` | `access/teams` |
+| `/api/teams/*/members/*` | DELETE | `crates/rrouter-gateway/src/routes/access/teams.rs` | `access/teams` |
+| `/api/templates` | GET POST | `crates/rrouter-gateway/src/routes/playground/templates.rs` | `playground/chat`, `playground/templates` |
+| `/api/templates/*` | DELETE GET PUT | `crates/rrouter-gateway/src/routes/playground/templates.rs` | `playground/templates` |
+| `/api/templates/*/versions` | GET | `crates/rrouter-gateway/src/routes/playground/templates.rs` | `playground/chat`, `playground/templates` |
 | `/api/ui/panels` | GET | `crates/rrouter-gateway/src/ui.rs` | — |
-| `/api/update` | GET | `crates/rrouter-gateway/src/routes/updates.rs` | — |
-| `/api/update/apply` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
-| `/api/update/check` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
-| `/api/update/download` | POST | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
-| `/api/update/settings` | PUT | `crates/rrouter-gateway/src/routes/updates.rs` | `settings/runtime` |
-| `/api/usage` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `providers`, `routing/topology`, `setup`, `usage/overview` |
-| `/api/usage/*` | DELETE GET | `crates/rrouter-gateway/src/routes/usage.rs` | `playground/chat`, `usage/overview` |
-| `/api/usage/*/capture` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `usage/overview` |
-| `/api/usage/*/replay` | POST | `crates/rrouter-gateway/src/routes/replay.rs` | — |
-| `/api/usage/context-waste` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | — |
-| `/api/usage/export.csv` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | — |
-| `/api/usage/requests/*/replay` | POST | `crates/rrouter-gateway/src/routes/replay.rs` | — |
-| `/api/usage/series` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `usage/overview` |
-| `/api/usage/summary` | GET | `crates/rrouter-gateway/src/routes/usage.rs` | `providers`, `usage/overview` |
-| `/api/users` | GET | `crates/rrouter-gateway/src/routes/users.rs` | — |
-| `/api/users/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/users.rs` | — |
-| `/api/users/invites` | GET POST | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/users/invites/*` | DELETE | `crates/rrouter-gateway/src/routes/auth.rs` | — |
-| `/api/webhooks` | GET POST | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
-| `/api/webhooks/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
-| `/api/webhooks/status` | GET | `crates/rrouter-gateway/src/routes/webhooks.rs` | `system/webhooks` |
+| `/api/update` | GET | `crates/rrouter-gateway/src/routes/operations/updates.rs` | — |
+| `/api/update/apply` | POST | `crates/rrouter-gateway/src/routes/operations/updates.rs` | `settings/runtime` |
+| `/api/update/check` | POST | `crates/rrouter-gateway/src/routes/operations/updates.rs` | `settings/runtime` |
+| `/api/update/download` | POST | `crates/rrouter-gateway/src/routes/operations/updates.rs` | `settings/runtime` |
+| `/api/update/settings` | PUT | `crates/rrouter-gateway/src/routes/operations/updates.rs` | `settings/runtime` |
+| `/api/usage` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | `providers`, `routing/topology`, `setup`, `usage/overview` |
+| `/api/usage/*` | DELETE GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | `playground/chat`, `usage/overview` |
+| `/api/usage/*/capture` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | `usage/overview` |
+| `/api/usage/*/replay` | POST | `crates/rrouter-gateway/src/routes/usage/replay.rs` | — |
+| `/api/usage/context-waste` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | — |
+| `/api/usage/export.csv` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | — |
+| `/api/usage/requests/*/replay` | POST | `crates/rrouter-gateway/src/routes/usage/replay.rs` | — |
+| `/api/usage/series` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | `usage/overview` |
+| `/api/usage/summary` | GET | `crates/rrouter-gateway/src/routes/usage/records.rs` | `providers`, `usage/overview` |
+| `/api/users` | GET | `crates/rrouter-gateway/src/routes/access/users.rs` | — |
+| `/api/users/*` | DELETE PUT | `crates/rrouter-gateway/src/routes/access/users.rs` | — |
+| `/api/users/invites` | GET POST | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/users/invites/*` | DELETE | `crates/rrouter-gateway/src/routes/access/auth.rs` | — |
+| `/api/webhooks` | GET POST | `crates/rrouter-gateway/src/routes/operations/webhooks.rs` | `system/webhooks` |
+| `/api/webhooks/*` | DELETE PATCH | `crates/rrouter-gateway/src/routes/operations/webhooks.rs` | `system/webhooks` |
+| `/api/webhooks/status` | GET | `crates/rrouter-gateway/src/routes/operations/webhooks.rs` | `system/webhooks` |
 
 Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quotas/*`, `/api/accounts/usage`, `/api/accounts/usage/*/history`, `/api/audit`, `/api/auth/invites/*`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/me`, `/api/auth/me/sessions/*`, `/api/auth/me/sessions/revoke-others`, `/api/auth/recover`, `/api/auth/refresh`, `/api/auth/setup`, `/api/auth/signup`, `/api/auth/state`, `/api/disabled/*`, `/api/disabled/*/enable`, `/api/egress/pool`, `/api/free-mode/discover`, `/api/free-mode/import`, `/api/free-mode/models`, `/api/free-mode/probe`, `/api/model-groups/*/access`, `/api/model-presets/active`, `/api/models/count`, `/api/oauth/*/*`, `/api/oauth/*/complete`, `/api/oauth/*/start`, `/api/playground/key`, `/api/quota-pings`, `/api/quota-pings/*`, `/api/route/explain`, `/api/ui/panels`, `/api/update`, `/api/usage/*/replay`, `/api/usage/context-waste`, `/api/usage/export.csv`, `/api/usage/requests/*/replay`, `/api/users`, `/api/users/*`, `/api/users/invites`, `/api/users/invites/*`
 
@@ -939,7 +939,7 @@ Registered with no dashboard caller: `/api/accounts/quotas`, `/api/accounts/quot
 | `record_audit` | — | `ui/src/pages/settings/runtime.tsx` | `docs/decisions/0107-gateway-module-layers.md` |
 | `rtk` | — | `ui/src/pages/compression.tsx` `ui/src/pages/settings/gateway-settings.ts` | `docs/ARCHITECTURE.md` `docs/COMPRESSION.md` `docs/OBSERVABILITY.md` `docs/ROADMAP.md` `docs/decisions/0103-context-doctor.md` `docs/decisions/0107-gateway-module-layers.md` |
 | `system_log_retention_days` | — | `ui/src/pages/settings/runtime.tsx` | — |
-| `system_logs` | `crates/rrouter-gateway/src/routes/settings.rs` | — | `docs/DEPLOY.md` `docs/decisions/0107-gateway-module-layers.md` |
+| `system_logs` | `crates/rrouter-gateway/src/routes/operations/settings.rs` | — | `docs/DEPLOY.md` `docs/decisions/0107-gateway-module-layers.md` |
 | `usage_retention_days` | — | `ui/src/pages/settings/runtime.tsx` | `docs/COMPRESSION.md` `docs/CONFIG.md` `docs/OBSERVABILITY.md` |
 
 ## Tests
