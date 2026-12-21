@@ -68,6 +68,11 @@ impl Args {
         self.flags.get(key).cloned()
     }
 
+    fn operand(&self, index: usize, flag: &str) -> Option<String> {
+        self.string(flag)
+            .or_else(|| self.positionals.get(index).cloned())
+    }
+
     fn value(&self, key: &str) -> Option<String> {
         self.flags.get(key).cloned()
     }
@@ -528,12 +533,8 @@ fn load(path: &str) -> Result<Value, String> {
 }
 
 fn compare(args: Args) -> Result<(), String> {
-    let direct_path = args
-        .string("base")
-        .or_else(|| args.positionals.first().cloned());
-    let gateway_path = args
-        .string("gateway")
-        .or_else(|| args.positionals.get(1).cloned());
+    let direct_path = args.operand(0, "base");
+    let gateway_path = args.operand(1, "gateway");
     let (direct_path, gateway_path) = match (direct_path, gateway_path) {
         (Some(direct), Some(gateway)) => (direct, gateway),
         _ => {

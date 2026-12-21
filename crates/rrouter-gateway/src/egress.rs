@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -227,7 +228,7 @@ fn validate_id(id: &str) -> Result<(), String> {
     Ok(())
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default)]
 struct Windows {
     minute_start: i64,
     minute_count: u32,
@@ -235,7 +236,29 @@ struct Windows {
     day_count: u32,
 }
 
-#[derive(Debug)]
+struct HealthReport {
+    ok: bool,
+    ip: Option<String>,
+    colo: Option<String>,
+    latency_ms: Option<u64>,
+    error: Option<String>,
+    keys: bool,
+}
+
+impl HealthReport {
+    fn failed(latency_ms: u64, error: String) -> Self {
+        Self {
+            ok: false,
+            ip: None,
+            colo: None,
+            latency_ms: Some(latency_ms),
+            error: Some(error),
+            keys: false,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
 struct Member {
     spec: EgressSpec,
     secret: Option<String>,
@@ -410,6 +433,171 @@ impl Member {
                 keys: self.keys,
             },
         }
+    }
+
+    fn seeded(spec: EgressSpec, now: i64) -> Self {
+        let (secret, error) = match spec.secret_ref.as_deref() {
+            None => (None, None),
+            Some(reference) => match resolve_secret_ref(reference) {
+                Ok(value) => (Some(value), None),
+                Err(error) => (None, Some(error)),
+            },
+        };
+        let mut member = Self::new(spec, secret, now);
+        member.last_error = error;
+        member
+    }
+
+    fn has_id(&self, id: &str) -> bool {
+        self.spec.id == id
+    }
+
+    fn same_as(&self, other: &Self) -> bool {
+        self.spec.id == other.spec.id
+    }
+
+    fn declaration(&self) -> EgressSpec {
+        self.spec.clone()
+    }
+
+    fn redeclare(&mut self, spec: EgressSpec, secret: Option<String>) {
+        self.spec = spec;
+        if secret.is_some() {
+            self.secret = secret;
+        }
+    }
+
+    fn selectable(&mut self, provider: &str, keyed: bool, now: i64) -> bool {
+        self.spec.enabled
+            && self.spec.is_applicable(provider)
+            && self.keys
+            && self
+                .secret
+                .as_deref()
+                .is_some_and(|secret| !secret.trim().is_empty())
+            && (!keyed || self.keyed_allowed())
+            && !self.quarantined(now)
+            && self.under_limits(now)
+    }
+
+    fn precedes(&self, other: &Self) -> Ordering {
+        self.duplicate_bucket
+            .cmp(&other.duplicate_bucket)
+            .then_with(|| self.bucket().cmp(&other.bucket()))
+            .then_with(|| self.last_used.cmp(&other.last_used))
+            .then_with(|| self.spec.id.cmp(&other.spec.id))
+    }
+
+    fn shares_egress(&self) -> bool {
+        self.duplicate_bucket
+    }
+
+    fn dispatch(&mut self, now: i64) -> EgressLease {
+        self.consume(now);
+        EgressLease {
+            id: self.spec.id.clone(),
+            base_url: self.spec.base_url.clone(),
+            secret: self.secret.clone(),
+            kind: self.spec.kind,
+            mode: self.spec.mode,
+        }
+    }
+
+    fn selected(&self, ids: Option<&[String]>) -> bool {
+        ids.is_none_or(|ids| ids.contains(&self.spec.id))
+    }
+
+    async fn check(&self, http: &reqwest::Client) -> HealthReport {
+        let started = Instant::now();
+        let mut request = http
+            .get(health_url(&self.spec.base_url))
+            .timeout(HEALTH_TIMEOUT);
+        if let Some(secret) = self.secret.as_deref().filter(|secret| !secret.is_empty()) {
+            request = request.bearer_auth(secret);
+        }
+        let outcome = request.send().await;
+        let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
+        let response = match outcome {
+            Ok(response) => response,
+            Err(error) => return HealthReport::failed(elapsed, error.without_url().to_string()),
+        };
+        let status = response.status().as_u16();
+        let body: Value = response.json().await.unwrap_or(Value::Null);
+        if !(200..300).contains(&status) {
+            return HealthReport::failed(elapsed, format!("health returned HTTP {status}"));
+        }
+        let (ip, colo) = health_facts(&body);
+        let ok = body.get("ok").and_then(Value::as_bool).unwrap_or(true);
+        HealthReport {
+            ok,
+            ip,
+            colo,
+            latency_ms: Some(elapsed),
+            error: (!ok).then(|| "member reports not ok".to_string()),
+            keys: key_capability(&body),
+        }
+    }
+
+    fn apply_health(&mut self, report: HealthReport, now: i64) {
+        self.health_ok = Some(report.ok);
+        self.checked_at = Some(now);
+        self.latency_ms = report.latency_ms;
+        self.duplicate_bucket = false;
+        if let Some(ip) = report.ip {
+            self.egress_ip = Some(ip);
+        }
+        if let Some(colo) = report.colo {
+            self.colo = Some(colo);
+        }
+        self.health_error = report.error;
+        self.keys = report.keys;
+    }
+
+    fn refuse(&mut self, now: i64) {
+        self.fail_count = self.fail_count.saturating_add(1);
+        self.consecutive_failures = 0;
+        self.last_error = Some("relay refused the credential".to_string());
+        self.health_ok = Some(false);
+        self.health_error = Some(
+            "relay rejected the x-edge-key / PROXY_KEY hop (401/403); check its secret".to_string(),
+        );
+        self.keys = false;
+        self.quarantined_until = now + AUTH_QUARANTINE_SECS;
+        tracing::warn!(
+            egress = %self.spec.id,
+            until = self.quarantined_until,
+            "egress rejected the relay credential; quarantined and skipped"
+        );
+    }
+
+    fn tally(&self, now: i64, summary: &mut PoolSummary, ips: &mut BTreeSet<String>) {
+        let quarantined = self.quarantined_until > now;
+        if quarantined {
+            summary.quarantined += 1;
+        }
+        match self.health_ok {
+            Some(true) if !quarantined => summary.healthy += 1,
+            Some(true) => summary.unhealthy += 1,
+            Some(false) => summary.unhealthy += 1,
+            None if quarantined => {}
+            None => summary.unknown += 1,
+        }
+        if self.duplicate_bucket {
+            summary.duplicate_buckets += 1;
+        }
+        if let Some(ip) = &self.egress_ip {
+            ips.insert(ip.clone());
+        }
+    }
+
+    fn mark_duplicate<'a>(&mut self, peers: impl Iterator<Item = &'a Self>) {
+        let Some(ip) = self.egress_ip.as_deref() else {
+            self.duplicate_bucket = false;
+            return;
+        };
+        self.duplicate_bucket = peers
+            .into_iter()
+            .any(|peer| peer.egress_ip.as_deref() == Some(ip));
     }
 }
 
@@ -590,7 +778,7 @@ impl EgressPool {
                 tracing::warn!(error = %error, "ignoring invalid egress member");
                 continue;
             }
-            if state.members.iter().any(|m| m.spec.id == spec.id) {
+            if state.members.iter().any(|member| member.has_id(&spec.id)) {
                 tracing::warn!(id = %spec.id, "duplicate egress id ignored");
                 continue;
             }
@@ -598,16 +786,7 @@ impl EgressPool {
                 tracing::warn!("egress pool is full; remaining seeds ignored");
                 break;
             }
-            let (secret, error) = match spec.secret_ref.as_deref() {
-                None => (None, None),
-                Some(reference) => match resolve_secret_ref(reference) {
-                    Ok(value) => (Some(value), None),
-                    Err(error) => (None, Some(error)),
-                },
-            };
-            let mut member = Member::new(spec, secret, now);
-            member.last_error = error;
-            state.members.push(member);
+            state.members.push(Member::seeded(spec, now));
         }
         drop(state);
         self.recompute_duplicates();
@@ -631,7 +810,7 @@ impl EgressPool {
         self.read()
             .members
             .iter()
-            .find(|member| member.spec.id == id)
+            .find(|member| member.has_id(id))
             .map(Member::view)
     }
 
@@ -644,23 +823,7 @@ impl EgressPool {
         };
         let mut ips = BTreeSet::new();
         for member in &state.members {
-            let quarantined = member.quarantined_until > now;
-            if quarantined {
-                summary.quarantined += 1;
-            }
-            match member.health_ok {
-                Some(true) if !quarantined => summary.healthy += 1,
-                Some(true) => summary.unhealthy += 1,
-                Some(false) => summary.unhealthy += 1,
-                None if quarantined => {}
-                None => summary.unknown += 1,
-            }
-            if member.duplicate_bucket {
-                summary.duplicate_buckets += 1;
-            }
-            if let Some(ip) = &member.egress_ip {
-                ips.insert(ip.clone());
-            }
+            member.tally(now, &mut summary, &mut ips);
         }
         summary.distinct_ips = ips.len();
         summary
@@ -671,10 +834,10 @@ impl EgressPool {
         let mut state = self.write();
         let position = existing_id
             .as_deref()
-            .and_then(|id| state.members.iter().position(|m| m.spec.id == id));
+            .and_then(|id| state.members.iter().position(|member| member.has_id(id)));
 
         let mut spec = match position {
-            Some(index) => state.members[index].spec.clone(),
+            Some(index) => state.members[index].declaration(),
             None => EgressSpec::blank(input.kind.unwrap_or_default()),
         };
         let mut created = position.is_none();
@@ -693,7 +856,7 @@ impl EgressPool {
             spec.id = derive_id(&spec);
             created = true;
         }
-        if created && state.members.iter().any(|m| m.spec.id == spec.id) {
+        if created && state.members.iter().any(|member| member.has_id(&spec.id)) {
             spec.id = format!("{}-{}", spec.id, short_uuid());
         }
         if let Some(platforms) = input.platforms {
@@ -753,10 +916,7 @@ impl EgressPool {
         let view = match position {
             Some(index) => {
                 let member = &mut state.members[index];
-                member.spec = spec;
-                if let Some(secret) = secret {
-                    member.secret = Some(secret);
-                }
+                member.redeclare(spec, secret);
                 member.view()
             }
             None => {
@@ -782,10 +942,10 @@ impl EgressPool {
     pub fn remove(&self, id: &str) -> bool {
         let removed = {
             let mut state = self.write();
-            let Some(index) = state.members.iter().position(|member| member.spec.id == id) else {
+            let Some(index) = state.members.iter().position(|member| member.has_id(id)) else {
                 return false;
             };
-            Some(state.members.remove(index).spec)
+            Some(state.members.remove(index).declaration())
         };
         let Some(spec) = removed else {
             return false;
@@ -824,89 +984,57 @@ impl EgressPool {
         }
         let mut eligible: Vec<usize> = Vec::new();
         for (index, member) in state.members.iter_mut().enumerate() {
-            if !member.spec.enabled || !member.spec.is_applicable(provider) {
-                continue;
+            if member.selectable(provider, keyed, now) {
+                eligible.push(index);
             }
-            if !member.keys {
-                continue;
-            }
-            if !member
-                .secret
-                .as_deref()
-                .is_some_and(|secret| !secret.trim().is_empty())
-            {
-                continue;
-            }
-            if keyed && !member.keyed_allowed() {
-                continue;
-            }
-            if member.quarantined(now) || !member.under_limits(now) {
-                continue;
-            }
-            eligible.push(index);
         }
         if eligible.is_empty() {
             return None;
         }
-        eligible.sort_by(|left, right| {
-            let a = &state.members[*left];
-            let b = &state.members[*right];
-            a.duplicate_bucket
-                .cmp(&b.duplicate_bucket)
-                .then_with(|| a.bucket().cmp(&b.bucket()))
-                .then_with(|| a.last_used.cmp(&b.last_used))
-                .then_with(|| a.spec.id.cmp(&b.spec.id))
-        });
+        eligible.sort_by(|left, right| state.members[*left].precedes(&state.members[*right]));
         let count = eligible.len();
         let start = state.cursor % count;
         let mut chosen = eligible[start];
         for offset in 0..count {
             let index = eligible[(start + offset) % count];
-            if !state.members[index].duplicate_bucket {
+            if !state.members[index].shares_egress() {
                 chosen = index;
                 break;
             }
         }
         state.cursor = (start + 1) % count;
-        let member = &mut state.members[chosen];
-        member.consume(now);
-        Some(EgressLease {
-            id: member.spec.id.clone(),
-            base_url: member.spec.base_url.clone(),
-            secret: member.secret.clone(),
-            kind: member.spec.kind,
-            mode: member.spec.mode,
-        })
+        Some(state.members[chosen].dispatch(now))
     }
 
     pub fn record_success(&self, id: &str, now: i64) {
-        if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
+        if let Some(member) = self
+            .write()
+            .members
+            .iter_mut()
+            .find(|member| member.has_id(id))
+        {
             member.succeed(now);
         }
     }
 
     pub fn record_refusal(&self, id: &str, now: i64) {
-        if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
-            member.fail_count = member.fail_count.saturating_add(1);
-            member.consecutive_failures = 0;
-            member.last_error = Some("relay refused the credential".to_string());
-            member.health_ok = Some(false);
-            member.health_error = Some(
-                "relay rejected the x-edge-key / PROXY_KEY hop (401/403); check its secret"
-                    .to_string(),
-            );
-            member.keys = false;
-            member.quarantined_until = now + AUTH_QUARANTINE_SECS;
-            tracing::warn!(
-                egress = %id,
-                until = member.quarantined_until,
-                "egress rejected the relay credential; quarantined and skipped"
-            );
+        if let Some(member) = self
+            .write()
+            .members
+            .iter_mut()
+            .find(|member| member.has_id(id))
+        {
+            member.refuse(now);
         }
     }
 
     pub fn record_failure(&self, id: &str, status: Option<u16>, message: &str, now: i64) {
-        if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
+        if let Some(member) = self
+            .write()
+            .members
+            .iter_mut()
+            .find(|member| member.has_id(id))
+        {
             member.fail(now, status, message);
         }
     }
@@ -917,72 +1045,24 @@ impl EgressPool {
         ids: Option<&[String]>,
         now: i64,
     ) -> Vec<MemberView> {
-        let targets: Vec<(String, String, Option<String>)> = {
+        let checked: Vec<Member> = {
             let state = self.read();
             state
                 .members
                 .iter()
-                .filter(|member| ids.is_none_or(|ids| ids.contains(&member.spec.id)))
-                .map(|member| {
-                    (
-                        member.spec.id.clone(),
-                        health_url(&member.spec.base_url),
-                        member.secret.clone(),
-                    )
-                })
+                .filter(|member| member.selected(ids))
+                .cloned()
                 .collect()
         };
-        for (id, url, secret) in targets {
-            let started = Instant::now();
-            let mut request = http.get(&url).timeout(HEALTH_TIMEOUT);
-            if let Some(secret) = secret.as_deref().filter(|secret| !secret.is_empty()) {
-                request = request.bearer_auth(secret);
-            }
-            let outcome = request.send().await;
-            let elapsed = started.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-            match outcome {
-                Ok(response) => {
-                    let status = response.status().as_u16();
-                    let body: Value = response.json().await.unwrap_or(Value::Null);
-                    if !(200..300).contains(&status) {
-                        self.set_health(
-                            &id,
-                            now,
-                            false,
-                            None,
-                            None,
-                            Some(elapsed),
-                            Some(format!("health returned HTTP {status}")),
-                            false,
-                        );
-                        continue;
-                    }
-                    let (ip, colo) = health_facts(&body);
-                    let ok = body.get("ok").and_then(Value::as_bool).unwrap_or(true);
-                    let keys = key_capability(&body);
-                    self.set_health(
-                        &id,
-                        now,
-                        ok,
-                        ip,
-                        colo,
-                        Some(elapsed),
-                        (!ok).then(|| "member reports not ok".to_string()),
-                        keys,
-                    );
-                }
-                Err(error) => {
-                    self.set_health(
-                        &id,
-                        now,
-                        false,
-                        None,
-                        None,
-                        Some(elapsed),
-                        Some(error.without_url().to_string()),
-                        false,
-                    );
-                }
+        for member in &checked {
+            let report = member.check(http).await;
+            if let Some(target) = self
+                .write()
+                .members
+                .iter_mut()
+                .find(|target| target.same_as(member))
+            {
+                target.apply_health(report, now);
             }
         }
         self.recompute_duplicates();
@@ -991,54 +1071,21 @@ impl EgressPool {
         let mut views: Vec<MemberView> = state
             .members
             .iter()
-            .filter(|member| ids.is_none_or(|ids| ids.contains(&member.spec.id)))
+            .filter(|member| member.selected(ids))
             .map(Member::view)
             .collect();
         views.sort_by(|a, b| a.id.cmp(&b.id));
         views
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn set_health(
-        &self,
-        id: &str,
-        now: i64,
-        ok: bool,
-        ip: Option<String>,
-        colo: Option<String>,
-        latency_ms: Option<u64>,
-        error: Option<String>,
-        keys: bool,
-    ) {
-        if let Some(member) = self.write().members.iter_mut().find(|m| m.spec.id == id) {
-            member.health_ok = Some(ok);
-            member.checked_at = Some(now);
-            member.latency_ms = latency_ms;
-            member.duplicate_bucket = false;
-            if let Some(ip) = ip {
-                member.egress_ip = Some(ip);
-            }
-            if let Some(colo) = colo {
-                member.colo = Some(colo);
-            }
-            member.health_error = error;
-            member.keys = keys;
-        }
-    }
-
     fn recompute_duplicates(&self) {
         let mut state = self.write();
-        let mut seen: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
-        for member in &state.members {
-            if let Some(ip) = &member.egress_ip {
-                *seen.entry(ip.clone()).or_default() += 1;
+        let members = &mut state.members;
+        for index in 0..members.len() {
+            let (before, rest) = members.split_at_mut(index);
+            if let Some((member, after)) = rest.split_first_mut() {
+                member.mark_duplicate(before.iter().chain(after.iter()));
             }
-        }
-        for member in &mut state.members {
-            member.duplicate_bucket = member
-                .egress_ip
-                .as_ref()
-                .is_some_and(|ip| seen.get(ip).is_some_and(|count| *count > 1));
         }
     }
 
@@ -1046,7 +1093,12 @@ impl EgressPool {
         let Some(dir) = self.data_dir.as_ref() else {
             return;
         };
-        let specs: Vec<EgressSpec> = self.read().members.iter().map(|m| m.spec.clone()).collect();
+        let specs: Vec<EgressSpec> = self
+            .read()
+            .members
+            .iter()
+            .map(Member::declaration)
+            .collect();
         let payload = json!({ "version": 1, "members": specs });
         if let Err(error) = write_atomic(&dir.join(PERSIST_FILE), &payload.to_string()) {
             tracing::warn!(error = %error, "egress pool could not be persisted");

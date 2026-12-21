@@ -16,20 +16,133 @@ pub const MAX_LABEL_CHARS: usize = 120;
 const OVERFLOW: &str = "__other__";
 
 #[derive(Debug, Default)]
+struct CacheEvents {
+    hits: u64,
+    misses: u64,
+}
+
+impl CacheEvents {
+    fn hit(&mut self) {
+        self.hits += 1;
+    }
+
+    fn miss(&mut self) {
+        self.misses += 1;
+    }
+
+    fn render(&self, out: &mut String) {
+        out.push_str("# HELP rrouter_cache_hits_total Non-streaming requests served from the exact-match cache.\n");
+        out.push_str("# TYPE rrouter_cache_hits_total counter\n");
+        out.push_str(&format!("rrouter_cache_hits_total {}\n", self.hits));
+
+        out.push_str(
+            "# HELP rrouter_cache_misses_total Cache lookups that found no servable entry.\n",
+        );
+        out.push_str("# TYPE rrouter_cache_misses_total counter\n");
+        out.push_str(&format!("rrouter_cache_misses_total {}\n", self.misses));
+    }
+}
+
+#[derive(Debug, Default)]
+struct GuardrailEvents {
+    input_blocks: u64,
+    output_blocks: u64,
+    external: [[u64; 5]; 2],
+    pii: [u64; 12],
+}
+
+impl GuardrailEvents {
+    fn blocked(&mut self, stage: Stage) {
+        match stage {
+            Stage::Input => self.input_blocks += 1,
+            Stage::Output => self.output_blocks += 1,
+        }
+    }
+
+    fn decide(&mut self, stage: Stage, outcome: ExternalOutcome) {
+        self.external[stage.index()][outcome.index()] += 1;
+    }
+
+    fn redacted(&mut self, stage: RedactStage, report: &crate::redaction::RedactionReport) {
+        if report.is_empty() {
+            return;
+        }
+        for class in crate::redaction::PiiClass::ALL {
+            self.pii[stage.index() * 4 + class.index()] += report.count(class);
+        }
+    }
+
+    fn render_blocks(&self, out: &mut String) {
+        out.push_str("# HELP rrouter_guardrail_blocks_total Requests refused by an API key's guardrails, by stage.\n");
+        out.push_str("# TYPE rrouter_guardrail_blocks_total counter\n");
+        for (stage, count) in [
+            (Stage::Input, self.input_blocks),
+            (Stage::Output, self.output_blocks),
+        ] {
+            out.push_str(&format!(
+                "rrouter_guardrail_blocks_total{{stage=\"{}\"}} {count}\n",
+                stage.as_str()
+            ));
+        }
+    }
+
+    fn render_external(&self, out: &mut String) {
+        out.push_str(
+            "# HELP rrouter_guardrail_external_total External guardrail callout decisions, by stage and result. errors follow the fail-open setting.\n",
+        );
+        out.push_str("# TYPE rrouter_guardrail_external_total counter\n");
+        for stage in [Stage::Input, Stage::Output] {
+            for outcome in ExternalOutcome::ALL {
+                out.push_str(&format!(
+                    "rrouter_guardrail_external_total{{stage=\"{}\",result=\"{}\"}} {}\n",
+                    stage.as_str(),
+                    outcome.as_str(),
+                    self.external[stage.index()][outcome.index()]
+                ));
+            }
+        }
+    }
+
+    fn render_pii(&self, out: &mut String) {
+        out.push_str(
+            "# HELP rrouter_pii_redactions_total PII values replaced, by stage and class. No label carries the text.\n",
+        );
+        out.push_str("# TYPE rrouter_pii_redactions_total counter\n");
+        for stage in RedactStage::ALL {
+            for class in crate::redaction::PiiClass::ALL {
+                out.push_str(&format!(
+                    "rrouter_pii_redactions_total{{stage=\"{}\",class=\"{}\"}} {}\n",
+                    stage.as_str(),
+                    class.as_str(),
+                    self.pii[stage.index() * 4 + class.index()]
+                ));
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
 struct Registry {
     requests: BTreeMap<(String, String, u16), u64>,
     attempts: BTreeMap<(String, u16), u64>,
     buckets: [u64; BUCKETS.len() + 1],
     duration_sum: f64,
     count: u64,
-    cache_hits: u64,
-    cache_misses: u64,
-    guardrail_input_blocks: u64,
-    guardrail_output_blocks: u64,
-    external_guardrail: [[u64; 5]; 2],
     models: BTreeSet<String>,
     series_dropped: u64,
-    pii: [u64; 12],
+}
+
+static CACHE: LazyLock<Mutex<CacheEvents>> = LazyLock::new(|| Mutex::new(CacheEvents::default()));
+
+static GUARDRAILS: LazyLock<Mutex<GuardrailEvents>> =
+    LazyLock::new(|| Mutex::new(GuardrailEvents::default()));
+
+fn cache() -> MutexGuard<'static, CacheEvents> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn guardrails() -> MutexGuard<'static, GuardrailEvents> {
+    GUARDRAILS.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,33 +294,23 @@ impl Registry {
 }
 
 pub fn cache_hit() {
-    lock().cache_hits += 1;
+    cache().hit();
 }
 
 pub fn cache_miss() {
-    lock().cache_misses += 1;
+    cache().miss();
 }
 
 pub fn guardrail_blocked(stage: Stage) {
-    let mut reg = lock();
-    match stage {
-        Stage::Input => reg.guardrail_input_blocks += 1,
-        Stage::Output => reg.guardrail_output_blocks += 1,
-    }
+    guardrails().blocked(stage);
 }
 
 pub fn external_decision(stage: Stage, outcome: ExternalOutcome) {
-    lock().external_guardrail[stage.index()][outcome.index()] += 1;
+    guardrails().decide(stage, outcome);
 }
 
 pub fn pii_redacted(stage: RedactStage, report: &crate::redaction::RedactionReport) {
-    if report.is_empty() {
-        return;
-    }
-    let mut reg = lock();
-    for class in crate::redaction::PiiClass::ALL {
-        reg.pii[stage.index() * 4 + class.index()] += report.count(class);
-    }
+    guardrails().redacted(stage, report);
 }
 
 fn label(value: &str) -> String {
@@ -312,33 +415,8 @@ impl Registry {
             out.push_str(&format!("rrouter_attempts_total{{{labels}}} {count}\n"));
         }
 
-        out.push_str("# HELP rrouter_guardrail_blocks_total Requests refused by an API key's guardrails, by stage.\n");
-        out.push_str("# TYPE rrouter_guardrail_blocks_total counter\n");
-        out.push_str(&format!(
-            "rrouter_guardrail_blocks_total{{stage=\"{}\"}} {}\n",
-            Stage::Input.as_str(),
-            reg.guardrail_input_blocks
-        ));
-        out.push_str(&format!(
-            "rrouter_guardrail_blocks_total{{stage=\"{}\"}} {}\n",
-            Stage::Output.as_str(),
-            reg.guardrail_output_blocks
-        ));
-
-        out.push_str(
-            "# HELP rrouter_guardrail_external_total External guardrail callout decisions, by stage and result. errors follow the fail-open setting.\n",
-        );
-        out.push_str("# TYPE rrouter_guardrail_external_total counter\n");
-        for stage in [Stage::Input, Stage::Output] {
-            for outcome in ExternalOutcome::ALL {
-                out.push_str(&format!(
-                    "rrouter_guardrail_external_total{{stage=\"{}\",result=\"{}\"}} {}\n",
-                    stage.as_str(),
-                    outcome.as_str(),
-                    reg.external_guardrail[stage.index()][outcome.index()]
-                ));
-            }
-        }
+        guardrails().render_blocks(&mut out);
+        guardrails().render_external(&mut out);
 
         out.push_str(
             "# HELP rrouter_trace_context_rejected_total Inbound W3C trace contexts rejected, by reason. The request is served with a fresh trace.\n",
@@ -352,20 +430,7 @@ impl Registry {
             ));
         }
 
-        out.push_str(
-            "# HELP rrouter_pii_redactions_total PII values replaced, by stage and class. No label carries the text.\n",
-        );
-        out.push_str("# TYPE rrouter_pii_redactions_total counter\n");
-        for stage in RedactStage::ALL {
-            for class in crate::redaction::PiiClass::ALL {
-                out.push_str(&format!(
-                    "rrouter_pii_redactions_total{{stage=\"{}\",class=\"{}\"}} {}\n",
-                    stage.as_str(),
-                    class.as_str(),
-                    reg.pii[stage.index() * 4 + class.index()]
-                ));
-            }
-        }
+        guardrails().render_pii(&mut out);
 
         out.push_str("# HELP rrouter_rtk_requests_total Requests compressed by the Token Saver.\n");
         out.push_str("# TYPE rrouter_rtk_requests_total counter\n");
@@ -439,18 +504,7 @@ impl Registry {
             MODEL_SYNC_PROVIDERS.load(Ordering::Relaxed)
         ));
 
-        out.push_str("# HELP rrouter_cache_hits_total Non-streaming requests served from the exact-match cache.\n");
-        out.push_str("# TYPE rrouter_cache_hits_total counter\n");
-        out.push_str(&format!("rrouter_cache_hits_total {}\n", reg.cache_hits));
-
-        out.push_str(
-            "# HELP rrouter_cache_misses_total Cache lookups that found no servable entry.\n",
-        );
-        out.push_str("# TYPE rrouter_cache_misses_total counter\n");
-        out.push_str(&format!(
-            "rrouter_cache_misses_total {}\n",
-            reg.cache_misses
-        ));
+        cache().render(&mut out);
 
         out.push_str("# HELP rrouter_request_duration_seconds End-to-end request latency.\n");
         out.push_str("# TYPE rrouter_request_duration_seconds histogram\n");

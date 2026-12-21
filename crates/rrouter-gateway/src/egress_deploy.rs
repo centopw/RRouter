@@ -403,6 +403,59 @@ impl DeployRequest {
             "deploy needs token_ref (env:NAME or file:PATH) or an inline token".into(),
         ))
     }
+
+    fn project_slug(&self) -> String {
+        let project = slugify(self.project.as_deref().unwrap_or("rrouter-edge"));
+        if project.is_empty() {
+            "rrouter-edge".to_string()
+        } else {
+            project
+        }
+    }
+
+    fn member_id(&self, platform: RelayPlatform, project: &str) -> String {
+        self.id
+            .as_deref()
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| default_id(platform, project))
+    }
+
+    fn into_spec(self, target: DeployTarget) -> DeploySpec {
+        DeploySpec {
+            id: target.id,
+            platform: target.platform,
+            token: target.token,
+            project: target.project,
+            account_ref: self
+                .account_ref
+                .as_deref()
+                .map(str::trim)
+                .filter(|value| !value.is_empty())
+                .map(str::to_string),
+            platforms: self.platforms,
+            region_hint: self.region_hint,
+            region: self.region,
+            mode: self.mode.unwrap_or_else(|| "passthrough".to_string()),
+            max_rps: self.max_rps,
+            max_rpd: self.max_rpd,
+            upstreams: self.upstreams.iter().map(RelayUpstream::from).collect(),
+            secret: target.secret,
+            secret_is_new: target.secret_is_new,
+            allow_targets: self.allow_targets.unwrap_or(true),
+            egress_echo: self.egress_echo,
+        }
+    }
+}
+
+struct DeployTarget {
+    id: String,
+    platform: RelayPlatform,
+    token: Secret,
+    project: String,
+    secret: Secret,
+    secret_is_new: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -1478,19 +1531,8 @@ async fn run(state: &AppState, request: DeployRequest) -> Result<Deployed, Deplo
         )));
     }
     let token = request.resolve_token()?;
-    let project = slugify(request.project.as_deref().unwrap_or("rrouter-edge"));
-    let project = if project.is_empty() {
-        "rrouter-edge".to_string()
-    } else {
-        project
-    };
-    let id = request
-        .id
-        .as_deref()
-        .map(str::trim)
-        .filter(|value| !value.is_empty())
-        .map(str::to_string)
-        .unwrap_or_else(|| default_id(platform, &project));
+    let project = request.project_slug();
+    let id = request.member_id(platform, &project);
 
     let config = state.config.load();
     let pool = PoolApi::new(
@@ -1509,29 +1551,14 @@ async fn run(state: &AppState, request: DeployRequest) -> Result<Deployed, Deplo
         None => (Secret::generate(), true),
     };
 
-    let spec = DeploySpec {
+    let spec = request.into_spec(DeployTarget {
         id,
         platform,
         token,
         project,
-        account_ref: request
-            .account_ref
-            .as_deref()
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string),
-        platforms: request.platforms,
-        region_hint: request.region_hint,
-        region: request.region,
-        mode: request.mode.unwrap_or_else(|| "passthrough".to_string()),
-        max_rps: request.max_rps,
-        max_rpd: request.max_rpd,
-        upstreams: request.upstreams.iter().map(RelayUpstream::from).collect(),
         secret,
         secret_is_new,
-        allow_targets: request.allow_targets.unwrap_or(true),
-        egress_echo: request.egress_echo,
-    };
+    });
     Deployer::new(state.http.clone(), PlatformApis::default(), pool)
         .deploy(&spec)
         .await
