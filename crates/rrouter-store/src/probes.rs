@@ -133,7 +133,7 @@ impl Store {
     pub async fn create_probe_run(&self, model: &str, kinds: &[String]) -> Result<ProbeRun> {
         let model_owned = model.to_string();
         let kinds_owned = kinds.to_vec();
-        crate::store::db(self, move |s| -> Result<ProbeRun> {
+        self.write(move |s| -> Result<ProbeRun> {
             let model = model_owned.as_str();
             let kinds = kinds_owned.as_slice();
 
@@ -170,7 +170,7 @@ impl Store {
     }
 
     pub async fn probe_run(&self, id: Uuid) -> Result<Option<ProbeRun>> {
-        crate::store::db(self, move |s| -> Result<Option<ProbeRun>> {
+        self.write(move |s| -> Result<Option<ProbeRun>> {
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 &format!("SELECT {RUN_COLUMNS} FROM probe_runs WHERE id = ?1"),
@@ -187,7 +187,7 @@ impl Store {
         results: &Value,
     ) -> Result<Option<ProbeRun>> {
         let results_owned = results.clone();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let results = &results_owned;
 
             check_results(results)?;
@@ -219,7 +219,7 @@ impl Store {
         let results_owned = results.clone();
         let detected_owned = detected.cloned();
         let error_owned = error.map(str::to_owned);
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let results = &results_owned;
             let detected = detected_owned.as_ref();
             let error = error_owned.as_deref();
@@ -264,7 +264,7 @@ impl Store {
 
     pub async fn latest_probe_runs(&self, models: &[String]) -> Result<Vec<ProbeRun>> {
         let models_owned = models.to_vec();
-        crate::store::db(self, move |s| -> Result<Vec<ProbeRun>> {
+        self.write(move |s| -> Result<Vec<ProbeRun>> {
             let mut conn = s.read_conn()?;
             let sql = format!(
                 "SELECT {RUN_COLUMNS} FROM probe_runs WHERE model = ?1 \
@@ -290,7 +290,7 @@ impl Store {
 
     pub async fn fail_orphan_probe_runs(&self, cutoff: i64, reason: &str) -> Result<usize> {
         let reason_owned = reason.to_string();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "UPDATE probe_runs SET status = ?1, error = ?2, finished_at = ?3 \

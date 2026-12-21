@@ -61,6 +61,16 @@ pub fn same_ref(left: &str, right: &str) -> bool {
     canonical_ref(left) == canonical_ref(right)
 }
 
+pub(crate) fn folded_model(raw: Option<&str>) -> Option<String> {
+    raw.map(|name| {
+        name.split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .to_lowercase()
+    })
+    .filter(|name| !name.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

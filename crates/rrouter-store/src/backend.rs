@@ -9,7 +9,7 @@ use postgres::{Client as PgClient, NoTls, Row as PgRow};
 use rrouter_core::{Error, Result};
 use rusqlite::{Connection as Sql, Row as SqlRow};
 
-use crate::migrations;
+use crate::errors::{db_err, pg_err};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StoreBackendKind {
@@ -233,7 +233,7 @@ impl DbRow<'_> {
 
 impl FromDbValue for i64 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -252,7 +252,7 @@ impl FromDbValue for i64 {
 
 impl FromDbValue for i32 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -265,7 +265,7 @@ impl FromDbValue for i32 {
 
 impl FromDbValue for u32 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -277,7 +277,7 @@ impl FromDbValue for u64 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
         row.get::<_, i64>(idx)
             .map(|v| v.max(0) as u64)
-            .map_err(migrations::db_err)
+            .map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -287,7 +287,7 @@ impl FromDbValue for u64 {
 
 impl FromDbValue for u16 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -299,7 +299,7 @@ impl FromDbValue for usize {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
         row.get::<_, i64>(idx)
             .map(|v| v.max(0) as usize)
-            .map_err(migrations::db_err)
+            .map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -309,7 +309,7 @@ impl FromDbValue for usize {
 
 impl FromDbValue for bool {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -322,7 +322,7 @@ impl FromDbValue for bool {
 
 impl FromDbValue for f64 {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -341,7 +341,7 @@ impl FromDbValue for f64 {
 
 impl FromDbValue for String {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -351,7 +351,7 @@ impl FromDbValue for String {
 
 impl FromDbValue for Vec<u8> {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        row.get(idx).map_err(migrations::db_err)
+        row.get(idx).map_err(db_err)
     }
 
     fn from_postgres(row: &PgRow, idx: usize) -> Result<Self> {
@@ -361,7 +361,7 @@ impl FromDbValue for Vec<u8> {
 
 impl<T: FromDbValue> FromDbValue for Option<T> {
     fn from_sqlite(row: &SqlRow<'_>, idx: usize) -> Result<Self> {
-        match row.get_ref(idx).map_err(migrations::db_err)? {
+        match row.get_ref(idx).map_err(db_err)? {
             rusqlite::types::ValueRef::Null => Ok(None),
             _ => T::from_sqlite(row, idx).map(Some),
         }
@@ -388,16 +388,6 @@ impl<T: FromDbValue> FromDbValue for Option<T> {
         }
         T::from_postgres(row, idx).map(Some)
     }
-}
-
-pub(crate) fn pg_err(e: postgres::Error) -> Error {
-    if let Some(db) = e.as_db_error() {
-        let code = db.code().code();
-        if matches!(code, "23505" | "23503" | "23514" | "23502") {
-            return Error::BadRequest(format!("conflicting record: {e}"));
-        }
-    }
-    Error::Store(e.to_string())
 }
 
 pub(crate) fn translate_sql_for_pg(sql: &str) -> String {
@@ -675,6 +665,40 @@ impl<'a> PgTx<'a> {
         self.committed = true;
         Ok(())
     }
+
+    fn execute(&mut self, sql: &str, params: &[DbValue]) -> Result<usize> {
+        self.worker.execute(sql, params)
+    }
+
+    fn query_row<T, F>(&mut self, sql: &str, params: &[DbValue], f: F) -> Result<T>
+    where
+        F: FnOnce(&DbRow<'_>) -> Result<T>,
+    {
+        let row = self.worker.query_one(sql, params)?;
+        f(&DbRow::Postgres(&row))
+    }
+
+    fn query_optional<T, F>(&mut self, sql: &str, params: &[DbValue], f: F) -> Result<Option<T>>
+    where
+        F: FnOnce(&DbRow<'_>) -> Result<T>,
+    {
+        match self.worker.query_opt(sql, params)? {
+            Some(r) => f(&DbRow::Postgres(&r)).map(Some),
+            None => Ok(None),
+        }
+    }
+
+    fn query_all<T, F>(&mut self, sql: &str, params: &[DbValue], mut f: F) -> Result<Vec<T>>
+    where
+        F: FnMut(&DbRow<'_>) -> Result<T>,
+    {
+        let rows = self.worker.query(sql, params)?;
+        let mut out = Vec::with_capacity(rows.len());
+        for r in &rows {
+            out.push(f(&DbRow::Postgres(r))?);
+        }
+        Ok(out)
+    }
 }
 
 impl Drop for PgTx<'_> {
@@ -854,7 +878,7 @@ impl ConnGuard<'_> {
 
     pub(crate) fn transaction(&mut self) -> Result<DbTx<'_>> {
         match self {
-            Self::Sqlite(g) => Ok(DbTx::Sqlite(g.transaction().map_err(migrations::db_err)?)),
+            Self::Sqlite(g) => Ok(DbTx::Sqlite(g.transaction().map_err(db_err)?)),
             Self::SqliteRead(_) => Err(Error::Store(
                 "cannot start transaction on read-only connection".into(),
             )),
@@ -869,12 +893,12 @@ impl DbConn<'_> {
             Self::Sqlite(c) => {
                 let refs: Vec<&dyn rusqlite::ToSql> =
                     params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-                c.execute(sql, refs.as_slice()).map_err(migrations::db_err)
+                c.execute(sql, refs.as_slice()).map_err(db_err)
             }
             Self::SqliteRead(c) => {
                 let refs: Vec<&dyn rusqlite::ToSql> =
                     params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-                c.execute(sql, refs.as_slice()).map_err(migrations::db_err)
+                c.execute(sql, refs.as_slice()).map_err(db_err)
             }
             Self::Postgres(c) => c.execute(sql, params),
         }
@@ -882,8 +906,8 @@ impl DbConn<'_> {
 
     pub(crate) fn execute_batch(&mut self, sql: &str) -> Result<()> {
         match self {
-            Self::Sqlite(c) => c.execute_batch(sql).map_err(migrations::db_err),
-            Self::SqliteRead(c) => c.execute_batch(sql).map_err(migrations::db_err),
+            Self::Sqlite(c) => c.execute_batch(sql).map_err(db_err),
+            Self::SqliteRead(c) => c.execute_batch(sql).map_err(db_err),
             Self::Postgres(c) => c.batch_execute(sql),
         }
     }
@@ -960,9 +984,9 @@ impl DbTx<'_> {
             Self::Sqlite(tx) => {
                 let refs: Vec<&dyn rusqlite::ToSql> =
                     params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-                tx.execute(sql, refs.as_slice()).map_err(migrations::db_err)
+                tx.execute(sql, refs.as_slice()).map_err(db_err)
             }
-            Self::Postgres(tx) => tx.worker.execute(sql, params),
+            Self::Postgres(tx) => tx.execute(sql, params),
         }
     }
 
@@ -972,10 +996,7 @@ impl DbTx<'_> {
     {
         match self {
             Self::Sqlite(tx) => query_row_sqlite(tx, sql, params, f),
-            Self::Postgres(tx) => {
-                let row = tx.worker.query_one(sql, params)?;
-                f(&DbRow::Postgres(&row))
-            }
+            Self::Postgres(tx) => tx.query_row(sql, params, f),
         }
     }
 
@@ -990,38 +1011,23 @@ impl DbTx<'_> {
     {
         match self {
             Self::Sqlite(tx) => query_opt_sqlite(tx, sql, params, f),
-            Self::Postgres(tx) => match tx.worker.query_opt(sql, params)? {
-                Some(r) => f(&DbRow::Postgres(&r)).map(Some),
-                None => Ok(None),
-            },
+            Self::Postgres(tx) => tx.query_optional(sql, params, f),
         }
     }
 
-    pub(crate) fn query_all<T, F>(
-        &mut self,
-        sql: &str,
-        params: &[DbValue],
-        mut f: F,
-    ) -> Result<Vec<T>>
+    pub(crate) fn query_all<T, F>(&mut self, sql: &str, params: &[DbValue], f: F) -> Result<Vec<T>>
     where
         F: FnMut(&DbRow<'_>) -> Result<T>,
     {
         match self {
             Self::Sqlite(tx) => query_all_sqlite(tx, sql, params, f),
-            Self::Postgres(tx) => {
-                let rows = tx.worker.query(sql, params)?;
-                let mut out = Vec::with_capacity(rows.len());
-                for r in &rows {
-                    out.push(f(&DbRow::Postgres(r))?);
-                }
-                Ok(out)
-            }
+            Self::Postgres(tx) => tx.query_all(sql, params, f),
         }
     }
 
     pub(crate) fn commit(self) -> Result<()> {
         match self {
-            Self::Sqlite(tx) => tx.commit().map_err(migrations::db_err),
+            Self::Sqlite(tx) => tx.commit().map_err(db_err),
             Self::Postgres(tx) => tx.commit(),
         }
     }
@@ -1033,9 +1039,9 @@ where
 {
     let refs: Vec<&dyn rusqlite::ToSql> =
         params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-    let mut stmt = c.prepare_cached(sql).map_err(migrations::db_err)?;
-    let mut rows = stmt.query(refs.as_slice()).map_err(migrations::db_err)?;
-    match rows.next().map_err(migrations::db_err)? {
+    let mut stmt = c.prepare_cached(sql).map_err(db_err)?;
+    let mut rows = stmt.query(refs.as_slice()).map_err(db_err)?;
+    match rows.next().map_err(db_err)? {
         Some(row) => f(&DbRow::Sqlite(row)),
         None => Err(Error::Store("query returned no rows".into())),
     }
@@ -1047,9 +1053,9 @@ where
 {
     let refs: Vec<&dyn rusqlite::ToSql> =
         params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-    let mut stmt = c.prepare_cached(sql).map_err(migrations::db_err)?;
-    let mut rows = stmt.query(refs.as_slice()).map_err(migrations::db_err)?;
-    match rows.next().map_err(migrations::db_err)? {
+    let mut stmt = c.prepare_cached(sql).map_err(db_err)?;
+    let mut rows = stmt.query(refs.as_slice()).map_err(db_err)?;
+    match rows.next().map_err(db_err)? {
         Some(row) => f(&DbRow::Sqlite(row)).map(Some),
         None => Ok(None),
     }
@@ -1061,13 +1067,17 @@ where
 {
     let refs: Vec<&dyn rusqlite::ToSql> =
         params.iter().map(|v| v as &dyn rusqlite::ToSql).collect();
-    let mut stmt = c.prepare_cached(sql).map_err(migrations::db_err)?;
-    let mut rows = stmt.query(refs.as_slice()).map_err(migrations::db_err)?;
+    let mut stmt = c.prepare_cached(sql).map_err(db_err)?;
+    let mut rows = stmt.query(refs.as_slice()).map_err(db_err)?;
     let mut out = Vec::new();
-    while let Some(row) = rows.next().map_err(migrations::db_err)? {
+    while let Some(row) = rows.next().map_err(db_err)? {
         out.push(f(&DbRow::Sqlite(row))?);
     }
     Ok(out)
+}
+
+pub(crate) fn sql_u64(value: u64) -> i64 {
+    i64::try_from(value).unwrap_or(i64::MAX)
 }
 
 #[cfg(test)]

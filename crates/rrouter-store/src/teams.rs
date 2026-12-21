@@ -5,7 +5,11 @@ use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-use crate::store::{sql_u64, BudgetWindow, Store};
+use crate::backend::sql_u64;
+use crate::db_params;
+use crate::store::{
+    uuid_col, window_reset, window_start, BudgetScope, BudgetUtilisation, BudgetWindow, Store,
+};
 
 pub const MAX_TEAM_NAME: usize = 80;
 
@@ -176,7 +180,7 @@ impl Store {
             return Err(Error::BadRequest("that team name is already taken".into()));
         }
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<Team> {
+        self.write(move |s| -> Result<Team> {
             let name = name_owned.as_str();
 
             let team = Team {
@@ -207,7 +211,7 @@ impl Store {
     }
 
     pub async fn teams(&self) -> Result<Vec<Team>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<Team>> {
+        self.read(move |_s, conn| -> Result<Vec<Team>> {
             conn.query_all(
                 &format!("SELECT {TEAM_COLUMNS} FROM teams ORDER BY name ASC"),
                 crate::db_params![],
@@ -218,7 +222,7 @@ impl Store {
     }
 
     pub async fn team(&self, id: Uuid) -> Result<Option<Team>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Team>> {
+        self.read(move |_s, conn| -> Result<Option<Team>> {
             conn.query_optional(
                 &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE id = ?1"),
                 crate::db_params![id.to_string()],
@@ -230,7 +234,7 @@ impl Store {
 
     pub async fn team_by_name(&self, name: &str) -> Result<Option<Team>> {
         let name_owned = name.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Team>> {
+        self.read(move |_s, conn| -> Result<Option<Team>> {
             conn.query_optional(
                 &format!("SELECT {TEAM_COLUMNS} FROM teams WHERE name = ?1"),
                 crate::db_params![normalize_name(&name_owned)],
@@ -253,7 +257,7 @@ impl Store {
             }
         }
         let patch_owned = patch.clone();
-        crate::store::db(self, move |s| -> Result<Option<Team>> {
+        self.write(move |s| -> Result<Option<Team>> {
             let patch = &patch_owned;
 
             patch.apply(&mut team);
@@ -280,7 +284,7 @@ impl Store {
     }
 
     pub async fn delete_team(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             let team = id.to_string();
@@ -312,7 +316,7 @@ impl Store {
     }
 
     pub async fn team_members(&self, team_id: Uuid) -> Result<Vec<TeamMember>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<TeamMember>> {
+        self.read(move |_s, conn| -> Result<Vec<TeamMember>> {
             conn.query_all(
                 "SELECT team_id, user_id, role, created_at FROM team_members \
                  WHERE team_id = ?1 ORDER BY created_at ASC, user_id ASC",
@@ -324,8 +328,7 @@ impl Store {
     }
 
     pub async fn team_member_counts(&self) -> Result<std::collections::HashMap<Uuid, usize>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, usize>> {
                 let rows = conn.query_all(
                     "SELECT team_id, count(*) FROM team_members GROUP BY team_id",
@@ -350,7 +353,7 @@ impl Store {
         user_id: Uuid,
         role: TeamRole,
     ) -> Result<TeamMember> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             if s.team(team_id).await?.is_none() {
                 return Err(Error::NotFound(format!("team {team_id}")));
             }
@@ -379,7 +382,7 @@ impl Store {
     }
 
     pub async fn team_member(&self, team_id: Uuid, user_id: Uuid) -> Result<Option<TeamMember>> {
-        crate::store::db(self, move |s| -> Result<Option<TeamMember>> {
+        self.write(move |s| -> Result<Option<TeamMember>> {
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 "SELECT team_id, user_id, role, created_at FROM team_members \
@@ -392,7 +395,7 @@ impl Store {
     }
 
     pub async fn remove_team_member(&self, team_id: Uuid, user_id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let n = conn.execute(
                 "DELETE FROM team_members WHERE team_id = ?1 AND user_id = ?2",
@@ -404,7 +407,7 @@ impl Store {
     }
 
     pub async fn team_member_role(&self, team_id: Uuid, user_id: Uuid) -> Result<Option<TeamRole>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<TeamRole>> {
+        self.read(move |_s, conn| -> Result<Option<TeamRole>> {
             conn.query_optional(
                 "SELECT role FROM team_members WHERE team_id = ?1 AND user_id = ?2",
                 crate::db_params![team_id.to_string(), user_id.to_string()],
@@ -415,7 +418,7 @@ impl Store {
     }
 
     pub async fn teams_for_user(&self, user_id: Uuid) -> Result<Vec<Team>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<Team>> {
+        self.read(move |_s, conn| -> Result<Vec<Team>> {
             conn.query_all(
                 &format!(
                     "SELECT {TEAM_COLUMNS_T} FROM teams t JOIN team_members m ON m.team_id = t.id \
@@ -429,7 +432,7 @@ impl Store {
     }
 
     pub async fn team_spend(&self, team_id: Uuid, since: Option<i64>) -> Result<TeamSpend> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<TeamSpend> {
+        self.read(move |_s, conn| -> Result<TeamSpend> {
             conn.query_row(
                 "SELECT count(*), \
                     CAST(COALESCE(SUM(input_tokens + output_tokens), 0) AS BIGINT), \
@@ -453,8 +456,7 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, TeamSpend>> {
                 let rows = conn.query_all(
                     "SELECT team_id, count(*), \
@@ -487,7 +489,7 @@ impl Store {
     }
 
     pub async fn usage_team(&self, request_id: Uuid) -> Result<Option<Uuid>> {
-        crate::store::db(self, move |s| -> Result<Option<Uuid>> {
+        self.write(move |s| -> Result<Option<Uuid>> {
             let mut conn = s.read_conn()?;
             let raw: Option<Option<String>> = conn.query_optional(
                 "SELECT team_id FROM usage WHERE request_id = ?1 LIMIT 1",
@@ -497,5 +499,125 @@ impl Store {
             Ok(raw.flatten().and_then(|id| Uuid::parse_str(&id).ok()))
         })
         .await
+    }
+}
+
+impl Store {
+    pub async fn key_team_row(&self, key_id: Uuid) -> Result<Option<Team>> {
+        self.read(move |_s, conn| -> Result<Option<Team>> {
+            conn.query_optional(
+                "SELECT t.id, t.name, t.created_at, t.budget_tokens, t.budget_micros, \
+                        t.budget_window, t.allowed_models \
+                 FROM teams t JOIN api_keys k ON k.team_id = t.id WHERE k.id = ?1",
+                db_params![key_id.to_string()],
+                |r| {
+                    Ok(Team {
+                        id: uuid_col(r.get(0)?)?,
+                        name: r.get(1)?,
+                        created_at: r.get(2)?,
+                        budget_tokens: r.get(3)?,
+                        budget_micros: r.get(4)?,
+                        budget_window: BudgetWindow::from_stored(&r.get::<String>(5)?),
+                        allowed_models: crate::teams::decode_allowlist_db(r.get(6)?)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+
+    pub async fn budget_utilisation(&self) -> Result<Vec<BudgetUtilisation>> {
+        let teams = self.teams().await?;
+        let keys = self.list_api_keys().await?;
+        let now = now();
+
+        let mut windows: Vec<(BudgetWindow, Option<i64>)> = Vec::new();
+        let mut note = |window: BudgetWindow| {
+            let since = window_start(window, now);
+            if !windows.iter().any(|(w, s)| *w == window && *s == since) {
+                windows.push((window, since));
+            }
+        };
+        for team in &teams {
+            if team.budget_tokens > 0 || team.budget_micros > 0 {
+                note(team.budget_window);
+            }
+        }
+        for key in &keys {
+            if key.is_live(now) && (key.budget_tokens > 0 || key.budget_micros > 0) {
+                note(key.budget_window);
+            }
+        }
+
+        let mut key_tokens: std::collections::HashMap<(Option<i64>, Uuid), u64> =
+            std::collections::HashMap::new();
+        let mut key_costs: std::collections::HashMap<(Option<i64>, Uuid), u64> =
+            std::collections::HashMap::new();
+        let mut team_spend: std::collections::HashMap<
+            (Option<i64>, Uuid),
+            crate::teams::TeamSpend,
+        > = std::collections::HashMap::new();
+        for (_, since) in &windows {
+            for (id, tokens) in self.api_key_spend_all(*since).await? {
+                key_tokens.insert((*since, id), tokens);
+            }
+            for (id, cost) in self.api_key_cost_spend_all(*since).await? {
+                key_costs.insert((*since, id), cost);
+            }
+            for (id, spend) in self.team_spend_all(*since).await? {
+                team_spend.insert((*since, id), spend);
+            }
+        }
+
+        let mut out = Vec::new();
+        for team in teams {
+            if team.budget_tokens == 0 && team.budget_micros == 0 {
+                continue;
+            }
+            let start = window_start(team.budget_window, now);
+            let spend = team_spend
+                .get(&(start, team.id))
+                .copied()
+                .unwrap_or_default();
+            out.push(BudgetUtilisation {
+                scope: BudgetScope::Team,
+                id: team.id,
+                team_id: None,
+                name: team.name,
+                window: team.budget_window,
+                window_start: start,
+                resets_at: start.and_then(|s| window_reset(team.budget_window, s)),
+                tokens_used: spend.tokens,
+                tokens_limit: team.budget_tokens,
+                cost_micros_used: spend.cost_micros,
+                cost_micros_limit: team.budget_micros,
+            });
+        }
+        for key in keys {
+            if !key.is_live(now) || (key.budget_tokens == 0 && key.budget_micros == 0) {
+                continue;
+            }
+            let start = window_start(key.budget_window, now);
+            out.push(BudgetUtilisation {
+                scope: BudgetScope::Key,
+                id: key.id,
+                team_id: key.team_id,
+                name: key.name.clone().unwrap_or_else(|| key.id.to_string()),
+                window: key.budget_window,
+                window_start: start,
+                resets_at: start.and_then(|s| window_reset(key.budget_window, s)),
+                tokens_used: key_tokens.get(&(start, key.id)).copied().unwrap_or(0),
+                tokens_limit: key.budget_tokens,
+                cost_micros_used: key_costs.get(&(start, key.id)).copied().unwrap_or(0),
+                cost_micros_limit: key.budget_micros,
+            });
+        }
+        out.sort_by(|a, b| {
+            b.ratio()
+                .partial_cmp(&a.ratio())
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then_with(|| a.id.cmp(&b.id))
+        });
+        Ok(out)
     }
 }

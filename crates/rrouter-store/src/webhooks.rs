@@ -224,7 +224,7 @@ impl Store {
     ) -> Result<WebhookEndpoint> {
         let url_owned = url.to_string();
         let secret_env_owned = secret_env.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<WebhookEndpoint> {
+        self.write(move |s| -> Result<WebhookEndpoint> {
             let url = url_owned.as_str();
             let secret_env = secret_env_owned.as_deref();
 
@@ -279,7 +279,7 @@ impl Store {
     }
 
     pub async fn list_webhooks(&self) -> Result<Vec<WebhookEndpoint>> {
-        crate::store::db(self, move |s| -> Result<Vec<WebhookEndpoint>> {
+        self.write(move |s| -> Result<Vec<WebhookEndpoint>> {
             let mut conn = s.read_conn()?;
             conn.query_all(
                 &format!(
@@ -293,7 +293,7 @@ impl Store {
     }
 
     pub async fn webhook(&self, id: Uuid) -> Result<Option<WebhookEndpoint>> {
-        crate::store::db(self, move |s| -> Result<Option<WebhookEndpoint>> {
+        self.write(move |s| -> Result<Option<WebhookEndpoint>> {
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 &format!("SELECT {ENDPOINT_COLUMNS} FROM webhook_endpoints WHERE id = ?1"),
@@ -311,7 +311,7 @@ impl Store {
         now: i64,
     ) -> Result<Option<WebhookEndpoint>> {
         let patch_owned = patch.clone();
-        crate::store::db(self, move |s| -> Result<Option<WebhookEndpoint>> {
+        self.write(move |s| -> Result<Option<WebhookEndpoint>> {
             let patch = &patch_owned;
 
             let mut conn = s.db_conn()?;
@@ -376,7 +376,7 @@ impl Store {
     }
 
     pub async fn delete_webhook(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let changed = conn.execute(
                 "DELETE FROM webhook_endpoints WHERE id = ?1",
@@ -411,7 +411,7 @@ impl Store {
         let id_owned = id.to_string();
         let event_type_owned = event_type.to_string();
         let payload_owned = payload.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let id = id_owned.trim();
             if id.is_empty() || id.len() > 64 {
                 return Err(Error::BadRequest("event id is required".into()));
@@ -442,7 +442,7 @@ impl Store {
     }
 
     pub async fn claim_due_events(&self, now: i64, limit: usize) -> Result<Vec<OutboxEvent>> {
-        crate::store::db(self, move |s| -> Result<Vec<OutboxEvent>> {
+        self.write(move |s| -> Result<Vec<OutboxEvent>> {
             let limit = i64::try_from(limit.clamp(1, 64)).unwrap_or(8);
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
@@ -481,7 +481,7 @@ impl Store {
 
     pub async fn complete_event(&self, id: &str, now: i64) -> Result<bool> {
         let id_owned = id.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let changed = conn.execute(
                 "UPDATE events_outbox SET status = 'delivered', delivered_at = ?2, \
@@ -496,7 +496,7 @@ impl Store {
     pub async fn unmatched_event(&self, id: &str, reason: &str) -> Result<bool> {
         let id_owned = id.to_string();
         let reason_owned = reason.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let changed = conn.execute(
                 "UPDATE events_outbox SET status = 'unmatched', last_error = ?2 \
@@ -517,7 +517,7 @@ impl Store {
     ) -> Result<Option<bool>> {
         let id_owned = id.to_string();
         let error_owned = error.to_string();
-        crate::store::db(self, move |s| -> Result<Option<bool>> {
+        self.write(move |s| -> Result<Option<bool>> {
             let max_attempts = i64::from(max_attempts.max(1));
             let mut conn = s.db_conn()?;
             let dead: Option<i64> = conn.query_optional(
@@ -541,7 +541,7 @@ impl Store {
     }
 
     pub async fn recover_stale_events(&self, now: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "UPDATE events_outbox SET status = 'pending' \
@@ -553,7 +553,7 @@ impl Store {
     }
 
     pub async fn prune_events(&self, cutoff: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "DELETE FROM events_outbox \
@@ -565,7 +565,7 @@ impl Store {
     }
 
     pub async fn outbox_status(&self) -> Result<OutboxStatus> {
-        crate::store::db(self, move |s| -> Result<OutboxStatus> {
+        self.write(move |s| -> Result<OutboxStatus> {
             let mut conn = s.read_conn()?;
             conn.query_row(
                 "SELECT \
@@ -591,7 +591,7 @@ impl Store {
     }
 
     pub async fn recent_events(&self, limit: usize) -> Result<Vec<OutboxEvent>> {
-        crate::store::db(self, move |s| -> Result<Vec<OutboxEvent>> {
+        self.write(move |s| -> Result<Vec<OutboxEvent>> {
             let limit = i64::try_from(limit.clamp(1, 200)).unwrap_or(50);
             let mut conn = s.read_conn()?;
             conn.query_all(

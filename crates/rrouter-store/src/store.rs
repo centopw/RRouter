@@ -13,15 +13,14 @@ use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-use crate::teams::Team;
-
-use crate::backend::{ConnGuard, DbRow, DbTx, DbValue, PgPool, StoreBackendKind};
+use crate::backend::{sql_u64, ConnGuard, DbRow, DbTx, DbValue, PgPool, StoreBackendKind};
 use crate::crypto::Cipher;
 use crate::db_params;
+use crate::errors::db_err;
 use crate::migrations;
 use crate::pg_migrations;
 use crate::read_pool::ReadPool;
-use crate::writer::{Writer, WRITER_QUEUE};
+use crate::writer::{AttemptRecord, UsageRecord, Writer, WRITER_QUEUE};
 use rrouter_auth::{CredentialStore, Credentials};
 
 pub const API_KEY_PREFIX: &str = "sk-rr-";
@@ -645,41 +644,6 @@ pub struct LegacyCustomEndpoint {
     pub base_url: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UsageRecord {
-    pub id: Option<i64>,
-    pub ts: i64,
-    pub request_id: Option<Uuid>,
-    pub trace_id: Option<String>,
-    pub provider: String,
-    pub model: String,
-    pub connection_id: Option<Uuid>,
-    pub endpoint: Option<String>,
-    pub key_id: Option<Uuid>,
-    pub cost_micros: u64,
-    pub input_tokens: u32,
-    pub output_tokens: u32,
-    pub cache_read_tokens: u32,
-    pub cache_write_tokens: u32,
-    pub latency_ms: u32,
-    pub ttft_ms: u32,
-    pub upstream_ms: u32,
-    pub status: u16,
-    pub streamed: bool,
-    pub error: Option<String>,
-    pub requested_model: Option<String>,
-    pub finish_reason: Option<String>,
-    pub reasoning_effort: Option<String>,
-    pub reasoning_tokens: u32,
-    pub session_id: Option<String>,
-    pub end_user: Option<String>,
-    pub tag: Option<String>,
-    pub fallback_reason: Option<String>,
-    pub unrouted_reason: Option<String>,
-    pub resolved_ref: Option<String>,
-    pub route_trail: Option<String>,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StatusFilter {
     Success,
@@ -833,21 +797,6 @@ impl BudgetUtilisation {
             (a, b) => a.or(b),
         }
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct AttemptRecord {
-    pub id: Option<i64>,
-    pub request_id: Uuid,
-    pub ts: i64,
-    pub attempt: u32,
-    pub provider: String,
-    pub model: String,
-    pub connection_id: Option<Uuid>,
-    pub status: u16,
-    pub error: Option<String>,
-    pub latency_ms: u32,
-    pub key_id: Option<Uuid>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1174,14 +1123,27 @@ struct CredentialCache {
 
 impl CredentialCache {
     fn get(&self, id: Uuid, generation: u64) -> Option<Credentials> {
-        let guard = self
-            .entries
-            .read()
-            .unwrap_or_else(|poison| poison.into_inner());
-        if guard.generation != generation {
-            return None;
+        let found = {
+            let guard = self
+                .entries
+                .read()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if guard.generation != generation {
+                None
+            } else {
+                guard.by_id.get(&id).cloned()
+            }
+        };
+        match found {
+            Some(creds) => {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                Some(creds)
+            }
+            None => {
+                self.loads.fetch_add(1, Ordering::Relaxed);
+                None
+            }
         }
-        guard.by_id.get(&id).cloned()
     }
 
     fn insert(&self, id: Uuid, generation: u64, creds: Credentials) {
@@ -1205,6 +1167,14 @@ impl CredentialCache {
             .write()
             .unwrap_or_else(|poison| poison.into_inner());
         guard.by_id.remove(&id);
+    }
+
+    fn hits(&self) -> u64 {
+        self.hits.load(Ordering::Relaxed)
+    }
+
+    fn loads(&self) -> u64 {
+        self.loads.load(Ordering::Relaxed)
     }
 
     fn clear(&self) {
@@ -1256,6 +1226,50 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
+    pub(crate) async fn write<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Store) -> Result<T> + Send + 'static,
+    {
+        self.write_queries.fetch_add(1, Ordering::Relaxed);
+        let handle = self.clone();
+        Self::finish(tokio::task::spawn_blocking(move || f(&handle)).await)
+    }
+
+    pub(crate) async fn read<T, F>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&Store, &mut ConnGuard<'_>) -> Result<T> + Send + 'static,
+    {
+        self.read_queries.fetch_add(1, Ordering::Relaxed);
+        let handle = self.clone();
+        Self::finish(
+            tokio::task::spawn_blocking(move || {
+                let mut conn = handle.read_conn()?;
+                f(&handle, &mut conn)
+            })
+            .await,
+        )
+    }
+
+    pub(crate) async fn write_async<T, F, Fut>(&self, f: F) -> Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(Store) -> Fut + Send + 'static,
+        Fut: Future<Output = Result<T>>,
+    {
+        let runtime = tokio::runtime::Handle::current();
+        let handle = self.clone();
+        Self::finish(tokio::task::spawn_blocking(move || runtime.block_on(f(handle))).await)
+    }
+
+    fn finish<T>(joined: std::result::Result<Result<T>, tokio::task::JoinError>) -> Result<T> {
+        match joined {
+            Ok(result) => result,
+            Err(e) if e.is_panic() => Err(Error::Store("store task panicked".into())),
+            Err(_) => Err(Error::Store("store task cancelled".into())),
+        }
+    }
     pub fn open(path: &Path, master_key: Option<String>) -> Result<Self> {
         Self::open_with_readers(path, master_key, default_read_pool_size())
     }
@@ -1315,7 +1329,7 @@ impl Store {
         let key =
             <aes_gcm::Aes256Gcm as aes_gcm::aead::KeyInit>::generate_key(&mut rand::rngs::OsRng);
         let cipher = Cipher::from_bytes(&key)?;
-        let mut conn = Sql::open_in_memory().map_err(migrations::db_err)?;
+        let mut conn = Sql::open_in_memory().map_err(db_err)?;
         Self::configure(&conn)?;
         migrations::migrate(&mut conn)?;
         Ok(Self::assemble(conn, cipher, WRITER_QUEUE, None))
@@ -1342,7 +1356,7 @@ impl Store {
         let key =
             <aes_gcm::Aes256Gcm as aes_gcm::aead::KeyInit>::generate_key(&mut rand::rngs::OsRng);
         let cipher = Cipher::from_bytes(&key)?;
-        let mut conn = Sql::open_in_memory().map_err(migrations::db_err)?;
+        let mut conn = Sql::open_in_memory().map_err(db_err)?;
         Self::configure(&conn)?;
         migrations::migrate(&mut conn)?;
         Ok(Self::assemble(conn, cipher, queue, None))
@@ -1412,11 +1426,11 @@ impl Store {
     }
 
     pub fn credential_cache_hits(&self) -> u64 {
-        self.credentials.hits.load(Ordering::Relaxed)
+        self.credentials.hits()
     }
 
     pub fn credential_cache_loads(&self) -> u64 {
-        self.credentials.loads.load(Ordering::Relaxed)
+        self.credentials.loads()
     }
 
     pub fn credential_cache_len(&self) -> usize {
@@ -1434,10 +1448,8 @@ impl Store {
     pub async fn load_credentials(&self, id: Uuid) -> Result<Credentials> {
         let generation = self.config_generation();
         if let Some(cached) = self.credentials.get(id, generation) {
-            self.credentials.hits.fetch_add(1, Ordering::Relaxed);
             return Ok(cached);
         }
-        self.credentials.loads.fetch_add(1, Ordering::Relaxed);
         let creds = self
             .get_connection(id)
             .await?
@@ -1452,9 +1464,9 @@ impl Store {
     fn configure(conn: &Sql) -> Result<()> {
         conn.set_prepared_statement_cache_capacity(crate::read_pool::STATEMENT_CACHE);
         conn.busy_timeout(Duration::from_millis(5000))
-            .map_err(migrations::db_err)?;
+            .map_err(db_err)?;
         conn.execute_batch(crate::read_pool::CONNECTION_PRAGMAS)
-            .map_err(migrations::db_err)
+            .map_err(db_err)
     }
 
     pub(crate) fn conn(&self) -> MutexGuard<'_, Sql> {
@@ -1493,7 +1505,7 @@ impl Store {
 
     pub async fn get_kv_setting(&self, key: &str) -> Result<Option<String>> {
         let key_owned = key.to_string();
-        db(self, move |s| {
+        self.write(move |s| {
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 "SELECT value FROM kv_settings WHERE key = ?1",
@@ -1507,7 +1519,7 @@ impl Store {
     pub async fn set_kv_setting(&self, key: &str, value: &str) -> Result<()> {
         let key_owned = key.to_string();
         let value_owned = value.to_string();
-        db(self, move |s| {
+        self.write(move |s| {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO kv_settings (key, value) VALUES (?1, ?2) \
@@ -1541,7 +1553,7 @@ impl Store {
 
     pub async fn set_account_quota(&self, quota: &AccountQuota) -> Result<()> {
         let quota_owned = quota.clone();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let quota = &quota_owned;
 
             s.db_conn()?.execute(
@@ -1567,7 +1579,7 @@ impl Store {
     }
 
     pub async fn clear_account_quota(&self, id: Uuid) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             s.db_conn()?.execute(
                 "DELETE FROM account_quotas WHERE connection_id = ?1",
                 db_params![id.to_string()],
@@ -1579,7 +1591,7 @@ impl Store {
     }
 
     pub async fn account_quotas(&self) -> Result<Vec<AccountQuota>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<AccountQuota>> {
+        self.read(move |_s, conn| -> Result<Vec<AccountQuota>> {
             conn.query_all(
                 "SELECT connection_id, window, max_requests, max_tokens, max_cost_micros \
                  FROM account_quotas ORDER BY connection_id",
@@ -1602,8 +1614,7 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, AccountUsage>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, AccountUsage>> {
                 let rows = conn.query_all(
                     "SELECT connection_id, count(*), \
@@ -1727,7 +1738,7 @@ impl Store {
         let provider_owned = provider.to_string();
         let auth_type_owned = auth_type.to_string();
         let name_owned = name.map(str::to_owned);
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let provider = provider_owned.as_str();
             let auth_type = auth_type_owned.as_str();
             let name = name_owned.as_deref();
@@ -1769,40 +1780,8 @@ impl Store {
         .await
     }
 
-    pub async fn set_connection_owner(
-        &self,
-        id: Uuid,
-        team_id: Option<Uuid>,
-        owner_user_id: Option<Uuid>,
-    ) -> Result<()> {
-        if let Some(team) = team_id {
-            if self.team(team).await?.is_none() {
-                return Err(Error::NotFound(format!("team {team}")));
-            }
-        }
-        crate::store::db(self, move |s| -> Result<()> {
-            let n = s.db_conn()?.execute(
-                "UPDATE connections SET team_id = ?2, owner_user_id = ?3, updated_at = ?4 \
-                 WHERE id = ?1",
-                db_params![
-                    id.to_string(),
-                    team_id.map(|t| t.to_string()),
-                    owner_user_id.map(|u| u.to_string()),
-                    now()
-                ],
-            )?;
-            if n == 0 {
-                return Err(Error::NotFound(format!("connection {id}")));
-            }
-            s.bump_config();
-            s.invalidate_credential(id);
-            Ok(())
-        })
-        .await
-    }
-
     pub async fn get_connection(&self, id: Uuid) -> Result<Option<Connection>> {
-        crate::store::db_read_conn(self, move |s, conn| -> Result<Option<Connection>> {
+        self.read(move |s, conn| -> Result<Option<Connection>> {
             let blob = conn.query_optional(
                 &format!("SELECT {CONN_COLUMNS} FROM connections WHERE id = ?1"),
                 db_params![id.to_string()],
@@ -1824,7 +1803,7 @@ impl Store {
         provider: Option<&str>,
     ) -> Result<Vec<Connection>> {
         let provider_owned = provider.map(str::to_owned);
-        crate::store::db_read_conn(self, move |s, conn| -> Result<Vec<Connection>> {
+        self.read(move |s, conn| -> Result<Vec<Connection>> {
             let provider = provider_owned.as_deref();
 
             let mut where_: Vec<String> = Vec::new();
@@ -1858,7 +1837,7 @@ impl Store {
     }
 
     pub async fn merge_credentials(&self, id: Uuid, patch: Credentials) -> Result<Connection> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             {
                 let mut conn = s.db_conn()?;
                 let mut tx = conn.transaction()?;
@@ -1902,7 +1881,7 @@ impl Store {
         code: Option<u16>,
     ) -> Result<()> {
         let last_error_owned = last_error.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let last_error = last_error_owned.as_deref();
 
             let now = now();
@@ -1936,7 +1915,7 @@ impl Store {
     ) -> Result<()> {
         let refusal_owned = refusal.to_string();
         let reason_owned = reason.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let refusal = refusal_owned.as_str();
             let reason = reason_owned.as_deref();
 
@@ -1966,7 +1945,7 @@ impl Store {
     ) -> Result<()> {
         let refusal_owned = refusal.to_string();
         let reason_owned = reason.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let refusal = refusal_owned.as_str();
             let reason = reason_owned.as_deref();
 
@@ -2004,7 +1983,7 @@ impl Store {
     }
 
     pub async fn set_connection_priority(&self, id: Uuid, priority: i32) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let n = s.db_conn()?.execute(
                 "UPDATE connections SET priority = ?2, updated_at = ?3 WHERE id = ?1",
                 db_params![id.to_string(), i64::from(priority), now()],
@@ -2021,7 +2000,7 @@ impl Store {
 
     pub async fn set_connection_name(&self, id: Uuid, name: Option<&str>) -> Result<()> {
         let name_owned = name.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let name = name_owned.as_deref();
 
             let name = name.map(str::trim).filter(|value| !value.is_empty());
@@ -2052,7 +2031,7 @@ impl Store {
         free_mode: bool,
         free_rpm: Option<u32>,
     ) -> Result<Connection> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             {
                 let mut conn = s.db_conn()?;
                 let mut tx = conn.transaction()?;
@@ -2083,7 +2062,7 @@ impl Store {
     }
 
     pub async fn set_connection_weight(&self, id: Uuid, weight: u32) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let n = s.db_conn()?.execute(
                 "UPDATE connections SET weight = ?2, updated_at = ?3 WHERE id = ?1",
                 db_params![id.to_string(), weight.clamp(MIN_WEIGHT, MAX_WEIGHT), now()],
@@ -2103,8 +2082,7 @@ impl Store {
     }
 
     pub async fn connection_latencies(&self) -> Result<std::collections::HashMap<Uuid, f64>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, f64>> {
                 let rows = conn.query_all(
                     "SELECT connection_id, ewma_latency_ms FROM connection_stats",
@@ -2124,7 +2102,7 @@ impl Store {
     }
 
     pub async fn set_connection_active(&self, id: Uuid, active: bool) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let sql = if active {
                 "UPDATE connections SET is_active = 1, refusal = NULL, updated_at = ?2 WHERE id = ?1"
             } else {
@@ -2142,7 +2120,7 @@ impl Store {
     }
 
     pub async fn delete_connection(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             let n = tx.execute(
@@ -2211,108 +2189,13 @@ impl Store {
          expires_at, budget_micros, budget_window, guardrails, scope, team_id, owner_user_id, kind, \
          last_used_at, default_group";
 
-    pub async fn create_api_key(&self, name: Option<&str>) -> Result<(String, ApiKey)> {
-        self.create_api_key_in_team(name, None).await
-    }
-
-    pub async fn create_api_key_in_team(
-        &self,
-        name: Option<&str>,
-        team_id: Option<Uuid>,
-    ) -> Result<(String, ApiKey)> {
-        self.create_api_key_for(name, team_id, None).await
-    }
-
-    pub async fn create_api_key_for(
-        &self,
-        name: Option<&str>,
-        team_id: Option<Uuid>,
-        owner_user_id: Option<Uuid>,
-    ) -> Result<(String, ApiKey)> {
-        self.create_api_key_with_group(name, team_id, owner_user_id, None)
-            .await
-    }
-
-    pub async fn create_api_key_with_group(
-        &self,
-        name: Option<&str>,
-        team_id: Option<Uuid>,
-        owner_user_id: Option<Uuid>,
-        default_group: Option<&str>,
-    ) -> Result<(String, ApiKey)> {
-        if let Some(team) = team_id {
-            if self.team(team).await?.is_none() {
-                return Err(Error::NotFound(format!("team {team}")));
-            }
-        }
-        if let Some(user) = owner_user_id {
-            if self.user(user).await?.is_none() {
-                return Err(Error::NotFound(format!("user {user}")));
-            }
-        }
-        let name_owned = name.map(str::to_owned);
-        let default_group_owned = default_group.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<(String, ApiKey)> {
-            let name = name_owned.as_deref();
-            let default_group = default_group_owned.as_deref();
-
-            let default_group = default_group
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_string);
-            let plaintext = mint_bearer_token();
-            let key_hash = hash_api_key(&plaintext);
-            let id = Uuid::new_v4();
-            let created_at = now();
-            s.db_conn()?.execute(
-                "INSERT INTO api_keys \
-                 (id, key_hash, name, is_active, created_at, team_id, owner_user_id, default_group) \
-                 VALUES (?1, ?2, ?3, 1, ?4, ?5, ?6, ?7)",
-                db_params![
-                    id.to_string(),
-                    key_hash.as_str(),
-                    name,
-                    created_at,
-                    team_id.map(|t| t.to_string()),
-                    owner_user_id.map(|u| u.to_string()),
-                    default_group.as_deref(),
-                ],
-            )?;
-            Ok((
-                plaintext,
-                ApiKey {
-                    id,
-                    key_hash,
-                    name: name.map(str::to_owned),
-                    is_active: true,
-                    scope: KeyScope::Inference,
-                    created_at,
-                    rpm: 0,
-                    tpm: 0,
-                    budget_tokens: 0,
-                    budget_micros: 0,
-                    allowed_models: None,
-                    expires_at: None,
-                    budget_window: BudgetWindow::Total,
-                    guardrails: None,
-                    team_id,
-                    owner_user_id,
-                    kind: KeyKind::User,
-                    last_used_at: 0,
-                    default_group,
-                },
-            ))
-        })
-        .await
-    }
-
     pub async fn ensure_system_api_key(
         &self,
         kind: KeyKind,
         name: &str,
     ) -> Result<(String, ApiKey, bool)> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<(String, ApiKey, bool)> {
+        self.write(move |s| -> Result<(String, ApiKey, bool)> {
             let name = name_owned.as_str();
 
             if !kind.is_system() {
@@ -2380,7 +2263,7 @@ impl Store {
 
     pub async fn verify_api_key(&self, presented: &str) -> Result<Option<ApiKey>> {
         let presented_owned = presented.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ApiKey>> {
+        self.read(move |_s, conn| -> Result<Option<ApiKey>> {
             let presented = presented_owned.as_str();
 
             let presented = presented.trim();
@@ -2401,7 +2284,7 @@ impl Store {
     }
 
     pub async fn list_api_keys(&self) -> Result<Vec<ApiKey>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ApiKey>> {
+        self.read(move |_s, conn| -> Result<Vec<ApiKey>> {
             conn.query_all(
                 &format!(
                     "SELECT {} FROM api_keys ORDER BY created_at ASC",
@@ -2415,7 +2298,7 @@ impl Store {
     }
 
     pub async fn list_api_keys_in_team(&self, team_id: Uuid) -> Result<Vec<ApiKey>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ApiKey>> {
+        self.read(move |_s, conn| -> Result<Vec<ApiKey>> {
             conn.query_all(
                 &format!(
                     "SELECT {} FROM api_keys WHERE team_id = ?1 ORDER BY created_at ASC",
@@ -2429,7 +2312,7 @@ impl Store {
     }
 
     pub async fn touch_api_key_last_used(&self, id: Uuid, now: i64) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let n = s.db_conn()?.execute(
                 "UPDATE api_keys SET last_used_at = ?2 \
                  WHERE id = ?1 AND (last_used_at = 0 OR last_used_at <= ?2 - 60)",
@@ -2440,24 +2323,8 @@ impl Store {
         .await
     }
 
-    pub async fn set_api_key_team(&self, id: Uuid, team_id: Option<Uuid>) -> Result<bool> {
-        if let Some(team) = team_id {
-            if self.team(team).await?.is_none() {
-                return Err(Error::NotFound(format!("team {team}")));
-            }
-        }
-        crate::store::db(self, move |s| -> Result<bool> {
-            let n = s.db_conn()?.execute(
-                "UPDATE api_keys SET team_id = ?2 WHERE id = ?1",
-                db_params![id.to_string(), team_id.map(|t| t.to_string())],
-            )?;
-            Ok(n > 0)
-        })
-        .await
-    }
-
     pub async fn key_team(&self, id: Uuid) -> Result<Option<Uuid>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Uuid>> {
+        self.read(move |_s, conn| -> Result<Option<Uuid>> {
             let raw: Option<Option<String>> = conn.query_optional(
                 "SELECT team_id FROM api_keys WHERE id = ?1",
                 db_params![id.to_string()],
@@ -2468,32 +2335,8 @@ impl Store {
         .await
     }
 
-    pub async fn key_team_row(&self, key_id: Uuid) -> Result<Option<Team>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Team>> {
-            conn.query_optional(
-                "SELECT t.id, t.name, t.created_at, t.budget_tokens, t.budget_micros, \
-                        t.budget_window, t.allowed_models \
-                 FROM teams t JOIN api_keys k ON k.team_id = t.id WHERE k.id = ?1",
-                db_params![key_id.to_string()],
-                |r| {
-                    Ok(Team {
-                        id: uuid_col(r.get(0)?)?,
-                        name: r.get(1)?,
-                        created_at: r.get(2)?,
-                        budget_tokens: r.get(3)?,
-                        budget_micros: r.get(4)?,
-                        budget_window: BudgetWindow::from_stored(&r.get::<String>(5)?),
-                        allowed_models: crate::teams::decode_allowlist_db(r.get(6)?)?,
-                    })
-                },
-            )
-        })
-        .await
-    }
-
     pub async fn key_teams(&self) -> Result<std::collections::HashMap<Uuid, Option<Uuid>>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, Option<Uuid>>> {
                 let rows =
                     conn.query_all("SELECT id, team_id FROM api_keys", db_params![], |r| {
@@ -2512,7 +2355,7 @@ impl Store {
     }
 
     pub async fn get_api_key(&self, id: Uuid) -> Result<Option<ApiKey>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ApiKey>> {
+        self.read(move |_s, conn| -> Result<Option<ApiKey>> {
             conn.query_optional(
                 &format!("SELECT {} FROM api_keys WHERE id = ?1", Self::KEY_COLUMNS),
                 db_params![id.to_string()],
@@ -2524,7 +2367,7 @@ impl Store {
 
     pub async fn update_api_key(&self, id: Uuid, patch: &ApiKeyPatch) -> Result<Option<ApiKey>> {
         let patch_owned = patch.clone();
-        crate::store::db(self, move |s| -> Result<Option<ApiKey>> {
+        self.write(move |s| -> Result<Option<ApiKey>> {
             let patch = &patch_owned;
 
             let mut conn = s.db_conn()?;
@@ -2589,7 +2432,7 @@ impl Store {
     }
 
     pub async fn delete_api_key(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let n = conn.execute(
                 "DELETE FROM api_keys WHERE id = ?1",
@@ -2607,7 +2450,7 @@ impl Store {
     }
 
     pub async fn key_models(&self, key_id: Uuid) -> Result<Vec<KeyModel>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<KeyModel>> {
+        self.read(move |_s, conn| -> Result<Vec<KeyModel>> {
             conn.query_all(
                 "SELECT from_ref, to_ref FROM key_models WHERE key_id = ?1 ORDER BY from_ref ASC",
                 db_params![key_id.to_string()],
@@ -2624,7 +2467,7 @@ impl Store {
 
     pub async fn key_model_target(&self, key_id: Uuid, from: &str) -> Result<Option<String>> {
         let from_owned = from.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<String>> {
+        self.read(move |_s, conn| -> Result<Option<String>> {
             let from = from_owned.as_str();
 
             conn.query_optional(
@@ -2637,8 +2480,7 @@ impl Store {
     }
 
     pub async fn key_models_all(&self) -> Result<std::collections::HashMap<Uuid, Vec<KeyModel>>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, Vec<KeyModel>>> {
                 let rows = conn.query_all(
                     "SELECT key_id, from_ref, to_ref FROM key_models ORDER BY key_id ASC, from_ref ASC",
@@ -2668,7 +2510,7 @@ impl Store {
 
     pub async fn replace_key_models(&self, key_id: Uuid, models: &[KeyModel]) -> Result<bool> {
         let models_owned = models.to_vec();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let models = models_owned.as_slice();
 
             let mut conn = s.db_conn()?;
@@ -2700,7 +2542,7 @@ impl Store {
     }
 
     pub async fn api_key_spend(&self, id: Uuid, since: Option<i64>) -> Result<u64> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<u64> {
+        self.read(move |_s, conn| -> Result<u64> {
             let total: i64 = conn.query_row(
                 "SELECT CAST(COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + \
                  cache_write_tokens), 0) AS BIGINT) FROM usage WHERE key_id = ?1 AND ts >= ?2",
@@ -2716,8 +2558,7 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
                 let rows = conn.query_all(
                     "SELECT key_id, CAST(COALESCE(sum(input_tokens + output_tokens + cache_read_tokens + \
@@ -2739,7 +2580,7 @@ impl Store {
     }
 
     pub async fn api_key_cost_spend(&self, id: Uuid, since: Option<i64>) -> Result<u64> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<u64> {
+        self.read(move |_s, conn| -> Result<u64> {
             let total: i64 = conn.query_row(
                 "SELECT CAST(COALESCE(sum(cost_micros), 0) AS BIGINT) FROM usage \
                  WHERE key_id = ?1 AND ts >= ?2",
@@ -2755,8 +2596,7 @@ impl Store {
         &self,
         since: Option<i64>,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
                 let rows = conn.query_all(
                     "SELECT key_id, CAST(COALESCE(sum(cost_micros), 0) AS BIGINT) FROM usage \
@@ -2779,7 +2619,7 @@ impl Store {
     pub async fn model_costs(&self, model: &str, providers: &[&str]) -> Result<Vec<ModelCost>> {
         let model_owned = model.to_string();
         let providers_owned: Vec<String> = providers.iter().map(|p| (*p).to_string()).collect();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelCost>> {
+        self.read(move |_s, conn| -> Result<Vec<ModelCost>> {
             if providers_owned.is_empty() {
                 return Ok(Vec::new());
             }
@@ -2808,7 +2648,7 @@ impl Store {
     }
 
     pub async fn count_api_keys(&self) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             let n: i64 = conn.query_row(
                 "SELECT count(*) FROM api_keys WHERE kind = 'user'",
@@ -2828,7 +2668,7 @@ impl Store {
         };
         let alias_owned = alias.to_string();
         let target_owned = target.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let alias = alias_owned.as_str();
             let target = target_owned.as_str();
 
@@ -2891,7 +2731,7 @@ impl Store {
 
     pub async fn alias_target(&self, alias: &str) -> Result<Option<String>> {
         let alias_owned = alias.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<String>> {
+        self.read(move |_s, conn| -> Result<Option<String>> {
             let alias = alias_owned.as_str();
 
             let Some(stored) = alias_stored_name_on(conn, alias)? else {
@@ -2908,7 +2748,7 @@ impl Store {
 
     async fn alias_stored_name(&self, alias: &str) -> Result<Option<String>> {
         let alias_owned = alias.to_string();
-        crate::store::db(self, move |s| -> Result<Option<String>> {
+        self.write(move |s| -> Result<Option<String>> {
             let mut conn = s.db_conn()?;
             alias_stored_name_on(&mut conn, alias_owned.as_str())
         })
@@ -2916,7 +2756,7 @@ impl Store {
     }
 
     pub async fn quota_pings(&self) -> Result<Vec<QuotaPing>> {
-        crate::store::db(self, move |s| -> Result<Vec<QuotaPing>> {
+        self.write(move |s| -> Result<Vec<QuotaPing>> {
             let mut conn = s.db_conn()?;
             conn.query_all(
                 "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
@@ -2930,7 +2770,7 @@ impl Store {
     }
 
     pub async fn quota_ping(&self, connection_id: Uuid) -> Result<Option<QuotaPing>> {
-        crate::store::db(self, move |s| -> Result<Option<QuotaPing>> {
+        self.write(move |s| -> Result<Option<QuotaPing>> {
             let mut conn = s.db_conn()?;
             conn.query_optional(
                 "SELECT connection_id, mode, anchor, timezone, window_hours, slots_per_day, \
@@ -2945,7 +2785,7 @@ impl Store {
 
     pub async fn upsert_quota_ping(&self, ping: &QuotaPing) -> Result<QuotaPing> {
         let ping_owned = ping.clone();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let ping = &ping_owned;
 
             let anchor = validate_anchor(&ping.anchor)?;
@@ -3022,7 +2862,7 @@ impl Store {
     ) -> Result<()> {
         let last_ping_slot_owned = last_ping_slot.map(str::to_owned);
         let last_error_owned = last_error.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let last_ping_slot = last_ping_slot_owned.as_deref();
             let last_error = last_error_owned.as_deref();
 
@@ -3047,7 +2887,7 @@ impl Store {
     }
 
     pub async fn clear_quota_ping_schedule(&self, connection_id: Uuid) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "UPDATE quota_pings SET last_ping_reset_at = NULL, last_ping_slot = NULL, \
@@ -3068,7 +2908,7 @@ impl Store {
         sampled_at: i64,
     ) -> Result<()> {
         let window_id_owned = window_id.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let window_id = window_id_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3096,7 +2936,7 @@ impl Store {
         since: i64,
     ) -> Result<Vec<(i64, f64)>> {
         let window_id_owned = window_id.to_string();
-        crate::store::db(self, move |s| -> Result<Vec<(i64, f64)>> {
+        self.write(move |s| -> Result<Vec<(i64, f64)>> {
             let window_id = window_id_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3113,7 +2953,7 @@ impl Store {
     }
 
     pub async fn prune_quota_ping_samples(&self, before: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "DELETE FROM quota_ping_samples WHERE sampled_at < ?1",
@@ -3127,8 +2967,7 @@ impl Store {
         &self,
         since: i64,
     ) -> Result<std::collections::HashMap<Uuid, u64>> {
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<std::collections::HashMap<Uuid, u64>> {
                 let rows = conn.query_all(
                     "SELECT connection_id, count(*) FROM usage \
@@ -3149,7 +2988,7 @@ impl Store {
     }
 
     pub async fn list_aliases(&self) -> Result<Vec<ModelAlias>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelAlias>> {
+        self.read(move |_s, conn| -> Result<Vec<ModelAlias>> {
             let rows = conn.query_all(
                 "SELECT alias, target FROM model_aliases ORDER BY alias ASC",
                 db_params![],
@@ -3178,7 +3017,7 @@ impl Store {
 
     pub async fn delete_alias(&self, alias: &str) -> Result<bool> {
         let alias_owned = alias.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let alias = alias_owned.as_str();
 
             let Some(stored) = s.alias_stored_name(alias).await? else {
@@ -3209,7 +3048,7 @@ impl Store {
 
     pub async fn set_disabled(&self, model: &str, disabled: bool) -> Result<()> {
         let model_owned = model.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let model = model_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3231,7 +3070,7 @@ impl Store {
     }
 
     pub async fn disabled_models(&self) -> Result<Vec<String>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<String>> {
+        self.read(move |_s, conn| -> Result<Vec<String>> {
             conn.query_all(
                 "SELECT model FROM disabled_models ORDER BY model ASC",
                 db_params![],
@@ -3243,7 +3082,7 @@ impl Store {
 
     pub async fn upsert_free_model(&self, row: &FreeModel) -> Result<()> {
         let row_owned = row.clone();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let row = &row_owned;
 
             let mut conn = s.db_conn()?;
@@ -3269,7 +3108,7 @@ impl Store {
     }
 
     pub async fn list_free_models(&self) -> Result<Vec<FreeModel>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<FreeModel>> {
+        self.read(move |_s, conn| -> Result<Vec<FreeModel>> {
             conn.query_all(
                 "SELECT provider, model, free, price, source, connection_id, discovered_at \
                  FROM free_models ORDER BY provider ASC, model ASC",
@@ -3294,7 +3133,7 @@ impl Store {
 
     pub async fn delete_free_models(&self, provider: Option<&str>) -> Result<usize> {
         let provider_owned = provider.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let provider = provider_owned.as_deref();
 
             let mut conn = s.db_conn()?;
@@ -3316,7 +3155,7 @@ impl Store {
     ) -> Result<()> {
         let provider_owned = provider.to_string();
         let live_models_owned = live_models.to_vec();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let provider = provider_owned.as_str();
             let live_models = live_models_owned.as_slice();
 
@@ -3374,7 +3213,7 @@ impl Store {
     ) -> Result<FreeModeConfig> {
         let document_owned = document.clone();
         let routing_owned = routing.clone();
-        crate::store::db(self, move |s| -> Result<FreeModeConfig> {
+        self.write(move |s| -> Result<FreeModeConfig> {
             let document = &document_owned;
             let routing = &routing_owned;
 
@@ -3400,7 +3239,7 @@ impl Store {
     }
 
     pub async fn free_mode_config(&self) -> Result<Option<FreeModeConfig>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<FreeModeConfig>> {
+        self.read(move |_s, conn| -> Result<Option<FreeModeConfig>> {
             let row = conn.query_optional(
                 "SELECT document, routing, updated_at FROM free_mode WHERE id = 1",
                 db_params![],
@@ -3424,7 +3263,7 @@ impl Store {
             .await?
             .map(|config| config.routing)
             .unwrap_or_else(zero_config_routing);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let obj = match &mut routing {
                 serde_json::Value::Object(obj) => obj,
                 other => {
@@ -3471,7 +3310,7 @@ impl Store {
 
     pub async fn upsert_model(&self, row: &ModelRow) -> Result<()> {
         let row_owned = row.clone();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let row = &row_owned;
 
             let caps = serde_json::to_string(&row.caps)?;
@@ -3499,7 +3338,7 @@ impl Store {
     pub async fn delete_model(&self, provider: &str, model: &str) -> Result<bool> {
         let provider_owned = provider.to_string();
         let model_owned = model.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
             let model = model_owned.as_str();
 
@@ -3515,7 +3354,7 @@ impl Store {
     }
 
     pub async fn list_models(&self) -> Result<Vec<ModelRow>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ModelRow>> {
+        self.read(move |_s, conn| -> Result<Vec<ModelRow>> {
             conn.query_all(
                 "SELECT provider, model, display, context, max_output, caps, cost, source, updated_at \
                  FROM models ORDER BY provider ASC, model ASC",
@@ -3547,7 +3386,7 @@ impl Store {
     ) -> Result<Option<serde_json::Value>> {
         let provider_owned = provider.to_string();
         let model_owned = model.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<serde_json::Value>> {
+        self.read(move |_s, conn| -> Result<Option<serde_json::Value>> {
             let provider = provider_owned.as_str();
             let model = model_owned.as_str();
 
@@ -3563,7 +3402,7 @@ impl Store {
 
     pub async fn clear_models_by_source(&self, source: &str) -> Result<usize> {
         let source_owned = source.to_string();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let source = source_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3580,7 +3419,7 @@ impl Store {
         }
         let provider_owned = provider.to_string();
         let keep_owned = keep.to_vec();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let provider = provider_owned.as_str();
             let keep: std::collections::HashSet<&str> =
                 keep_owned.iter().map(String::as_str).collect();
@@ -3611,7 +3450,7 @@ impl Store {
     }
 
     pub async fn list_provider_profiles(&self) -> Result<Vec<ProviderProfile>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ProviderProfile>> {
+        self.read(move |_s, conn| -> Result<Vec<ProviderProfile>> {
             conn.query_all(
                 "SELECT provider, code, display, dialect, base_url, created_at, currency, usd_rate \
                  FROM provider_profiles ORDER BY provider ASC",
@@ -3635,7 +3474,7 @@ impl Store {
 
     pub async fn provider_profile(&self, provider: &str) -> Result<Option<ProviderProfile>> {
         let provider_owned = provider.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<ProviderProfile>> {
+        self.read(move |_s, conn| -> Result<Option<ProviderProfile>> {
             let provider = provider_owned.as_str();
 
             conn.query_optional(
@@ -3662,7 +3501,7 @@ impl Store {
     pub async fn set_provider_code(&self, provider: &str, code: &str) -> Result<bool> {
         let provider_owned = provider.to_string();
         let code_owned = code.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
             let code = code_owned.as_str();
 
@@ -3685,7 +3524,7 @@ impl Store {
     ) -> Result<bool> {
         let provider_owned = provider.to_string();
         let currency_owned = currency.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
             let currency = currency_owned.as_str();
 
@@ -3703,7 +3542,7 @@ impl Store {
     pub async fn code_taken(&self, code: &str, except: Option<&str>) -> Result<bool> {
         let code_owned = code.to_string();
         let except_owned = except.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let code = code_owned.as_str();
             let except = except_owned.as_deref();
 
@@ -3720,7 +3559,7 @@ impl Store {
 
     pub async fn create_custom_provider(&self, profile: &ProviderProfile) -> Result<()> {
         let profile_owned = profile.clone();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let profile = &profile_owned;
 
             let mut conn = s.db_conn()?;
@@ -3748,7 +3587,7 @@ impl Store {
     pub async fn seed_provider_profile(&self, provider: &str, code: &str) -> Result<()> {
         let provider_owned = provider.to_string();
         let code_owned = code.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let provider = provider_owned.as_str();
             let code = code_owned.as_str();
 
@@ -3765,7 +3604,7 @@ impl Store {
 
     pub async fn update_custom_provider(&self, profile: &ProviderProfile) -> Result<bool> {
         let profile_owned = profile.clone();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let profile = &profile_owned;
 
             let mut conn = s.db_conn()?;
@@ -3790,7 +3629,7 @@ impl Store {
 
     pub async fn delete_custom_provider(&self, provider: &str) -> Result<bool> {
         let provider_owned = provider.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3812,7 +3651,7 @@ impl Store {
     }
 
     pub async fn legacy_custom_endpoints(&self) -> Result<Vec<LegacyCustomEndpoint>> {
-        crate::store::db(self, move |s| -> Result<Vec<LegacyCustomEndpoint>> {
+        self.write(move |s| -> Result<Vec<LegacyCustomEndpoint>> {
             let raws: Vec<(Uuid, String, String, Vec<u8>)> = {
                 let mut conn = s.db_conn()?;
                 let rows = conn.query_all(
@@ -3873,7 +3712,7 @@ impl Store {
         models_follow: bool,
     ) -> Result<bool> {
         let provider_owned = provider.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let provider = provider_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3911,7 +3750,7 @@ impl Store {
 
     pub async fn data_migration_applied(&self, name: &str) -> Result<bool> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let name = name_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3927,7 +3766,7 @@ impl Store {
 
     pub async fn mark_data_migration(&self, name: &str) -> Result<()> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let name = name_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -3957,7 +3796,7 @@ impl Store {
         let name_owned = name.to_string();
         let models_owned = models.to_vec();
         let router_model_owned = router_model.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<Combo> {
+        self.write(move |s| -> Result<Combo> {
             let name = name_owned.as_str();
             let models = models_owned.as_slice();
             let router_model = router_model_owned.as_deref();
@@ -4050,15 +3889,16 @@ impl Store {
         };
         let stored = combo.stored_name.clone();
         let text = tier.map(|tier| tier.as_str().to_string());
-        let changed = crate::store::db(self, move |s| -> Result<bool> {
-            let mut conn = s.db_conn()?;
-            let n = conn.execute(
-                "UPDATE combos SET tier = ?2 WHERE name = ?1",
-                db_params![stored, text],
-            )?;
-            Ok(n > 0)
-        })
-        .await?;
+        let changed = self
+            .write(move |s| -> Result<bool> {
+                let mut conn = s.db_conn()?;
+                let n = conn.execute(
+                    "UPDATE combos SET tier = ?2 WHERE name = ?1",
+                    db_params![stored, text],
+                )?;
+                Ok(n > 0)
+            })
+            .await?;
         if !changed {
             return Ok(None);
         }
@@ -4071,7 +3911,7 @@ impl Store {
             None => return Ok(None),
         };
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<Option<usize>> {
+        self.write(move |s| -> Result<Option<usize>> {
             let name = name_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -4107,7 +3947,7 @@ impl Store {
 
     pub async fn get_combo(&self, name: &str) -> Result<Option<Combo>> {
         let name_owned = name.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Combo>> {
+        self.read(move |_s, conn| -> Result<Option<Combo>> {
             let name = name_owned.as_str();
 
             let want = crate::canonical_ref(name);
@@ -4146,7 +3986,7 @@ impl Store {
     }
 
     pub async fn list_combos(&self) -> Result<Vec<Combo>> {
-        crate::store::db(self, move |s| -> Result<Vec<Combo>> {
+        self.write(move |s| -> Result<Vec<Combo>> {
             let rows = {
                 let mut conn = s.db_conn()?;
                 conn.query_all(
@@ -4165,7 +4005,7 @@ impl Store {
         removals: &std::collections::HashMap<Uuid, Vec<String>>,
     ) -> Result<(Vec<Uuid>, Vec<Uuid>)> {
         let removals_owned = removals.clone();
-        crate::store::db(self, move |s| -> Result<(Vec<Uuid>, Vec<Uuid>)> {
+        self.write(move |s| -> Result<(Vec<Uuid>, Vec<Uuid>)> {
             let removals = &removals_owned;
 
             if removals.is_empty() {
@@ -4215,7 +4055,7 @@ impl Store {
 
     pub async fn delete_combo(&self, name: &str) -> Result<bool> {
         let name_owned = name.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let name = name_owned.as_str();
 
             let Some(stored) = s.combo_stored_name(name).await? else {
@@ -4241,7 +4081,7 @@ impl Store {
 
     async fn canonical_combo_name(&self, name: &str) -> Result<String> {
         let name_owned = name.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let name = name_owned.as_str();
 
             let canonical = crate::canonical_ref(name);
@@ -4268,7 +4108,7 @@ impl Store {
     pub async fn create_template(&self, name: &str, body: &str) -> Result<PromptTemplate> {
         let name_owned = name.to_string();
         let body_owned = body.to_string();
-        crate::store::db(self, move |s| -> Result<PromptTemplate> {
+        self.write(move |s| -> Result<PromptTemplate> {
             let name = name_owned.as_str();
             let body = body_owned.as_str();
 
@@ -4308,7 +4148,7 @@ impl Store {
 
     pub async fn get_template(&self, id: &str) -> Result<Option<PromptTemplate>> {
         let id_owned = id.to_string();
-        crate::store::db(self, move |s| -> Result<Option<PromptTemplate>> {
+        self.write(move |s| -> Result<Option<PromptTemplate>> {
             let id = id_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -4323,7 +4163,7 @@ impl Store {
 
     pub async fn get_template_by_name(&self, name: &str) -> Result<Option<PromptTemplate>> {
         let name_owned = name.to_string();
-        crate::store::db(self, move |s| -> Result<Option<PromptTemplate>> {
+        self.write(move |s| -> Result<Option<PromptTemplate>> {
             let name = name_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -4337,7 +4177,7 @@ impl Store {
     }
 
     pub async fn list_templates(&self) -> Result<Vec<PromptTemplate>> {
-        crate::store::db(self, move |s| -> Result<Vec<PromptTemplate>> {
+        self.write(move |s| -> Result<Vec<PromptTemplate>> {
             let mut conn = s.db_conn()?;
             conn.query_all(
                 &format!("SELECT {TEMPLATE_COLUMNS} FROM prompt_templates ORDER BY name ASC"),
@@ -4357,7 +4197,7 @@ impl Store {
         let id_owned = id.to_string();
         let name_owned = name.map(str::to_owned);
         let body_owned = body.to_string();
-        crate::store::db(self, move |s| -> Result<PromptTemplate> {
+        self.write(move |s| -> Result<PromptTemplate> {
             let id = id_owned.as_str();
             let name = name_owned.as_deref();
             let body = body_owned.as_str();
@@ -4412,7 +4252,7 @@ impl Store {
 
     pub async fn delete_template(&self, id: &str) -> Result<bool> {
         let id_owned = id.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let id = id_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -4431,7 +4271,7 @@ impl Store {
 
     pub async fn template_versions(&self, id: &str) -> Result<Vec<PromptTemplateVersion>> {
         let id_owned = id.to_string();
-        crate::store::db(self, move |s| -> Result<Vec<PromptTemplateVersion>> {
+        self.write(move |s| -> Result<Vec<PromptTemplateVersion>> {
             let id = id_owned.as_str();
 
             let mut conn = s.db_conn()?;
@@ -4453,15 +4293,16 @@ impl Store {
 
     pub async fn cache_get(&self, key: &str, now: i64) -> Result<Option<String>> {
         let key_owned = key.to_string();
-        let row: Option<(String, i64, i64)> = crate::store::db_read_conn(self, move |_s, conn| {
-            let key = key_owned.as_str();
-            conn.query_optional(
-                "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
-                db_params![key],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-        })
-        .await?;
+        let row: Option<(String, i64, i64)> = self
+            .read(move |_s, conn| {
+                let key = key_owned.as_str();
+                conn.query_optional(
+                    "SELECT body, expires_at, created_at FROM response_cache WHERE key = ?1",
+                    db_params![key],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+                )
+            })
+            .await?;
         let Some((body, expires_at, created_at)) = row else {
             return Ok(None);
         };
@@ -4484,7 +4325,7 @@ impl Store {
         let max_entries = i64::try_from(max_entries.max(1)).unwrap_or(i64::MAX);
         let key_owned = key.to_string();
         let body_owned = body.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let key = key_owned.as_str();
             let body = body_owned.as_str();
 
@@ -4515,7 +4356,7 @@ impl Store {
 
     pub async fn cache_entries(&self) -> Result<Vec<CacheEntry>> {
         self.drain().await?;
-        crate::store::db(self, move |s| -> Result<Vec<CacheEntry>> {
+        self.write(move |s| -> Result<Vec<CacheEntry>> {
             let mut conn = s.db_conn()?;
             conn.query_all(
                 "SELECT key, body, created_at, expires_at, hits FROM response_cache \
@@ -4544,7 +4385,7 @@ impl Store {
         let evict_interval = (max_entries / 16).clamp(1, 64) as u64;
         let put_seq = self.semantic_puts.fetch_add(1, Ordering::Relaxed) + 1;
         let run_eviction = put_seq.is_multiple_of(evict_interval);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let entry = &entry_owned;
 
             let max_entries = i64::try_from(max_entries.max(1)).unwrap_or(i64::MAX);
@@ -4609,7 +4450,7 @@ impl Store {
             scope.scope_key.to_string(),
             scope.constraint_hash.to_string(),
         );
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<bool> {
+        self.read(move |_s, conn| -> Result<bool> {
             let found: Option<i64> = conn.query_optional(
                 "SELECT 1 FROM semantic_cache \
                  WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
@@ -4643,38 +4484,35 @@ impl Store {
             scope.scope_key.to_string(),
             scope.constraint_hash.to_string(),
         );
-        crate::store::db_read_conn(
-            self,
-            move |_s, conn| -> Result<Vec<SemanticCacheCandidate>> {
-                let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
-                conn.query_all(
-                    "SELECT id, embedding FROM semantic_cache \
+        self.read(move |_s, conn| -> Result<Vec<SemanticCacheCandidate>> {
+            let limit = i64::try_from(limit.clamp(1, 4096)).unwrap_or(1024);
+            conn.query_all(
+                "SELECT id, embedding FROM semantic_cache \
                      WHERE embedding_model = ?1 AND provider = ?2 AND model = ?3 \
                        AND scope_key = ?4 AND constraint_hash = ?5 AND expires_at > ?6 \
                      ORDER BY id DESC LIMIT ?7",
-                    db_params![
-                        scope_owned.0.as_str(),
-                        scope_owned.1.as_str(),
-                        scope_owned.2.as_str(),
-                        scope_owned.3.as_str(),
-                        scope_owned.4.as_str(),
-                        now,
-                        limit
-                    ],
-                    |r| {
-                        Ok(SemanticCacheCandidate {
-                            id: r.get(0)?,
-                            embedding: r.get(1)?,
-                        })
-                    },
-                )
-            },
-        )
+                db_params![
+                    scope_owned.0.as_str(),
+                    scope_owned.1.as_str(),
+                    scope_owned.2.as_str(),
+                    scope_owned.3.as_str(),
+                    scope_owned.4.as_str(),
+                    now,
+                    limit
+                ],
+                |r| {
+                    Ok(SemanticCacheCandidate {
+                        id: r.get(0)?,
+                        embedding: r.get(1)?,
+                    })
+                },
+            )
+        })
         .await
     }
 
     pub async fn semantic_cache_hit(&self, id: i64) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "UPDATE semantic_cache SET hits = hits + 1 WHERE id = ?1",
@@ -4690,7 +4528,7 @@ impl Store {
         id: i64,
         now: i64,
     ) -> Result<Option<SemanticCacheHit>> {
-        crate::store::db(self, move |s| -> Result<Option<SemanticCacheHit>> {
+        self.write(move |s| -> Result<Option<SemanticCacheHit>> {
             s.db_conn()?.query_optional(
                 "UPDATE semantic_cache SET hits = hits + 1 \
                  WHERE id = ?1 AND expires_at > ?2 RETURNING body, body_format",
@@ -4707,7 +4545,7 @@ impl Store {
     }
 
     pub async fn semantic_cache_entries(&self) -> Result<Vec<SemanticCacheRow>> {
-        crate::store::db(self, move |s| -> Result<Vec<SemanticCacheRow>> {
+        self.write(move |s| -> Result<Vec<SemanticCacheRow>> {
             let mut conn = s.db_conn()?;
             conn.query_all(
                 "SELECT id, embedding_model, provider, model, expires_at FROM semantic_cache \
@@ -4728,7 +4566,7 @@ impl Store {
     }
 
     pub async fn attempts_for(&self, request_id: Uuid) -> Result<Vec<AttemptRecord>> {
-        crate::store::db(self, move |s| -> Result<Vec<AttemptRecord>> {
+        self.write(move |s| -> Result<Vec<AttemptRecord>> {
             let mut conn = s.db_conn()?;
             conn.query_all(
                 "SELECT id, ts, attempt, provider, model, connection_id, status, error, \
@@ -4758,7 +4596,7 @@ impl Store {
     }
 
     pub async fn usage_by_request(&self, request_id: Uuid) -> Result<Option<UsageRecord>> {
-        crate::store::db(self, move |s| -> Result<Option<UsageRecord>> {
+        self.write(move |s| -> Result<Option<UsageRecord>> {
             let mut conn = s.db_conn()?;
             conn.query_optional(
                 &format!(
@@ -4785,7 +4623,7 @@ impl Store {
         let headers_owned = headers.map(str::to_owned);
         let body_owned = body.to_string();
         let anatomy_owned = anatomy.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let headers = headers_owned.as_deref();
             let body = body_owned.as_str();
             let anatomy = anatomy_owned.as_deref();
@@ -4826,7 +4664,7 @@ impl Store {
         truncated: bool,
     ) -> Result<()> {
         let body_owned = body.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let body = body_owned.as_str();
 
             let now = now();
@@ -4855,7 +4693,7 @@ impl Store {
     }
 
     pub async fn capture_by_request(&self, request_id: Uuid) -> Result<Option<CaptureRecord>> {
-        crate::store::db(self, move |s| -> Result<Option<CaptureRecord>> {
+        self.write(move |s| -> Result<Option<CaptureRecord>> {
             let mut conn = s.db_conn()?;
             conn.query_optional(
                 "SELECT request_id, ts, request_headers, request_body, response_body, \
@@ -4884,7 +4722,7 @@ impl Store {
 
     pub async fn record_compression(&self, event: &CompressionEvent) -> Result<()> {
         let event_owned = event.clone();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let event = &event_owned;
 
             let mut conn = s.db_conn()?;
@@ -4915,7 +4753,7 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<CompressionSummary> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db(self, move |s| -> Result<CompressionSummary> {
+        self.write(move |s| -> Result<CompressionSummary> {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
@@ -4961,7 +4799,7 @@ impl Store {
     ) -> Result<()> {
         let snapshot_owned = snapshot.clone();
         let groups_owned = groups.to_vec();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let snapshot = &snapshot_owned;
             let request_id = snapshot.request_id.to_string();
             let key_id = snapshot.key_id.map(|id| id.to_string());
@@ -5022,7 +4860,7 @@ impl Store {
     ) -> Result<Vec<ContextSnapshotRow>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextSnapshotRow>> {
+        self.read(move |_s, conn| -> Result<Vec<ContextSnapshotRow>> {
             let (where_sql, args) = context_filter(
                 "s",
                 since,
@@ -5076,7 +4914,7 @@ impl Store {
     ) -> Result<Vec<ContextToolGroupRow>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextToolGroupRow>> {
+        self.read(move |_s, conn| -> Result<Vec<ContextToolGroupRow>> {
             let (where_sql, args) = context_filter(
                 "s",
                 since,
@@ -5131,7 +4969,7 @@ impl Store {
     ) -> Result<ContextSnapshotSummary> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<ContextSnapshotSummary> {
+        self.read(move |_s, conn| -> Result<ContextSnapshotSummary> {
             let (where_sql, args) = context_filter(
                 "s",
                 since,
@@ -5178,7 +5016,7 @@ impl Store {
     ) -> Result<Vec<ContextClientSummary>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextClientSummary>> {
+        self.read(move |_s, conn| -> Result<Vec<ContextClientSummary>> {
             let (where_sql, args) = context_filter(
                 "s",
                 since,
@@ -5218,8 +5056,7 @@ impl Store {
     ) -> Result<Vec<ContextToolGroupSummary>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<Vec<ContextToolGroupSummary>> {
                 let (where_sql, args) = context_filter(
                     "s",
@@ -5286,19 +5123,17 @@ impl Store {
     ) -> Result<Vec<ContextToolGroupPricing>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(
-            self,
-            move |_s, conn| -> Result<Vec<ContextToolGroupPricing>> {
-                let (where_sql, args) = context_filter(
-                    "s",
-                    since,
-                    teams_owned.as_deref(),
-                    key_id,
-                    client_owned.as_deref(),
-                );
-                conn.query_all(
-                    &format!(
-                        "SELECT g.group_name, u.provider, u.model, \
+        self.read(move |_s, conn| -> Result<Vec<ContextToolGroupPricing>> {
+            let (where_sql, args) = context_filter(
+                "s",
+                since,
+                teams_owned.as_deref(),
+                key_id,
+                client_owned.as_deref(),
+            );
+            conn.query_all(
+                &format!(
+                    "SELECT g.group_name, u.provider, u.model, \
                             CAST(COALESCE(SUM(g.declared_tokens), 0) AS BIGINT), \
                             CAST(COALESCE(SUM(CASE WHEN \
                                 (COALESCE(u.input_tokens, 0) + COALESCE(u.output_tokens, 0) + \
@@ -5318,20 +5153,19 @@ impl Store {
                      WHERE {where_sql} \
                      GROUP BY g.group_name, u.provider, u.model \
                      ORDER BY g.group_name ASC, u.provider ASC, u.model ASC"
-                    ),
-                    &args,
-                    |r| {
-                        Ok(ContextToolGroupPricing {
-                            group_name: r.get(0)?,
-                            provider: r.get(1)?,
-                            usage_model: r.get(2)?,
-                            declared_tokens: r.get_u64(3)?,
-                            fallback_usd: r.get(4)?,
-                        })
-                    },
-                )
-            },
-        )
+                ),
+                &args,
+                |r| {
+                    Ok(ContextToolGroupPricing {
+                        group_name: r.get(0)?,
+                        provider: r.get(1)?,
+                        usage_model: r.get(2)?,
+                        declared_tokens: r.get_u64(3)?,
+                        fallback_usd: r.get(4)?,
+                    })
+                },
+            )
+        })
         .await
     }
 
@@ -5344,7 +5178,7 @@ impl Store {
     ) -> Result<Vec<ContextClientUnused>> {
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<ContextClientUnused>> {
+        self.read(move |_s, conn| -> Result<Vec<ContextClientUnused>> {
             let (where_sql, args) = context_filter(
                 "s",
                 since,
@@ -5395,7 +5229,7 @@ impl Store {
         }
         let teams_owned = teams.map(Vec::from);
         let client_owned = client.map(str::to_string);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<f64> {
+        self.read(move |_s, conn| -> Result<f64> {
             let (where_sql, mut args) = context_filter(
                 "s",
                 since,
@@ -5432,7 +5266,7 @@ impl Store {
     }
 
     pub async fn arm_doctor(&self, now: i64, reset: bool) -> Result<()> {
-        db(self, move |s| {
+        self.write(move |s| {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO doctor_schedule (id, attempted_at, usage_cursor) \
@@ -5448,7 +5282,7 @@ impl Store {
     }
 
     pub async fn next_doctor_run(&self, interval: i64) -> Result<Option<i64>> {
-        db_read_conn(self, move |_, conn| {
+        self.read(move |_, conn| {
             conn.query_optional(
                 "SELECT attempted_at FROM doctor_schedule WHERE attempted_at IS NOT NULL",
                 db_params![],
@@ -5465,7 +5299,7 @@ impl Store {
         scheduled_interval: Option<i64>,
     ) -> Result<DoctorStart> {
         let model_owned = model.map(str::to_string);
-        db(self, move |s| {
+        self.write(move |s| {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             tx.execute("INSERT INTO doctor_schedule (id) VALUES (1)
@@ -5553,57 +5387,58 @@ impl Store {
     ) -> Result<()> {
         let run_owned = run.clone();
         let findings_owned = findings.to_vec();
-        let result = crate::store::db(self, move |s| -> Result<()> {
-            let run = &run_owned;
-            let mut conn = s.db_conn()?;
-            let mut tx = conn.transaction()?;
-            let updated = tx.execute(
-                "UPDATE doctor_runs SET finished_at = ?3, status = ?4, \
+        let result = self
+            .write(move |s| -> Result<()> {
+                let run = &run_owned;
+                let mut conn = s.db_conn()?;
+                let mut tx = conn.transaction()?;
+                let updated = tx.execute(
+                    "UPDATE doctor_runs SET finished_at = ?3, status = ?4, \
                  mode = ?5, model = ?6, error = ?7, input_tokens = ?8, output_tokens = ?9, \
                  summary = ?10 WHERE id = ?1 AND started_at = ?2 AND status = 'running'",
-                db_params![
-                    run.id.to_string(),
-                    run.started_at,
-                    run.finished_at,
-                    run.status.as_str(),
-                    run.mode.as_str(),
-                    run.model.as_deref(),
-                    run.error.as_deref(),
-                    sql_u64(run.input_tokens),
-                    sql_u64(run.output_tokens),
-                    run.summary.as_deref(),
-                ],
-            )?;
-            if updated == 0 {
-                return Ok(());
-            }
-            for finding in &findings_owned {
-                tx.execute(
-                    "INSERT INTO doctor_findings \
+                    db_params![
+                        run.id.to_string(),
+                        run.started_at,
+                        run.finished_at,
+                        run.status.as_str(),
+                        run.mode.as_str(),
+                        run.model.as_deref(),
+                        run.error.as_deref(),
+                        sql_u64(run.input_tokens),
+                        sql_u64(run.output_tokens),
+                        run.summary.as_deref(),
+                    ],
+                )?;
+                if updated == 0 {
+                    return Ok(());
+                }
+                for finding in &findings_owned {
+                    tx.execute(
+                        "INSERT INTO doctor_findings \
                      (run_id, fingerprint, source, severity, priority, title, explanation, action, \
                       est_tokens_saved, est_usd_cached, est_usd_uncached) \
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
-                    db_params![
-                        run.id.to_string(),
-                        finding.fingerprint.as_str(),
-                        finding.source.as_str(),
-                        finding.severity.as_str(),
-                        i64::from(finding.priority),
-                        finding.title.as_str(),
-                        finding.explanation.as_str(),
-                        finding.action.as_str(),
-                        finding.est_tokens_saved.map(sql_u64),
-                        finding.est_usd_cached,
-                        finding.est_usd_uncached,
-                    ],
-                )?;
-            }
-            tx.commit()
-        })
-        .await;
+                        db_params![
+                            run.id.to_string(),
+                            finding.fingerprint.as_str(),
+                            finding.source.as_str(),
+                            finding.severity.as_str(),
+                            i64::from(finding.priority),
+                            finding.title.as_str(),
+                            finding.explanation.as_str(),
+                            finding.action.as_str(),
+                            finding.est_tokens_saved.map(sql_u64),
+                            finding.est_usd_cached,
+                            finding.est_usd_uncached,
+                        ],
+                    )?;
+                }
+                tx.commit()
+            })
+            .await;
         if result.is_err() {
             let id = run.id.to_string();
-            db(self, move |s| {
+            self.write(move |s| {
                 s.db_conn()?.execute("UPDATE doctor_runs SET status = 'failed', finished_at = ?1, error = 'could not store findings' WHERE id = ?2 AND status = 'running'", db_params![now(), id])?;
                 Ok(())
             }).await?;
@@ -5612,7 +5447,7 @@ impl Store {
     }
 
     pub async fn latest_doctor_run(&self) -> Result<Option<DoctorRun>> {
-        crate::store::db_read_conn(self, |_s, conn| {
+        self.read(|_s, conn| {
             conn.query_optional(
                 "SELECT id, started_at, finished_at, status, mode, model, error, \
                         input_tokens, output_tokens, summary \
@@ -5625,7 +5460,7 @@ impl Store {
     }
 
     pub async fn doctor_findings(&self, run_id: Uuid) -> Result<Vec<DoctorFinding>> {
-        crate::store::db_read_conn(self, move |_s, conn| {
+        self.read(move |_s, conn| {
             conn.query_all(
                 "SELECT run_id, fingerprint, source, severity, priority, title, explanation, \
                         action, est_tokens_saved, est_usd_cached, est_usd_uncached \
@@ -5639,7 +5474,7 @@ impl Store {
     }
 
     pub async fn doctor_dismissals(&self) -> Result<Vec<DoctorDismissal>> {
-        crate::store::db_read_conn(self, |_s, conn| {
+        self.read(|_s, conn| {
             conn.query_all(
                 "SELECT fingerprint, dismissed_at, dismissed_by, tokens_at_dismissal \
                  FROM doctor_dismissals ORDER BY fingerprint ASC",
@@ -5666,7 +5501,7 @@ impl Store {
     ) -> Result<()> {
         let fingerprint_owned = fingerprint.to_string();
         let actor_owned = dismissed_by.map(str::to_string);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO doctor_dismissals \
@@ -5690,7 +5525,7 @@ impl Store {
 
     pub async fn clear_doctor_dismissal(&self, fingerprint: &str) -> Result<()> {
         let fingerprint_owned = fingerprint.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "DELETE FROM doctor_dismissals WHERE fingerprint = ?1",
@@ -5703,7 +5538,7 @@ impl Store {
 
     pub async fn fail_orphan_doctor_runs(&self, now: i64, message: &str) -> Result<usize> {
         let message_owned = message.to_string();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute(
                 "UPDATE doctor_runs SET status = 'failed', finished_at = ?1, error = ?2 \
@@ -5720,7 +5555,7 @@ impl Store {
 
     pub async fn recent_usage(&self, query: &UsageQuery) -> Result<Vec<UsageRecord>> {
         let query_owned = query.clone();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageRecord>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageRecord>> {
             let query = &query_owned;
 
             let limit = i64::try_from(query.limit).unwrap_or(i64::MAX);
@@ -5764,7 +5599,7 @@ impl Store {
     }
 
     pub async fn usage_summary(&self, since: Option<i64>) -> Result<Vec<UsageSummary>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageSummary>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageSummary>> {
             conn.query_all(
                 &format!(
                     "SELECT provider, model, count(*), \
@@ -5809,8 +5644,7 @@ impl Store {
     ) -> Result<Vec<UsageAttributionSummary>> {
         let query_owned = query.clone();
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<Vec<UsageAttributionSummary>> {
                 let query = &query_owned;
                 let teams = teams_owned.as_deref();
@@ -5864,106 +5698,11 @@ impl Store {
         )
         .await
     }
-
-    pub async fn budget_utilisation(&self) -> Result<Vec<BudgetUtilisation>> {
-        let teams = self.teams().await?;
-        let keys = self.list_api_keys().await?;
-        let now = now();
-
-        let mut windows: Vec<(BudgetWindow, Option<i64>)> = Vec::new();
-        let mut note = |window: BudgetWindow| {
-            let since = window_start(window, now);
-            if !windows.iter().any(|(w, s)| *w == window && *s == since) {
-                windows.push((window, since));
-            }
-        };
-        for team in &teams {
-            if team.budget_tokens > 0 || team.budget_micros > 0 {
-                note(team.budget_window);
-            }
-        }
-        for key in &keys {
-            if key.is_live(now) && (key.budget_tokens > 0 || key.budget_micros > 0) {
-                note(key.budget_window);
-            }
-        }
-
-        let mut key_tokens: std::collections::HashMap<(Option<i64>, Uuid), u64> =
-            std::collections::HashMap::new();
-        let mut key_costs: std::collections::HashMap<(Option<i64>, Uuid), u64> =
-            std::collections::HashMap::new();
-        let mut team_spend: std::collections::HashMap<
-            (Option<i64>, Uuid),
-            crate::teams::TeamSpend,
-        > = std::collections::HashMap::new();
-        for (_, since) in &windows {
-            for (id, tokens) in self.api_key_spend_all(*since).await? {
-                key_tokens.insert((*since, id), tokens);
-            }
-            for (id, cost) in self.api_key_cost_spend_all(*since).await? {
-                key_costs.insert((*since, id), cost);
-            }
-            for (id, spend) in self.team_spend_all(*since).await? {
-                team_spend.insert((*since, id), spend);
-            }
-        }
-
-        let mut out = Vec::new();
-        for team in teams {
-            if team.budget_tokens == 0 && team.budget_micros == 0 {
-                continue;
-            }
-            let start = window_start(team.budget_window, now);
-            let spend = team_spend
-                .get(&(start, team.id))
-                .copied()
-                .unwrap_or_default();
-            out.push(BudgetUtilisation {
-                scope: BudgetScope::Team,
-                id: team.id,
-                team_id: None,
-                name: team.name,
-                window: team.budget_window,
-                window_start: start,
-                resets_at: start.and_then(|s| window_reset(team.budget_window, s)),
-                tokens_used: spend.tokens,
-                tokens_limit: team.budget_tokens,
-                cost_micros_used: spend.cost_micros,
-                cost_micros_limit: team.budget_micros,
-            });
-        }
-        for key in keys {
-            if !key.is_live(now) || (key.budget_tokens == 0 && key.budget_micros == 0) {
-                continue;
-            }
-            let start = window_start(key.budget_window, now);
-            out.push(BudgetUtilisation {
-                scope: BudgetScope::Key,
-                id: key.id,
-                team_id: key.team_id,
-                name: key.name.clone().unwrap_or_else(|| key.id.to_string()),
-                window: key.budget_window,
-                window_start: start,
-                resets_at: start.and_then(|s| window_reset(key.budget_window, s)),
-                tokens_used: key_tokens.get(&(start, key.id)).copied().unwrap_or(0),
-                tokens_limit: key.budget_tokens,
-                cost_micros_used: key_costs.get(&(start, key.id)).copied().unwrap_or(0),
-                cost_micros_limit: key.budget_micros,
-            });
-        }
-        out.sort_by(|a, b| {
-            b.ratio()
-                .partial_cmp(&a.ratio())
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.id.cmp(&b.id))
-        });
-        Ok(out)
-    }
 }
 
 impl Store {
     pub async fn usage_series(&self, since: i64, bucket_secs: i64) -> Result<Vec<UsageBucket>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageBucket>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageBucket>> {
             let bucket_secs = bucket_secs.max(60);
             conn.query_all(
                 "SELECT (ts / ?2) * ?2 AS bucket, count(*), \
@@ -6000,7 +5739,7 @@ impl Store {
         since: i64,
         bucket_secs: i64,
     ) -> Result<Vec<UsageModelBucket>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageModelBucket>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageModelBucket>> {
             let bucket_secs = bucket_secs.max(60);
             conn.query_all(
                 "SELECT (ts / ?2) * ?2 AS bucket, provider, model, count(*), \
@@ -6042,7 +5781,7 @@ impl Store {
     ) -> Result<Vec<UsageRecord>> {
         let query_owned = query.clone();
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageRecord>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageRecord>> {
             let query = &query_owned;
             let teams = teams_owned.as_deref();
 
@@ -6098,7 +5837,7 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UsageSummary>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageSummary>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageSummary>> {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
@@ -6145,7 +5884,7 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UnroutedReason>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UnroutedReason>> {
+        self.read(move |_s, conn| -> Result<Vec<UnroutedReason>> {
             let teams = teams_owned.as_deref();
 
             let (team_sql, team_args) = team_filter(teams, 2);
@@ -6181,8 +5920,7 @@ impl Store {
         teams: Option<&[Uuid]>,
     ) -> Result<Vec<UsageSummaryByConnection>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(
-            self,
+        self.read(
             move |_s, conn| -> Result<Vec<UsageSummaryByConnection>> {
                 let teams = teams_owned.as_deref();
 
@@ -6235,7 +5973,7 @@ impl Store {
         connection_id: Option<Uuid>,
     ) -> Result<Vec<UsageBucket>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageBucket>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageBucket>> {
             let teams = teams_owned.as_deref();
 
             let bucket_secs = bucket_secs.max(60);
@@ -6287,7 +6025,7 @@ impl Store {
         connection_id: Option<Uuid>,
     ) -> Result<Vec<UsageModelBucket>> {
         let teams_owned = teams.map(Vec::from);
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<UsageModelBucket>> {
+        self.read(move |_s, conn| -> Result<Vec<UsageModelBucket>> {
             let teams = teams_owned.as_deref();
 
             let bucket_secs = bucket_secs.max(60);
@@ -6334,7 +6072,7 @@ impl Store {
     }
 
     pub async fn delete_usage(&self, id: i64) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             let request_id: Option<String> = tx.query_optional(
@@ -6375,11 +6113,12 @@ impl Store {
         let mut total = 0usize;
         loop {
             let sql = sql.clone();
-            let n = crate::store::db(self, move |s| {
-                let mut conn = s.db_conn()?;
-                conn.execute(&sql, db_params![cutoff, PRUNE_CHUNK])
-            })
-            .await?;
+            let n = self
+                .write(move |s| {
+                    let mut conn = s.db_conn()?;
+                    conn.execute(&sql, db_params![cutoff, PRUNE_CHUNK])
+                })
+                .await?;
             total += n;
             if n < PRUNE_CHUNK as usize {
                 return Ok(total);
@@ -6406,7 +6145,7 @@ impl Store {
     }
 
     pub async fn prune_doctor(&self, cutoff: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             tx.execute(
@@ -6431,17 +6170,18 @@ impl Store {
 
     pub async fn prune_context(&self, cutoff: i64) -> Result<usize> {
         loop {
-            let n = crate::store::db(self, move |s| -> Result<usize> {
-                let mut conn = s.db_conn()?;
-                conn.execute(
-                    "DELETE FROM context_tool_groups WHERE request_id IN \
+            let n = self
+                .write(move |s| -> Result<usize> {
+                    let mut conn = s.db_conn()?;
+                    conn.execute(
+                        "DELETE FROM context_tool_groups WHERE request_id IN \
                      (SELECT g.request_id FROM context_tool_groups g \
                       JOIN context_snapshots s ON s.request_id = g.request_id \
                       WHERE s.ts < ?1 LIMIT ?2)",
-                    db_params![cutoff, PRUNE_CHUNK],
-                )
-            })
-            .await?;
+                        db_params![cutoff, PRUNE_CHUNK],
+                    )
+                })
+                .await?;
             if n < PRUNE_CHUNK as usize {
                 break;
             }
@@ -6452,7 +6192,7 @@ impl Store {
     }
 
     pub async fn prune_expired_cache(&self, now: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             let deleted = tx.execute(
@@ -6471,7 +6211,7 @@ impl Store {
 
     pub async fn backup_to(&self, path: &std::path::Path) -> Result<()> {
         let path_owned = path.to_path_buf();
-        crate::store::db(self, move |s| s.backup_blocking(&path_owned)).await
+        self.write(move |s| s.backup_blocking(&path_owned)).await
     }
 
     fn backup_blocking(&self, path: &std::path::Path) -> Result<()> {
@@ -6501,25 +6241,25 @@ impl Store {
                     rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
                         | rusqlite::OpenFlags::SQLITE_OPEN_NO_MUTEX,
                 )
-                .map_err(migrations::db_err)?;
+                .map_err(db_err)?;
                 reader
                     .busy_timeout(Duration::from_millis(5000))
-                    .map_err(migrations::db_err)?;
+                    .map_err(db_err)?;
                 reader
                     .execute("VACUUM INTO ?1", params![path.to_string_lossy()])
-                    .map_err(migrations::db_err)?;
+                    .map_err(db_err)?;
             }
             None => {
                 self.conn()
                     .execute("VACUUM INTO ?1", params![path.to_string_lossy()])
-                    .map_err(migrations::db_err)?;
+                    .map_err(db_err)?;
             }
         }
         Ok(())
     }
 
     pub async fn optimize(&self) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let mut conn = s.db_conn()?;
             if conn.is_postgres() {
                 conn.execute_batch("ANALYZE")
@@ -6680,11 +6420,7 @@ fn team_filter(teams: Option<&[Uuid]>, first: usize) -> (String, Vec<DbValue>) {
     }
 }
 
-pub(crate) fn sql_u64(value: u64) -> i64 {
-    i64::try_from(value).unwrap_or(i64::MAX)
-}
-
-fn uuid_col(s: String) -> Result<Uuid> {
+pub(crate) fn uuid_col(s: String) -> Result<Uuid> {
     Uuid::parse_str(&s).map_err(|e| Error::Store(format!("invalid uuid {s:?}: {e}")))
 }
 
@@ -6985,16 +6721,6 @@ pub fn zero_config_routing() -> serde_json::Value {
     })
 }
 
-fn folded_model(raw: Option<&str>) -> Option<String> {
-    raw.map(|name| {
-        name.split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-            .to_lowercase()
-    })
-    .filter(|name| !name.is_empty())
-}
-
 fn alias_target_on(conn: &mut ConnGuard<'_>, name: &str) -> Result<Option<String>> {
     conn.query_optional(
         "SELECT target FROM model_aliases WHERE alias = ?1",
@@ -7055,138 +6781,6 @@ fn legacy_named(
         .collect())
 }
 
-pub(crate) fn insert_usage_tx(tx: &mut DbTx<'_>, r: &UsageRecord) -> Result<()> {
-    tx.execute(
-        "INSERT INTO usage \
-         (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
-          output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
-          streamed, error, cost_micros, upstream_ms, trace_id, team_id, requested_model, \
-          finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
-          fallback_reason, unrouted_reason, resolved_ref, route_trail) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
-                 ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, \
-                 ?26, ?27, ?28, ?29, ?30)",
-        crate::db_params![
-            r.ts,
-            r.request_id.map(|u| u.to_string()).unwrap_or_default(),
-            r.provider.as_str(),
-            folded_model(Some(&r.model)).unwrap_or_default(),
-            r.connection_id.map(|u| u.to_string()),
-            r.endpoint.as_deref(),
-            r.key_id.map(|u| u.to_string()),
-            r.input_tokens,
-            r.output_tokens,
-            r.cache_read_tokens,
-            r.cache_write_tokens,
-            r.latency_ms,
-            r.ttft_ms,
-            r.status,
-            r.streamed as i64,
-            r.error.as_deref(),
-            sql_u64(r.cost_micros),
-            r.upstream_ms,
-            r.trace_id.as_deref(),
-            folded_model(r.requested_model.as_deref()),
-            r.finish_reason.as_deref(),
-            r.reasoning_effort.as_deref(),
-            r.reasoning_tokens,
-            r.session_id.as_deref(),
-            r.end_user.as_deref(),
-            r.tag.as_deref(),
-            r.fallback_reason.as_deref(),
-            r.unrouted_reason.as_deref(),
-            r.resolved_ref.as_deref(),
-            r.route_trail.as_deref(),
-        ],
-    )?;
-    Ok(())
-}
-
-pub(crate) fn insert_attempt_tx(tx: &mut DbTx<'_>, a: &AttemptRecord) -> Result<()> {
-    tx.execute(
-        "INSERT INTO attempts \
-         (request_id, ts, attempt, provider, model, connection_id, status, error, latency_ms, \
-          key_id) \
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
-        crate::db_params![
-            a.request_id.to_string(),
-            a.ts,
-            a.attempt,
-            a.provider.as_str(),
-            a.model.as_str(),
-            a.connection_id.map(|u| u.to_string()),
-            a.status,
-            a.error.as_deref(),
-            a.latency_ms,
-            a.key_id.map(|u| u.to_string()),
-        ],
-    )?;
-    Ok(())
-}
-
-pub(crate) fn upsert_connection_latency_tx(
-    tx: &mut DbTx<'_>,
-    id: Uuid,
-    latency_ms: u32,
-    ts: i64,
-) -> Result<()> {
-    tx.execute(
-        "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
-         VALUES (?1, ?2, ?3) \
-         ON CONFLICT(connection_id) DO UPDATE SET \
-           ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
-                             excluded.ewma_latency_ms * 0.2, \
-           updated_at = excluded.updated_at",
-        db_params![id.to_string(), f64::from(latency_ms), ts],
-    )?;
-    Ok(())
-}
-
-pub(crate) async fn db<T, F>(store: &Store, f: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(&Store) -> Result<T> + Send + 'static,
-{
-    store.write_queries.fetch_add(1, Ordering::Relaxed);
-    let store = store.clone();
-    finish(tokio::task::spawn_blocking(move || f(&store)).await)
-}
-
-pub(crate) async fn db_read_conn<T, F>(store: &Store, f: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(&Store, &mut ConnGuard<'_>) -> Result<T> + Send + 'static,
-{
-    store.read_queries.fetch_add(1, Ordering::Relaxed);
-    let store = store.clone();
-    finish(
-        tokio::task::spawn_blocking(move || {
-            let mut conn = store.read_conn()?;
-            f(&store, &mut conn)
-        })
-        .await,
-    )
-}
-
-pub(crate) async fn db_async<T, F, Fut>(store: &Store, f: F) -> Result<T>
-where
-    T: Send + 'static,
-    F: FnOnce(Store) -> Fut + Send + 'static,
-    Fut: std::future::Future<Output = Result<T>>,
-{
-    let handle = tokio::runtime::Handle::current();
-    let store = store.clone();
-    finish(tokio::task::spawn_blocking(move || handle.block_on(f(store))).await)
-}
-
-fn finish<T>(joined: std::result::Result<Result<T>, tokio::task::JoinError>) -> Result<T> {
-    match joined {
-        Ok(result) => result,
-        Err(e) if e.is_panic() => Err(Error::Store("store task panicked".into())),
-        Err(_) => Err(Error::Store("store task cancelled".into())),
-    }
-}
-
 const MAX_READERS: usize = 64;
 
 fn default_read_pool_size() -> usize {
@@ -7201,7 +6795,7 @@ fn default_read_pool_size() -> usize {
         .clamp(1, 8)
 }
 
-fn now() -> i64 {
+pub(crate) fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs() as i64)
@@ -7220,7 +6814,7 @@ fn data_dir_for(path: &Path) -> Result<PathBuf> {
         })
 }
 
-fn mint_bearer_token() -> String {
+pub(crate) fn mint_bearer_token() -> String {
     let mut raw = [0u8; API_KEY_SECRET_HEX_LEN / 2];
     rand::RngCore::fill_bytes(&mut rand::rngs::OsRng, &mut raw);
     let mut token = String::with_capacity(API_KEY_PREFIX.len() + API_KEY_SECRET_HEX_LEN);
@@ -7233,7 +6827,7 @@ pub fn cache_key(payload: &str) -> String {
     hex::encode(Sha256::digest(payload.as_bytes()))
 }
 
-fn hash_api_key(plaintext: &str) -> String {
+pub(crate) fn hash_api_key(plaintext: &str) -> String {
     hex::encode(Sha256::digest(plaintext.as_bytes()))
 }
 

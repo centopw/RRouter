@@ -8,7 +8,7 @@ use std::time::Duration;
 use rrouter_core::{Error, Result};
 use rusqlite::Connection as Sql;
 
-use crate::migrations;
+use crate::errors::db_err;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
@@ -132,10 +132,9 @@ fn open_reader(path: &Path) -> Result<Sql> {
     let conn = Sql::open_with_flags(path, flags)
         .map_err(|e| Error::Store(format!("open read connection {}: {e}", path.display())))?;
     conn.set_prepared_statement_cache_capacity(STATEMENT_CACHE);
-    conn.busy_timeout(BUSY_TIMEOUT)
-        .map_err(migrations::db_err)?;
+    conn.busy_timeout(BUSY_TIMEOUT).map_err(db_err)?;
     let mut pragmas = String::from(CONNECTION_PRAGMAS);
     pragmas.push_str("PRAGMA query_only = ON;");
-    conn.execute_batch(&pragmas).map_err(migrations::db_err)?;
+    conn.execute_batch(&pragmas).map_err(db_err)?;
     Ok(conn)
 }

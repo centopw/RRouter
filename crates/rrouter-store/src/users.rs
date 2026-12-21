@@ -188,7 +188,7 @@ const USER_COLUMNS: &str = "id, name, email, role, is_owner, disabled, created_a
 
 impl Store {
     pub async fn users_exist(&self) -> Result<bool> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<bool> {
+        self.read(move |_s, conn| -> Result<bool> {
             let count: i64 =
                 conn.query_row("SELECT count(*) FROM users", db_params![], |r| r.get(0))?;
             Ok(count > 0)
@@ -197,7 +197,7 @@ impl Store {
     }
 
     pub async fn users(&self) -> Result<Vec<User>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<User>> {
+        self.read(move |_s, conn| -> Result<Vec<User>> {
             conn.query_all(
                 &format!("SELECT {USER_COLUMNS} FROM users ORDER BY is_owner DESC, created_at"),
                 db_params![],
@@ -208,7 +208,7 @@ impl Store {
     }
 
     pub async fn user(&self, id: Uuid) -> Result<Option<User>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<User>> {
+        self.read(move |_s, conn| -> Result<Option<User>> {
             conn.query_optional(
                 &format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?1"),
                 db_params![id.to_string()],
@@ -220,7 +220,7 @@ impl Store {
 
     pub async fn user_by_email(&self, email: &str) -> Result<Option<User>> {
         let email_owned = email.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<User>> {
+        self.read(move |_s, conn| -> Result<Option<User>> {
             let email = email_owned.as_str();
             conn.query_optional(
                 &format!("SELECT {USER_COLUMNS} FROM users WHERE email = ?1"),
@@ -242,7 +242,7 @@ impl Store {
         let name_owned = name.to_string();
         let email_owned = email.to_string();
         let password_hash_owned = password_hash.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let name = name_owned.as_str();
             let email = email_owned.as_str();
             let password_hash = password_hash_owned.as_str();
@@ -283,7 +283,7 @@ impl Store {
         let name_owned = name.to_string();
         let email_owned = email.to_string();
         let password_hash_owned = password_hash.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let name = name_owned.as_str();
             let email = email_owned.as_str();
             let password_hash = password_hash_owned.as_str();
@@ -310,7 +310,7 @@ impl Store {
         role: Option<UserRole>,
         disabled: Option<bool>,
     ) -> Result<Option<User>> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let Some(existing) = s.user(id).await? else {
                 return Ok(None);
             };
@@ -340,7 +340,7 @@ impl Store {
         let Some(existing) = self.user(id).await? else {
             return Ok(false);
         };
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             if existing.is_owner {
                 return Err(Error::Forbidden {
                     code: "owner_protected",
@@ -365,7 +365,7 @@ impl Store {
 
     pub async fn set_user_password(&self, id: Uuid, password_hash: &str) -> Result<()> {
         let password_hash_owned = password_hash.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let password_hash = password_hash_owned.as_str();
 
             let changed = s.db_conn()?.execute(
@@ -381,7 +381,7 @@ impl Store {
     }
 
     pub async fn password_hash(&self, id: Uuid) -> Result<Option<String>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<String>> {
+        self.read(move |_s, conn| -> Result<Option<String>> {
             conn.query_optional(
                 "SELECT password_hash FROM users WHERE id = ?1",
                 db_params![id.to_string()],
@@ -393,7 +393,7 @@ impl Store {
 
     pub async fn rename_user(&self, id: Uuid, name: &str) -> Result<Option<User>> {
         let name_owned = name.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let name = name_owned.as_str();
 
             let name = name.trim();
@@ -411,7 +411,7 @@ impl Store {
 
     pub async fn delete_sessions_except(&self, user_id: Uuid, keep: &str) -> Result<usize> {
         let keep_owned = keep.to_string();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let keep = keep_owned.as_str();
 
             s.db_conn()?.execute(
@@ -423,7 +423,7 @@ impl Store {
     }
 
     pub async fn mark_signed_in(&self, id: Uuid) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             s.db_conn()?.execute(
                 "UPDATE users SET last_sign_in_at = ?2 WHERE id = ?1",
                 db_params![id.to_string(), now()],
@@ -435,7 +435,7 @@ impl Store {
 
     pub async fn add_recovery_codes(&self, user_id: Uuid, hashes: &[String]) -> Result<()> {
         let hashes_owned = hashes.to_vec();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let hashes = hashes_owned.as_slice();
 
             let mut conn = s.db_conn()?;
@@ -452,7 +452,7 @@ impl Store {
 
     pub async fn consume_recovery_code(&self, code_hash: &str, at: i64) -> Result<Option<Uuid>> {
         let code_hash_owned = code_hash.to_string();
-        crate::store::db(self, move |s| -> Result<Option<Uuid>> {
+        self.write(move |s| -> Result<Option<Uuid>> {
             let code_hash = code_hash_owned.as_str();
 
             let owner: Option<String> = s.db_conn()?.query_optional(
@@ -478,7 +478,7 @@ impl Store {
         let token_hash_owned = token_hash.to_string();
         let ip_owned = ip.map(str::to_owned);
         let user_agent_owned = user_agent.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let token_hash = token_hash_owned.as_str();
             let ip = ip_owned.as_deref();
             let user_agent = user_agent_owned.as_deref();
@@ -505,7 +505,7 @@ impl Store {
     }
 
     pub async fn prune_ephemeral_sessions(&self) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             s.db_conn()?
                 .execute("DELETE FROM user_sessions WHERE remember = 0", db_params![])
         })
@@ -515,7 +515,7 @@ impl Store {
     pub async fn rotate_session(&self, old_hash: &str, new_hash: &str) -> Result<bool> {
         let old_hash_owned = old_hash.to_string();
         let new_hash_owned = new_hash.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let old_hash = old_hash_owned.as_str();
             let new_hash = new_hash_owned.as_str();
 
@@ -530,7 +530,7 @@ impl Store {
 
     pub async fn session_remember(&self, token_hash: &str) -> Result<Option<bool>> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<bool>> {
+        self.read(move |_s, conn| -> Result<Option<bool>> {
             let token_hash = token_hash_owned.as_str();
 
             conn.query_optional(
@@ -544,7 +544,7 @@ impl Store {
 
     pub async fn session_user(&self, token_hash: &str, at: i64) -> Result<Option<User>> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<User>> {
+        self.read(move |_s, conn| -> Result<Option<User>> {
             let token_hash = token_hash_owned.as_str();
 
             conn.query_optional(
@@ -560,7 +560,7 @@ impl Store {
     }
 
     pub async fn sessions_for_user(&self, user_id: Uuid) -> Result<Vec<SessionInfo>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<SessionInfo>> {
+        self.read(move |_s, conn| -> Result<Vec<SessionInfo>> {
             let now = now();
             conn.query_all(
                 "SELECT token_hash, created_at, expires_at, ip, user_agent FROM user_sessions \
@@ -582,7 +582,7 @@ impl Store {
 
     pub async fn delete_user_session(&self, user_id: Uuid, token_hash: &str) -> Result<bool> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let token_hash = token_hash_owned.as_str();
 
             let changed = s.db_conn()?.execute(
@@ -596,7 +596,7 @@ impl Store {
 
     pub async fn delete_session(&self, token_hash: &str) -> Result<()> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let token_hash = token_hash_owned.as_str();
 
             s.db_conn()?.execute(
@@ -609,7 +609,7 @@ impl Store {
     }
 
     pub async fn delete_user_sessions(&self, user_id: Uuid) -> Result<()> {
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             s.db_conn()?.execute(
                 "DELETE FROM user_sessions WHERE user_id = ?1",
                 db_params![user_id.to_string()],
@@ -620,7 +620,7 @@ impl Store {
     }
 
     pub async fn prune_sessions(&self, at: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             s.db_conn()?.execute(
                 "DELETE FROM user_sessions WHERE expires_at <= ?1",
                 db_params![at],
@@ -639,7 +639,7 @@ impl Store {
     ) -> Result<Invite> {
         let email_owned = email.to_string();
         let token_hash_owned = token_hash.to_string();
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let email = email_owned.as_str();
             let token_hash = token_hash_owned.as_str();
 
@@ -665,7 +665,7 @@ impl Store {
     }
 
     pub async fn invite(&self, id: Uuid) -> Result<Option<Invite>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Invite>> {
+        self.read(move |_s, conn| -> Result<Option<Invite>> {
             conn.query_optional(
                 "SELECT id, email, role, created_by, created_at, expires_at, used_at \
                  FROM invites WHERE id = ?1",
@@ -678,7 +678,7 @@ impl Store {
 
     pub async fn invite_by_token(&self, token_hash: &str, at: i64) -> Result<Option<Invite>> {
         let token_hash_owned = token_hash.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<Invite>> {
+        self.read(move |_s, conn| -> Result<Option<Invite>> {
             let token_hash = token_hash_owned.as_str();
 
             conn.query_optional(
@@ -692,7 +692,7 @@ impl Store {
     }
 
     pub async fn consume_invite(&self, id: Uuid, at: i64) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let changed = s.db_conn()?.execute(
                 "UPDATE invites SET used_at = ?2 WHERE id = ?1 AND used_at IS NULL",
                 db_params![id.to_string(), at],
@@ -703,7 +703,7 @@ impl Store {
     }
 
     pub async fn delete_invite(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let changed = s.db_conn()?.execute(
                 "DELETE FROM invites WHERE id = ?1",
                 db_params![id.to_string()],
@@ -714,7 +714,7 @@ impl Store {
     }
 
     pub async fn pending_invites(&self) -> Result<Vec<Invite>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<Invite>> {
+        self.read(move |_s, conn| -> Result<Vec<Invite>> {
             conn.query_all(
                 "SELECT id, email, role, created_by, created_at, expires_at, used_at \
                  FROM invites ORDER BY created_at DESC",

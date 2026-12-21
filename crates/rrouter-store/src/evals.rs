@@ -260,7 +260,7 @@ impl Store {
         let name_owned = name.to_string();
         let description_owned = description.map(str::to_owned);
         let system_prompt_owned = system_prompt.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<EvalSuite> {
+        self.write(move |s| -> Result<EvalSuite> {
             let name = name_owned.as_str();
             let description = description_owned.as_deref();
             let system_prompt = system_prompt_owned.as_deref();
@@ -296,7 +296,7 @@ impl Store {
     }
 
     pub async fn eval_suites(&self) -> Result<Vec<EvalSuite>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<EvalSuite>> {
+        self.read(move |_s, conn| -> Result<Vec<EvalSuite>> {
             conn.query_all(
                 &format!("SELECT {SUITE_COLUMNS} FROM eval_suites ORDER BY name ASC"),
                 db_params![],
@@ -307,7 +307,7 @@ impl Store {
     }
 
     pub async fn eval_suite(&self, id: Uuid) -> Result<Option<EvalSuite>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<EvalSuite>> {
+        self.read(move |_s, conn| -> Result<Option<EvalSuite>> {
             conn.query_optional(
                 &format!("SELECT {SUITE_COLUMNS} FROM eval_suites WHERE id = ?1"),
                 db_params![id.to_string()],
@@ -319,7 +319,7 @@ impl Store {
 
     pub async fn eval_suite_by_name(&self, name: &str) -> Result<Option<EvalSuite>> {
         let name_owned = name.to_string();
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<EvalSuite>> {
+        self.read(move |_s, conn| -> Result<Option<EvalSuite>> {
             let name = name_owned.as_str();
 
             conn.query_optional(
@@ -352,7 +352,7 @@ impl Store {
         }
         let description_owned = description.map(|v| v.map(str::to_owned));
         let system_prompt_owned = system_prompt.map(|v| v.map(str::to_owned));
-        crate::store::db(self, move |s| -> Result<Option<EvalSuite>> {
+        self.write(move |s| -> Result<Option<EvalSuite>> {
             let description = description_owned.as_ref().map(|v| v.as_deref());
             let system_prompt = system_prompt_owned.as_ref().map(|v| v.as_deref());
 
@@ -383,7 +383,7 @@ impl Store {
     }
 
     pub async fn delete_eval_suite(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
             let suite = id.to_string();
@@ -426,7 +426,7 @@ impl Store {
         let name_owned = name.map(str::to_owned);
         let input_owned = input.to_string();
         let expected_owned = expected.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<EvalCase> {
+        self.write(move |s| -> Result<EvalCase> {
             let name = name_owned.as_deref();
             let input = input_owned.as_str();
             let expected = expected_owned.as_deref();
@@ -469,7 +469,7 @@ impl Store {
     }
 
     pub async fn eval_cases(&self, suite_id: Uuid) -> Result<Vec<EvalCase>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<EvalCase>> {
+        self.read(move |_s, conn| -> Result<Vec<EvalCase>> {
             conn.query_all(
                 &format!(
                     "SELECT {CASE_COLUMNS} FROM eval_cases WHERE suite_id = ?1 \
@@ -483,7 +483,7 @@ impl Store {
     }
 
     pub async fn eval_case_count(&self, suite_id: Uuid) -> Result<usize> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<usize> {
+        self.read(move |_s, conn| -> Result<usize> {
             let n: i64 = conn.query_row(
                 "SELECT count(*) FROM eval_cases WHERE suite_id = ?1",
                 db_params![suite_id.to_string()],
@@ -508,7 +508,7 @@ impl Store {
                 Some(unique)
             }
         };
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+        self.read(move |_s, conn| -> Result<HashMap<Uuid, usize>> {
             let rows = match filter {
                 None => conn.query_all(
                     "SELECT suite_id, count(*) FROM eval_cases GROUP BY suite_id",
@@ -537,7 +537,7 @@ impl Store {
     }
 
     pub async fn delete_eval_case(&self, id: Uuid) -> Result<bool> {
-        crate::store::db(self, move |s| -> Result<bool> {
+        self.write(move |s| -> Result<bool> {
             let n = s.db_conn()?.execute(
                 "DELETE FROM eval_cases WHERE id = ?1",
                 db_params![id.to_string()],
@@ -558,7 +558,7 @@ impl Store {
         }
         let model_owned = model.to_string();
         let judge_model_owned = judge_model.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<EvalRun> {
+        self.write(move |s| -> Result<EvalRun> {
             let model = model_owned.as_str();
             let judge_model = judge_model_owned.as_deref();
 
@@ -615,7 +615,7 @@ impl Store {
     }
 
     pub async fn eval_runs(&self, suite_id: Option<Uuid>, limit: usize) -> Result<Vec<EvalRun>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<EvalRun>> {
+        self.read(move |_s, conn| -> Result<Vec<EvalRun>> {
             let limit = limit.clamp(1, EVAL_RUN_PAGE) as i64;
             match suite_id {
                 None => conn.query_all(
@@ -639,7 +639,7 @@ impl Store {
     }
 
     pub async fn eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Option<EvalRun>> {
+        self.read(move |_s, conn| -> Result<Option<EvalRun>> {
             conn.query_optional(
                 &format!("SELECT {RUN_COLUMNS} FROM eval_runs WHERE id = ?1"),
                 db_params![id.to_string()],
@@ -650,7 +650,7 @@ impl Store {
     }
 
     pub async fn start_eval_run(&self, id: Uuid) -> Result<Option<EvalRun>> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let n = s.db_conn()?.execute(
                 "UPDATE eval_runs SET status = ?2 WHERE id = ?1 AND status = ?3",
                 db_params![
@@ -669,7 +669,7 @@ impl Store {
 
     pub async fn fail_orphan_eval_runs(&self, cutoff: i64, reason: &str) -> Result<usize> {
         let reason_owned = reason.to_string();
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let reason = reason_owned.as_str();
 
             let summary = EvalSummary {
@@ -705,7 +705,7 @@ impl Store {
     ) -> Result<EvalResult> {
         let output_owned = output.map(str::to_owned);
         let error_owned = error.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<EvalResult> {
+        self.write(move |s| -> Result<EvalResult> {
             let output = output_owned.as_deref();
             let error = error_owned.as_deref();
 
@@ -747,7 +747,7 @@ impl Store {
         status: EvalRunStatus,
         summary: EvalSummary,
     ) -> Result<Option<EvalRun>> {
-        crate::store::db_async(self, move |s| async move {
+        self.write_async(move |s| async move {
             let updated = {
                 let mut conn = s.db_conn()?;
                 let mut tx = conn.transaction()?;
@@ -775,7 +775,7 @@ impl Store {
     }
 
     pub async fn eval_results(&self, run_id: Uuid) -> Result<Vec<EvalResult>> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<Vec<EvalResult>> {
+        self.read(move |_s, conn| -> Result<Vec<EvalResult>> {
             conn.query_all(
                 "SELECT r.id, r.run_id, r.case_id, c.name, c.input, r.output, r.score, \
                         r.latency_ms, r.error, r.created_at \
@@ -789,7 +789,7 @@ impl Store {
     }
 
     pub async fn eval_result_count(&self, run_id: Uuid) -> Result<usize> {
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<usize> {
+        self.read(move |_s, conn| -> Result<usize> {
             let n: i64 = conn.query_row(
                 "SELECT count(*) FROM eval_results WHERE run_id = ?1",
                 db_params![run_id.to_string()],
@@ -805,7 +805,7 @@ impl Store {
         if ids.is_empty() {
             return Ok(HashMap::new());
         }
-        crate::store::db_read_conn(self, move |_s, conn| -> Result<HashMap<Uuid, usize>> {
+        self.read(move |_s, conn| -> Result<HashMap<Uuid, usize>> {
             let holes = in_placeholders(ids.len());
             let sql = format!(
                 "SELECT run_id, count(*) FROM eval_results \

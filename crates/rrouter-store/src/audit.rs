@@ -111,7 +111,7 @@ impl Store {
         let actor_owned = actor.map(str::to_owned);
         let ip_owned = ip.map(str::to_owned);
         let detail_owned = detail.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<()> {
+        self.write(move |s| -> Result<()> {
             let kind = kind_owned.trim();
             if kind.is_empty() {
                 return Err(Error::BadRequest("audit kind is required".into()));
@@ -141,7 +141,7 @@ impl Store {
         before: Option<i64>,
     ) -> Result<Vec<AuditEvent>> {
         let kind_owned = kind.map(str::to_owned);
-        crate::store::db(self, move |s| -> Result<Vec<AuditEvent>> {
+        self.write(move |s| -> Result<Vec<AuditEvent>> {
             let limit = i64::try_from(limit.clamp(1, 500)).unwrap_or(200);
             let mut conn = s.read_conn()?;
             let mut conditions: Vec<String> = Vec::new();
@@ -184,7 +184,7 @@ impl Store {
     }
 
     pub async fn prune_audit(&self, cutoff: i64) -> Result<usize> {
-        crate::store::db(self, move |s| -> Result<usize> {
+        self.write(move |s| -> Result<usize> {
             let mut conn = s.db_conn()?;
             conn.execute("DELETE FROM audit_events WHERE ts < ?1", db_params![cutoff])
         })
@@ -192,7 +192,7 @@ impl Store {
     }
 
     pub async fn audit_event(&self, id: i64) -> Result<Option<AuditEvent>> {
-        crate::store::db(self, move |s| -> Result<Option<AuditEvent>> {
+        self.write(move |s| -> Result<Option<AuditEvent>> {
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 "SELECT id, ts, kind, actor, ip, detail FROM audit_events WHERE id = ?1",

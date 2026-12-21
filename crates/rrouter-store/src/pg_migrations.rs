@@ -4,7 +4,7 @@ use postgres::Client;
 
 use rrouter_core::{Error, Result};
 
-use crate::backend::pg_err;
+use crate::errors::pg_err;
 use crate::migrations::SCHEMA_VERSION;
 
 const MIGRATION_LOCK_KEY: i64 = 7_276_757_465_720;
@@ -878,7 +878,7 @@ fn backfill_preset_group_slugs_pg(tx: &mut postgres::Transaction<'_>) -> Result<
     for row in rows {
         let id: String = row.get(0);
         let raw_layout: String = row.get(1);
-        let Ok(mut layout) = serde_json::from_str::<crate::presets::LayoutDocument>(&raw_layout)
+        let Ok(mut layout) = serde_json::from_str::<crate::layout::LayoutDocument>(&raw_layout)
         else {
             continue;
         };
@@ -889,7 +889,7 @@ fn backfill_preset_group_slugs_pg(tx: &mut postgres::Transaction<'_>) -> Result<
         {
             continue;
         }
-        crate::presets::normalize_group_slugs(&mut layout, None)?;
+        crate::layout::normalize_group_slugs(&mut layout, None)?;
         let updated = serde_json::to_string(&layout)
             .map_err(|e| Error::Store(format!("serialize backfilled preset {id}: {e}")))?;
         tx.execute(
@@ -997,7 +997,7 @@ fn backfill_canonical_names_pg(tx: &mut postgres::Transaction<'_>) -> Result<()>
         .map(|r| (r.get(0), r.get(1)))
         .collect();
     for (id, old_layout) in layouts {
-        let Ok(mut layout) = serde_json::from_str::<crate::presets::LayoutDocument>(&old_layout)
+        let Ok(mut layout) = serde_json::from_str::<crate::layout::LayoutDocument>(&old_layout)
         else {
             continue;
         };

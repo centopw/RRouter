@@ -4,6 +4,8 @@ use rusqlite::Connection;
 
 use rrouter_core::{Error, Result};
 
+use crate::errors::db_err;
+
 pub const SCHEMA_VERSION: i64 = 62;
 
 const MIGRATIONS: &[&str] = &[
@@ -994,7 +996,7 @@ fn backfill_canonical_names(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         rows
     };
     for (id, old_layout) in layouts {
-        let Ok(mut layout) = serde_json::from_str::<crate::presets::LayoutDocument>(&old_layout)
+        let Ok(mut layout) = serde_json::from_str::<crate::layout::LayoutDocument>(&old_layout)
         else {
             continue;
         };
@@ -1139,7 +1141,7 @@ fn backfill_preset_group_slugs(tx: &rusqlite::Transaction<'_>) -> Result<()> {
             .collect::<Result<Vec<_>>>()?
     };
     for (id, raw_layout) in rows {
-        let Ok(mut layout) = serde_json::from_str::<crate::presets::LayoutDocument>(&raw_layout)
+        let Ok(mut layout) = serde_json::from_str::<crate::layout::LayoutDocument>(&raw_layout)
         else {
             continue;
         };
@@ -1150,7 +1152,7 @@ fn backfill_preset_group_slugs(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         {
             continue;
         }
-        crate::presets::normalize_group_slugs(&mut layout, None)?;
+        crate::layout::normalize_group_slugs(&mut layout, None)?;
         let updated = serde_json::to_string(&layout)
             .map_err(|e| Error::Store(format!("serialize backfilled preset {id}: {e}")))?;
         tx.execute(
@@ -1160,17 +1162,6 @@ fn backfill_preset_group_slugs(tx: &rusqlite::Transaction<'_>) -> Result<()> {
         .map_err(db_err)?;
     }
     Ok(())
-}
-
-pub(crate) fn db_err(e: rusqlite::Error) -> Error {
-    match e {
-        rusqlite::Error::SqliteFailure(err, _)
-            if err.code == rusqlite::ErrorCode::ConstraintViolation =>
-        {
-            Error::BadRequest(format!("conflicting record: {e}"))
-        }
-        other => Error::Store(other.to_string()),
-    }
 }
 
 #[cfg(test)]
@@ -2227,7 +2218,7 @@ mod tests {
                 |r| r.get(0),
             )
             .expect("backfilled layout");
-        let layout: crate::presets::LayoutDocument =
+        let layout: crate::layout::LayoutDocument =
             serde_json::from_str(&updated_raw).expect("parse layout");
         assert_eq!(layout.groups[0].slug.as_deref(), Some("main-group"));
         assert_eq!(layout.groups[1].slug.as_deref(), Some("main-group-2"));

@@ -6,8 +6,9 @@ use rusqlite::{Connection as Sql, OpenFlags};
 
 use rrouter_core::{Error, Result};
 
-use crate::backend::{connect_pg, pg_err, DbValue};
+use crate::backend::{connect_pg, DbValue};
 use crate::crypto::Cipher;
+use crate::errors::{db_err, pg_err};
 use crate::{migrations, pg_migrations};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -669,15 +670,15 @@ fn migrate_sqlite_to_postgres_inner(
 
         let mut stmt = sqlite
             .prepare(&format!("SELECT {select_cols} FROM {table}"))
-            .map_err(migrations::db_err)?;
-        let mut rows = stmt.query([]).map_err(migrations::db_err)?;
+            .map_err(db_err)?;
+        let mut rows = stmt.query([]).map_err(db_err)?;
 
         let mut tx = pg.transaction().map_err(pg_err)?;
         let mut inserted = 0usize;
-        while let Some(row) = rows.next().map_err(migrations::db_err)? {
+        while let Some(row) = rows.next().map_err(db_err)? {
             let mut values = Vec::with_capacity(columns.len());
             for idx in 0..columns.len() {
-                let val = match row.get_ref(idx).map_err(migrations::db_err)? {
+                let val = match row.get_ref(idx).map_err(db_err)? {
                     rusqlite::types::ValueRef::Null => DbValue::Null,
                     rusqlite::types::ValueRef::Integer(n) => DbValue::Int(n),
                     rusqlite::types::ValueRef::Real(f) => DbValue::Real(f),

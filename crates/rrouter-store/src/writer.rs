@@ -6,11 +6,10 @@ use rusqlite::Connection as Sql;
 use tokio::sync::{mpsc, oneshot};
 use uuid::Uuid;
 
-use crate::backend::{DbTx, PgPool};
-use crate::migrations;
-use crate::store::{
-    insert_attempt_tx, insert_usage_tx, upsert_connection_latency_tx, AttemptRecord, UsageRecord,
-};
+use crate::backend::{sql_u64, DbTx, PgPool};
+use crate::db_params;
+use crate::errors::db_err;
+use crate::names::folded_model;
 
 pub(crate) const WRITER_QUEUE: usize = 4096;
 const BATCH_MAX: usize = 256;
@@ -156,7 +155,7 @@ fn apply(target: &WriterTarget, batch: Vec<Op>) {
         WriterTarget::Sqlite(conn) => {
             let mut guard = conn.lock().unwrap_or_else(|p| p.into_inner());
             let res = match guard.transaction() {
-                Err(e) => Err(migrations::db_err(e)),
+                Err(e) => Err(db_err(e)),
                 Ok(tx) => {
                     let mut db_tx = DbTx::Sqlite(tx);
                     apply_ops(&mut db_tx, batch, &mut acks);
@@ -509,4 +508,141 @@ mod tests {
             "final ewma {actual_final} != {expected_final}"
         );
     }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UsageRecord {
+    pub id: Option<i64>,
+    pub ts: i64,
+    pub request_id: Option<Uuid>,
+    pub trace_id: Option<String>,
+    pub provider: String,
+    pub model: String,
+    pub connection_id: Option<Uuid>,
+    pub endpoint: Option<String>,
+    pub key_id: Option<Uuid>,
+    pub cost_micros: u64,
+    pub input_tokens: u32,
+    pub output_tokens: u32,
+    pub cache_read_tokens: u32,
+    pub cache_write_tokens: u32,
+    pub latency_ms: u32,
+    pub ttft_ms: u32,
+    pub upstream_ms: u32,
+    pub status: u16,
+    pub streamed: bool,
+    pub error: Option<String>,
+    pub requested_model: Option<String>,
+    pub finish_reason: Option<String>,
+    pub reasoning_effort: Option<String>,
+    pub reasoning_tokens: u32,
+    pub session_id: Option<String>,
+    pub end_user: Option<String>,
+    pub tag: Option<String>,
+    pub fallback_reason: Option<String>,
+    pub unrouted_reason: Option<String>,
+    pub resolved_ref: Option<String>,
+    pub route_trail: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AttemptRecord {
+    pub id: Option<i64>,
+    pub request_id: Uuid,
+    pub ts: i64,
+    pub attempt: u32,
+    pub provider: String,
+    pub model: String,
+    pub connection_id: Option<Uuid>,
+    pub status: u16,
+    pub error: Option<String>,
+    pub latency_ms: u32,
+    pub key_id: Option<Uuid>,
+}
+
+pub(crate) fn insert_usage_tx(tx: &mut DbTx<'_>, r: &UsageRecord) -> Result<()> {
+    tx.execute(
+        "INSERT INTO usage \
+         (ts, request_id, provider, model, connection_id, endpoint, key_id, input_tokens, \
+          output_tokens, cache_read_tokens, cache_write_tokens, latency_ms, ttft_ms, status, \
+          streamed, error, cost_micros, upstream_ms, trace_id, team_id, requested_model, \
+          finish_reason, reasoning_effort, reasoning_tokens, session_id, end_user, tag, \
+          fallback_reason, unrouted_reason, resolved_ref, route_trail) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, \
+                 ?19, (SELECT team_id FROM api_keys WHERE id = ?7), ?20, ?21, ?22, ?23, ?24, ?25, \
+                 ?26, ?27, ?28, ?29, ?30)",
+        crate::db_params![
+            r.ts,
+            r.request_id.map(|u| u.to_string()).unwrap_or_default(),
+            r.provider.as_str(),
+            folded_model(Some(&r.model)).unwrap_or_default(),
+            r.connection_id.map(|u| u.to_string()),
+            r.endpoint.as_deref(),
+            r.key_id.map(|u| u.to_string()),
+            r.input_tokens,
+            r.output_tokens,
+            r.cache_read_tokens,
+            r.cache_write_tokens,
+            r.latency_ms,
+            r.ttft_ms,
+            r.status,
+            r.streamed as i64,
+            r.error.as_deref(),
+            sql_u64(r.cost_micros),
+            r.upstream_ms,
+            r.trace_id.as_deref(),
+            folded_model(r.requested_model.as_deref()),
+            r.finish_reason.as_deref(),
+            r.reasoning_effort.as_deref(),
+            r.reasoning_tokens,
+            r.session_id.as_deref(),
+            r.end_user.as_deref(),
+            r.tag.as_deref(),
+            r.fallback_reason.as_deref(),
+            r.unrouted_reason.as_deref(),
+            r.resolved_ref.as_deref(),
+            r.route_trail.as_deref(),
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn insert_attempt_tx(tx: &mut DbTx<'_>, a: &AttemptRecord) -> Result<()> {
+    tx.execute(
+        "INSERT INTO attempts \
+         (request_id, ts, attempt, provider, model, connection_id, status, error, latency_ms, \
+          key_id) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        crate::db_params![
+            a.request_id.to_string(),
+            a.ts,
+            a.attempt,
+            a.provider.as_str(),
+            a.model.as_str(),
+            a.connection_id.map(|u| u.to_string()),
+            a.status,
+            a.error.as_deref(),
+            a.latency_ms,
+            a.key_id.map(|u| u.to_string()),
+        ],
+    )?;
+    Ok(())
+}
+
+pub(crate) fn upsert_connection_latency_tx(
+    tx: &mut DbTx<'_>,
+    id: Uuid,
+    latency_ms: u32,
+    ts: i64,
+) -> Result<()> {
+    tx.execute(
+        "INSERT INTO connection_stats (connection_id, ewma_latency_ms, updated_at) \
+         VALUES (?1, ?2, ?3) \
+         ON CONFLICT(connection_id) DO UPDATE SET \
+           ewma_latency_ms = connection_stats.ewma_latency_ms * 0.8 + \
+                             excluded.ewma_latency_ms * 0.2, \
+           updated_at = excluded.updated_at",
+        db_params![id.to_string(), f64::from(latency_ms), ts],
+    )?;
+    Ok(())
 }
