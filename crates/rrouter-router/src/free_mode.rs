@@ -206,6 +206,25 @@ struct ProviderDay {
     count: u32,
 }
 
+impl ProviderDay {
+    fn note(&mut self, day_start: u64, count: u32) {
+        self.reset_if_new_day(day_start);
+        self.count = self.count.saturating_add(count);
+    }
+
+    fn day_count(&mut self, day_start: u64) -> u32 {
+        self.reset_if_new_day(day_start);
+        self.count
+    }
+
+    fn reset_if_new_day(&mut self, day_start: u64) {
+        if self.day_start != day_start {
+            self.day_start = day_start;
+            self.count = 0;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct ModelDay {
     day_start: u64,
@@ -214,7 +233,18 @@ struct ModelDay {
 }
 
 impl ModelDay {
-    fn ensure_day(&mut self, day_start: u64) {
+    fn note(&mut self, day_start: u64, requests: u32, tokens: u64) {
+        self.reset_if_new_day(day_start);
+        self.requests = self.requests.saturating_add(requests);
+        self.tokens = self.tokens.saturating_add(tokens);
+    }
+
+    fn usage(&mut self, day_start: u64) -> (u32, u64) {
+        self.reset_if_new_day(day_start);
+        (self.requests, self.tokens)
+    }
+
+    fn reset_if_new_day(&mut self, day_start: u64) {
         if self.day_start != day_start {
             self.day_start = day_start;
             self.requests = 0;
@@ -443,11 +473,7 @@ impl FreeRotation {
             .provider_days
             .entry((connection, provider.to_string()))
             .or_default();
-        if entry.day_start != day_start {
-            entry.day_start = day_start;
-            entry.count = 0;
-        }
-        entry.count
+        entry.day_count(day_start)
     }
 
     pub fn note_model_send(&self, connection: Uuid, model: &str) {
@@ -465,8 +491,7 @@ impl FreeRotation {
         let day_start = utc_day_start(now_unix);
         let key = (connection, model.to_string());
         let day = state.model_days.entry(key.clone()).or_default();
-        day.ensure_day(day_start);
-        day.requests = day.requests.saturating_add(1);
+        day.note(day_start, 1, 0);
 
         let minute = state.model_minutes.entry(key).or_default();
         minute.prune(now_instant);
@@ -484,8 +509,7 @@ impl FreeRotation {
             .model_days
             .entry((connection, model.to_string()))
             .or_default();
-        entry.ensure_day(day_start);
-        entry.requests = entry.requests.saturating_add(1);
+        entry.note(day_start, 1, 0);
     }
 
     pub fn model_day_count(&self, connection: Uuid, model: &str) -> u32 {
@@ -499,8 +523,7 @@ impl FreeRotation {
             .model_days
             .entry((connection, model.to_string()))
             .or_default();
-        entry.ensure_day(day_start);
-        entry.requests
+        entry.usage(day_start).0
     }
 
     pub fn is_tracking_model(&self, connection: Uuid, model: &str) -> bool {
@@ -539,8 +562,7 @@ impl FreeRotation {
         let Some(day) = state.model_days.get_mut(&key) else {
             return;
         };
-        day.ensure_day(utc_day_start(now_unix));
-        day.tokens = day.tokens.saturating_add(tokens);
+        day.note(utc_day_start(now_unix), 0, tokens);
 
         let minute = state.model_minutes.entry(key).or_default();
         minute.prune(now_instant);
@@ -565,8 +587,7 @@ impl FreeRotation {
         let mut state = self.lock();
         let key = (connection, model.to_string());
         let day = state.model_days.entry(key.clone()).or_default();
-        day.ensure_day(utc_day_start(now_unix));
-        day.tokens = day.tokens.saturating_add(tokens);
+        day.note(utc_day_start(now_unix), 0, tokens);
 
         let minute = state.model_minutes.entry(key).or_default();
         minute.prune(now_instant);
@@ -583,8 +604,7 @@ impl FreeRotation {
         let Some(entry) = state.model_days.get_mut(&(connection, model.to_string())) else {
             return 0;
         };
-        entry.ensure_day(day_start);
-        entry.tokens
+        entry.usage(day_start).1
     }
 
     pub fn record_model_daily_park(&self, connection: Uuid, model: &str, wait: Duration) {
@@ -698,12 +718,10 @@ impl FreeRotation {
         }
 
         let day_start = utc_day_start(now_unix);
-        let (day_requests, day_tokens) = if let Some(day) = state.model_days.get_mut(&key) {
-            day.ensure_day(day_start);
-            (day.requests, day.tokens)
-        } else {
-            (0, 0)
-        };
+        let (day_requests, day_tokens) = state
+            .model_days
+            .get_mut(&key)
+            .map_or((0, 0), |day| day.usage(day_start));
         if let Some(rpd) = limits.rpd.filter(|&v| v > 0) {
             if u64::from(day_requests) >= rpd {
                 let wait_secs = seconds_until_utc_midnight(now_unix);
@@ -775,17 +793,11 @@ impl FreeRotation {
                     .provider_days
                     .entry((*conn, provider.clone()))
                     .or_default();
-                if pday.day_start != day_start {
-                    pday.day_start = day_start;
-                    pday.count = 0;
-                }
-                pday.count = pday.count.saturating_add(*requests);
+                pday.note(day_start, *requests);
             }
             let norm = normalize_model_key(provider, model).to_string();
             let mday = state.model_days.entry((*conn, norm)).or_default();
-            mday.ensure_day(day_start);
-            mday.requests = mday.requests.saturating_add(*requests);
-            mday.tokens = mday.tokens.saturating_add(*tokens);
+            mday.note(day_start, *requests, *tokens);
         }
     }
 

@@ -202,302 +202,312 @@ impl Anatomy {
             }
         }
     }
-}
 
-pub fn request_anatomy(dialect: Dialect, body: &Value) -> Value {
-    let mut anatomy = Anatomy::default();
-    match dialect {
-        Dialect::OpenAiChat => chat(body, &mut anatomy),
-        Dialect::OpenAiResponses => responses(body, &mut anatomy),
-        Dialect::AnthropicMessages => anthropic(body, &mut anatomy),
-        _ => {}
-    }
-    let mut out = Map::new();
-    out.insert(
-        "dialect".into(),
-        Value::String(dialect.as_str().to_string()),
-    );
-    out.insert(
-        "total".into(),
-        json!({
-            "bytes": wire_bytes(body),
-            "tokens": anatomy.total.chars / CHARS_PER_TOKEN,
-            "count": anatomy.total.count,
-        }),
-    );
-    out.insert("system".into(), anatomy.system.to_json());
-    out.insert("tools".into(), tools_json(&anatomy));
-    out.insert("messages".into(), messages_json(&anatomy));
-    out.insert(
-        "tool_calls".into(),
-        with_groups(anatomy.calls.to_json(), call_groups_json(&anatomy)),
-    );
-    out.insert("tool_results".into(), results_json(&anatomy));
-    out.insert("oversized_results".into(), anatomy.oversized.to_json());
-    out.insert("images".into(), anatomy.images.to_json());
-    out.insert("files".into(), anatomy.files.to_json());
-    Value::Object(out)
-}
-
-fn chat(body: &Value, anatomy: &mut Anatomy) {
-    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
-        for message in messages {
-            let role = message.get("role").and_then(Value::as_str).unwrap_or("");
-            if role == "system" || role == "developer" {
-                anatomy.system_item(message);
-                continue;
-            }
-            anatomy.message(role, message);
-            if role == "assistant" {
-                if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
-                    for call in calls {
-                        anatomy.call(call);
-                        anatomy.learn_call(
-                            call.get("id").and_then(Value::as_str),
-                            call_tool_name(call).as_deref(),
-                        );
+    fn chat(&mut self, body: &Value) {
+        if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+            for message in messages {
+                let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+                if role == "system" || role == "developer" {
+                    self.system_item(message);
+                    continue;
+                }
+                self.message(role, message);
+                if role == "assistant" {
+                    if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
+                        for call in calls {
+                            self.call(call);
+                            self.learn_call(
+                                call.get("id").and_then(Value::as_str),
+                                call_tool_name(call).as_deref(),
+                            );
+                        }
+                    }
+                    if let Some(call) = message.get("function_call") {
+                        self.call(call);
                     }
                 }
-                if let Some(call) = message.get("function_call") {
-                    anatomy.call(call);
+                if role == "tool" || role == "function" {
+                    let name = message
+                        .get("tool_call_id")
+                        .and_then(Value::as_str)
+                        .and_then(|id| self.names.get(id).cloned())
+                        .or_else(|| {
+                            message
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                        });
+                    self.result(name.as_deref(), message);
+                }
+                self.blobs(message.get("content"));
+            }
+        }
+        if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+            for tool in tools {
+                self.tool(None, tool);
+            }
+        }
+    }
+
+    fn anthropic(&mut self, body: &Value) {
+        if let Some(system) = body.get("system") {
+            match system {
+                Value::String(_) => self.system_item(system),
+                Value::Array(blocks) => {
+                    for block in blocks {
+                        self.system_item(block);
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+            for tool in tools {
+                self.tool(None, tool);
+            }
+        }
+        if let Some(messages) = body.get("messages").and_then(Value::as_array) {
+            for message in messages {
+                let role = message.get("role").and_then(Value::as_str).unwrap_or("");
+                self.message(role, message);
+                self.blobs(message.get("content"));
+                let Some(blocks) = message.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                for block in blocks {
+                    match block.get("type").and_then(Value::as_str) {
+                        Some("tool_use") => {
+                            self.call(block);
+                            self.learn_call(
+                                block.get("id").and_then(Value::as_str),
+                                block.get("name").and_then(Value::as_str),
+                            );
+                        }
+                        Some("tool_result") => {
+                            let name = block
+                                .get("tool_use_id")
+                                .and_then(Value::as_str)
+                                .and_then(|id| self.names.get(id).cloned());
+                            self.result(name.as_deref(), block);
+                        }
+                        _ => {}
+                    }
                 }
             }
-            if role == "tool" || role == "function" {
-                let name = message
-                    .get("tool_call_id")
-                    .and_then(Value::as_str)
-                    .and_then(|id| anatomy.names.get(id).cloned())
-                    .or_else(|| {
-                        message
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                    });
-                anatomy.result(name.as_deref(), message);
-            }
-            anatomy.blobs(message.get("content"));
         }
     }
-    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
-        for tool in tools {
-            anatomy.tool(None, tool);
-        }
-    }
-}
 
-fn anthropic(body: &Value, anatomy: &mut Anatomy) {
-    if let Some(system) = body.get("system") {
-        match system {
-            Value::String(_) => anatomy.system_item(system),
-            Value::Array(blocks) => {
-                for block in blocks {
-                    anatomy.system_item(block);
+    fn responses(&mut self, body: &Value) {
+        if let Some(instructions) = body.get("instructions") {
+            if instructions.is_string() {
+                self.system_item(instructions);
+            }
+        }
+        if let Some(tools) = body.get("tools").and_then(Value::as_array) {
+            for tool in tools {
+                self.tool(None, tool);
+            }
+        }
+        match body.get("input") {
+            Some(Value::String(_)) => {
+                if let Some(input) = body.get("input") {
+                    self.message("user", input);
+                }
+            }
+            Some(Value::Array(items)) => {
+                for item in items {
+                    let kind = item
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("message");
+                    match kind {
+                        "message" => {
+                            let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+                            if role == "system" || role == "developer" {
+                                self.system_item(item);
+                            } else {
+                                self.message(role, item);
+                            }
+                            self.blobs(item.get("content"));
+                        }
+                        "function_call" | "custom_tool_call" | "mcp_call" => {
+                            self.note(item);
+                            self.call(item);
+                            self.learn_call(
+                                call_id(item),
+                                item.get("name").and_then(Value::as_str),
+                            );
+                        }
+                        "function_call_output" | "custom_tool_call_output" | "mcp_call_output" => {
+                            self.note(item);
+                            let name = item
+                                .get("name")
+                                .and_then(Value::as_str)
+                                .map(str::to_string)
+                                .or_else(|| {
+                                    call_id(item).and_then(|id| self.names.get(id).cloned())
+                                });
+                            self.result(name.as_deref(), item);
+                        }
+                        "additional_tools" => match item.get("tools").and_then(Value::as_array) {
+                            Some(tools) => {
+                                for tool in tools {
+                                    self.tool(None, tool);
+                                }
+                            }
+                            None => self.note(item),
+                        },
+                        _ => self.note(item),
+                    }
                 }
             }
             _ => {}
         }
     }
-    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
-        for tool in tools {
-            anatomy.tool(None, tool);
-        }
-    }
-    if let Some(messages) = body.get("messages").and_then(Value::as_array) {
-        for message in messages {
-            let role = message.get("role").and_then(Value::as_str).unwrap_or("");
-            anatomy.message(role, message);
-            anatomy.blobs(message.get("content"));
-            let Some(blocks) = message.get("content").and_then(Value::as_array) else {
-                continue;
-            };
-            for block in blocks {
-                match block.get("type").and_then(Value::as_str) {
-                    Some("tool_use") => {
-                        anatomy.call(block);
-                        anatomy.learn_call(
-                            block.get("id").and_then(Value::as_str),
-                            block.get("name").and_then(Value::as_str),
-                        );
-                    }
-                    Some("tool_result") => {
-                        let name = block
-                            .get("tool_use_id")
-                            .and_then(Value::as_str)
-                            .and_then(|id| anatomy.names.get(id).cloned());
-                        anatomy.result(name.as_deref(), block);
-                    }
-                    _ => {}
-                }
-            }
-        }
-    }
-}
 
-fn responses(body: &Value, anatomy: &mut Anatomy) {
-    if let Some(instructions) = body.get("instructions") {
-        if instructions.is_string() {
-            anatomy.system_item(instructions);
-        }
-    }
-    if let Some(tools) = body.get("tools").and_then(Value::as_array) {
-        for tool in tools {
-            anatomy.tool(None, tool);
-        }
-    }
-    match body.get("input") {
-        Some(Value::String(_)) => {
-            if let Some(input) = body.get("input") {
-                anatomy.message("user", input);
-            }
-        }
-        Some(Value::Array(items)) => {
-            for item in items {
-                let kind = item
-                    .get("type")
-                    .and_then(Value::as_str)
-                    .unwrap_or("message");
-                match kind {
-                    "message" => {
-                        let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
-                        if role == "system" || role == "developer" {
-                            anatomy.system_item(item);
-                        } else {
-                            anatomy.message(role, item);
-                        }
-                        anatomy.blobs(item.get("content"));
-                    }
-                    "function_call" | "custom_tool_call" | "mcp_call" => {
-                        anatomy.note(item);
-                        anatomy.call(item);
-                        anatomy.learn_call(call_id(item), item.get("name").and_then(Value::as_str));
-                    }
-                    "function_call_output" | "custom_tool_call_output" | "mcp_call_output" => {
-                        anatomy.note(item);
-                        let name = item
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .or_else(|| {
-                                call_id(item).and_then(|id| anatomy.names.get(id).cloned())
-                            });
-                        anatomy.result(name.as_deref(), item);
-                    }
-                    "additional_tools" => match item.get("tools").and_then(Value::as_array) {
-                        Some(tools) => {
-                            for tool in tools {
-                                anatomy.tool(None, tool);
-                            }
-                        }
-                        None => anatomy.note(item),
-                    },
-                    _ => anatomy.note(item),
-                }
-            }
-        }
-        _ => {}
-    }
-}
-
-fn tools_json(anatomy: &Anatomy) -> Value {
-    let mut groups: Vec<(&String, &Group)> = anatomy.tool_groups.iter().collect();
-    groups.sort_by(|(a_name, a), (b_name, b)| {
-        b.size
-            .bytes
-            .cmp(&a.size.bytes)
-            .then_with(|| a_name.cmp(b_name))
-    });
-    let groups: Vec<Value> = groups
-        .into_iter()
-        .map(|(name, group)| {
-            let mut top = group.tools.clone();
-            top.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
-            top.truncate(TOP_TOOLS);
-            let top: Vec<Value> = top
-                .iter()
-                .map(|tool| {
-                    json!({
-                        "name": tool.name,
-                        "bytes": tool.bytes,
-                        "tokens": tool.chars / CHARS_PER_TOKEN,
+    fn tools_json(&self) -> Value {
+        let mut groups: Vec<(&String, &Group)> = self.tool_groups.iter().collect();
+        groups.sort_by(|(a_name, a), (b_name, b)| {
+            b.size
+                .bytes
+                .cmp(&a.size.bytes)
+                .then_with(|| a_name.cmp(b_name))
+        });
+        let groups: Vec<Value> = groups
+            .into_iter()
+            .map(|(name, group)| {
+                let mut top = group.tools.clone();
+                top.sort_by(|a, b| b.bytes.cmp(&a.bytes).then_with(|| a.name.cmp(&b.name)));
+                top.truncate(TOP_TOOLS);
+                let top: Vec<Value> = top
+                    .iter()
+                    .map(|tool| {
+                        json!({
+                            "name": tool.name,
+                            "bytes": tool.bytes,
+                            "tokens": tool.chars / CHARS_PER_TOKEN,
+                        })
                     })
+                    .collect();
+                json!({
+                    "name": name,
+                    "bytes": group.size.bytes,
+                    "tokens": group.size.chars / CHARS_PER_TOKEN,
+                    "count": group.size.count,
+                    "top": top,
                 })
-                .collect();
-            json!({
-                "name": name,
-                "bytes": group.size.bytes,
-                "tokens": group.size.chars / CHARS_PER_TOKEN,
-                "count": group.size.count,
-                "top": top,
             })
-        })
-        .collect();
-    with_groups(anatomy.tools.to_json(), groups)
-}
-
-fn call_groups_json(anatomy: &Anatomy) -> Vec<Value> {
-    let mut seen: BTreeSet<String> = BTreeSet::new();
-    let mut groups: BTreeMap<String, CallGroup> = BTreeMap::new();
-    for (index, (id, name)) in anatomy.call_entries.iter().enumerate() {
-        let key = id.clone().unwrap_or_else(|| format!("#{index}"));
-        if !seen.insert(key) {
-            continue;
-        }
-        let tool = name.clone().unwrap_or_else(|| UNKNOWN.to_string());
-        let entry = groups.entry(anatomy.call_group(&tool)).or_default();
-        entry.count += 1;
-        *entry.tools.entry(tool).or_default() += 1;
+            .collect();
+        with_groups(self.tools.to_json(), groups)
     }
-    let mut list: Vec<(&String, &CallGroup)> = groups.iter().collect();
-    list.sort_by(|(a_name, a), (b_name, b)| b.count.cmp(&a.count).then_with(|| a_name.cmp(b_name)));
-    list.into_iter()
-        .map(|(name, group)| {
-            let mut tools: Vec<(&String, &u64)> = group.tools.iter().collect();
-            tools.sort_by(|(a_name, a), (b_name, b)| b.cmp(a).then_with(|| a_name.cmp(b_name)));
-            tools.truncate(TOP_TOOLS);
-            let tools: Vec<Value> = tools
-                .into_iter()
-                .map(|(name, count)| json!({"name": name, "count": count}))
-                .collect();
-            json!({
-                "name": name,
-                "count": group.count,
-                "tools": tools,
-            })
-        })
-        .collect()
-}
 
-fn results_json(anatomy: &Anatomy) -> Value {
-    let mut groups: Vec<(&String, &Size)> = anatomy.result_groups.iter().collect();
-    groups
-        .sort_by(|(a_name, a), (b_name, b)| b.bytes.cmp(&a.bytes).then_with(|| a_name.cmp(b_name)));
-    let groups: Vec<Value> = groups
-        .into_iter()
-        .map(|(name, size)| {
-            json!({
-                "name": name,
-                "bytes": size.bytes,
-                "tokens": size.chars / CHARS_PER_TOKEN,
-                "count": size.count,
+    fn call_groups_json(&self) -> Vec<Value> {
+        let mut seen: BTreeSet<String> = BTreeSet::new();
+        let mut groups: BTreeMap<String, CallGroup> = BTreeMap::new();
+        for (index, (id, name)) in self.call_entries.iter().enumerate() {
+            let key = id.clone().unwrap_or_else(|| format!("#{index}"));
+            if !seen.insert(key) {
+                continue;
+            }
+            let tool = name.clone().unwrap_or_else(|| UNKNOWN.to_string());
+            let entry = groups.entry(self.call_group(&tool)).or_default();
+            entry.count += 1;
+            *entry.tools.entry(tool).or_default() += 1;
+        }
+        let mut list: Vec<(&String, &CallGroup)> = groups.iter().collect();
+        list.sort_by(|(a_name, a), (b_name, b)| {
+            b.count.cmp(&a.count).then_with(|| a_name.cmp(b_name))
+        });
+        list.into_iter()
+            .map(|(name, group)| {
+                let mut tools: Vec<(&String, &u64)> = group.tools.iter().collect();
+                tools.sort_by(|(a_name, a), (b_name, b)| b.cmp(a).then_with(|| a_name.cmp(b_name)));
+                tools.truncate(TOP_TOOLS);
+                let tools: Vec<Value> = tools
+                    .into_iter()
+                    .map(|(name, count)| json!({"name": name, "count": count}))
+                    .collect();
+                json!({
+                    "name": name,
+                    "count": group.count,
+                    "tools": tools,
+                })
             })
-        })
-        .collect();
-    with_groups(anatomy.results.to_json(), groups)
-}
+            .collect()
+    }
 
-fn messages_json(anatomy: &Anatomy) -> Value {
-    let mut out = anatomy.messages.to_json();
-    if let Value::Object(map) = &mut out {
-        map.insert(
-            "by_role".into(),
+    fn results_json(&self) -> Value {
+        let mut groups: Vec<(&String, &Size)> = self.result_groups.iter().collect();
+        groups.sort_by(|(a_name, a), (b_name, b)| {
+            b.bytes.cmp(&a.bytes).then_with(|| a_name.cmp(b_name))
+        });
+        let groups: Vec<Value> = groups
+            .into_iter()
+            .map(|(name, size)| {
+                json!({
+                    "name": name,
+                    "bytes": size.bytes,
+                    "tokens": size.chars / CHARS_PER_TOKEN,
+                    "count": size.count,
+                })
+            })
+            .collect();
+        with_groups(self.results.to_json(), groups)
+    }
+
+    fn messages_json(&self) -> Value {
+        let mut out = self.messages.to_json();
+        if let Value::Object(map) = &mut out {
+            map.insert(
+                "by_role".into(),
+                json!({
+                    "user": self.user.to_json(),
+                    "assistant": self.assistant.to_json(),
+                    "tool": self.tool_role.to_json(),
+                }),
+            );
+        }
+        out
+    }
+
+    fn report(&self, dialect: Dialect, body: &Value) -> Value {
+        let mut out = Map::new();
+        out.insert(
+            "dialect".into(),
+            Value::String(dialect.as_str().to_string()),
+        );
+        out.insert(
+            "total".into(),
             json!({
-                "user": anatomy.user.to_json(),
-                "assistant": anatomy.assistant.to_json(),
-                "tool": anatomy.tool_role.to_json(),
+                "bytes": wire_bytes(body),
+                "tokens": self.total.chars / CHARS_PER_TOKEN,
+                "count": self.total.count,
             }),
         );
+        out.insert("system".into(), self.system.to_json());
+        out.insert("tools".into(), self.tools_json());
+        out.insert("messages".into(), self.messages_json());
+        out.insert(
+            "tool_calls".into(),
+            with_groups(self.calls.to_json(), self.call_groups_json()),
+        );
+        out.insert("tool_results".into(), self.results_json());
+        out.insert("oversized_results".into(), self.oversized.to_json());
+        out.insert("images".into(), self.images.to_json());
+        out.insert("files".into(), self.files.to_json());
+        Value::Object(out)
     }
-    out
+}
+
+pub fn request_anatomy(dialect: Dialect, body: &Value) -> Value {
+    let mut anatomy = Anatomy::default();
+    match dialect {
+        Dialect::OpenAiChat => anatomy.chat(body),
+        Dialect::OpenAiResponses => anatomy.responses(body),
+        Dialect::AnthropicMessages => anatomy.anthropic(body),
+        _ => {}
+    }
+    anatomy.report(dialect, body)
 }
 
 fn with_groups(mut section: Value, groups: Vec<Value>) -> Value {

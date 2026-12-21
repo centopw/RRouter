@@ -83,6 +83,23 @@ impl DedupIndex {
             None => self.next_fallback_id(),
         }
     }
+
+    fn remember(&mut self, text: &str, tool_id: &str) {
+        self.seen
+            .entry(sha256_bytes(text))
+            .or_insert_with(|| (tool_id.to_string(), text.len()));
+    }
+
+    fn claim(&mut self, text: &str, tool_id: &str) -> Option<String> {
+        let hash = sha256_bytes(text);
+        if let Some((earlier_id, orig_bytes)) = self.seen.get(&hash) {
+            return Some(format!(
+                "[rtk: identical to earlier tool result {earlier_id} ({orig_bytes} bytes)]"
+            ));
+        }
+        self.seen.insert(hash, (tool_id.to_string(), text.len()));
+        None
+    }
 }
 
 pub fn history_len(body: &Value) -> usize {
@@ -267,11 +284,7 @@ fn process_tool_text(
     let before = text.len();
     if read_only {
         if (MIN_COMPRESS_SIZE..=RAW_CAP).contains(&before) {
-            let hash = sha256_bytes(text);
-            dedup
-                .seen
-                .entry(hash)
-                .or_insert_with(|| (tool_id.to_string(), before));
+            dedup.remember(text, tool_id);
         }
         return None;
     }
@@ -280,10 +293,7 @@ fn process_tool_text(
         stats.after += before;
         return None;
     }
-    let hash = sha256_bytes(text);
-    if let Some((earlier_id, orig_bytes)) = dedup.seen.get(&hash) {
-        let marker =
-            format!("[rtk: identical to earlier tool result {earlier_id} ({orig_bytes} bytes)]");
+    if let Some(marker) = dedup.claim(text, tool_id) {
         stats.before += before;
         if marker.len() < before {
             stats.after += marker.len();
@@ -297,7 +307,6 @@ fn process_tool_text(
         stats.after += before;
         return None;
     }
-    dedup.seen.insert(hash, (tool_id.to_string(), before));
     let compressed = compress_text(text, stats, shape);
     (compressed != text).then_some(compressed)
 }
