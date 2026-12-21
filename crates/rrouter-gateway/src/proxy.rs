@@ -31,10 +31,6 @@ use crate::state::{
 };
 
 const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
-
-pub(crate) fn max_body_bytes() -> usize {
-    MAX_BODY_BYTES
-}
 const MAX_UPLOAD_BODY_BYTES: usize = 64 * 1024 * 1024;
 const MAX_ERROR_BODY: usize = 4096;
 

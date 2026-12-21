@@ -3,8 +3,9 @@ use std::time::{Duration, Instant};
 
 use rrouter_auth::Credentials;
 use rrouter_gateway::config::RedisFailurePolicy;
+use rrouter_gateway::limits::Cap;
 use rrouter_gateway::redis_coord::RedisCoord;
-use rrouter_gateway::state::{Cap, KeyCounters};
+use rrouter_gateway::state::KeyCounters;
 use rrouter_router::Breaker;
 use rrouter_store::{SemanticCacheEntry, SemanticCacheScope, Store};
 use tokio::net::TcpListener;

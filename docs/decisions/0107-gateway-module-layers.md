@@ -192,9 +192,9 @@ need, and the work moves to the module that owns it.
    | L7 HTTP surface | `routes` | axum handlers, request parsing (`routes::mod`), provider-reference pruning (`routes::provider_refs`), team scope for handlers (`routes::teams`) |
    | L6 orchestration | `doctor` | one Context Doctor run: assemble the context-waste report, prepare the input, call the pipeline's internal completion, parse the reply, record findings and dismissals. It is the one caller that drives the pipeline on its own initiative, so it sits above it |
    | L5 pipeline and its stages | `proxy`, `guardrail` | one chat/embed/rerank attempt: candidates, retries, streaming, capture, recording, the internal completion entry, the external guardrail call |
-   | L4 services | `probe`, `updates`, `combo_meta`, `models_registry`, `provider_catalog`, `provider_usage`, `free_mode`, `maintenance` | long-running domain work, the state machines behind it, and the jobs that sweep |
+   | L4 services | `probe`, `updates`, `combo_meta`, `models_registry`, `context_analytics`, `provider_usage`, `free_mode`, `maintenance` | long-running domain work, the state machines behind it, the jobs that sweep, and the recorder that aggregates context snapshots for its callers |
    | L3 root | `state` | `AppState` (the wired data graph), `Caller`, admission (key/session identity checks, rate and budget counters) |
-   | L2 runtime and policy | `auth`, `auth_cache`, `egress`, `settings`, `config`, `redis_coord`, `webhooks`, `metrics`, `context_analytics`, `syslog`, `telemetry` | storage and coordination, policy values, sinks, recorders |
+   | L2 runtime and policy | `auth`, `auth_cache`, `egress`, `settings`, `config`, `redis_coord`, `provider_catalog`, `webhooks`, `metrics`, `syslog`, `telemetry` | storage and coordination, policy values, the provider catalog, sinks, recorders |
    | L1 vocabulary | `error`, `headers`, `events`, `model_shapes`, `limits`, `guardrail::policy`, `semantic`, `redaction` | pure types and functions: no `AppState`, no I/O, no task spawning |
 
    **Before** — the observed graph: `state` is both the root and a client of the services
@@ -271,10 +271,10 @@ need, and the work moves to the module that owns it.
        updates["updates"]
        combo_meta["combo_meta"]
        models_registry["models_registry"]
-       provider_catalog["provider_catalog"]
        provider_usage["provider_usage"]
        free_mode["free_mode"]
        maintenance["maintenance"]
+       analytics["context_analytics"]
      end
      subgraph L3["L3 root"]
        state["state · AppState · Caller · admission"]
@@ -287,7 +287,8 @@ need, and the work moves to the module that owns it.
        redis_coord["redis_coord"]
        webhooks["webhooks"]
        metrics["metrics"]
-       recorders["context_analytics · syslog · telemetry"]
+       provider_catalog["provider_catalog"]
+       recorders["syslog · telemetry"]
      end
      subgraph L1["L1 vocabulary"]
        error["error"]
@@ -317,7 +318,7 @@ need, and the work moves to the module that owns it.
      guardrail --> policy
      guardrail --> metrics
      doctor --> proxy
-     doctor --> context_analytics
+     doctor --> analytics
      doctor --> models_registry
      doctor --> provider_catalog
      doctor --> settings
@@ -332,7 +333,7 @@ need, and the work moves to the module that owns it.
      combo_meta --> shapes
      models_registry --> shapes
      models_registry --> provider_catalog
-     provider_catalog --> state
+     analytics --> state
      free_mode --> provider_catalog
      free_mode --> shapes
      state --> auth
@@ -403,7 +404,7 @@ need, and the work moves to the module that owns it.
    |---|---|---|---|
    | `limits` (new, L1) | `Cap`, `WindowSnapshot` | 2: `state`, `redis_coord` | the shapes a rate window is measured in, shared by the in-process counters and the distributed coordinator; both define "a window", neither reads the other |
    | `model_shapes` (L1) | `Cost`, `Capabilities`, `ModelItem`, `ReasoningSupport`, `FetchedModel` from `models_registry` | 3, 3, 3, 2, 3 | what a model says about itself, independent of where the rows came from |
-   | `provider_catalog` (L4) | `models_url`, `parse_models`, `can_list`, `MAX_FETCHED_IDS` from `models_registry`; `endpoint_for`, `opencode_session`, `provider_headers`, `rewrite_base` and `response_text` from `proxy`, `free_mode`, `models_registry`, `probe` and `routes::evals` | 4, 4, 3, 3; 4, 4; 2, 1, 1 | per-provider protocol: where a provider's model list, its call endpoint and its reply shape live; one `provider_headers` instead of the two `free_mode` and `models_registry` kept, plus the inline copies in `probe` and `routes::connections` |
+   | `provider_catalog` (L2) | `models_url`, `parse_models`, `can_list`, `MAX_FETCHED_IDS` from `models_registry`; `endpoint_for`, `opencode_session`, `provider_headers`, `rewrite_base` and `response_text` from `proxy`, `free_mode`, `models_registry`, `probe` and `routes::evals` | 4, 4, 3, 3; 4, 4; 2, 1, 1 | per-provider protocol: where a provider's model list, its call endpoint and its reply shape live; one `provider_headers` instead of the two `free_mode` and `models_registry` kept, plus the inline copies in `probe` and `routes::connections` |
    | `headers` (L1) | `session_id_of` and the session-header parsing `opencode_session` shares with it, from `proxy` | 2: `proxy`, `context_analytics`; 2: `provider_catalog` | a header accessor and its validation rule, used by a recorder, the pipeline and the catalog |
 
    `models_registry` keeps what is derived from rows and the catalog it maintains
@@ -454,10 +455,12 @@ need, and the work moves to the module that owns it.
    `routes/system_logs.rs:39`, `routes/updates.rs:57`, `updates.rs:181`); three of them write
    `system_logs`, update-state or update-channel keys that the doctor does not read, so
    remembering the wake at each of them would be wrong as well as error-prone, and one site
-   is left. A settings revision watch is therefore **not** proposed. Once round B moves the
-   call site and round C deletes the one in `settings.rs:620`, nothing at or below L4 names
-   `doctor`: its callers are `lib.rs` (spawn and wiring), `routes::doctor` and
-   `routes::usage` (dismissal fingerprints), all above it.
+   is left. A settings revision watch is therefore **not** proposed. Tie 45 belongs wholly to
+   round C, which moves the wake to `routes::settings::save` and deletes the one in
+   `settings.rs:620`; until then that call stays, and it is the only upward edge left in the
+   `doctor -> proxy -> settings` circle. After round C nothing at or below L4 names `doctor`:
+   its callers are `lib.rs` (spawn and wiring), `routes::doctor` and `routes::usage`
+   (dismissal fingerprints), all above it.
 7. **Proposals from the first draft that do not survive review.**
    - **`json` module — dropped.** `str_field`, `query_param` and `percent_decode` already
      live in `routes::mod` (`routes/mod.rs:70,78,85`) after `e8b4409`; their users are route
@@ -491,7 +494,7 @@ need, and the work moves to the module that owns it.
 | 2 | `combo_meta -> provider_catalog : default_code` | Keep (catalog is below `combo_meta`). |
 | 3 | `combo_meta -> state : AppState, self` | Keep: the root is below the service. |
 | 4 | `context_analytics -> proxy : session_id_of` | Move to `headers`; `context_analytics` is a recorder used by `proxy`, so it may not import it. |
-| 5 | `context_analytics -> state : AppState, self` | Keep (root below recorder). |
+| 5 | `context_analytics -> state : AppState, self` | Keep: the recorder is a service above the root, and it only reads the graph it is handed (it aggregates context snapshots for `routes::usage` and `doctor`). |
 | 6 | `doctor -> routes : self` | Move: `gateway_chat` goes to `proxy`; `response_text` goes to `provider_catalog` beside the endpoint and model-list protocol, because `probe` and `routes::evals` read the same reply and `probe` sits below the pipeline; the context-waste aggregate goes to `context_analytics`. All three are below `doctor`, which sits at L6. The aggregate takes the price lookup as a parameter, so the recorder does not reach up into `models_registry`. |
 | 7 | `doctor -> settings : CapabilityDefault, self` | Keep (policy below service). |
 | 8 | `doctor -> state : AppState, self` | Keep (root below service). |
@@ -518,7 +521,7 @@ need, and the work moves to the module that owns it.
 | 47 | `settings -> state : AppState, self` | Move: settings takes `&SettingsStore` (data dir plus KV store), which is the data it actually needs. |
 | 48 | `state -> metrics : Stage::Input, guardrail_blocked` | Keep (sink). |
 | 49 | `state -> probe : nudge_liveness_probe` | Move to the reload trigger in `main.rs:548`; the reload is one place and the follow-up is one call. |
-| 50 | `state -> provider_catalog : ProviderCatalog` | Keep (the root holds the catalog by value). |
+| 50 | `state -> provider_catalog : ProviderCatalog` | Keep: the root holds the catalog by value, and the catalog sits below the root (L2) once its `impl AppState` block moves home. |
 | 51 | `state -> proxy : max_body_bytes` | Delete: `max_request_bytes` has no caller and `proxy` already enforces its own ceiling. |
 | 52 | `state -> redis_coord : RedisCoord, RedisLockGuard, RedisSlotGuard` | Keep (coordination below the root). |
 | 53 | `state -> routes : current_user` | Move `current_user` to `auth`, taking `&Auth` and `&Store`; the root may not name the route tree. |
@@ -558,14 +561,16 @@ inside a round touch disjoint files.
 **Round B — the root, request identity, and the remaining vocabulary** (after A).
 Files: `src/state.rs`, `src/limits.rs` (new), `src/redis_coord.rs`, `src/auth.rs`,
 `src/maintenance.rs` (new), `src/main.rs`, `src/lib.rs`, `src/proxy.rs` (the dead ceiling
-plus `state.max_request_bytes()` at the four `read_body` sites), `src/provider_catalog.rs`
-(the accessor block leaves), `src/metrics.rs`, `src/routes/metrics.rs`, `src/routes/mod.rs`,
-`src/routes/auth.rs`, `src/routes/keys.rs`, `src/routes/model_presets.rs`,
+only: `max_body_bytes` and its `AppState::max_request_bytes` caller are deleted, and `proxy`
+keeps enforcing `MAX_BODY_BYTES` itself), `src/provider_catalog.rs` (the accessor block
+leaves), `src/routes/auth.rs`, `src/routes/keys.rs`, `src/routes/model_presets.rs`,
 `src/routes/teams.rs`, `src/routes/connections.rs`, `src/routes/settings.rs`,
 `tests/ha_postgres_redis.rs`.
-Moves: ties 22, 32, 45 (the `doctor::wake` call site only — `settings.rs:620` stays until C),
-49, 51, 53, 54. Round B closes the 17-module cycle: the only upward edges left are the three
-into `settings`' neighbours, and none of them has a reverse, so no cycle remains.
+Moves: ties 22, 32, 49, 51 (a delete, not a move: the accessor has no caller), 53, 54. Tie 45
+belongs wholly to Round C, so B adds no wake call. Round B closes the 17-module cycle around
+the root: `state`, `redis_coord` and `provider_catalog` are no longer members of it. What
+`deslop-please` still reports is the three-module `doctor -> proxy -> settings` circle, whose
+only upward edge is tie 45 (`settings -> doctor : wake`); Round C removes it.
 
 **Round C — after policy-core lands (touches the files another branch holds).**
 Files: `src/settings.rs`, `src/guardrail.rs`, `src/routes/settings.rs`, `src/state.rs`,

@@ -161,7 +161,9 @@ pub async fn create(
                 ))
             }
         },
-        None => super::auth::current_user(&state, &headers)
+        None => state
+            .auth
+            .current_user(&state.store, &headers)
             .await
             .map(|user| user.id),
     };

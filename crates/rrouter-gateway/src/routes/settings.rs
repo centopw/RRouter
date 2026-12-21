@@ -65,7 +65,7 @@ pub async fn sweep_now(
     headers: HeaderMap,
     peer: crate::auth::Peer,
 ) -> Response {
-    let report = state.retention_sweep().await;
+    let report = crate::maintenance::retention_sweep(&state).await;
     let actor = super::auth::actor(&state, &headers).await;
     super::auth::audit(
         &state,

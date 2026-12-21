@@ -13,7 +13,7 @@ use tokio::sync::mpsc;
 use uuid::Uuid;
 
 use crate::config::RedisFailurePolicy;
-use crate::state::{Cap, WindowSnapshot};
+use crate::limits::{Cap, WindowSnapshot};
 
 const WINDOW_MS: i64 = 60_000;
 const LOCK_RELEASE_LUA: &str = r#"

@@ -10,7 +10,6 @@ use rrouter_store::{BudgetWindow, Team, TeamPatch, TeamRole};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::auth::current_user;
 use super::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
@@ -43,7 +42,7 @@ async fn reader_team_rows(
     state: &AppState,
     headers: &HeaderMap,
 ) -> Result<Option<Vec<Team>>, Box<Response>> {
-    let Some(user) = current_user(state, headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, headers).await else {
         return Ok(None);
     };
     if user.is_admin() {
@@ -132,7 +131,7 @@ pub(crate) async fn team_authority(
     headers: &HeaderMap,
     team_id: Uuid,
 ) -> Result<TeamCaller, Box<Response>> {
-    let Some(user) = current_user(state, headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, headers).await else {
         return Ok(TeamCaller {
             authority: TeamAuthority::Admin,
             user: None,

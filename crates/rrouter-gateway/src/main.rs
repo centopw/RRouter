@@ -547,6 +547,9 @@ fn spawn_config_reload(state: Arc<AppState>, log: LogReload, writer: NonBlocking
             };
             match state.reload_from_file(std::path::Path::new(path)) {
                 Ok(outcome) => {
+                    if outcome.applied {
+                        rrouter_gateway::probe::nudge_liveness_probe();
+                    }
                     if outcome
                         .changed_fields()
                         .any(|field| field == "log_filter" || field == "log_format")
@@ -750,7 +753,7 @@ async fn serve(
         ),
     }
 
-    state.spawn_retention();
+    rrouter_gateway::maintenance::spawn_retention(&state);
 
     let liveness = {
         let probe_state = Arc::clone(&state);

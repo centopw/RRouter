@@ -246,7 +246,9 @@ pub async fn create(
         Ok(team) => team,
         Err(e) => return admin_error(&e),
     };
-    let owner_user_id = super::auth::current_user(&state, &headers)
+    let owner_user_id = state
+        .auth
+        .current_user(&state.store, &headers)
         .await
         .map(|user| user.id);
     match state

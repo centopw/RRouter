@@ -8,7 +8,7 @@ use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::Response;
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use rrouter_store::{hash_secret, random_setup_code, random_token};
+use rrouter_store::{hash_secret, random_setup_code, random_token, Store, User};
 use serde::{Deserialize, Serialize};
 
 pub const SESSION_COOKIE: &str = "rrouter_session";
@@ -139,6 +139,36 @@ impl Auth {
             .unwrap_or_else(|e| e.into_inner())
             .remove(key);
     }
+
+    pub fn session_token(&self, headers: &HeaderMap) -> Option<String> {
+        let raw = headers.get(COOKIE)?.to_str().ok()?;
+        for part in raw.split(';') {
+            let part = part.trim();
+            if let Some(value) = part.strip_prefix(&format!("{SESSION_COOKIE}=")) {
+                let value = value.trim();
+                if !value.is_empty() {
+                    return Some(value.to_string());
+                }
+            }
+        }
+        None
+    }
+
+    pub fn current_session_id(&self, headers: &HeaderMap) -> Option<String> {
+        let token = self.session_token(headers)?;
+        self.verify_session(&token).map(|claims| claims.sid)
+    }
+
+    pub async fn current_user(&self, store: &Store, headers: &HeaderMap) -> Option<User> {
+        let token = self.session_token(headers)?;
+        let claims = self.verify_session(&token)?;
+        let user = store
+            .session_user(&claims.sid, crate::now_unix())
+            .await
+            .ok()
+            .flatten()?;
+        (user.id.to_string() == claims.sub).then_some(user)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -253,20 +283,6 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Peer {
                 .map(|info| info.0),
         ))
     }
-}
-
-pub fn session_token(headers: &HeaderMap) -> Option<String> {
-    let raw = headers.get(COOKIE)?.to_str().ok()?;
-    for part in raw.split(';') {
-        let part = part.trim();
-        if let Some(value) = part.strip_prefix(&format!("{SESSION_COOKIE}=")) {
-            let value = value.trim();
-            if !value.is_empty() {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
 }
 
 pub fn session_key(token: &str) -> String {
@@ -437,6 +453,8 @@ mod tests {
     #[test]
     fn cookie_round_trip() {
         use axum::body::Body;
+        let dir = TempDir::new("cookie");
+        let auth = Auth::load(&dir, true);
         let mut resp = Response::new(Body::empty());
         set_session_cookie(&mut resp, "tok", true, true);
         let header = resp
@@ -455,7 +473,7 @@ mod tests {
             COOKIE,
             HeaderValue::from_static("a=1; rrouter_session=tok; b=2"),
         );
-        assert_eq!(session_token(&headers).as_deref(), Some("tok"));
+        assert_eq!(auth.session_token(&headers).as_deref(), Some("tok"));
         assert!(!csrf_ok(&headers));
         headers.insert("x-rrouter-csrf", HeaderValue::from_static("1"));
         assert!(csrf_ok(&headers));

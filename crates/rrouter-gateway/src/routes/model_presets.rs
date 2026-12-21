@@ -9,7 +9,7 @@ use rrouter_store::{LayoutDocument, ModelPreset, PresetUpdateOutcome};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::auth::{actor, audit, current_user};
+use super::auth::{actor, audit};
 use super::{admin_error, body_json, ok_json, str_field};
 use crate::state::AppState;
 
@@ -116,7 +116,7 @@ fn layout_field(value: &Value) -> Result<LayoutDocument, Box<Response>> {
 }
 
 pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let user = current_user(&state, &headers).await;
+    let user = state.auth.current_user(&state.store, &headers).await;
     super::provider_refs::prune_preset_rows(&state, None).await;
     let presets = match state.store.list_model_presets().await {
         Ok(presets) => presets,
@@ -151,7 +151,7 @@ pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
 }
 
 pub async fn active(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let user = current_user(&state, &headers).await;
+    let user = state.auth.current_user(&state.store, &headers).await;
     super::provider_refs::prune_preset_rows(&state, None).await;
     match state
         .store
@@ -373,7 +373,7 @@ pub async fn activate(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let Some(user) = current_user(&state, &headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, &headers).await else {
         return match state.store.active_model_preset(None).await {
             Ok(preset) => ok_json(json!({
                 "active_id": preset.id.to_string(),

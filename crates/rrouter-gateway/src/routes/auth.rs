@@ -14,8 +14,8 @@ use serde_json::{json, Value};
 
 use super::{admin_error, body_json, ok_json};
 use crate::auth::{
-    self, clear_session_cookie, csrf_ok, is_secure, session_key, session_token, set_session_cookie,
-    REMEMBER_SECS, SESSION_SECS,
+    self, clear_session_cookie, csrf_ok, is_secure, session_key, set_session_cookie, REMEMBER_SECS,
+    SESSION_SECS,
 };
 use crate::state::AppState;
 
@@ -59,7 +59,7 @@ pub(crate) async fn audit(
 }
 
 pub(crate) async fn actor(state: &AppState, headers: &HeaderMap) -> String {
-    if let Some(token) = session_token(headers) {
+    if let Some(token) = state.auth.session_token(headers) {
         if let Some(claims) = state.auth.verify_session(&token) {
             if let Ok(Some(user)) = state
                 .store
@@ -120,27 +120,10 @@ fn email_problem(email: &str) -> Option<&'static str> {
     None
 }
 
-pub fn current_session_id(state: &AppState, headers: &HeaderMap) -> Option<String> {
-    let token = session_token(headers)?;
-    state.auth.verify_session(&token).map(|claims| claims.sid)
-}
-
-pub async fn current_user(state: &AppState, headers: &HeaderMap) -> Option<User> {
-    let token = session_token(headers)?;
-    let claims = state.auth.verify_session(&token)?;
-    let user = state
-        .store
-        .session_user(&claims.sid, crate::now_unix())
-        .await
-        .ok()
-        .flatten()?;
-    (user.id.to_string() == claims.sub).then_some(user)
-}
-
 pub async fn state(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let initialized = state.store.users_exist().await.unwrap_or(true);
     let user = if initialized {
-        current_user(&state, &headers).await
+        state.auth.current_user(&state.store, &headers).await
     } else {
         None
     };
@@ -469,14 +452,14 @@ async fn stored_hash(state: &AppState, user: &User) -> Option<String> {
 }
 
 pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
-    let Some(user) = current_user(&state, &headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, &headers).await else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
             "sign in to continue",
         );
     };
-    let current = current_session_id(&state, &headers).unwrap_or_default();
+    let current = state.auth.current_session_id(&headers).unwrap_or_default();
     let sessions = match state.store.sessions_for_user(user.id).await {
         Ok(rows) => rows,
         Err(e) => return admin_error(&e),
@@ -504,7 +487,7 @@ pub async fn update_me(
     peer: crate::auth::Peer,
     body: Body,
 ) -> Response {
-    let Some(user) = current_user(&state, &headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, &headers).await else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
@@ -605,14 +588,14 @@ pub async fn revoke_session(
     peer: crate::auth::Peer,
     axum::extract::Path(id): axum::extract::Path<String>,
 ) -> Response {
-    let Some(user) = current_user(&state, &headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, &headers).await else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
             "sign in to continue",
         );
     };
-    let current = current_session_id(&state, &headers).unwrap_or_default();
+    let current = state.auth.current_session_id(&headers).unwrap_or_default();
     let sessions = match state.store.sessions_for_user(user.id).await {
         Ok(rows) => rows,
         Err(e) => return admin_error(&e),
@@ -663,14 +646,14 @@ pub async fn revoke_other_sessions(
     headers: HeaderMap,
     peer: crate::auth::Peer,
 ) -> Response {
-    let Some(user) = current_user(&state, &headers).await else {
+    let Some(user) = state.auth.current_user(&state.store, &headers).await else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
             "sign in to continue",
         );
     };
-    let Some(sid) = current_session_id(&state, &headers) else {
+    let Some(sid) = state.auth.current_session_id(&headers) else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
@@ -701,7 +684,7 @@ pub async fn refresh(State(state): State<Arc<AppState>>, headers: HeaderMap) -> 
             "the x-rrouter-csrf header is required",
         );
     }
-    let Some(token) = session_token(&headers) else {
+    let Some(token) = state.auth.session_token(&headers) else {
         return fail(
             StatusCode::UNAUTHORIZED,
             "sign_in_required",
@@ -773,8 +756,8 @@ pub async fn logout(
     headers: HeaderMap,
     peer: crate::auth::Peer,
 ) -> Response {
-    if let Some(sid) = current_session_id(&state, &headers) {
-        let user = current_user(&state, &headers).await;
+    if let Some(sid) = state.auth.current_session_id(&headers) {
+        let user = state.auth.current_user(&state.store, &headers).await;
         if let Err(e) = state.store.delete_session(&sid).await {
             return admin_error(&e);
         }

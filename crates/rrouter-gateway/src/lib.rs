@@ -13,7 +13,9 @@ pub mod events;
 pub mod free_mode;
 pub mod guardrail;
 pub mod headers;
+pub mod limits;
 pub mod logging;
+pub mod maintenance;
 pub mod metrics;
 pub mod model_shapes;
 pub mod models_registry;
@@ -522,7 +524,7 @@ async fn require_admin(
     req: Request,
     next: Next,
 ) -> Response {
-    let facts = probe(&req);
+    let facts = probe(&state, &req);
     match access(&state, &facts).await {
         Ok(Access::Admin) => next.run(req).await,
         Ok(Access::Reader) => admin_forbidden(
@@ -539,7 +541,7 @@ async fn require_reader(
     req: Request,
     next: Next,
 ) -> Response {
-    let facts = probe(&req);
+    let facts = probe(&state, &req);
     match access(&state, &facts).await {
         Ok(_) if facts.safe_method => next.run(req).await,
         Ok(_) => admin_forbidden(
@@ -556,7 +558,7 @@ async fn require_team_admin(
     req: Request,
     next: Next,
 ) -> Response {
-    let facts = probe(&req);
+    let facts = probe(&state, &req);
     match access(&state, &facts).await {
         Ok(Access::Admin) => next.run(req).await,
         Ok(Access::Reader) => {
@@ -574,7 +576,7 @@ async fn require_team_admin(
                     "this account cannot manage that team",
                 );
             };
-            let Some(user) = routes::auth::current_user(&state, req.headers()).await else {
+            let Some(user) = state.auth.current_user(&state.store, req.headers()).await else {
                 return admin_forbidden(
                     facts.dialect,
                     "role_required",
@@ -621,7 +623,7 @@ struct Probe {
     loopback: bool,
 }
 
-fn probe(req: &Request) -> Probe {
+fn probe(state: &AppState, req: &Request) -> Probe {
     Probe {
         dialect: state::dialect_of(req.uri()),
         safe_method: matches!(
@@ -629,7 +631,7 @@ fn probe(req: &Request) -> Probe {
             &axum::http::Method::GET | &axum::http::Method::HEAD | &axum::http::Method::OPTIONS
         ),
         presented: admin_credential(req.headers()),
-        session: auth::session_token(req.headers()),
+        session: state.auth.session_token(req.headers()),
         csrf: auth::csrf_ok(req.headers()),
         loopback: req
             .extensions()

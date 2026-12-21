@@ -535,61 +535,6 @@ impl ProviderCatalog {
     }
 }
 
-impl crate::state::AppState {
-    pub fn provider_spec(&self, provider: &str) -> Option<&'static ProviderSpec> {
-        self.providers.read().ok()?.spec(provider)
-    }
-
-    pub fn provider_code(&self, provider: &str) -> String {
-        self.providers
-            .read()
-            .map(|catalog| catalog.code(provider))
-            .unwrap_or_else(|_| provider.to_string())
-    }
-
-    pub fn provider_currency(&self, provider: &str) -> (String, f64) {
-        self.providers
-            .read()
-            .ok()
-            .and_then(|catalog| {
-                catalog
-                    .profile(provider)
-                    .map(|p| (p.currency.clone(), p.usd_rate))
-            })
-            .unwrap_or_else(|| ("USD".to_string(), 1.0))
-    }
-
-    pub fn provider_by_ref(&self, segment: &str) -> Option<String> {
-        self.providers.read().ok()?.provider_for(segment)
-    }
-
-    pub fn provider_dialect(&self, provider: &str) -> Option<Dialect> {
-        self.providers.read().ok()?.dialect(provider)
-    }
-
-    pub fn custom_base_url(&self, provider: &str) -> Option<String> {
-        self.providers
-            .read()
-            .ok()?
-            .custom_base_url(provider)
-            .map(str::to_string)
-    }
-
-    pub fn provider_is_custom(&self, provider: &str) -> bool {
-        self.providers
-            .read()
-            .is_ok_and(|catalog| catalog.is_custom(provider))
-    }
-
-    pub async fn reload_providers(&self) -> rrouter_core::Result<()> {
-        let next = ProviderCatalog::load(self.store.as_ref()).await?;
-        if let Ok(mut current) = self.providers.write() {
-            *current = next;
-        }
-        Ok(())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
