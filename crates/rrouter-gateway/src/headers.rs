@@ -45,6 +45,26 @@ fn attribution_value(headers: &HeaderMap, name: &str) -> Option<String> {
     Some(value.to_string())
 }
 
+const MAX_SESSION_CHARS: usize = 256;
+
+pub(crate) fn session_value(headers: Option<&HeaderMap>, name: &str) -> Option<String> {
+    let value = headers?.get(name)?.to_str().ok()?.trim();
+    if value.is_empty() || value.len() > MAX_SESSION_CHARS {
+        return None;
+    }
+    Some(value.to_string())
+}
+
+pub(crate) fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
+    const NAMES: [&str; 4] = [
+        "x-opencode-session",
+        "x-session-id",
+        "x-claude-code-session-id",
+        "session-id",
+    ];
+    NAMES.iter().find_map(|name| session_value(headers, name))
+}
+
 pub const CSP: &str = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
 img-src 'self' data: https:; font-src 'self' data:; connect-src 'self'; \
 frame-src 'self' https:; frame-ancestors 'none'; base-uri 'self'; form-action 'self'";

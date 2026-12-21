@@ -368,7 +368,7 @@ where
         });
         match chat(body).await {
             Ok(value) => {
-                let answer = response_text(&value).unwrap_or_default();
+                let answer = crate::provider_catalog::response_text(&value).unwrap_or_default();
                 depths.push(json!({ "depth": depth, "found": answer.contains(&needle) }));
             }
             Err(message) => {
@@ -487,7 +487,7 @@ where
     });
     match chat(body).await {
         Ok(value) => {
-            let answer = response_text(&value).unwrap_or_default();
+            let answer = crate::provider_catalog::response_text(&value).unwrap_or_default();
             let passed = answer.to_ascii_lowercase().contains("red");
             ProbeResult {
                 kind: ProbeKind::Vision,
@@ -748,7 +748,7 @@ where
                 .and_then(Value::as_str)
                 .is_some_and(|text| !text.trim().is_empty());
             let supported = reasoning_tokens.is_some_and(|tokens| tokens > 0) || has_field;
-            let answer = response_text(&value).unwrap_or_default();
+            let answer = crate::provider_catalog::response_text(&value).unwrap_or_default();
 
             let passed = answer.contains("54");
             let status = if supported && passed {
@@ -842,7 +842,7 @@ where
     });
     match chat(body).await {
         Ok(value) => {
-            let text = response_text(&value).unwrap_or_default();
+            let text = crate::provider_catalog::response_text(&value).unwrap_or_default();
             match parse_structured(&text) {
                 Ok(()) => ProbeResult {
                     kind: ProbeKind::Structured,
@@ -973,27 +973,6 @@ fn usage_u32(value: &Value, field: &str) -> Option<u32> {
         .pointer(&format!("/usage/{field}"))
         .and_then(Value::as_u64)
         .map(|tokens| tokens.min(u64::from(u32::MAX)) as u32)
-}
-
-fn response_text(value: &Value) -> Option<String> {
-    let choice = value.get("choices")?.get(0)?;
-    let content = choice
-        .get("message")
-        .and_then(|message| message.get("content"));
-    match content {
-        Some(Value::String(text)) => Some(text.clone()),
-        Some(Value::Array(parts)) => Some(
-            parts
-                .iter()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join(""),
-        ),
-        _ => choice
-            .get("text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    }
 }
 
 fn looks_context_length(message: &str) -> bool {
@@ -1314,7 +1293,7 @@ async fn send_ping(
                 Dialect::GoogleCodeAssist,
             )
         }
-        None => crate::proxy::endpoint_for(
+        None => crate::provider_catalog::endpoint_for(
             spec,
             creds.base_url_override.as_deref(),
             spec.default_dialect,
@@ -1334,25 +1313,15 @@ async fn send_ping(
     };
     crate::claude_code::inject_identity(spec, &mut body);
 
-    let mut headers = axum::http::HeaderMap::new();
-    match rrouter_auth::build_headers(spec, &creds) {
-        Ok(pairs) => {
-            for (name, value) in pairs {
-                if let (Ok(name), Ok(value)) = (
-                    axum::http::header::HeaderName::from_bytes(name.as_bytes()),
-                    axum::http::HeaderValue::from_str(&value),
-                ) {
-                    headers.append(name, value);
-                }
-            }
-        }
+    let mut headers = match crate::provider_catalog::provider_headers(spec, &creds) {
+        Ok(headers) => headers,
         Err(_) => {
             return PingOutcome::Failed {
                 status: 401,
                 retry_after: None,
             }
         }
-    }
+    };
     headers.insert(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("application/json"),
@@ -1368,7 +1337,7 @@ async fn send_ping(
         );
     }
     if matches!(spec.id, "opencode" | "opencode-go") {
-        let session = crate::proxy::opencode_session(None, conn.id.as_u128() as u64);
+        let session = crate::provider_catalog::opencode_session(None, conn.id.as_u128() as u64);
         if let Ok(value) = axum::http::HeaderValue::from_str(&session) {
             headers.insert("x-opencode-session", value);
         }

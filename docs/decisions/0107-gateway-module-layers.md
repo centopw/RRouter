@@ -188,10 +188,11 @@ need, and the work moves to the module that owns it.
 
    | Layer | Modules | Owns |
    |---|---|---|
-   | L7 process | `main`, `lib`, `bin` | construction, task spawning, shutdown, the one place that wires crossings |
-   | L6 HTTP surface | `routes` | axum handlers, request parsing (`routes::mod`), provider-reference pruning (`routes::provider_refs`), team scope for handlers (`routes::teams`) |
+   | L8 process | `main`, `lib`, `bin` | construction, task spawning, shutdown, the one place that wires crossings |
+   | L7 HTTP surface | `routes` | axum handlers, request parsing (`routes::mod`), provider-reference pruning (`routes::provider_refs`), team scope for handlers (`routes::teams`) |
+   | L6 orchestration | `doctor` | one Context Doctor run: assemble the context-waste report, prepare the input, call the pipeline's internal completion, parse the reply, record findings and dismissals. It is the one caller that drives the pipeline on its own initiative, so it sits above it |
    | L5 pipeline and its stages | `proxy`, `guardrail` | one chat/embed/rerank attempt: candidates, retries, streaming, capture, recording, the internal completion entry, the external guardrail call |
-   | L4 services | `doctor`, `probe`, `updates`, `combo_meta`, `models_registry`, `provider_catalog`, `provider_usage`, `free_mode`, `maintenance` | long-running domain work, the state machines behind it, and the jobs that sweep |
+   | L4 services | `probe`, `updates`, `combo_meta`, `models_registry`, `provider_catalog`, `provider_usage`, `free_mode`, `maintenance` | long-running domain work, the state machines behind it, and the jobs that sweep |
    | L3 root | `state` | `AppState` (the wired data graph), `Caller`, admission (key/session identity checks, rate and budget counters) |
    | L2 runtime and policy | `auth`, `auth_cache`, `egress`, `settings`, `config`, `redis_coord`, `webhooks`, `metrics`, `context_analytics`, `syslog`, `telemetry` | storage and coordination, policy values, sinks, recorders |
    | L1 vocabulary | `error`, `headers`, `events`, `model_shapes`, `limits`, `guardrail::policy`, `semantic`, `redaction` | pure types and functions: no `AppState`, no I/O, no task spawning |
@@ -251,19 +252,21 @@ need, and the work moves to the module that owns it.
 
    ```mermaid
    flowchart TB
-     subgraph L7["L7 process"]
+     subgraph L8["L8 process"]
        main["main · lib · bin"]
      end
-     subgraph L6["L6 HTTP surface"]
+     subgraph L7["L7 HTTP surface"]
        routes["routes · routes::mod · provider_refs · teams"]
        routemetrics["routes::metrics"]
+     end
+     subgraph L6["L6 orchestration"]
+       doctor["doctor"]
      end
      subgraph L5["L5 pipeline"]
        proxy["proxy"]
        guardrail["guardrail"]
      end
      subgraph L4["L4 services"]
-       doctor["doctor"]
        probe["probe"]
        updates["updates"]
        combo_meta["combo_meta"]
@@ -315,6 +318,8 @@ need, and the work moves to the module that owns it.
      guardrail --> metrics
      doctor --> proxy
      doctor --> context_analytics
+     doctor --> models_registry
+     doctor --> provider_catalog
      doctor --> settings
      doctor --> state
      probe --> provider_catalog
@@ -398,8 +403,8 @@ need, and the work moves to the module that owns it.
    |---|---|---|---|
    | `limits` (new, L1) | `Cap`, `WindowSnapshot` | 2: `state`, `redis_coord` | the shapes a rate window is measured in, shared by the in-process counters and the distributed coordinator; both define "a window", neither reads the other |
    | `model_shapes` (L1) | `Cost`, `Capabilities`, `ModelItem`, `ReasoningSupport`, `FetchedModel` from `models_registry` | 3, 3, 3, 2, 3 | what a model says about itself, independent of where the rows came from |
-   | `provider_catalog` (L4) | `models_url`, `parse_models`, `can_list`, `MAX_FETCHED_IDS` from `models_registry`; `endpoint_for`, `opencode_session` from `proxy` | 4, 4, 3, 3; 4, 4 | per-provider protocol: where a provider's model list and its call endpoint live |
-   | `headers` (L1) | `session_id_of` from `proxy` | 2: `proxy`, `context_analytics` | a header accessor used by a recorder and the pipeline |
+   | `provider_catalog` (L4) | `models_url`, `parse_models`, `can_list`, `MAX_FETCHED_IDS` from `models_registry`; `endpoint_for`, `opencode_session`, `provider_headers`, `rewrite_base` and `response_text` from `proxy`, `free_mode`, `models_registry`, `probe` and `routes::evals` | 4, 4, 3, 3; 4, 4; 2, 1, 1 | per-provider protocol: where a provider's model list, its call endpoint and its reply shape live; one `provider_headers` instead of the two `free_mode` and `models_registry` kept, plus the inline copies in `probe` and `routes::connections` |
+   | `headers` (L1) | `session_id_of` and the session-header parsing `opencode_session` shares with it, from `proxy` | 2: `proxy`, `context_analytics`; 2: `provider_catalog` | a header accessor and its validation rule, used by a recorder, the pipeline and the catalog |
 
    `models_registry` keeps what is derived from rows and the catalog it maintains
    (`list`, `count`, `sync`, `PublishedEfforts`, `cost_micros_cached`,
@@ -413,9 +418,12 @@ need, and the work moves to the module that owns it.
    pipeline's internal-completion entry, so it moves into `proxy` (`proxy::gateway_chat`,
    `proxy::response_text`). Three modules use it: `routes::evals`, `routes::probes`
    (`routes/probes.rs:369`) and `doctor` (`doctor.rs:1029,1041`). `doctor` orchestrates a run
-   through the pipeline, so `doctor` sits **above** `proxy` at L4 and calls
-   `proxy::gateway_chat`; no helper trait is introduced for it (the only thing a
-   `Completer` trait would wrap is that one function). `models_registry::refresh_upstream_all`
+   through the pipeline, so `doctor` sits **above** `proxy`, in its own layer (L6
+   orchestration), and calls `proxy::gateway_chat`; keeping it in L4 services would have made
+   the call an upward edge, since the pipeline is L5. No helper trait is introduced for it
+   (the only thing a `Completer` trait would wrap is that one function); with `doctor` above
+   the pipeline, nothing below calls `doctor` once `settings::merge` stops waking it (tie 45).
+   `models_registry::refresh_upstream_all`
    (`routes/models.rs:1093`) moves in as `models_registry::refresh_all`, called by its own
    sync loop (`models_registry.rs:1346` is the caller today) and by the model routes.
    `wait_initial_fetch` and the visibility query behind `routes::models::list_models` move to
@@ -484,7 +492,7 @@ need, and the work moves to the module that owns it.
 | 3 | `combo_meta -> state : AppState, self` | Keep: the root is below the service. |
 | 4 | `context_analytics -> proxy : session_id_of` | Move to `headers`; `context_analytics` is a recorder used by `proxy`, so it may not import it. |
 | 5 | `context_analytics -> state : AppState, self` | Keep (root below recorder). |
-| 6 | `doctor -> routes : self` | Move: `gateway_chat` and `response_text` go to `proxy`, the context-waste aggregate to `context_analytics`; both are below `doctor`. |
+| 6 | `doctor -> routes : self` | Move: `gateway_chat` goes to `proxy`; `response_text` goes to `provider_catalog` beside the endpoint and model-list protocol, because `probe` and `routes::evals` read the same reply and `probe` sits below the pipeline; the context-waste aggregate goes to `context_analytics`. All three are below `doctor`, which sits at L6. The aggregate takes the price lookup as a parameter, so the recorder does not reach up into `models_registry`. |
 | 7 | `doctor -> settings : CapabilityDefault, self` | Keep (policy below service). |
 | 8 | `doctor -> state : AppState, self` | Keep (root below service). |
 | 9 | `free_mode -> models_registry : FetchedModel, self` | Move `FetchedModel` to `model_shapes` and the list protocol to `provider_catalog`; the edge disappears (`free_mode` keeps `provider_catalog`, which it already imports). |
@@ -505,7 +513,7 @@ need, and the work moves to the module that owns it.
 | 24–31 | `proxy -> context_analytics, free_mode, guardrail, metrics, models_registry, provider_usage, settings, state` | Keep: the pipeline is above all eight once the moves land. |
 | 32 | `redis_coord -> state : Cap, WindowSnapshot, self` | Move both types to `limits`; a window is vocabulary, not the root. |
 | 33–44 | `routes -> combo_meta, doctor, free_mode, models_registry, probe, provider_catalog, provider_usage, proxy, settings, state, updates, webhooks` | Keep: the HTTP surface is the top of the stack. |
-| 45 | `settings -> doctor : wake` | Move the wake to `routes::settings::save`, the one writer that changes what the doctor reads; a watch is not warranted (one relevant site of four). |
+| 45 | `settings -> doctor : wake` | Move the wake to `routes::settings::save`, the one writer that changes what the doctor reads; a watch is not warranted (one relevant site of four). `routes` sits above `doctor` (L7 to L6), so the follow-up points down and `doctor` then has no caller below it. |
 | 46 | `settings -> guardrail : Config, Mode, bounds, self` | Move the policy values to `guardrail::policy`; both the validator and the stage import it downward. |
 | 47 | `settings -> state : AppState, self` | Move: settings takes `&SettingsStore` (data dir plus KV store), which is the data it actually needs. |
 | 48 | `state -> metrics : Stage::Input, guardrail_blocked` | Keep (sink). |

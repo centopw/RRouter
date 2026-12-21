@@ -518,7 +518,7 @@ async fn probe(
                 rrouter_core::Dialect::GoogleCodeAssist,
             )
         }
-        None => crate::proxy::endpoint_for(
+        None => crate::provider_catalog::endpoint_for(
             spec,
             creds.base_url_override.as_deref(),
             spec.default_dialect,
@@ -530,15 +530,7 @@ async fn probe(
     };
     crate::claude_code::inject_identity(spec, &mut body);
 
-    let mut headers = axum::http::HeaderMap::new();
-    for (name, value) in rrouter_auth::build_headers(spec, &creds)? {
-        if let (Ok(name), Ok(value)) = (
-            axum::http::header::HeaderName::from_bytes(name.as_bytes()),
-            axum::http::HeaderValue::from_str(&value),
-        ) {
-            headers.append(name, value);
-        }
-    }
+    let mut headers = crate::provider_catalog::provider_headers(spec, &creds)?;
     headers.insert(
         axum::http::header::CONTENT_TYPE,
         axum::http::HeaderValue::from_static("application/json"),
@@ -554,7 +546,7 @@ async fn probe(
         );
     }
     if matches!(spec.id, "opencode" | "opencode-go") {
-        let session = crate::proxy::opencode_session(None, conn.id.as_u128() as u64);
+        let session = crate::provider_catalog::opencode_session(None, conn.id.as_u128() as u64);
         if let Ok(value) = axum::http::HeaderValue::from_str(&session) {
             headers.insert("x-opencode-session", value);
         }
@@ -1357,7 +1349,8 @@ mod tests {
                     .expect("upsert");
             }
 
-            let expected_session = crate::proxy::opencode_session(None, conn.id.as_u128() as u64);
+            let expected_session =
+                crate::provider_catalog::opencode_session(None, conn.id.as_u128() as u64);
             assert!(expected_session.starts_with("ses_"));
             assert_eq!(expected_session.len(), 36);
 

@@ -1,9 +1,11 @@
 use std::collections::{BTreeMap, HashMap};
 
-use rrouter_auth::ProviderSpec;
+use axum::http::{header, HeaderMap, HeaderValue};
+use rrouter_auth::{Credentials, ProviderSpec};
 use rrouter_core::Dialect;
 use rrouter_store::{ProviderProfile, Store};
 use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
 
 use crate::model_shapes::{normalize, FetchedModel};
 
@@ -305,6 +307,97 @@ fn transport_for(dialect: Dialect) -> Option<&'static ProviderSpec> {
     }
 }
 
+pub fn endpoint_for(
+    spec: &ProviderSpec,
+    override_url: Option<&str>,
+    inbound: Dialect,
+) -> (String, Dialect) {
+    let (native, dialect) = match native_url(spec, inbound) {
+        Some(url) => (url, inbound),
+        None => (spec.base_url, spec.default_dialect),
+    };
+    let url = match override_url {
+        Some(base) => rewrite_base(native, base),
+        None => native.to_string(),
+    };
+    (rrouter_auth::with_query(&url, spec), dialect)
+}
+
+fn native_url(spec: &ProviderSpec, inbound: Dialect) -> Option<&'static str> {
+    match inbound {
+        Dialect::AnthropicMessages => spec.messages_url,
+        Dialect::OpenAiResponses => spec.responses_url,
+        Dialect::OpenAiChat if spec.default_dialect == Dialect::OpenAiChat => Some(spec.base_url),
+        Dialect::OpenAiChat => None,
+        Dialect::OpenAiEmbeddings => None,
+        Dialect::GoogleCodeAssist | Dialect::QoderAgent => None,
+    }
+}
+
+pub(crate) fn rewrite_base(native: &str, override_base: &str) -> String {
+    let (Ok(native_url), Ok(over)) = (
+        reqwest::Url::parse(native),
+        reqwest::Url::parse(override_base),
+    ) else {
+        return override_base.to_string();
+    };
+    let mut out = over;
+    out.set_path(native_url.path());
+    out.to_string()
+}
+
+pub(crate) fn provider_headers(
+    spec: &ProviderSpec,
+    creds: &Credentials,
+) -> rrouter_core::Result<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in rrouter_auth::build_headers(spec, creds)? {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::from_bytes(name.as_bytes()),
+            HeaderValue::from_str(&value),
+        ) {
+            headers.append(name, value);
+        }
+    }
+    Ok(headers)
+}
+
+pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> String {
+    if let Some(value) = crate::headers::session_value(client, "x-opencode-session") {
+        return value;
+    }
+    let mut digest = Sha256::new();
+    digest.update(b"opencode-go\0rrouter\0");
+    digest.update(affinity.to_le_bytes());
+    let digest = digest.finalize();
+    let mut out = String::with_capacity(36);
+    out.push_str("ses_");
+    use std::fmt::Write;
+    for byte in &digest[..16] {
+        let _ = write!(out, "{byte:02x}");
+    }
+    out
+}
+
+pub(crate) fn response_text(value: &Value) -> Option<String> {
+    let choice = value.get("choices")?.get(0)?;
+    let content = choice.get("message").and_then(|m| m.get("content"));
+    match content {
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(Value::Array(parts)) => Some(
+            parts
+                .iter()
+                .filter_map(|part| part.get("text").and_then(Value::as_str))
+                .collect::<Vec<_>>()
+                .join(""),
+        ),
+        _ => choice
+            .get("text")
+            .and_then(Value::as_str)
+            .map(str::to_string),
+    }
+}
+
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
     let mut dash = false;
@@ -509,6 +602,79 @@ mod tests {
         assert!(can_list("openai"));
         assert!(can_list("mistral"));
         assert!(can_list("claude"));
+    }
+
+    fn spec_with_api_version() -> ProviderSpec {
+        ProviderSpec {
+            id: "acme",
+            display: "Acme AI",
+            kind: rrouter_auth::registry::ProviderKind::ApiKey,
+            base_url: "https://api.acme.ai/v1/chat/completions",
+            base_url_requires_override: false,
+            responses_url: None,
+            models_url: None,
+            messages_url: None,
+            images_url: None,
+            audio_speech_url: None,
+            audio_transcriptions_url: None,
+            audio_voices_url: None,
+            default_dialect: Dialect::OpenAiChat,
+            auth: rrouter_auth::registry::AuthStyle::Bearer,
+            extra_headers: &[],
+            auth_header: "",
+            query: &[("api-version", "2024-10-21")],
+            max_tokens_key: rrouter_translate::MaxTokensKey::MaxTokens,
+            passthrough_headers: &[],
+            default_max_tokens: None,
+            refresh: None,
+            profile_url: None,
+            login: None,
+            stream_only: false,
+        }
+    }
+
+    #[test]
+    fn endpoint_appends_a_manifest_declared_query_parameter() {
+        let (url, dialect) = endpoint_for(&spec_with_api_version(), None, Dialect::OpenAiChat);
+        assert_eq!(dialect, Dialect::OpenAiChat);
+        assert!(
+            url.ends_with("chat/completions?api-version=2024-10-21"),
+            "{url}"
+        );
+    }
+
+    #[test]
+    fn endpoint_keeps_a_query_the_connection_already_sets() {
+        let (url, _) = endpoint_for(
+            &spec_with_api_version(),
+            Some("http://127.0.0.1:9?api-version=preview"),
+            Dialect::OpenAiChat,
+        );
+        assert!(url.contains("api-version=preview"), "{url}");
+        assert_eq!(url.matches("api-version").count(), 1, "{url}");
+        assert!(
+            url.starts_with("http://127.0.0.1:9/v1/chat/completions"),
+            "{url}"
+        );
+    }
+
+    #[test]
+    fn azure_declares_no_query_parameter() {
+        let spec = rrouter_auth::get("azure").expect("azure manifest");
+        assert!(spec.query.is_empty(), "the GA surface needs no api-version");
+        let (url, _) = endpoint_for(spec, None, Dialect::OpenAiChat);
+        assert!(!url.contains("api-version"), "{url}");
+    }
+
+    #[test]
+    fn override_moves_origin_but_keeps_native_path() {
+        assert_eq!(
+            rewrite_base(
+                "https://api.openai.com/v1/chat/completions",
+                "http://127.0.0.1:9/"
+            ),
+            "http://127.0.0.1:9/v1/chat/completions"
+        );
     }
 
     #[test]

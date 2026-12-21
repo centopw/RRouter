@@ -1,9 +1,10 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::http::HeaderMap;
 use rrouter_auth::ProviderSpec;
 use rrouter_core::{Error, Result};
 use rrouter_router::catalog::ingest_providers;
@@ -428,6 +429,17 @@ pub async fn model_cost_cached(
         }
     };
     best_cost(&rows, provider)
+}
+
+pub fn cost_lookup(
+    state: &Arc<AppState>,
+) -> impl Fn(String, String) -> Pin<Box<dyn Future<Output = Option<Cost>> + Send>> + '_ {
+    move |provider, model| {
+        let state = Arc::clone(state);
+        Box::pin(
+            async move { model_cost_cached(&state.planner, &state.store, &provider, &model).await },
+        )
+    }
 }
 
 pub async fn cost_micros(
@@ -1355,7 +1367,7 @@ async fn fetch_upstream(
     if matches!(conn.provider.as_str(), "claude" | "anthropic") && !url.contains('?') {
         url.push_str("?limit=1000");
     }
-    let headers = provider_headers(spec, &creds)?;
+    let headers = provider_catalog::provider_headers(spec, &creds)?;
     let response = http
         .get(&url)
         .headers(headers)
@@ -1484,22 +1496,6 @@ async fn store_fetched(
         added,
         data: ids,
     })
-}
-
-fn provider_headers(
-    spec: &ProviderSpec,
-    creds: &rrouter_auth::Credentials,
-) -> rrouter_core::Result<HeaderMap> {
-    let mut headers = HeaderMap::new();
-    for (name, value) in rrouter_auth::build_headers(spec, creds)? {
-        if let (Ok(name), Ok(value)) = (
-            axum::http::header::HeaderName::from_bytes(name.as_bytes()),
-            axum::http::header::HeaderValue::from_str(&value),
-        ) {
-            headers.append(name, value);
-        }
-    }
-    Ok(headers)
 }
 
 fn transport_error(e: reqwest::Error) -> Error {

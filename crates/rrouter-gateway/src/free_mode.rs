@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use rrouter_auth::{AuthStyle, Credentials, ProviderSpec};
+use rrouter_auth::{AuthStyle, Credentials};
 use rrouter_core::Error;
 use rrouter_router::free_mode::{
     supports_anonymous_free, ANONYMOUS_CONNECTION, SOURCE_PUBLIC_CATALOG,
@@ -1015,7 +1015,7 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
         (None, Some(explicit)) => explicit.to_string(),
         (None, None) => provider_catalog::models_url(base),
     };
-    let headers = provider_headers(spec, &creds)?;
+    let headers = provider_catalog::provider_headers(spec, &creds).map_err(|e| e.to_string())?;
     let response = egress(state, &creds)?
         .get(&url)
         .headers(headers)
@@ -1042,22 +1042,6 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
         .await
         .map_err(|error| format!("unreadable model list: {error}"))?;
     Ok(provider_catalog::parse_models(&body))
-}
-
-fn provider_headers(
-    spec: &ProviderSpec,
-    creds: &Credentials,
-) -> Result<axum::http::HeaderMap, String> {
-    let mut headers = axum::http::HeaderMap::new();
-    for (name, value) in rrouter_auth::build_headers(spec, creds).map_err(|e| e.to_string())? {
-        if let (Ok(name), Ok(value)) = (
-            axum::http::header::HeaderName::from_bytes(name.as_bytes()),
-            axum::http::header::HeaderValue::from_str(&value),
-        ) {
-            headers.append(name, value);
-        }
-    }
-    Ok(headers)
 }
 
 fn scrub(text: &str, creds: &Credentials) -> String {
@@ -2453,9 +2437,9 @@ async fn run_single_probe(
                     };
                 }
             };
-            let headers = match provider_headers(spec, &creds) {
+            let headers = match provider_catalog::provider_headers(spec, &creds) {
                 Ok(h) => h,
-                Err(msg) => {
+                Err(error) => {
                     return SingleProbeResponse {
                         provider: target.provider.clone(),
                         model: target.model.clone(),
@@ -2464,7 +2448,7 @@ async fn run_single_probe(
                             ok: false,
                             status: 401,
                             latency_ms: 0,
-                            message: Some(msg),
+                            message: Some(error.to_string()),
                             needs_key: true,
                             at,
                         },
@@ -2472,7 +2456,8 @@ async fn run_single_probe(
                 }
             };
             let url = if let Some(over) = creds.base_url_override.as_deref() {
-                crate::proxy::endpoint_for(spec, Some(over), rrouter_core::Dialect::OpenAiChat).0
+                provider_catalog::endpoint_for(spec, Some(over), rrouter_core::Dialect::OpenAiChat)
+                    .0
             } else if !target.endpoint.is_empty() {
                 target.endpoint.clone()
             } else {
@@ -2518,7 +2503,7 @@ async fn run_single_probe(
             "rrouter-free-mode/1.0",
         ));
     if matches!(target.provider.as_str(), "opencode" | "opencode-go") {
-        let session = crate::proxy::opencode_session(None, 0xF4EE_0001);
+        let session = provider_catalog::opencode_session(None, 0xF4EE_0001);
         if let Ok(val) = axum::http::HeaderValue::from_str(&session) {
             headers.insert("x-opencode-session", val);
         }

@@ -8,8 +8,10 @@ use sha2::{Digest, Sha256};
 use tokio::sync::Notify;
 use uuid::Uuid;
 
-use crate::routes::evals;
-use crate::routes::usage;
+use crate::context_analytics;
+use crate::models_registry;
+use crate::provider_catalog;
+use crate::proxy;
 use crate::settings::{self, CapabilityDefault};
 use crate::state::AppState;
 
@@ -779,7 +781,49 @@ async fn build_input(
 pub(crate) async fn current_waste(state: &Arc<AppState>) -> rrouter_core::Result<Value> {
     let now = crate::now_unix();
     let since = now.saturating_sub(WINDOW_HOURS.saturating_mul(3600));
-    usage::context_waste_body(state, WINDOW_HOURS, since, None, None, None).await
+    let mut report = context_analytics::context_waste(
+        state,
+        context_analytics::WasteQuery {
+            hours: WINDOW_HOURS,
+            since,
+            teams: None,
+            key_id: None,
+            client: None,
+            context_mode: settings::context_mode(),
+        },
+        models_registry::cost_lookup(state),
+    )
+    .await?;
+    annotate_findings(state, &mut report).await?;
+    Ok(report)
+}
+
+pub(crate) async fn annotate_findings(
+    state: &AppState,
+    report: &mut Value,
+) -> rrouter_core::Result<()> {
+    let Some(findings) = report.get_mut("findings").and_then(Value::as_array_mut) else {
+        return Ok(());
+    };
+    let dismissals: HashMap<String, DoctorDismissal> = state
+        .store
+        .doctor_dismissals()
+        .await?
+        .into_iter()
+        .map(|row| (row.fingerprint.clone(), row))
+        .collect();
+    for finding in findings.iter_mut() {
+        let fingerprint = finding_fingerprint(finding);
+        let tokens = finding.get("tokens").and_then(Value::as_u64).unwrap_or(0);
+        let dismissed = dismissals
+            .get(&fingerprint)
+            .is_some_and(|entry| dismissal_hides(entry, tokens));
+        if let Some(object) = finding.as_object_mut() {
+            object.insert("fingerprint".to_string(), Value::String(fingerprint));
+            object.insert("dismissed".to_string(), Value::Bool(dismissed));
+        }
+    }
+    Ok(())
 }
 
 pub(crate) async fn prepare_run(state: &Arc<AppState>) -> Result<PreparedRun, String> {
@@ -1026,7 +1070,7 @@ async fn call_model(state: &Arc<AppState>, model: &str, input: &Value) -> ModelC
             {"role": "user", "content": input_text}
         ]
     });
-    let value = match evals::gateway_chat(state, body, Some(&key), RUN_TIMEOUT, &CALL_HEADERS).await
+    let value = match proxy::gateway_chat(state, body, Some(&key), RUN_TIMEOUT, &CALL_HEADERS).await
     {
         Ok(value) => value,
         Err(e) => {
@@ -1038,7 +1082,7 @@ async fn call_model(state: &Arc<AppState>, model: &str, input: &Value) -> ModelC
         }
     };
     let (input_tokens, output_tokens) = response_usage(&value);
-    let reply = match evals::response_text(&value) {
+    let reply = match provider_catalog::response_text(&value) {
         Some(text) => {
             parse_llm_reply(&text).map_err(|e| capped_error(format!("model reply invalid: {e}")))
         }

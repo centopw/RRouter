@@ -18,7 +18,6 @@ use rrouter_core::{
 use rrouter_router::{Candidate, Plan, PlanRequest, ProviderPolicy};
 use rrouter_store::{AttemptRecord, Guardrails, UsageRecord};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use tracing::Instrument;
 use uuid::Uuid;
 
@@ -623,6 +622,55 @@ async fn take_slot(
     }
 }
 
+const MAX_INTERNAL_REPLY_BODY: usize = 64 * 1024;
+
+pub(crate) async fn gateway_chat(
+    state: &Arc<AppState>,
+    body: Value,
+    api_key: Option<&str>,
+    timeout: Duration,
+    headers: &[(&str, &str)],
+) -> std::result::Result<Value, String> {
+    let mut builder = Request::builder()
+        .method("POST")
+        .uri("/v1/chat/completions")
+        .header("content-type", "application/json");
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    if let Some(key) = api_key {
+        builder = builder.header("authorization", format!("Bearer {key}"));
+    }
+    let mut request = builder
+        .body(Body::from(body.to_string()))
+        .map_err(|_| "could not build the request".to_string())?;
+    if api_key.is_none() {
+        request.extensions_mut().insert(crate::state::InternalCall);
+    }
+    let (status, bytes) = tokio::time::timeout(timeout, async move {
+        let response = proxy(State(Arc::clone(state)), request).await;
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), MAX_INTERNAL_REPLY_BODY)
+            .await
+            .unwrap_or_default();
+        (status, bytes)
+    })
+    .await
+    .map_err(|_| format!("timed out after {}s", timeout.as_secs()))?;
+    let raw = String::from_utf8_lossy(&bytes).to_string();
+    let value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
+    if !status.is_success() {
+        let message = value
+            .get("error")
+            .and_then(|error| error.get("message").or(Some(error)))
+            .and_then(Value::as_str)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("gateway answered {status}"));
+        return Err(message);
+    }
+    Ok(value)
+}
+
 pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response {
     let inbound = dialect_of(req.uri());
     let (parts, body) = req.into_parts();
@@ -976,7 +1024,7 @@ async fn send_special(
         )));
     }
     let url = match creds.base_url_override.as_deref() {
-        Some(base) => rewrite_base(&kind.url(native), base),
+        Some(base) => crate::provider_catalog::rewrite_base(&kind.url(native), base),
         None => kind.url(native),
     };
     let url = rrouter_auth::with_query(&url, spec);
@@ -1387,7 +1435,7 @@ async fn prepare_pass(
     }
     let http = state.http_for(&creds)?;
     let url = match creds.base_url_override.as_deref() {
-        Some(base) => rewrite_base(native, base),
+        Some(base) => crate::provider_catalog::rewrite_base(native, base),
         None => native.to_string(),
     };
     let mut headers = outbound_headers(spec, &creds, Some(client))?;
@@ -1937,7 +1985,7 @@ async fn try_free_fallback(
             budget_hold: None,
         };
         if let Some(guardrails) = caller.output_guardrails() {
-            guard_output(state, guardrails, &response_text(&resp), &recorded)?;
+            guard_output(state, guardrails, &reply_text(&resp), &recorded)?;
         }
         if redact_pii {
             let report = crate::redaction::redact_chat_response(&mut resp);
@@ -2144,7 +2192,7 @@ async fn handle(
                     model: model.clone(),
                     dialect: inbound,
                     client: crate::context_analytics::client_label(Some(headers)).to_string(),
-                    explicit_session: session_id_of(Some(headers)),
+                    explicit_session: crate::headers::session_id_of(Some(headers)),
                 },
             );
         }
@@ -2616,7 +2664,7 @@ async fn handle(
                 budget_hold: trace.take_budget_hold(),
             };
             if let Some(policy) = caller.output_guardrails() {
-                guard_output(state, policy, &response_text(&assembled), &recorded)?;
+                guard_output(state, policy, &reply_text(&assembled), &recorded)?;
             }
             if redact_pii {
                 let report = crate::redaction::redact_chat_response(&mut assembled);
@@ -3004,7 +3052,7 @@ async fn complete_planned(
             budget_hold: trace.take_budget_hold(),
         };
         if let Some(policy) = guardrails {
-            guard_output(state, policy, &response_text(&resp), &recorded)?;
+            guard_output(state, policy, &reply_text(&resp), &recorded)?;
         }
         if let Some(cfg) = post_guard {
             let call = crate::guardrail::Call {
@@ -3065,7 +3113,7 @@ async fn complete_planned(
         budget_hold: trace.take_budget_hold(),
     };
     if let Some(policy) = guardrails {
-        guard_output(state, policy, &response_text(&assembled), &recorded)?;
+        guard_output(state, policy, &reply_text(&assembled), &recorded)?;
     }
     if let Some(cfg) = post_guard {
         let call = crate::guardrail::Call {
@@ -3523,53 +3571,6 @@ fn egress_target(url: &str) -> Option<String> {
     None
 }
 
-pub fn endpoint_for(
-    spec: &ProviderSpec,
-    override_url: Option<&str>,
-    inbound: Dialect,
-) -> (String, Dialect) {
-    endpoint(spec, override_url, inbound)
-}
-
-fn native_url(spec: &ProviderSpec, inbound: Dialect) -> Option<&'static str> {
-    match inbound {
-        Dialect::AnthropicMessages => spec.messages_url,
-        Dialect::OpenAiResponses => spec.responses_url,
-        Dialect::OpenAiChat if spec.default_dialect == Dialect::OpenAiChat => Some(spec.base_url),
-        Dialect::OpenAiChat => None,
-        Dialect::OpenAiEmbeddings => None,
-        Dialect::GoogleCodeAssist | Dialect::QoderAgent => None,
-    }
-}
-
-fn endpoint(
-    spec: &ProviderSpec,
-    override_url: Option<&str>,
-    inbound: Dialect,
-) -> (String, Dialect) {
-    let (native, dialect) = match native_url(spec, inbound) {
-        Some(url) => (url, inbound),
-        None => (spec.base_url, spec.default_dialect),
-    };
-    let url = match override_url {
-        Some(base) => rewrite_base(native, base),
-        None => native.to_string(),
-    };
-    (rrouter_auth::with_query(&url, spec), dialect)
-}
-
-fn rewrite_base(native: &str, override_base: &str) -> String {
-    let (Ok(native_url), Ok(over)) = (
-        reqwest::Url::parse(native),
-        reqwest::Url::parse(override_base),
-    ) else {
-        return override_base.to_string();
-    };
-    let mut out = over;
-    out.set_path(native_url.path());
-    out.to_string()
-}
-
 fn outbound_headers(
     spec: &ProviderSpec,
     creds: &Credentials,
@@ -3613,48 +3614,6 @@ fn merge_anthropic_beta(headers: &mut axum::http::HeaderMap, token: &str) {
     if let Ok(value) = HeaderValue::from_str(&merged.join(",")) {
         headers.insert("anthropic-beta", value);
     }
-}
-
-pub(crate) fn opencode_session(client: Option<&HeaderMap>, affinity: u64) -> String {
-    if let Some(value) = client
-        .and_then(|headers| headers.get("x-opencode-session"))
-        .and_then(|value| value.to_str().ok())
-    {
-        let value = value.trim();
-        if !value.is_empty() && value.len() <= 256 {
-            return value.to_string();
-        }
-    }
-    let mut digest = Sha256::new();
-    digest.update(b"opencode-go\0rrouter\0");
-    digest.update(affinity.to_le_bytes());
-    let digest = digest.finalize();
-    let mut out = String::with_capacity(36);
-    out.push_str("ses_");
-    use std::fmt::Write;
-    for byte in &digest[..16] {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
-pub(crate) fn session_id_of(headers: Option<&HeaderMap>) -> Option<String> {
-    const NAMES: [&str; 4] = [
-        "x-opencode-session",
-        "x-session-id",
-        "x-claude-code-session-id",
-        "session-id",
-    ];
-    let headers = headers?;
-    for name in NAMES {
-        if let Some(value) = headers.get(name).and_then(|value| value.to_str().ok()) {
-            let value = value.trim();
-            if !value.is_empty() && value.len() <= 256 {
-                return Some(value.to_string());
-            }
-        }
-    }
-    None
 }
 
 fn apply_published_effort(
@@ -4113,7 +4072,7 @@ async fn serve_cache_hit(
             error: None,
             budget_hold: budget_hold.clone(),
         };
-        guard_output(state, policy, &response_text(&response), &recorded)?;
+        guard_output(state, policy, &reply_text(&response), &recorded)?;
     }
     if redact_pii {
         let report = crate::redaction::redact_chat_response(&mut response);
@@ -4295,7 +4254,7 @@ impl Attempt<'_> {
             return Dialect::QoderAgent;
         }
         match self.state.provider_spec(&candidate.provider) {
-            Some(spec) => endpoint(spec, None, self.inbound).1,
+            Some(spec) => crate::provider_catalog::endpoint_for(spec, None, self.inbound).1,
             None => candidate.dialect,
         }
     }
@@ -4556,7 +4515,8 @@ impl Attempt<'_> {
                 HeaderValue::from_static("rrouter-free-mode/1.0"),
             );
             if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-                let session = opencode_session(self.client_headers, self.affinity);
+                let session =
+                    crate::provider_catalog::opencode_session(self.client_headers, self.affinity);
                 if let Ok(value) = HeaderValue::from_str(&session) {
                     headers.insert("x-opencode-session", value);
                 }
@@ -4746,7 +4706,11 @@ impl Attempt<'_> {
         } else {
             self.inbound
         };
-        let (url, dialect) = endpoint(spec, creds.base_url_override.as_deref(), target_inbound);
+        let (url, dialect) = crate::provider_catalog::endpoint_for(
+            spec,
+            creds.base_url_override.as_deref(),
+            target_inbound,
+        );
         if target_inbound != self.inbound {
             self.resolved_dialects
                 .lock()
@@ -4755,7 +4719,8 @@ impl Attempt<'_> {
         }
         let mut headers = outbound_headers(spec, creds, self.client_headers)?;
         if matches!(candidate.provider.as_str(), "opencode" | "opencode-go") {
-            let session = opencode_session(self.client_headers, self.affinity);
+            let session =
+                crate::provider_catalog::opencode_session(self.client_headers, self.affinity);
             if let Ok(value) = HeaderValue::from_str(&session) {
                 headers.insert("x-opencode-session", value);
             }
@@ -5366,7 +5331,7 @@ impl RequestTrace {
         let started = crate::telemetry::start(traceparent, tracestate);
         let (end_user, tag) = crate::headers::attribution(headers);
         let labels = TraceLabels {
-            session_id: session_id_of(headers),
+            session_id: crate::headers::session_id_of(headers),
             end_user,
             tag,
             ..TraceLabels::default()
@@ -6909,7 +6874,7 @@ async fn external_post_check(
     response: &mut ChatResponse,
     call: crate::guardrail::Call<'_>,
 ) -> Option<PostStop> {
-    match crate::guardrail::post(http, cfg, call, &response_text(response)).await {
+    match crate::guardrail::post(http, cfg, call, &reply_text(response)).await {
         Verdict::Allow => None,
         Verdict::Redact { payload } => {
             if let Some(text) = payload.as_str() {
@@ -7018,7 +6983,7 @@ fn guard_output(
     })
 }
 
-fn response_text(response: &ChatResponse) -> String {
+fn reply_text(response: &ChatResponse) -> String {
     let mut segments: Vec<&str> = Vec::new();
     for part in &response.parts {
         match part {
@@ -7444,7 +7409,7 @@ fn embedding_usage(value: &Value) -> Usage {
 
 fn rewrite_embeddings(base: &str, native_chat_url: &str) -> String {
     let rewritten = embeddings_url(native_chat_url);
-    rewrite_base(&rewritten, base)
+    crate::provider_catalog::rewrite_base(&rewritten, base)
 }
 
 fn embeddings_url(base_url: &str) -> String {
@@ -7535,35 +7500,6 @@ mod tests {
         assert_eq!(bare, serde_json::json!({"model": "m"}));
     }
 
-    fn spec_with_api_version() -> ProviderSpec {
-        ProviderSpec {
-            id: "acme",
-            display: "Acme AI",
-            kind: rrouter_auth::registry::ProviderKind::ApiKey,
-            base_url: "https://api.acme.ai/v1/chat/completions",
-            base_url_requires_override: false,
-            responses_url: None,
-            models_url: None,
-            messages_url: None,
-            images_url: None,
-            audio_speech_url: None,
-            audio_transcriptions_url: None,
-            audio_voices_url: None,
-            default_dialect: Dialect::OpenAiChat,
-            auth: rrouter_auth::registry::AuthStyle::Bearer,
-            extra_headers: &[],
-            auth_header: "",
-            query: &[("api-version", "2024-10-21")],
-            max_tokens_key: rrouter_translate::MaxTokensKey::MaxTokens,
-            passthrough_headers: &[],
-            default_max_tokens: None,
-            refresh: None,
-            profile_url: None,
-            login: None,
-            stream_only: false,
-        }
-    }
-
     #[test]
     fn claude_thinking_drops_sampling_controls() {
         let mut body = serde_json::json!({
@@ -7611,39 +7547,6 @@ mod tests {
     }
 
     #[test]
-    fn endpoint_appends_a_manifest_declared_query_parameter() {
-        let (url, dialect) = endpoint(&spec_with_api_version(), None, Dialect::OpenAiChat);
-        assert_eq!(dialect, Dialect::OpenAiChat);
-        assert!(
-            url.ends_with("chat/completions?api-version=2024-10-21"),
-            "{url}"
-        );
-    }
-
-    #[test]
-    fn endpoint_keeps_a_query_the_connection_already_sets() {
-        let (url, _) = endpoint(
-            &spec_with_api_version(),
-            Some("http://127.0.0.1:9?api-version=preview"),
-            Dialect::OpenAiChat,
-        );
-        assert!(url.contains("api-version=preview"), "{url}");
-        assert_eq!(url.matches("api-version").count(), 1, "{url}");
-        assert!(
-            url.starts_with("http://127.0.0.1:9/v1/chat/completions"),
-            "{url}"
-        );
-    }
-
-    #[test]
-    fn azure_declares_no_query_parameter() {
-        let spec = rrouter_auth::get("azure").expect("azure manifest");
-        assert!(spec.query.is_empty(), "the GA surface needs no api-version");
-        let (url, _) = endpoint(spec, None, Dialect::OpenAiChat);
-        assert!(!url.contains("api-version"), "{url}");
-    }
-
-    #[test]
     fn embeddings_url_rewrites_chat_suffix() {
         assert_eq!(
             embeddings_url("https://api.openai.com/v1/chat/completions"),
@@ -7652,17 +7555,6 @@ mod tests {
         assert_eq!(
             embeddings_url("http://localhost:1234"),
             "http://localhost:1234/embeddings"
-        );
-    }
-
-    #[test]
-    fn override_moves_origin_but_keeps_native_path() {
-        assert_eq!(
-            rewrite_base(
-                "https://api.openai.com/v1/chat/completions",
-                "http://127.0.0.1:9/"
-            ),
-            "http://127.0.0.1:9/v1/chat/completions"
         );
     }
 

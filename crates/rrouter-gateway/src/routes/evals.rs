@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
-use axum::http::{Request, StatusCode};
+use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use futures_util::stream::{self, StreamExt};
 use rrouter_core::Error;
@@ -21,7 +21,6 @@ pub const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const CASE_MAX_TOKENS: u32 = 256;
 const JUDGE_MAX_TOKENS: u32 = 128;
 const JUDGE_SYSTEM_PROMPT: &str = "You are an eval judge. Return only JSON {\"pass\":true|false}";
-const MAX_CASE_BODY: usize = 64 * 1024;
 
 static RUNNING_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_RUNNING)));
@@ -584,12 +583,12 @@ async fn execute_case(
         "messages": messages,
     });
     let started = Instant::now();
-    let outcome = gateway_chat(state, body, api_key, CASE_TIMEOUT, &[]).await;
+    let outcome = crate::proxy::gateway_chat(state, body, api_key, CASE_TIMEOUT, &[]).await;
     let latency_ms = started.elapsed().as_millis().min(u32::MAX as u128) as u32;
 
     let (output, mut error) = match outcome {
         Err(message) => (None, Some(message)),
-        Ok(value) => match response_text(&value) {
+        Ok(value) => match crate::provider_catalog::response_text(&value) {
             Some(text) if !text.trim().is_empty() => (Some(text), None),
             _ => (None, Some("the model returned no text".into())),
         },
@@ -623,53 +622,6 @@ async fn execute_case(
     }
 }
 
-pub(crate) async fn gateway_chat(
-    state: &Arc<AppState>,
-    body: Value,
-    api_key: Option<&str>,
-    timeout: Duration,
-    headers: &[(&str, &str)],
-) -> Result<Value, String> {
-    let mut builder = Request::builder()
-        .method("POST")
-        .uri("/v1/chat/completions")
-        .header("content-type", "application/json");
-    for (name, value) in headers {
-        builder = builder.header(*name, *value);
-    }
-    if let Some(key) = api_key {
-        builder = builder.header("authorization", format!("Bearer {key}"));
-    }
-    let mut request = builder
-        .body(Body::from(body.to_string()))
-        .map_err(|_| "could not build the request".to_string())?;
-    if api_key.is_none() {
-        request.extensions_mut().insert(crate::state::InternalCall);
-    }
-    let (status, bytes) = tokio::time::timeout(timeout, async move {
-        let response = crate::proxy::proxy(State(Arc::clone(state)), request).await;
-        let status = response.status();
-        let bytes = axum::body::to_bytes(response.into_body(), MAX_CASE_BODY)
-            .await
-            .unwrap_or_default();
-        (status, bytes)
-    })
-    .await
-    .map_err(|_| format!("timed out after {}s", timeout.as_secs()))?;
-    let raw = String::from_utf8_lossy(&bytes).to_string();
-    let value: Value = serde_json::from_str(&raw).unwrap_or(Value::Null);
-    if !status.is_success() {
-        let message = value
-            .get("error")
-            .and_then(|error| error.get("message").or(Some(error)))
-            .and_then(Value::as_str)
-            .map(str::to_string)
-            .unwrap_or_else(|| format!("gateway answered {status}"));
-        return Err(message);
-    }
-    Ok(value)
-}
-
 async fn judge_case(
     state: &Arc<AppState>,
     judge_model: &str,
@@ -689,8 +641,9 @@ async fn judge_case(
             { "role": "user", "content": user }
         ],
     });
-    let value = gateway_chat(state, body, api_key, CASE_TIMEOUT, &[]).await?;
-    let text = response_text(&value).ok_or_else(|| "the judge returned no text".to_string())?;
+    let value = crate::proxy::gateway_chat(state, body, api_key, CASE_TIMEOUT, &[]).await?;
+    let text = crate::provider_catalog::response_text(&value)
+        .ok_or_else(|| "the judge returned no text".to_string())?;
     parse_judge(&text)
 }
 
@@ -711,25 +664,6 @@ fn parse_judge(text: &str) -> Result<bool, String> {
         .get("pass")
         .and_then(Value::as_bool)
         .ok_or_else(|| "the judge JSON has no boolean pass field".to_string())
-}
-
-pub(crate) fn response_text(value: &Value) -> Option<String> {
-    let choice = value.get("choices")?.get(0)?;
-    let content = choice.get("message").and_then(|m| m.get("content"));
-    match content {
-        Some(Value::String(text)) => Some(text.clone()),
-        Some(Value::Array(parts)) => Some(
-            parts
-                .iter()
-                .filter_map(|part| part.get("text").and_then(Value::as_str))
-                .collect::<Vec<_>>()
-                .join(""),
-        ),
-        _ => choice
-            .get("text")
-            .and_then(Value::as_str)
-            .map(str::to_string),
-    }
 }
 
 fn scrub(text: String, api_key: Option<&str>) -> String {
