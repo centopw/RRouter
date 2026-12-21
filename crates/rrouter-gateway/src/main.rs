@@ -931,16 +931,23 @@ mod tests {
     #[tokio::test]
     async fn grace_starts_at_the_signal_not_at_startup() {
         let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+        let (polled_tx, polled_rx) = tokio::sync::oneshot::channel();
         let handle = tokio::spawn(async move {
             serve_until_shutdown(
-                std::future::pending::<Result<(), &'static str>>(),
+                async move {
+                    let _ = polled_tx.send(());
+                    std::future::pending::<Result<(), &'static str>>().await
+                },
                 stop_rx,
                 1,
             )
             .await
         });
 
-        tokio::time::sleep(Duration::from_millis(300)).await;
+        polled_rx.await.expect("serving starts at startup");
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
         assert!(
             !handle.is_finished(),
             "no signal yet: the server must keep running"
@@ -957,11 +964,13 @@ mod tests {
     #[tokio::test]
     async fn a_finished_server_exits_without_waiting() {
         let (_stop_tx, stop_rx) = tokio::sync::watch::channel(false);
-        let started = Instant::now();
-        serve_until_shutdown(async { Ok::<(), &'static str>(()) }, stop_rx, 30)
-            .await
-            .expect("no error");
-        assert!(started.elapsed() < Duration::from_secs(5));
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            serve_until_shutdown(async { Ok::<(), &'static str>(()) }, stop_rx, 30),
+        )
+        .await
+        .expect("a finished server must return without waiting for a signal")
+        .expect("no error");
     }
 
     #[tokio::test]

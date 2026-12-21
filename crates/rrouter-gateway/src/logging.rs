@@ -156,7 +156,6 @@ impl Drop for LineBuffer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
 
     #[derive(Clone, Default)]
     struct Sink(Arc<std::sync::Mutex<Vec<u8>>>);
@@ -200,13 +199,19 @@ mod tests {
     #[test]
     fn a_full_queue_drops_lines_instead_of_blocking_the_caller() {
         struct Slow {
-            release: Arc<AtomicBool>,
+            entered: std::sync::mpsc::Sender<()>,
+            release: Arc<(std::sync::Mutex<bool>, std::sync::Condvar)>,
         }
 
         impl Write for Slow {
             fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-                while !self.release.load(Ordering::Acquire) {
-                    thread::sleep(Duration::from_millis(1));
+                let _ = self.entered.send(());
+                let (lock, released) = &*self.release;
+                let mut open = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+                while !*open {
+                    open = released
+                        .wait(open)
+                        .unwrap_or_else(|poison| poison.into_inner());
                 }
                 Ok(bytes.len())
             }
@@ -216,27 +221,29 @@ mod tests {
             }
         }
 
-        let release = Arc::new(AtomicBool::new(false));
+        let (entered, stalled) = std::sync::mpsc::channel();
+        let release = Arc::new((std::sync::Mutex::new(false), std::sync::Condvar::new()));
         let (writer, mut guard) = writer(
             Slow {
+                entered,
                 release: Arc::clone(&release),
             },
             2,
         );
-        let started = Instant::now();
+        writer.make_writer().write_all(b"first\n").expect("write");
+        stalled.recv().expect("the drain thread reaches the sink");
+
         for index in 0..1_000 {
             writer
                 .make_writer()
                 .write_all(format!("line {index}\n").as_bytes())
                 .expect("write");
         }
-        let elapsed = started.elapsed();
-        assert!(
-            elapsed < Duration::from_secs(2),
-            "a stalled sink must not stall the caller: {elapsed:?}"
-        );
         assert!(writer.dropped() > 0, "the queue overflowed somewhere");
-        release.store(true, Ordering::Release);
+
+        let (lock, released) = &*release;
+        *lock.lock().unwrap_or_else(|poison| poison.into_inner()) = true;
+        released.notify_all();
         guard.flush();
     }
 }

@@ -1,4 +1,3 @@
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -58,20 +57,44 @@ impl AcceptBackoff {
     }
 }
 
+struct ActiveConnections {
+    live: watch::Sender<usize>,
+}
+
+impl ActiveConnections {
+    #[cfg(test)]
+    fn new() -> Self {
+        Self {
+            live: watch::channel(0).0,
+        }
+    }
+
+    #[cfg(test)]
+    fn count(&self) -> usize {
+        *self.live.borrow()
+    }
+
+    #[cfg(test)]
+    async fn wait_idle(&self) {
+        let mut live = self.live.subscribe();
+        let _ = live.wait_for(|live| *live == 0).await;
+    }
+}
+
 struct ActiveGuard {
-    counter: Arc<AtomicUsize>,
+    connections: Arc<ActiveConnections>,
 }
 
 impl ActiveGuard {
-    fn new(counter: Arc<AtomicUsize>) -> Self {
-        counter.fetch_add(1, Ordering::SeqCst);
-        Self { counter }
+    fn new(connections: Arc<ActiveConnections>) -> Self {
+        connections.live.send_modify(|live| *live += 1);
+        Self { connections }
     }
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        self.counter.fetch_sub(1, Ordering::SeqCst);
+        self.connections.live.send_modify(|live| *live -= 1);
     }
 }
 
@@ -116,7 +139,7 @@ async fn serve_connections_inner(
     router: Router,
     options: EdgeOptions,
     mut stop: watch::Receiver<bool>,
-    active_connections: Option<Arc<AtomicUsize>>,
+    active_connections: Option<Arc<ActiveConnections>>,
 ) -> Result<(), std::io::Error> {
     use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
     use hyper_util::server::conn::auto::Builder;
@@ -176,7 +199,7 @@ async fn serve_connections_inner(
                     let mut abort_rx = force_abort_rx.clone();
                     let active_guard = active_connections
                         .as_ref()
-                        .map(|counter| ActiveGuard::new(Arc::clone(counter)));
+                        .map(|connections| ActiveGuard::new(Arc::clone(connections)));
                     tokio::spawn(async move {
                         let _permit = permit;
                         let _active = active_guard;
@@ -252,7 +275,7 @@ async fn serve_connections_inner(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Instant;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
 
@@ -285,30 +308,35 @@ mod tests {
         let (stop_tx, stop_rx) = watch::channel(false);
         stop_tx.send(true).expect("send stop");
 
-        let started = Instant::now();
-        serve_connections(
-            listener,
-            Router::new(),
-            Some(Duration::from_secs(5)),
-            10,
-            stop_rx,
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            serve_connections(
+                listener,
+                Router::new(),
+                Some(Duration::from_secs(5)),
+                10,
+                stop_rx,
+            ),
         )
         .await
+        .expect("a pre-signaled stop must end serving without waiting for a connection")
         .expect("serve");
-        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[tokio::test]
     async fn shutdown_grace_zero_waits_for_active_request_without_timeout() {
         let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
         let entered_handler = Arc::clone(&entered);
+        let release_handler = Arc::clone(&release);
         let router = Router::new().route(
             "/slow",
             axum::routing::get(move || {
                 let entered = Arc::clone(&entered_handler);
+                let release = Arc::clone(&release_handler);
                 async move {
                     entered.notify_one();
-                    tokio::time::sleep(Duration::from_millis(400)).await;
+                    release.notified().await;
                     "ok"
                 }
             }),
@@ -340,7 +368,15 @@ mod tests {
 
         entered.notified().await;
         stop_tx.send(true).expect("stop");
+        for _ in 0..8 {
+            tokio::task::yield_now().await;
+        }
+        assert!(
+            !server.is_finished(),
+            "shutdown must keep draining the request that is still in flight"
+        );
 
+        release.notify_one();
         let status = req.await.expect("req join");
         assert_eq!(status, reqwest::StatusCode::OK);
         tokio::time::timeout(Duration::from_secs(5), server)
@@ -403,7 +439,6 @@ mod tests {
             .await
             .expect("h2 settings ack");
 
-        let started = Instant::now();
         stop_tx.send(true).expect("stop");
 
         let mut saw_goaway = false;
@@ -443,7 +478,6 @@ mod tests {
             .expect("idle connections must close within 1s of shutdown")
             .expect("server join")
             .expect("server ok");
-        assert!(started.elapsed() < Duration::from_secs(1));
         drop(h1);
     }
 
@@ -492,7 +526,7 @@ mod tests {
             .expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let (stop_tx, stop_rx) = watch::channel(false);
-        let active = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(ActiveConnections::new());
 
         let server = tokio::spawn(serve_connections_inner(
             listener,
@@ -514,41 +548,46 @@ mod tests {
             let mut resp = Vec::new();
             stream.read_to_end(&mut resp).await.expect("read");
             assert!(String::from_utf8_lossy(&resp).contains("200 OK"));
-            max_seen = max_seen.max(active.load(Ordering::SeqCst));
+            max_seen = max_seen.max(active.count());
         }
 
-        let drained = tokio::time::timeout(Duration::from_secs(2), async {
-            loop {
-                if active.load(Ordering::SeqCst) == 0 {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(5)).await;
-            }
-        })
-        .await;
-        assert!(drained.is_ok(), "active connections did not return to zero");
+        tokio::time::timeout(Duration::from_secs(2), active.wait_idle())
+            .await
+            .expect("active connections must return to zero");
         assert!(max_seen <= 8, "unexpected active spike: {max_seen}");
 
         let _ = stop_tx.send(true);
         server.await.expect("join").expect("ok");
     }
 
+    #[derive(Clone, Copy, Default)]
+    struct Gate {
+        in_flight: usize,
+        open: bool,
+    }
+
     #[tokio::test]
     async fn concurrent_connection_cap_enforces_bound_without_spinning() {
-        let in_handler = Arc::new(AtomicUsize::new(0));
+        let (gate_tx, mut gate) = watch::channel(Gate::default());
         let peak_in_handler = Arc::new(AtomicUsize::new(0));
-        let in_handler_cl = Arc::clone(&in_handler);
+        let handler_gate = gate_tx.clone();
         let peak_cl = Arc::clone(&peak_in_handler);
         let router = Router::new().route(
             "/work",
             axum::routing::get(move || {
-                let in_handler = Arc::clone(&in_handler_cl);
+                let gate = handler_gate.clone();
                 let peak = Arc::clone(&peak_cl);
                 async move {
-                    let current = in_handler.fetch_add(1, Ordering::SeqCst) + 1;
+                    gate.send_modify(|gate| {
+                        gate.in_flight += 1;
+                    });
+                    let current = gate.borrow().in_flight;
                     peak.fetch_max(current, Ordering::SeqCst);
-                    tokio::time::sleep(Duration::from_millis(80)).await;
-                    in_handler.fetch_sub(1, Ordering::SeqCst);
+                    let mut open = gate.subscribe();
+                    let _ = open.wait_for(|gate| gate.open).await;
+                    gate.send_modify(|gate| {
+                        gate.in_flight -= 1;
+                    });
                     "done"
                 }
             }),
@@ -559,7 +598,7 @@ mod tests {
             .expect("bind");
         let port = listener.local_addr().expect("addr").port();
         let (stop_tx, stop_rx) = watch::channel(false);
-        let active = Arc::new(AtomicUsize::new(0));
+        let active = Arc::new(ActiveConnections::new());
 
         let cap = 4usize;
         let mut options = EdgeOptions::new(Some(Duration::from_secs(5)), 5);
@@ -590,6 +629,15 @@ mod tests {
             }));
         }
 
+        tokio::time::timeout(
+            Duration::from_secs(5),
+            gate.wait_for(|gate| gate.in_flight == cap),
+        )
+        .await
+        .expect("the cap must allow cap requests to run at once")
+        .expect("gate");
+        gate_tx.send_modify(|gate| gate.open = true);
+
         for task in tasks {
             tokio::time::timeout(Duration::from_secs(5), task)
                 .await
@@ -607,6 +655,6 @@ mod tests {
 
         let _ = stop_tx.send(true);
         server.await.expect("join").expect("ok");
-        assert_eq!(active.load(Ordering::SeqCst), 0);
+        assert_eq!(active.count(), 0);
     }
 }
