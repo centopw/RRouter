@@ -13,6 +13,7 @@ pub mod files;
 pub mod free_mode;
 pub mod health;
 pub mod keys;
+pub mod metrics;
 pub mod model_presets;
 pub mod models;
 pub(crate) mod native;

@@ -371,7 +371,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         );
 
     let ops = Router::new()
-        .route("/metrics", get(metrics::scrape))
+        .route("/metrics", get(routes::metrics::scrape))
         .route_layer(axum::middleware::from_fn_with_state(
             Arc::clone(&state),
             require_admin,

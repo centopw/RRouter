@@ -8,7 +8,7 @@ use rrouter_store::{WebhookEndpoint, WebhookPatch};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, str_field};
 use crate::events::EventType;
 use crate::state::AppState;
 
@@ -31,15 +31,6 @@ fn project(row: &WebhookEndpoint) -> Value {
         "created_at": row.created_at,
         "updated_at": row.updated_at,
     })
-}
-
-fn str_field(value: &Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(str::to_string)
 }
 
 fn accepted_types() -> Vec<&'static str> {

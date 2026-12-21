@@ -3,16 +3,7 @@ use std::sync::atomic::{AtomicI64, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::Duration;
 
-use axum::extract::State;
-use axum::http::{header, HeaderValue, StatusCode};
-use axum::response::{IntoResponse, Response};
-use std::sync::Arc;
-
-use crate::state::AppState;
-
 const BUCKETS: [f64; 10] = [0.05, 0.1, 0.25, 0.5, 1.0, 2.0, 5.0, 10.0, 30.0, 60.0];
-
-const CONTENT_TYPE: &str = "text/plain; version=0.0.4";
 
 const UNKNOWN: &str = "-";
 
@@ -274,26 +265,6 @@ pub fn model_sync_ok(models: usize, providers: usize) {
 
 pub fn model_sync_error() {
     MODEL_SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
-}
-
-pub async fn scrape(State(state): State<Arc<AppState>>) -> Response {
-    let connections = match state.store.list_connections(None).await {
-        Ok(rows) => rows,
-        Err(e) => {
-            tracing::warn!(error = %e, "metrics: connection list unavailable");
-            Vec::new()
-        }
-    };
-    let breaker = state.dispatcher.breaker();
-    let open: Vec<(String, bool)> = connections
-        .iter()
-        .map(|c| (c.id.to_string(), breaker.check(c.id).is_some()))
-        .collect();
-    let body = render(env!("CARGO_PKG_VERSION"), &open);
-    let mut resp = (StatusCode::OK, body).into_response();
-    resp.headers_mut()
-        .insert(header::CONTENT_TYPE, HeaderValue::from_static(CONTENT_TYPE));
-    resp
 }
 
 pub fn render(version: &str, open_connections: &[(String, bool)]) -> String {
