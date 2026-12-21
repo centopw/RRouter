@@ -39,11 +39,13 @@ pub struct AccountUsage {
 }
 
 struct Cached {
-    at: Instant,
+    taken_at: Duration,
     value: AccountUsage,
 }
 
 static CACHE: LazyLock<Mutex<HashMap<Uuid, Cached>>> = LazyLock::new(|| Mutex::new(HashMap::new()));
+
+static CACHE_ORIGIN: LazyLock<Instant> = LazyLock::new(Instant::now);
 
 pub fn supports(provider: &str) -> bool {
     matches!(provider, "claude" | "codex" | "github" | "opencode-go")
@@ -100,6 +102,10 @@ pub fn cached(id: Uuid) -> Option<AccountUsage> {
 }
 
 pub fn cached_hints() -> CapacityHints {
+    cached_hints_at(CACHE_ORIGIN.elapsed())
+}
+
+fn cached_hints_at(now: Duration) -> CapacityHints {
     let map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let mut hints = CapacityHints::new();
     for (connection, entry) in map.iter() {
@@ -108,7 +114,7 @@ pub fn cached_hints() -> CapacityHints {
         } else {
             FAILURE_TTL
         };
-        if entry.at.elapsed() >= ttl || entry.value.error.is_some() {
+        if now.saturating_sub(entry.taken_at) >= ttl || entry.value.error.is_some() {
             continue;
         }
         if let Some(hint) = hint(&entry.value) {
@@ -174,6 +180,10 @@ async fn refresh_once(state: &AppState) -> Result<()> {
 }
 
 fn cache_get(id: Uuid) -> Option<AccountUsage> {
+    cache_get_at(id, CACHE_ORIGIN.elapsed())
+}
+
+fn cache_get_at(id: Uuid, now: Duration) -> Option<AccountUsage> {
     let map = CACHE.lock().unwrap_or_else(|e| e.into_inner());
     let entry = map.get(&id)?;
     let ttl = if entry.value.error.is_none() {
@@ -181,14 +191,14 @@ fn cache_get(id: Uuid) -> Option<AccountUsage> {
     } else {
         FAILURE_TTL
     };
-    (entry.at.elapsed() < ttl).then(|| entry.value.clone())
+    (now.saturating_sub(entry.taken_at) < ttl).then(|| entry.value.clone())
 }
 
 fn cache_put(id: Uuid, value: AccountUsage) {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(
         id,
         Cached {
-            at: Instant::now(),
+            taken_at: CACHE_ORIGIN.elapsed(),
             value,
         },
     );
@@ -977,15 +987,21 @@ mod capacity_tests {
         CACHE.lock().unwrap_or_else(|e| e.into_inner()).insert(
             id,
             Cached {
-                at: Instant::now()
-                    .checked_sub(SUCCESS_TTL + Duration::from_secs(1))
-                    .expect("clock"),
+                taken_at: Duration::ZERO,
                 value,
             },
         );
+        let stale_at = SUCCESS_TTL + Duration::from_secs(1);
         assert!(
-            cached_hints().get(id).is_none(),
+            cached_hints_at(stale_at).get(id).is_none(),
             "an expired snapshot is not headroom data"
+        );
+        assert_eq!(
+            cached_hints_at(SUCCESS_TTL - Duration::from_secs(1))
+                .get(id)
+                .map(|hint| hint.used_percent),
+            Some(95.0),
+            "the same snapshot is headroom data one second earlier"
         );
         CACHE.lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
     }
@@ -1003,13 +1019,13 @@ mod capacity_tests {
                 cache.insert(
                     Uuid::parse_str(&value.connection_id).expect("id"),
                     Cached {
-                        at: Instant::now(),
+                        taken_at: Duration::ZERO,
                         value: value.clone(),
                     },
                 );
             }
         }
-        let hints = cached_hints();
+        let hints = cached_hints_at(Duration::ZERO);
         assert_eq!(hints.used_percent(ok_id), Some(95.0));
         assert!(
             hints.get(broken_id).is_none(),

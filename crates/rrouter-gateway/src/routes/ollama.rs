@@ -687,13 +687,12 @@ struct Pump {
     buffer: Vec<u8>,
     model: String,
     mode: Mode,
-    started: Instant,
     reason: Option<String>,
     calls: Option<Value>,
 }
 
 impl Pump {
-    fn feed(&mut self, chunk: &[u8]) -> Vec<Bytes> {
+    fn feed(&mut self, chunk: &[u8], elapsed: Duration) -> Vec<Bytes> {
         self.buffer.extend_from_slice(chunk);
         let mut out = Vec::new();
         while let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
@@ -710,7 +709,7 @@ impl Pump {
                         self.calls.as_ref(),
                         true,
                         self.reason.as_deref(),
-                        self.started.elapsed(),
+                        elapsed,
                     ));
                     continue;
                 }
@@ -732,7 +731,7 @@ impl Pump {
                         None,
                         false,
                         None,
-                        self.started.elapsed(),
+                        elapsed,
                     ));
                 }
             }
@@ -740,7 +739,7 @@ impl Pump {
         out
     }
 
-    fn finish(&mut self) -> Vec<Bytes> {
+    fn finish(&mut self, elapsed: Duration) -> Vec<Bytes> {
         if self.buffer.is_empty() {
             return Vec::new();
         }
@@ -759,7 +758,7 @@ impl Pump {
                 self.calls.as_ref(),
                 true,
                 self.reason.as_deref(),
-                self.started.elapsed(),
+                elapsed,
             )];
         }
         let Ok(chunk) = serde_json::from_str::<Value>(payload) else {
@@ -782,7 +781,7 @@ impl Pump {
             None,
             false,
             None,
-            self.started.elapsed(),
+            elapsed,
         )]
     }
 }
@@ -799,7 +798,6 @@ async fn pump(
         buffer: Vec::new(),
         model,
         mode,
-        started,
         reason: None,
         calls: None,
     };
@@ -813,13 +811,13 @@ async fn pump(
                 return;
             }
         };
-        for line in state.feed(&frame) {
+        for line in state.feed(&frame, started.elapsed()) {
             if sender.send(Ok(line)).await.is_err() {
                 return;
             }
         }
     }
-    for line in state.finish() {
+    for line in state.finish(started.elapsed()) {
         if sender.send(Ok(line)).await.is_err() {
             return;
         }
@@ -1011,7 +1009,6 @@ mod tests {
             buffer: Vec::new(),
             model: "m".to_string(),
             mode: Mode::Chat,
-            started: Instant::now(),
             reason: None,
             calls: None,
         };
@@ -1023,9 +1020,9 @@ mod tests {
         );
         let mut lines = Vec::new();
         for frame in frames.as_bytes().chunks(17) {
-            lines.extend(pump.feed(frame));
+            lines.extend(pump.feed(frame, Duration::from_secs(1)));
         }
-        lines.extend(pump.finish());
+        lines.extend(pump.finish(Duration::from_secs(2)));
         let text: String = lines
             .iter()
             .map(|line| String::from_utf8_lossy(line).to_string())

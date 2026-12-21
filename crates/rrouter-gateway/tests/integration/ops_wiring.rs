@@ -28,6 +28,8 @@ fn chat_ok() -> Value {
     })
 }
 
+const FIXED_EPOCH: i64 = 1_700_000_000;
+
 fn now_unix() -> i64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -250,7 +252,7 @@ async fn budget_thresholds_fire_once_per_crossing_and_reset_with_the_window() {
         .expect("patch");
 
     let row = |tokens: u32| {
-        let mut record = usage_row(now_unix(), None, None, None);
+        let mut record = usage_row(FIXED_EPOCH, None, None, None);
         record.key_id = Some(key.id);
         record.input_tokens = tokens;
         record

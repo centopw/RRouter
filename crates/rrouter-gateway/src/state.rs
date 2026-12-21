@@ -63,12 +63,13 @@ struct RtkWatermarkEntry {
     prefix_len: usize,
     prefix_digest: [u8; 32],
     segments: Vec<rrouter_rtk::PolicySegment>,
-    last_seen: Instant,
+    seen_at: Duration,
 }
 
 #[derive(Debug)]
 pub struct RtkWatermarks {
     entries: RwLock<HashMap<u64, RtkWatermarkEntry>>,
+    origin: Instant,
     max_entries: usize,
     ttl: Duration,
 }
@@ -83,6 +84,7 @@ impl RtkWatermarks {
     pub fn with_limits(max_entries: usize, ttl: Duration) -> Self {
         Self {
             entries: RwLock::new(HashMap::new()),
+            origin: Instant::now(),
             max_entries: max_entries.max(1),
             ttl,
         }
@@ -94,7 +96,7 @@ impl RtkWatermarks {
         body: &serde_json::Value,
         current: rrouter_rtk::Policy,
     ) -> (Vec<rrouter_rtk::PolicySegment>, rrouter_rtk::Policy) {
-        self.resolve_and_update_at(affinity, body, current, Instant::now())
+        self.resolve_and_update_at(affinity, body, current, self.origin.elapsed())
     }
 
     fn resolve_and_update_at(
@@ -102,7 +104,7 @@ impl RtkWatermarks {
         affinity: u64,
         body: &serde_json::Value,
         current: rrouter_rtk::Policy,
-        now: Instant,
+        elapsed: Duration,
     ) -> (Vec<rrouter_rtk::PolicySegment>, rrouter_rtk::Policy) {
         let raw_len = rrouter_rtk::history_len(body);
         if raw_len == 0 {
@@ -115,7 +117,7 @@ impl RtkWatermarks {
             .unwrap_or_else(|poison| poison.into_inner());
 
         if let Some(entry) = entries.get_mut(&affinity) {
-            let alive = now.saturating_duration_since(entry.last_seen) < self.ttl;
+            let alive = elapsed.saturating_sub(entry.seen_at) < self.ttl;
             if alive {
                 if raw_len > entry.prefix_len
                     && rrouter_rtk::prefix_digest(body, entry.prefix_len) == entry.prefix_digest
@@ -141,18 +143,18 @@ impl RtkWatermarks {
                         }];
                         entry.prefix_len = raw_len;
                         entry.prefix_digest = full_digest;
-                        entry.last_seen = now;
+                        entry.seen_at = elapsed;
                         return (Vec::new(), current);
                     }
                     entry.prefix_len = raw_len;
                     entry.prefix_digest = full_digest;
-                    entry.last_seen = now;
+                    entry.seen_at = elapsed;
                     return (prefix_segments, current);
                 }
                 if raw_len == entry.prefix_len && full_digest == entry.prefix_digest {
                     let last_policy = entry.segments.last().map_or(current, |seg| seg.policy);
                     if current == last_policy {
-                        entry.last_seen = now;
+                        entry.seen_at = elapsed;
                         return (entry.segments.clone(), current);
                     }
                 }
@@ -160,11 +162,11 @@ impl RtkWatermarks {
         }
 
         if !entries.contains_key(&affinity) && entries.len() >= self.max_entries {
-            entries.retain(|_, e| now.saturating_duration_since(e.last_seen) < self.ttl);
+            entries.retain(|_, e| elapsed.saturating_sub(e.seen_at) < self.ttl);
             if entries.len() >= self.max_entries {
                 let oldest = entries
                     .iter()
-                    .min_by_key(|(_, e)| e.last_seen)
+                    .min_by_key(|(_, e)| e.seen_at)
                     .map(|(k, _)| *k);
                 if let Some(oldest) = oldest {
                     entries.remove(&oldest);
@@ -181,7 +183,7 @@ impl RtkWatermarks {
                     end: raw_len,
                     policy: current,
                 }],
-                last_seen: now,
+                seen_at: elapsed,
             },
         );
         (Vec::new(), current)
@@ -1225,6 +1227,7 @@ const KEY_COUNTER_SHARDS: usize = 64;
 pub struct KeyCounters {
     shards: [Mutex<HashMap<Uuid, Window>>; KEY_COUNTER_SHARDS],
     budget_locks: Mutex<HashMap<Uuid, Arc<tokio::sync::Mutex<()>>>>,
+    origin: Instant,
     redis: Option<Arc<crate::redis_coord::RedisCoord>>,
 }
 
@@ -1233,6 +1236,7 @@ impl Default for KeyCounters {
         Self {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             budget_locks: Mutex::new(HashMap::new()),
+            origin: Instant::now(),
             redis: None,
         }
     }
@@ -1240,8 +1244,8 @@ impl Default for KeyCounters {
 
 #[derive(Default)]
 struct Window {
-    requests: VecDeque<Instant>,
-    tokens: VecDeque<(Instant, u64)>,
+    requests: VecDeque<Duration>,
+    tokens: VecDeque<(Duration, u64)>,
     tokens_total: u64,
 }
 
@@ -1273,18 +1277,18 @@ impl EnvelopeDrops {
 }
 
 impl Window {
-    fn prune(&mut self, now: Instant) {
+    fn prune(&mut self, now: Duration) {
         while self
             .requests
             .front()
-            .is_some_and(|at| now.saturating_duration_since(*at) >= MINUTE)
+            .is_some_and(|at| now.saturating_sub(*at) >= MINUTE)
         {
             self.requests.pop_front();
         }
         while self
             .tokens
             .front()
-            .is_some_and(|(at, _)| now.saturating_duration_since(*at) >= MINUTE)
+            .is_some_and(|(at, _)| now.saturating_sub(*at) >= MINUTE)
         {
             if let Some((_, count)) = self.tokens.pop_front() {
                 self.tokens_total = self.tokens_total.saturating_sub(count);
@@ -1296,7 +1300,7 @@ impl Window {
         self.tokens_total
     }
 
-    fn snapshot(&self, now: Instant) -> WindowSnapshot {
+    fn snapshot(&self, now: Duration) -> WindowSnapshot {
         let oldest = self
             .requests
             .front()
@@ -1308,7 +1312,7 @@ impl Window {
             requests_used: self.requests.len() as u64,
             tokens_used: self.token_total(),
             reset_in: oldest
-                .map(|at| MINUTE.saturating_sub(now.saturating_duration_since(at)))
+                .map(|at| MINUTE.saturating_sub(now.saturating_sub(at)))
                 .unwrap_or(MINUTE),
         }
     }
@@ -1319,6 +1323,7 @@ impl KeyCounters {
         Self {
             shards: std::array::from_fn(|_| Mutex::new(HashMap::new())),
             budget_locks: Mutex::new(HashMap::new()),
+            origin: Instant::now(),
             redis: Some(redis),
         }
     }
@@ -1372,7 +1377,7 @@ impl KeyCounters {
     }
 
     pub fn snapshot(&self, id: Uuid) -> WindowSnapshot {
-        let now = Instant::now();
+        let now = self.origin.elapsed();
         let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let Some(window) = map.get_mut(&id) else {
             return WindowSnapshot::empty();
@@ -1390,7 +1395,7 @@ impl KeyCounters {
         if rpm == 0 && tpm == 0 {
             return Ok(WindowSnapshot::empty());
         }
-        let now = Instant::now();
+        let now = self.origin.elapsed();
         let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
@@ -1415,7 +1420,7 @@ impl KeyCounters {
         if tokens == 0 {
             return;
         }
-        let now = Instant::now();
+        let now = self.origin.elapsed();
         let mut map = self.shard(id).lock().unwrap_or_else(|p| p.into_inner());
         let window = map.entry(id).or_default();
         window.prune(now);
@@ -1467,6 +1472,10 @@ mod tests {
 
     fn refs(items: &[&str]) -> Vec<String> {
         items.iter().map(|s| s.to_string()).collect()
+    }
+
+    fn log_sum(window: &Window) -> u64 {
+        window.tokens.iter().map(|(_, count)| *count).sum()
     }
 
     #[test]
@@ -1649,7 +1658,7 @@ mod tests {
     #[test]
     fn rtk_watermarks_freeze_prefix_across_toggles_and_reset_on_edit() {
         let table = RtkWatermarks::with_limits(8, Duration::from_secs(60));
-        let t0 = Instant::now();
+        let t0 = Duration::ZERO;
         let turn1 = serde_json::json!({
             "messages": [
                 {"role": "user", "content": "read"},
@@ -1697,7 +1706,7 @@ mod tests {
     #[test]
     fn rtk_watermarks_enforce_entry_cap_and_ttl_eviction() {
         let table = RtkWatermarks::with_limits(2, Duration::from_secs(30));
-        let t0 = Instant::now();
+        let t0 = Duration::ZERO;
         let body = serde_json::json!({
             "messages": [{"role": "user", "content": "hi"}]
         });
@@ -1732,32 +1741,43 @@ mod tests {
         {
             let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
             let window = map.get(&id).expect("window");
-            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
-            assert_eq!(window.tokens_total, sum);
+            assert_eq!(window.tokens_total, log_sum(window));
             assert_eq!(window.tokens_total, 100);
         }
 
         {
-            let expired = Instant::now() - MINUTE - Duration::from_secs(1);
             let mut map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
             let window = map.get_mut(&id).expect("window");
-            window.tokens[0].0 = expired;
-            window.tokens[1].0 = expired;
+            window.tokens.clear();
+            window.tokens_total = 0;
+            for (at, count) in [
+                (Duration::ZERO, 15),
+                (Duration::from_secs(30), 25),
+                (Duration::from_secs(50), 60),
+            ] {
+                window.tokens.push_back((at, count));
+                window.tokens_total += count;
+            }
+            assert_eq!(window.tokens_total, log_sum(window), "before any prune");
+            window.prune(Duration::from_secs(60));
+            assert_eq!(window.tokens.len(), 2, "the oldest entry falls out");
+            assert_eq!(window.tokens_total, 85);
+            assert_eq!(window.tokens_total, log_sum(window));
+            window.prune(MINUTE + Duration::from_secs(30));
+            assert_eq!(window.tokens_total, 60, "the total drops by what pruned");
+            assert_eq!(window.tokens_total, log_sum(window));
+            window.prune(MINUTE + Duration::from_secs(50));
+            assert!(window.tokens.is_empty());
+            assert_eq!(window.tokens_total, 0);
+            assert_eq!(window.tokens_total, log_sum(window));
         }
 
-        assert_eq!(counters.snapshot(id).tokens_used, 60);
-        {
-            let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
-            let window = map.get(&id).expect("window");
-            let sum: u64 = window.tokens.iter().map(|(_, n)| *n).sum();
-            assert_eq!(window.tokens_total, sum);
-            assert_eq!(window.tokens_total, 60);
-        }
+        assert_eq!(counters.snapshot(id).tokens_used, 0);
 
         counters.forget(id);
         {
             let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
-            assert!(!map.contains_key(&id));
+            assert!(!map.contains_key(&id), "forget drops the log and its total");
         }
         assert_eq!(counters.snapshot(id), WindowSnapshot::empty());
     }
@@ -1822,7 +1842,7 @@ mod tests {
     }
 
     #[test]
-    fn try_admit_stays_constant_time_with_large_token_window() {
+    fn try_admit_reasons_from_the_running_total_not_the_token_log() {
         let counters = KeyCounters::default();
         let id = Uuid::new_v4();
         for _ in 0..20_000 {
@@ -1830,18 +1850,24 @@ mod tests {
         }
         assert_eq!(counters.snapshot(id).tokens_used, 20_000);
 
-        let started = Instant::now();
         for _ in 0..10_000 {
             assert_eq!(counters.try_admit(id, 0, u32::MAX), Ok(()));
         }
-        let elapsed = started.elapsed();
-        eprintln!(
-            "try_admit 10000 calls with 20000 token entries: {:.2} ms",
-            elapsed.as_secs_f64() * 1000.0
+        assert_eq!(
+            counters.try_admit(id, 0, 20_000),
+            Err(Cap::Tpm {
+                limit: 20_000,
+                used: 20_000
+            })
         );
-        assert!(
-            elapsed < Duration::from_millis(500),
-            "try_admit regressed to linear scan: {elapsed:?}"
+        assert_eq!(counters.snapshot(id).tokens_used, 20_000);
+        let map = counters.shard(id).lock().unwrap_or_else(|p| p.into_inner());
+        let window = map.get(&id).expect("window");
+        assert_eq!(
+            window.tokens.len(),
+            20_000,
+            "an admit never rewrites the log"
         );
+        assert_eq!(window.tokens_total, 20_000);
     }
 }

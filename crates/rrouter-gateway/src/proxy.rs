@@ -691,7 +691,7 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
     };
     let permit = match take_slot(&state).await {
         Ok(permit) => permit,
-        Err(_) => return trace.respond(started, overloaded_response(inbound)),
+        Err(_) => return trace.respond(started.elapsed(), overloaded_response(inbound)),
     };
     trace.note_inbound_body(&raw);
     let supported = matches!(
@@ -733,7 +733,11 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
     )
     .await
     {
-        Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
+        Ok(resp) => capture_response(
+            &state,
+            trace.request_id,
+            trace.respond(started.elapsed(), resp),
+        ),
         Err(e) => trace.fail(&state, started, inbound, &e),
     }
 }
@@ -754,7 +758,12 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
     };
     let _permit = match take_slot(&state).await {
         Ok(permit) => permit,
-        Err(_) => return trace.respond(started, overloaded_response(Dialect::OpenAiEmbeddings)),
+        Err(_) => {
+            return trace.respond(
+                started.elapsed(),
+                overloaded_response(Dialect::OpenAiEmbeddings),
+            )
+        }
     };
     trace.note_inbound_body(&raw);
     capture_request(
@@ -766,7 +775,11 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
         None,
     );
     match embeddings_inner(&state, &parts.headers, &raw, &trace, caller).await {
-        Ok(resp) => capture_response(&state, trace.request_id, trace.respond(started, resp)),
+        Ok(resp) => capture_response(
+            &state,
+            trace.request_id,
+            trace.respond(started.elapsed(), resp),
+        ),
         Err(e) => trace.fail(&state, started, Dialect::OpenAiEmbeddings, &e),
     }
 }
@@ -838,7 +851,7 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
     };
     let _permit = match take_slot(state).await {
         Ok(permit) => permit,
-        Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
+        Err(_) => return trace.respond(started.elapsed(), overloaded_response(kind.dialect())),
     };
     trace.note_inbound_body(&raw);
     capture_request(
@@ -850,7 +863,11 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
         None,
     );
     match special_inner(state, &parts.headers, &raw, kind, &trace, caller).await {
-        Ok(resp) => capture_response(state, trace.request_id, trace.respond(started, resp)),
+        Ok(resp) => capture_response(
+            state,
+            trace.request_id,
+            trace.respond(started.elapsed(), resp),
+        ),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
     }
 }
@@ -1133,7 +1150,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
     };
     let permit = match take_slot(state).await {
         Ok(permit) => permit,
-        Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
+        Err(_) => return trace.respond(started.elapsed(), overloaded_response(kind.dialect())),
     };
     trace.note_inbound_body(&raw);
     capture_request(
@@ -1148,7 +1165,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
         Ok(resp) => capture_response(
             state,
             trace.request_id,
-            trace.respond(started, hold_slot(resp, permit)),
+            trace.respond(started.elapsed(), hold_slot(resp, permit)),
         ),
         Err(e) => trace.fail_at(state, started, kind.dialect(), kind.endpoint(), &e),
     }
@@ -5697,8 +5714,8 @@ impl RequestTrace {
         result
     }
 
-    fn respond(&self, started: Instant, mut resp: Response) -> Response {
-        self.finish(started, resp.status().as_u16());
+    fn respond(&self, elapsed: Duration, mut resp: Response) -> Response {
+        self.finish(elapsed, resp.status().as_u16());
         if let Ok(value) = HeaderValue::from_str(&self.request_id.to_string()) {
             resp.headers_mut().insert("x-request-id", value);
         }
@@ -5745,7 +5762,7 @@ impl RequestTrace {
             "request failed"
         );
         if !self.authenticated.load(Ordering::Relaxed) {
-            return self.respond(started, error_response(inbound, err));
+            return self.respond(started.elapsed(), error_response(inbound, err));
         }
         let meta = self.meta();
         let unrouted_reason = provider
@@ -5795,16 +5812,16 @@ impl RequestTrace {
                 Ok(()) => {}
             }
         });
-        self.respond(started, error_response(inbound, err))
+        self.respond(started.elapsed(), error_response(inbound, err))
     }
 
-    fn finish(&self, started: Instant, status: u16) {
+    fn finish(&self, elapsed: Duration, status: u16) {
         self.mark_recorded();
         let (provider, model) = {
             let labels = self.labels();
             (labels.provider.clone(), labels.model.clone())
         };
-        crate::metrics::request_finished(&provider, &model, status, started.elapsed());
+        crate::metrics::request_finished(&provider, &model, status, elapsed);
     }
 }
 
@@ -7773,7 +7790,7 @@ mod tests {
         assert_ne!(trace.trace.span_id, "00f067aa0ba902b7", "a new server span");
         assert!(trace.trace.sampled);
 
-        let response = trace.respond(Instant::now(), Response::new(Body::empty()));
+        let response = trace.respond(Duration::ZERO, Response::new(Body::empty()));
         assert_eq!(
             response
                 .headers()

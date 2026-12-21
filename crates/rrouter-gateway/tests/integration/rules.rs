@@ -19,6 +19,8 @@ use uuid::Uuid;
 
 const LIMIT: Duration = Duration::from_secs(5);
 
+const FIXED_EPOCH: i64 = 1_700_000_000;
+
 fn openai_ok() -> Value {
     json!({
         "id": "chatcmpl-1",
@@ -288,14 +290,10 @@ async fn a_budget_at_threshold_diverts_to_the_configured_model() {
         )
         .await
         .expect("budget");
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_secs() as i64;
     gw.state
         .store
         .record_usage(&UsageRecord {
-            ts: now,
+            ts: FIXED_EPOCH,
             request_id: Some(Uuid::new_v4()),
             key_id: Some(key.id),
             provider: "openai".to_string(),
