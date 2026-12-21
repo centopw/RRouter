@@ -67,11 +67,11 @@ curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | s
 Pin a release or choose a directory:
 
 ```sh
-RROUTER_VERSION=v0.48.2 RROUTER_INSTALL_DIR="$HOME/bin" \
+RROUTER_VERSION=v0.48.3 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`v0.48.2` is the newest published release. From source:
+`v0.48.3` is the newest published release. From source:
 
 ```sh
 git clone https://github.com/centopw/RRouter && cd RRouter

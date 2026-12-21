@@ -2,6 +2,28 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.48.3 — 2026-12-21
+
+### Bug Fixes
+
+- fix(ci): retry the release image tag inspect after GHCR propagation ([`02b0644`](https://github.com/centopw/RRouter/commit/02b0644377bcc1a315689b6bac28095e36d19c47))
+
+### Documentation
+
+- docs(adr): propose one-way module layers for the gateway (0107) ([`a159c16`](https://github.com/centopw/RRouter/commit/a159c16b87a0de6648589d5e91a365c12d0012fa))
+
+### Refactoring
+
+- refactor(gateway): stop AppState reaching up into its own services ([`be3bce3`](https://github.com/centopw/RRouter/commit/be3bce3f44b713c82c8bdecb8a0f9a004b533335))
+- refactor(gateway): give endpoints, session headers and the internal call their owners ([`fff2474`](https://github.com/centopw/RRouter/commit/fff2474b16d379660135476e3ede829ea30b344e))
+- refactor(gateway): put model types, list protocol and fetch in their owners ([`43388cc`](https://github.com/centopw/RRouter/commit/43388cc2316739b633eec5e7ed4b40381ef6856b))
+- refactor(gateway): serve /metrics from routes, not the counter sink ([`d0bb241`](https://github.com/centopw/RRouter/commit/d0bb241c528471a812b1fe9df79968ede9ed1755))
+- refactor(store): layer the store crate and give Store its query runners ([`e5f31f2`](https://github.com/centopw/RRouter/commit/e5f31f231230346e5cf24b09491d2158c55a2b64))
+- refactor(gateway): break the route module cycle ([`81ec0bc`](https://github.com/centopw/RRouter/commit/81ec0bc6f450521ab4a1cd6df7baa91e2fba080e))
+- refactor: give Anatomy, DedupIndex and ModelDay the behaviour their fields imply ([`16d2748`](https://github.com/centopw/RRouter/commit/16d27487414a93e344c2acfe36144ca053c2913f))
+- refactor(gateway): seed the egress pool from a data dir, not Config ([`29c144a`](https://github.com/centopw/RRouter/commit/29c144ac188d46e8426d64ae4fdcee7ad396d176))
+- refactor(auth): move OAuth flow specs below the provider registry ([`d815ae8`](https://github.com/centopw/RRouter/commit/d815ae8f939a114e3d0b595f618e3e4c5aa05c92))
+
 ## 0.48.2 — 2026-12-20
 
 ### Bug Fixes
