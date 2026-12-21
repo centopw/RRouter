@@ -6,386 +6,386 @@ All notable changes. Dates are local; versions follow semver once tagged.
 
 ### Bug Fixes
 
-- fix(ci): retry the release image tag inspect after GHCR propagation ([`02b0644`](https://github.com/centopw/RRouter/commit/02b0644377bcc1a315689b6bac28095e36d19c47))
+- fix(ci): retry the release image tag inspect after GHCR propagation ([`3229d4a`](https://github.com/centopw/RRouter/commit/3229d4a8fade7e4a2f58f3734924369b5cb0af84))
 
 ### Documentation
 
-- docs(adr): propose one-way module layers for the gateway (0107) ([`a159c16`](https://github.com/centopw/RRouter/commit/a159c16b87a0de6648589d5e91a365c12d0012fa))
+- docs(adr): propose one-way module layers for the gateway (0107) ([`7f9f6c1`](https://github.com/centopw/RRouter/commit/7f9f6c17a73dba4ce9a8027fb4a365ea632b7b8b))
 
 ### Refactoring
 
-- refactor(gateway): stop AppState reaching up into its own services ([`be3bce3`](https://github.com/centopw/RRouter/commit/be3bce3f44b713c82c8bdecb8a0f9a004b533335))
-- refactor(gateway): give endpoints, session headers and the internal call their owners ([`fff2474`](https://github.com/centopw/RRouter/commit/fff2474b16d379660135476e3ede829ea30b344e))
-- refactor(gateway): put model types, list protocol and fetch in their owners ([`43388cc`](https://github.com/centopw/RRouter/commit/43388cc2316739b633eec5e7ed4b40381ef6856b))
-- refactor(gateway): serve /metrics from routes, not the counter sink ([`d0bb241`](https://github.com/centopw/RRouter/commit/d0bb241c528471a812b1fe9df79968ede9ed1755))
-- refactor(store): layer the store crate and give Store its query runners ([`e5f31f2`](https://github.com/centopw/RRouter/commit/e5f31f231230346e5cf24b09491d2158c55a2b64))
-- refactor(gateway): break the route module cycle ([`81ec0bc`](https://github.com/centopw/RRouter/commit/81ec0bc6f450521ab4a1cd6df7baa91e2fba080e))
-- refactor: give Anatomy, DedupIndex and ModelDay the behaviour their fields imply ([`16d2748`](https://github.com/centopw/RRouter/commit/16d27487414a93e344c2acfe36144ca053c2913f))
-- refactor(gateway): seed the egress pool from a data dir, not Config ([`29c144a`](https://github.com/centopw/RRouter/commit/29c144ac188d46e8426d64ae4fdcee7ad396d176))
-- refactor(auth): move OAuth flow specs below the provider registry ([`d815ae8`](https://github.com/centopw/RRouter/commit/d815ae8f939a114e3d0b595f618e3e4c5aa05c92))
+- refactor(gateway): stop AppState reaching up into its own services ([`eac088d`](https://github.com/centopw/RRouter/commit/eac088de1889ccab845276c111501006668c604f))
+- refactor(gateway): give endpoints, session headers and the internal call their owners ([`6ee3feb`](https://github.com/centopw/RRouter/commit/6ee3feb863c47b3a61220e3250267e0b08f74126))
+- refactor(gateway): put model types, list protocol and fetch in their owners ([`35aac19`](https://github.com/centopw/RRouter/commit/35aac19fe04affdd7155f9998967f4176d29e5d8))
+- refactor(gateway): serve /metrics from routes, not the counter sink ([`24e12da`](https://github.com/centopw/RRouter/commit/24e12da7e7fe6c4b276db843708d70b273fd7b0c))
+- refactor(store): layer the store crate and give Store its query runners ([`9096ab4`](https://github.com/centopw/RRouter/commit/9096ab422e3bd9e7cc4424c0d7e0e6e5823ae194))
+- refactor(gateway): break the route module cycle ([`007eac6`](https://github.com/centopw/RRouter/commit/007eac6555102f3ebf7a875db4762230cfc51712))
+- refactor: give Anatomy, DedupIndex and ModelDay the behaviour their fields imply ([`cd9f7d0`](https://github.com/centopw/RRouter/commit/cd9f7d044aa9e5adec51aec4a9e0df73cf35ebad))
+- refactor(gateway): seed the egress pool from a data dir, not Config ([`774ca9a`](https://github.com/centopw/RRouter/commit/774ca9a46b8de50a087b27beb8581b99731b8662))
+- refactor(auth): move OAuth flow specs below the provider registry ([`a909147`](https://github.com/centopw/RRouter/commit/a9091478518c5dd2e8c12a79ca08e280a1e2947f))
 
 ## 0.48.2 — 2026-12-20
 
 ### Bug Fixes
 
-- fix(gateway): re-authorize usage probes and fail over dead auth ([`ee112a2`](https://github.com/centopw/RRouter/commit/ee112a26ca738bc53c7f295d95908990dcbe529c))
+- fix(gateway): re-authorize usage probes and fail over dead auth ([`8ab0338`](https://github.com/centopw/RRouter/commit/8ab03387ab899c1c633cf8ca8ee42c54df28a434))
 
 ## 0.48.1 — 2026-12-17
 
 ### Features
 
-- feat(gateway): add Hyper graceful shutdown and bounded edge connection lifecycle (#64) ([`f544b77`](https://github.com/centopw/RRouter/commit/f544b77534d9f9b6c570289010aa17db836f3e1c))
+- feat(gateway): add Hyper graceful shutdown and bounded edge connection lifecycle (#64) ([`b52948a`](https://github.com/centopw/RRouter/commit/b52948a621936c0141c846792c296c9a99cbf179))
 
 ### Bug Fixes
 
-- fix(router): model-scoped 403 cooldowns and explained blocked plans (#66) ([`7e3a28a`](https://github.com/centopw/RRouter/commit/7e3a28aae1242750d03d31a87c54669150755329))
-- fix: Claude sampling parameters and Playground redesign (#65) ([`33c4271`](https://github.com/centopw/RRouter/commit/33c4271c792338249eb9cbf1a0bbd0657f43cf40))
+- fix(router): model-scoped 403 cooldowns and explained blocked plans (#66) ([`e7fe506`](https://github.com/centopw/RRouter/commit/e7fe5069fa130af2a6b4670ebfe77db526d4faaf))
+- fix: Claude sampling parameters and Playground redesign (#65) ([`3e2bb7c`](https://github.com/centopw/RRouter/commit/3e2bb7c99814047707897315095f6da9e51465c8))
 
 ### Other Changes
 
-- test: deterministic lifecycle tests and CI workflow fixes (#67) ([`784b495`](https://github.com/centopw/RRouter/commit/784b4954346f7febb2530153f9a0d73ff512b918))
+- test: deterministic lifecycle tests and CI workflow fixes (#67) ([`9459c1e`](https://github.com/centopw/RRouter/commit/9459c1ec339e30d9b5f037ae709b504ddf56592d))
 
 ## 0.48.0 — 2026-12-16
 
 ### Features
 
-- feat(usage): add the Context Doctor, a scheduled advisor on a router model ([`8b736c9`](https://github.com/centopw/RRouter/commit/8b736c909674f4f83a99558c4c6f38555f42baef))
-- feat(ui): add the Context Doctor card ([`7909436`](https://github.com/centopw/RRouter/commit/790943658bae932924cf92c4d23ad38ad4735708))
-- feat(usage): add context analytics and the context-waste report ([`dde81f2`](https://github.com/centopw/RRouter/commit/dde81f2cc51f75ebee782854fb73b43bbc399549))
-- feat(ui): add the Context efficiency card and tool-call counts ([`6f61f13`](https://github.com/centopw/RRouter/commit/6f61f135d2235d8e944385fd110d8f9a3afcc135))
-- feat(compression): add Context Mode, an intent-ranked cut for large tool results ([`626497c`](https://github.com/centopw/RRouter/commit/626497c946a213b0b7fa4da31572c6520d6b6a3e))
-- feat(ui): add Context Mode to the compression page ([`dd98429`](https://github.com/centopw/RRouter/commit/dd984291a7e46bcbd801049b45fe9941130afda0))
+- feat(usage): add the Context Doctor, a scheduled advisor on a router model ([`c82d2a7`](https://github.com/centopw/RRouter/commit/c82d2a70c0d27db9971f305bc61c01777054fa7c))
+- feat(ui): add the Context Doctor card ([`fbd83b7`](https://github.com/centopw/RRouter/commit/fbd83b743b3a9567dff01f26ad9280f8713c499c))
+- feat(usage): add context analytics and the context-waste report ([`0feca4e`](https://github.com/centopw/RRouter/commit/0feca4e282ff86642ddf3a214f327796ac1fa4ef))
+- feat(ui): add the Context efficiency card and tool-call counts ([`63cf358`](https://github.com/centopw/RRouter/commit/63cf3584975a87ee76a3db40c40d63107022eb28))
+- feat(compression): add Context Mode, an intent-ranked cut for large tool results ([`1785755`](https://github.com/centopw/RRouter/commit/178575513a6f8f75ee25c35930334b99778d5d6a))
+- feat(ui): add Context Mode to the compression page ([`a2cef9d`](https://github.com/centopw/RRouter/commit/a2cef9df1a141073c431b6ba50d5254a062a2c4c))
 
 ### Bug Fixes
 
-- fix(ui): Context Doctor combos, fallback errors and accurate privacy copy ([`efc8477`](https://github.com/centopw/RRouter/commit/efc8477cecaf387fb3ad168e472728eda90e7072))
-- fix(ui): match the Context Mode sample marker to the engine output ([`64a1ec5`](https://github.com/centopw/RRouter/commit/64a1ec5a0388b80f061bd71b4bdeec65af1d70f8))
-- fix(ui): clarify why Context Mode keeps prompt caches valid ([`44f1b20`](https://github.com/centopw/RRouter/commit/44f1b2060a755f86dfd69a106e8d335e8be514aa))
+- fix(ui): Context Doctor combos, fallback errors and accurate privacy copy ([`d8868ce`](https://github.com/centopw/RRouter/commit/d8868ce6cab2a302e6fe652652c75dfd61f7331a))
+- fix(ui): match the Context Mode sample marker to the engine output ([`1952cea`](https://github.com/centopw/RRouter/commit/1952cea54273ea9e1ec3ee8803222c48f9643e63))
+- fix(ui): clarify why Context Mode keeps prompt caches valid ([`ab50c28`](https://github.com/centopw/RRouter/commit/ab50c2840f60195035f39169afa7b619c2d36aef))
 
 ## 0.47.0 — 2026-12-16
 
 ### Features
 
-- feat(ui): give combos dedicated pages and a redesigned list and editor ([`3e7d6db`](https://github.com/centopw/RRouter/commit/3e7d6db1dd65981b814dce9d74173f37d7e901f7))
+- feat(ui): give combos dedicated pages and a redesigned list and editor ([`1d367eb`](https://github.com/centopw/RRouter/commit/1d367eb5a5944a9278a2a3d441552d173ec4b2b7))
 
 ### Bug Fixes
 
-- fix(models): drop upstream models the provider no longer lists ([`0858c41`](https://github.com/centopw/RRouter/commit/0858c417257abe7ed53cb5b8eb210d9116f82cd6))
-- fix(ui): keep provider cards at their own height in the grid ([`35d5b46`](https://github.com/centopw/RRouter/commit/35d5b46762c65d151aebb3d296dc529239108f67))
+- fix(models): drop upstream models the provider no longer lists ([`6bfe711`](https://github.com/centopw/RRouter/commit/6bfe7116c2c7e0ff8f02a69a833f2a3e6ec33286))
+- fix(ui): keep provider cards at their own height in the grid ([`bf06eaf`](https://github.com/centopw/RRouter/commit/bf06eaf01041a4e7c68e4df2d12847d313060a9b))
 
 ## 0.46.2 — 2026-12-16
 
 ### Bug Fixes
 
-- fix(router): wait out in-flight probes and short cooldowns after failover ([`194ceff`](https://github.com/centopw/RRouter/commit/194ceffc7329d9cc8bf202440659519da41ef9f4))
+- fix(router): wait out in-flight probes and short cooldowns after failover ([`33363e6`](https://github.com/centopw/RRouter/commit/33363e680461813c8d29acca87b42cba014941ea))
 
 ### Other Changes
 
-- test(store): require a 1.33x read-pool overlap instead of 2x ([`0c24edc`](https://github.com/centopw/RRouter/commit/0c24edc9597889b55ba6b28f622dbe0b6fb3b4cb))
+- test(store): require a 1.33x read-pool overlap instead of 2x ([`b9fccc0`](https://github.com/centopw/RRouter/commit/b9fccc08da6e5919725ae14da03ea6da7563b423))
 
 ## 0.46.1 — 2026-12-13
 
 ### Bug Fixes
 
-- fix(gateway): commit a Responses stream once a custom tool call starts ([`6f14591`](https://github.com/centopw/RRouter/commit/6f14591682db1923fcf650e2ed45186f4c448e8b))
+- fix(gateway): commit a Responses stream once a custom tool call starts ([`ff94953`](https://github.com/centopw/RRouter/commit/ff94953c7341fab5af02d85976f3c467a3967930))
 
 ## 0.46.0 — 2026-12-13
 
 ### Features
 
-- feat(usage): render captured requests as sections with a context breakdown ([`390dafa`](https://github.com/centopw/RRouter/commit/390dafa367dd316dfb17f917aa041ef778db02b1))
-- feat(usage): show the request log on Overview and keep the shell around the inspector ([`17ebc16`](https://github.com/centopw/RRouter/commit/17ebc166c6a0a7dc4f1e76cd3004771993207949))
-- feat(usage): record a context anatomy for each captured request ([`e620663`](https://github.com/centopw/RRouter/commit/e6206631e5f9641ce39c682f38379a75e2d3a44a))
-- feat(audit): add server-side category filtering with SQL prefix predicates (#60) ([`ab65520`](https://github.com/centopw/RRouter/commit/ab65520eafdcdd7c9dec6ba9ee06a2463c1111a3))
+- feat(usage): render captured requests as sections with a context breakdown ([`597a5e5`](https://github.com/centopw/RRouter/commit/597a5e5120eb14a3c30c5c0694614c39a44953dc))
+- feat(usage): show the request log on Overview and keep the shell around the inspector ([`e95fcf0`](https://github.com/centopw/RRouter/commit/e95fcf0679be8b0fc744bca53e5b03ac6af21acb))
+- feat(usage): record a context anatomy for each captured request ([`e60b923`](https://github.com/centopw/RRouter/commit/e60b9237897bdd125455a7d34381e2fb9cf62eb3))
+- feat(audit): add server-side category filtering with SQL prefix predicates (#60) ([`8277ce4`](https://github.com/centopw/RRouter/commit/8277ce447cb71f57a523887afbb8f7322408db49))
 
 ### Performance
 
-- perf(gateway): reuse translated body and offload non-streaming cache writes (#62) ([`c6236cb`](https://github.com/centopw/RRouter/commit/c6236cb1ba769ba840a313cc412dbb01bd47e34a))
+- perf(gateway): reuse translated body and offload non-streaming cache writes (#62) ([`9ea0920`](https://github.com/centopw/RRouter/commit/9ea09209b0384083ee0173798a97858e34a64908))
 
 ### Build & CI
 
-- ci: commit-scoped main concurrency with HEAD-guarded tag promotion (#61) ([`47710c7`](https://github.com/centopw/RRouter/commit/47710c79817e384e303a1541cd54e142ba75f40f))
+- ci: commit-scoped main concurrency with HEAD-guarded tag promotion (#61) ([`ee55e95`](https://github.com/centopw/RRouter/commit/ee55e9511050152346f5a42e045c4e9bfd75706a))
 
 ### Other Changes
 
-- Unified recursive planner resolution across existing APIs and UI (#63) ([`4836ffd`](https://github.com/centopw/RRouter/commit/4836ffd6c4a9dc1e688672ef0659bc8160a00afd))
+- Unified recursive planner resolution across existing APIs and UI (#63) ([`8486949`](https://github.com/centopw/RRouter/commit/848694908956967d7d8a965b0e4f4eafac259a11))
 
 ## 0.45.2 — 2026-12-13
 
 ### Bug Fixes
 
-- fix(store): type optional filter parameters so Postgres can plan them ([`4a3e275`](https://github.com/centopw/RRouter/commit/4a3e275b6b7a5196a155b9929cf60e71b4622012))
+- fix(store): type optional filter parameters so Postgres can plan them ([`3168b50`](https://github.com/centopw/RRouter/commit/3168b50232e9068d8d682999f9f80a74f3806904))
 
 ## 0.45.1 — 2026-12-13
 
 ### Bug Fixes
 
-- fix(translate): omit an off reasoning effort when the request carries a custom tool ([`7f425f5`](https://github.com/centopw/RRouter/commit/7f425f5d93df6685de83255a8700f8e35af99841))
+- fix(translate): omit an off reasoning effort when the request carries a custom tool ([`146c507`](https://github.com/centopw/RRouter/commit/146c507e293af635ad95fa02249828f4fd6b3e2a))
 
 ### Build & CI
 
-- build(ui): regenerate ui/dist from the current dashboard source ([`b9a5982`](https://github.com/centopw/RRouter/commit/b9a5982d9fedf6998b33c214f5c160ca9e14643e))
+- build(ui): regenerate ui/dist from the current dashboard source ([`e57a816`](https://github.com/centopw/RRouter/commit/e57a816e9fa8c3fbf9f13509637d5aefcd852fb1))
 
 ### Other Changes
 
-- test(ui): keep the README capture specs out of the default browser suite ([`712e842`](https://github.com/centopw/RRouter/commit/712e842c90e6e3ff539c963cbd36d7f7f87ce225))
+- test(ui): keep the README capture specs out of the default browser suite ([`7ff0b94`](https://github.com/centopw/RRouter/commit/7ff0b94a16f1c94e8787ad038216024a8d40d91b))
 
 ## 0.45.0 — 2026-12-13
 
 ### Features
 
-- feat: add pluggable Postgres + Redis high availability backend (#41) ([`2557c96`](https://github.com/centopw/RRouter/commit/2557c9666a090d0c0717bdd757ed6f119f3fbc67))
-- feat: unify post-build Anthropic cache policy and preserve OpenAI prompt_cache_retention (#44) ([`fefa1fd`](https://github.com/centopw/RRouter/commit/fefa1fd531553d247ea9f0bb4a35a7a0eea44931))
-- feat(rtk): session-pinned RTK policy with prefix-watermark deduplication (#46) ([`9de7124`](https://github.com/centopw/RRouter/commit/9de71244e815d3fc0c6a0be6b5e54216414d543b))
-- feat(gateway): unify canonical response cache with SSE synthesis (#45) ([`e6bfcf8`](https://github.com/centopw/RRouter/commit/e6bfcf858faf6168042b47ae0e0731577764ac71))
+- feat: add pluggable Postgres + Redis high availability backend (#41) ([`1d94e5a`](https://github.com/centopw/RRouter/commit/1d94e5a748a842c9ffb56575c0e005500ab6ced3))
+- feat: unify post-build Anthropic cache policy and preserve OpenAI prompt_cache_retention (#44) ([`71523ff`](https://github.com/centopw/RRouter/commit/71523ffd3a01eb24c12bc48771b7cde009404e45))
+- feat(rtk): session-pinned RTK policy with prefix-watermark deduplication (#46) ([`09b3ebc`](https://github.com/centopw/RRouter/commit/09b3ebcbf807887aa975cdd5cdca64682f24cae7))
+- feat(gateway): unify canonical response cache with SSE synthesis (#45) ([`e171d11`](https://github.com/centopw/RRouter/commit/e171d11d7f30e8104b9d845aca8a73483f2658ae))
 
 ### Bug Fixes
 
-- fix(translate): send reasoning effort "none" when a client asks for "disabled" ([`b0d96c0`](https://github.com/centopw/RRouter/commit/b0d96c0e68bfb5aef0b60feabb31dd837a52a959))
-- fix(ui): validate admin token before navigation and add gate recovery (#57) ([`22f404f`](https://github.com/centopw/RRouter/commit/22f404fdefa500b33dd537313deaaa6880a7425f))
-- fix(rtk): gate dedup-log, keep tails, emit find basenames, and deduplicate build logs in O(N) (#39) ([`04412d2`](https://github.com/centopw/RRouter/commit/04412d2642b1c6dde1b9dbf0f2c9809dfff5fb81))
-- fix(ui): advance paused system log cursor and gate hidden tab polling (#28) ([`52be5e3`](https://github.com/centopw/RRouter/commit/52be5e3e00ce11efa5de3396f9d2fbbc4694e3f3))
+- fix(translate): send reasoning effort "none" when a client asks for "disabled" ([`d888daf`](https://github.com/centopw/RRouter/commit/d888daf7fb21edf023f16d5db9eb28ae2f889a35))
+- fix(ui): validate admin token before navigation and add gate recovery (#57) ([`e4687ee`](https://github.com/centopw/RRouter/commit/e4687eeb5f1990a89ffbf8829fa3ecd57159b1cd))
+- fix(rtk): gate dedup-log, keep tails, emit find basenames, and deduplicate build logs in O(N) (#39) ([`55e7c5a`](https://github.com/centopw/RRouter/commit/55e7c5a06c7099f4b0e6fb4d7630c5861b7276d0))
+- fix(ui): advance paused system log cursor and gate hidden tab polling (#28) ([`dd6d071`](https://github.com/centopw/RRouter/commit/dd6d071084fa838ced11874b6984670f4fb7177e))
 
 ### Performance
 
-- perf(models): add lightweight /api/models/count endpoint and index registry_list (#30) ([`527cea8`](https://github.com/centopw/RRouter/commit/527cea87ebdfed4161c2642ff2269cb3aa14f89c))
-- perf(gateway): maintain O(1) token totals and shard KeyCounters (#34) ([`e671d3d`](https://github.com/centopw/RRouter/commit/e671d3dd31fc1bd54891428e146dcea9b5b9a61d))
-- perf(semantic-cache): defer body reads and score embeddings in place (#35) ([`36293e3`](https://github.com/centopw/RRouter/commit/36293e37782d482e6bc586c8ad4ab131ee878477))
-- perf(store,gateway): route connection latency writes through batched Writer queue (#33) ([`fb1af29`](https://github.com/centopw/RRouter/commit/fb1af29aeda637fb8c2ad5cf04f5a0e41bc6d9dc))
-- perf(gateway): enable TCP_NODELAY on accepted client sockets (#32) ([`5c548d5`](https://github.com/centopw/RRouter/commit/5c548d51a2646323faf95e7ce61395d46d29a07b))
-- perf(rrouter-rtk): index unique lines with HashMap in build_output (#27) ([`66a26f8`](https://github.com/centopw/RRouter/commit/66a26f8bed9950acabe39d2257c260aa866d6a54))
-- perf(store,gateway): batch team and eval queries on SQLite read pool (#31) ([`0cb3582`](https://github.com/centopw/RRouter/commit/0cb35822477f349d7a662ec701f9bf3fbec89e58))
+- perf(models): add lightweight /api/models/count endpoint and index registry_list (#30) ([`d6f8035`](https://github.com/centopw/RRouter/commit/d6f8035305b04d2eff3517c303f2260cedb8d198))
+- perf(gateway): maintain O(1) token totals and shard KeyCounters (#34) ([`d2439a8`](https://github.com/centopw/RRouter/commit/d2439a84e6fe446139d011e30c469194fbdd7460))
+- perf(semantic-cache): defer body reads and score embeddings in place (#35) ([`055511e`](https://github.com/centopw/RRouter/commit/055511ef098c6f22f39b4158aaacac290fc3b19c))
+- perf(store,gateway): route connection latency writes through batched Writer queue (#33) ([`ee7c4da`](https://github.com/centopw/RRouter/commit/ee7c4da4c34d2e9bd0fdd6175d62669985b7fd1d))
+- perf(gateway): enable TCP_NODELAY on accepted client sockets (#32) ([`b0c463c`](https://github.com/centopw/RRouter/commit/b0c463ce7f34d268b4e7c501cd705ff8bc26fa94))
+- perf(rrouter-rtk): index unique lines with HashMap in build_output (#27) ([`bb9d972`](https://github.com/centopw/RRouter/commit/bb9d972179a4282670204667bd1af9a85dbd170a))
+- perf(store,gateway): batch team and eval queries on SQLite read pool (#31) ([`1ee83f5`](https://github.com/centopw/RRouter/commit/1ee83f5127e2f58b3254c9960eebea8e19c7cafc))
 
 ### Documentation
 
-- docs(readme): bring the README up to 0.44.5 with fresh screenshots and a preview GIF ([`1db5b97`](https://github.com/centopw/RRouter/commit/1db5b97f029521381988c3093d4748cf55b936e2))
+- docs(readme): bring the README up to 0.44.5 with fresh screenshots and a preview GIF ([`64290a6`](https://github.com/centopw/RRouter/commit/64290a6f34002bddbf054f26d54c0eddb80237ce))
 
 ### Build & CI
 
-- ci: split cached PR builds from clean main releases (#59) ([`575dfae`](https://github.com/centopw/RRouter/commit/575dfaec62117d50e8e9658ff082970f67df592f))
-- ci: harden checkout depth and run missing release, edge, and hardening tests (#56) ([`e417a71`](https://github.com/centopw/RRouter/commit/e417a713023b57a4435fee7a2d807422bbe2924e))
-- ci(docker): normalize cargo-chef recipes, pin base images, and use GHCR registry cache (#54) ([`562961b`](https://github.com/centopw/RRouter/commit/562961bfc578a9eed4d42ef9ee703ac49f56b935))
-- ci: add fast ci-e2e profile, Playwright caching, and failure diagnostics (#52) ([`19189a9`](https://github.com/centopw/RRouter/commit/19189a9e52771d06e36437973b31b4199358ee50))
-- build(deps): bump actions/cache from 4 to 6 (#51) ([`be1d7d9`](https://github.com/centopw/RRouter/commit/be1d7d9abdc6b2932c94cc87ab369a3a3d40623b))
-- ci: disable Dependabot auto-rebase and add job-level path filters (#49) ([`db7c1ae`](https://github.com/centopw/RRouter/commit/db7c1ae52f08c53f544b7279ab87b0b6b10603d6))
-- ci: cache Cargo crates from main for release builds (#38) ([`d26881e`](https://github.com/centopw/RRouter/commit/d26881e1d4475041e6d51e4522c40879db9dca2a))
-- ci: build Linux binaries once and reuse across e2e, Docker, and release (#37) ([`9a5612d`](https://github.com/centopw/RRouter/commit/9a5612dcf2339346ed4c5ccc6b272c0f9ef06878))
+- ci: split cached PR builds from clean main releases (#59) ([`96b9cbd`](https://github.com/centopw/RRouter/commit/96b9cbd442e99d94be809d782e518d9c2214c33e))
+- ci: harden checkout depth and run missing release, edge, and hardening tests (#56) ([`0a757ad`](https://github.com/centopw/RRouter/commit/0a757ad736e4b124c476812cf0b77b45de908483))
+- ci(docker): normalize cargo-chef recipes, pin base images, and use GHCR registry cache (#54) ([`9cf68b0`](https://github.com/centopw/RRouter/commit/9cf68b04748671456ee66a1f57bf2c669eb41a3a))
+- ci: add fast ci-e2e profile, Playwright caching, and failure diagnostics (#52) ([`4cf0892`](https://github.com/centopw/RRouter/commit/4cf089243113bedce7668e137e87693241bc02db))
+- build(deps): bump actions/cache from 4 to 6 (#51) ([`72a3f74`](https://github.com/centopw/RRouter/commit/72a3f74f0c465d969f9ed5fa5e7a3d60aeb7d92c))
+- ci: disable Dependabot auto-rebase and add job-level path filters (#49) ([`17cf280`](https://github.com/centopw/RRouter/commit/17cf28089796f6c8b8d0c402ae4c464586c37bfa))
+- ci: cache Cargo crates from main for release builds (#38) ([`5d4e6ee`](https://github.com/centopw/RRouter/commit/5d4e6ee57eb36b2e3ba9783c7f41fdb767d58574))
+- ci: build Linux binaries once and reuse across e2e, Docker, and release (#37) ([`7564b4d`](https://github.com/centopw/RRouter/commit/7564b4d7cfb922655d530269207d617cf48846a0))
 
 ### Other Changes
 
-- Organize sidebar into domain groups, unify observability tabs, and share global search (#58) ([`0137fb4`](https://github.com/centopw/RRouter/commit/0137fb413bbf242e9cab0030d06dd895fffbdc9a))
-- Scope-partition semantic cache with canonical response storage (#50) ([`71e1246`](https://github.com/centopw/RRouter/commit/71e12462ba56554f8f29c1dda833474d5632aee2))
-- Eliminate duplicate planning and cache quotas and credentials by generation (#36) ([`dcea828`](https://github.com/centopw/RRouter/commit/dcea8288de4f97bcabd78a2841b0eaabfaf0fa15))
-- Add TTL session leases with Rendezvous hashing fallback (#43) ([`8ad99d5`](https://github.com/centopw/RRouter/commit/8ad99d535efc619df10dd6fae3fc35c57c7a90e1))
-- Consolidate integration test binaries with mold and argon2 optimization (#53) ([`010ba41`](https://github.com/centopw/RRouter/commit/010ba41717eba158b9a0950dda9c0fbe11585740))
-- Match developer role in Caveman and compute affinity before injection (#47) ([`2f4d12a`](https://github.com/centopw/RRouter/commit/2f4d12a67eaff4b73eaabb03fda4501dd5bf9b11))
-- Normalize cached token counts and cache-aware price ranking (#42) ([`6e415a5`](https://github.com/centopw/RRouter/commit/6e415a54f9e576d24cf38dfc7d7767bbe64487b4))
-- Route hot cache, session, and usage reads through db_read (#29) ([`d75f579`](https://github.com/centopw/RRouter/commit/d75f5795efe38e571e71e771a50a41a192918cc4))
-- chore(ci): harden smoke scripts and workflow guardrails (#48) ([`1d6474e`](https://github.com/centopw/RRouter/commit/1d6474e892b2aadd35c0c42dcc72814b3c6f3644))
-- Copy community providers into Docker build and enforce build checks (#40) ([`58965c0`](https://github.com/centopw/RRouter/commit/58965c05678344b6c354e11a740787d24549ec52))
+- Organize sidebar into domain groups, unify observability tabs, and share global search (#58) ([`b75ee91`](https://github.com/centopw/RRouter/commit/b75ee917bd697c09e0d6ba0e29f81c52abe125c9))
+- Scope-partition semantic cache with canonical response storage (#50) ([`9cfbc0e`](https://github.com/centopw/RRouter/commit/9cfbc0e0abfaef46e12057561e63135767ab8a84))
+- Eliminate duplicate planning and cache quotas and credentials by generation (#36) ([`70f597c`](https://github.com/centopw/RRouter/commit/70f597ce4225bb845756e597494d378df68d9910))
+- Add TTL session leases with Rendezvous hashing fallback (#43) ([`3133d8b`](https://github.com/centopw/RRouter/commit/3133d8bc9ea48affc3ef2bd179ee25d71f3446ac))
+- Consolidate integration test binaries with mold and argon2 optimization (#53) ([`e7d9892`](https://github.com/centopw/RRouter/commit/e7d98925dc5e3dc57f1a1de72eb86d0a555964aa))
+- Match developer role in Caveman and compute affinity before injection (#47) ([`3a4532c`](https://github.com/centopw/RRouter/commit/3a4532c81e39bbc648933e00b61bde0b353a2913))
+- Normalize cached token counts and cache-aware price ranking (#42) ([`6c70f14`](https://github.com/centopw/RRouter/commit/6c70f1495c9dc8c2f07f6bfcb8262a2452179614))
+- Route hot cache, session, and usage reads through db_read (#29) ([`31cbee7`](https://github.com/centopw/RRouter/commit/31cbee783cec075823469e53055702147e5221c0))
+- chore(ci): harden smoke scripts and workflow guardrails (#48) ([`2c526b8`](https://github.com/centopw/RRouter/commit/2c526b84723e747fe57e6f8946164a7345a34db3))
+- Copy community providers into Docker build and enforce build checks (#40) ([`9ac7536`](https://github.com/centopw/RRouter/commit/9ac75368661830edc28291816f239f8a870716d4))
 
 ## 0.44.5 — 2026-12-13
 
 ### Bug Fixes
 
-- fix(translate): complete the Responses stream and keep custom tool calls verbatim ([`e59bc6c`](https://github.com/centopw/RRouter/commit/e59bc6c2722de8592ce634b8d660edb47fc51b17))
+- fix(translate): complete the Responses stream and keep custom tool calls verbatim ([`060af02`](https://github.com/centopw/RRouter/commit/060af02b8dc69391a8e89e1c18cca03adb1e2250))
 
 ## 0.44.4 — 2026-12-12
 
 ### Bug Fixes
 
-- fix(translate): keep the Codex CLI additional_tools items verbatim ([`493b06f`](https://github.com/centopw/RRouter/commit/493b06f37a7249b9604f4c72a03025058cd63f09))
+- fix(translate): keep the Codex CLI additional_tools items verbatim ([`4696aab`](https://github.com/centopw/RRouter/commit/4696aab9c352a3f096ec4eb1271f77d1389ccccb))
 
 ## 0.44.3 — 2026-12-12
 
 ### Bug Fixes
 
-- fix(auth): track the Codex client version that names the current catalog ([`62b4517`](https://github.com/centopw/RRouter/commit/62b4517f900dd528123401e3e2ccddc05fd967a4))
+- fix(auth): track the Codex client version that names the current catalog ([`b9ae904`](https://github.com/centopw/RRouter/commit/b9ae904f7d6160c58f9035f33c521b14f9430a59))
 
 ## 0.44.2 — 2026-12-12
 
 ### Bug Fixes
 
-- fix(ui): constrain Runtime settings to phone width ([`f41c632`](https://github.com/centopw/RRouter/commit/f41c6325ac50385f8ef02d0ed1be33c6576c5aaa))
+- fix(ui): constrain Runtime settings to phone width ([`d891b0a`](https://github.com/centopw/RRouter/commit/d891b0afad01c2069af540278c832f6144adc447))
 
 ## 0.44.1 — 2026-12-11
 
 ### Bug Fixes
 
-- fix(ui): keep settings runtime inside a phone-width viewport ([`a0e4da9`](https://github.com/centopw/RRouter/commit/a0e4da96c269a4d9980905b1b4f05e9962d072e2))
+- fix(ui): keep settings runtime inside a phone-width viewport ([`75c44a6`](https://github.com/centopw/RRouter/commit/75c44a611e958dbb0a0c8cb53429218cb4224973))
 
 ## 0.44.0 — 2026-12-11
 
 ### Features
 
-- feat(ui): Bento Gateway dashboard ([`d9f3b94`](https://github.com/centopw/RRouter/commit/d9f3b941b1c6edc39b00fe30e1e0400732540cea))
-- feat(gateway): periodic model metadata sync and fetch from providers ([`b8839b4`](https://github.com/centopw/RRouter/commit/b8839b40d6b96ea3541fa783ab51c860b437c663))
+- feat(ui): Bento Gateway dashboard ([`8e38705`](https://github.com/centopw/RRouter/commit/8e3870575769fe85af0c394f2f0338aa26a022ac))
+- feat(gateway): periodic model metadata sync and fetch from providers ([`c414e1e`](https://github.com/centopw/RRouter/commit/c414e1e6679049b0d4063ddcc384ea3576e17ed4))
 
 ## 0.43.0 — 2026-12-11
 
 ### Features
 
-- feat: agent recipes, combo tiers and team-scoped model allowlists ([`1d309ae`](https://github.com/centopw/RRouter/commit/1d309ae31c5853db3d089d8a22eabd3808936598))
-- feat(gateway): replay a captured request against another model ([`c930d0c`](https://github.com/centopw/RRouter/commit/c930d0cbcea3186fe9bd0b67e890c96204c3c844))
-- feat(gateway): external guardrail callout before and after dispatch ([`faf220d`](https://github.com/centopw/RRouter/commit/faf220d618d8eec5427e5bc52d89598ff688b9fb))
-- feat(auth): Gemini CLI and Qwen Code OAuth sign-in ([`06ffe3a`](https://github.com/centopw/RRouter/commit/06ffe3a96c232d22b07dd5af6a7cfb133b65d94b))
-- feat(ui): apply the RRouter Precision design system ([`00cfb79`](https://github.com/centopw/RRouter/commit/00cfb797044303877c2dc9dca28656bb5856354e))
+- feat: agent recipes, combo tiers and team-scoped model allowlists ([`a91b530`](https://github.com/centopw/RRouter/commit/a91b53047f29d119c7d8ac072feb49fce2661684))
+- feat(gateway): replay a captured request against another model ([`8fcd4fa`](https://github.com/centopw/RRouter/commit/8fcd4fae4a42248f61d4bd350974c23f8e1a0c19))
+- feat(gateway): external guardrail callout before and after dispatch ([`5ec6197`](https://github.com/centopw/RRouter/commit/5ec6197bd79ef3311f26c8fed0330e965631d6cc))
+- feat(auth): Gemini CLI and Qwen Code OAuth sign-in ([`efb1d19`](https://github.com/centopw/RRouter/commit/efb1d19f933081abd4d85c41d25a6b4807678057))
+- feat(ui): apply the RRouter Precision design system ([`94e5ac7`](https://github.com/centopw/RRouter/commit/94e5ac777312ec8195f0a1684c2d6cdfc89e714a))
 
 ### Bug Fixes
 
-- fix(gateway): run the liveness probe whatever the boot interval ([`917decd`](https://github.com/centopw/RRouter/commit/917decdaeefa3527ea66f5c339393c22ad0e58c7))
-- fix(ui): draw the brand mark in the provided logo colours ([`be489ed`](https://github.com/centopw/RRouter/commit/be489edeea089785e0fcb0f376ff22870e2ae616))
-- fix(ui): pick the provider pricing currency from presets, enter 1 USD = N units ([`4c04b75`](https://github.com/centopw/RRouter/commit/4c04b75d6d2c1c6f66258bfd3546c4f94b7cab8e))
+- fix(gateway): run the liveness probe whatever the boot interval ([`e06fb22`](https://github.com/centopw/RRouter/commit/e06fb22d1466468f6c835e8ae1b0a11d9267d458))
+- fix(ui): draw the brand mark in the provided logo colours ([`7aadcab`](https://github.com/centopw/RRouter/commit/7aadcabd2f564a40d55e2a2128e0d1a602f212d6))
+- fix(ui): pick the provider pricing currency from presets, enter 1 USD = N units ([`9bdf62f`](https://github.com/centopw/RRouter/commit/9bdf62f11af493a4da6c9c9eeec51e2e98c4c82e))
 
 ### Performance
 
-- perf(gateway): serve routing config from a generation-keyed snapshot, async logging ([`d19fc96`](https://github.com/centopw/RRouter/commit/d19fc96a7cf263cf16766324f5d5217e77082401))
-- perf(store): drop SQLite global mem mutex, cache statements, expose config generation ([`9468adc`](https://github.com/centopw/RRouter/commit/9468adcc5d6f16a750f57373a85804590c25fc04))
+- perf(gateway): serve routing config from a generation-keyed snapshot, async logging ([`fd9b22b`](https://github.com/centopw/RRouter/commit/fd9b22bfcd760d4beadda15947adb242dfeb8702))
+- perf(store): drop SQLite global mem mutex, cache statements, expose config generation ([`2897c1c`](https://github.com/centopw/RRouter/commit/2897c1cd554758d363e05a78632a5d60599d89b1))
 
 ### Other Changes
 
-- chore(ui): rebuild the dashboard bundle and surface map ([`a11b2e5`](https://github.com/centopw/RRouter/commit/a11b2e594caef6a1a8e3c3c0c255b0e687b03917))
+- chore(ui): rebuild the dashboard bundle and surface map ([`ab6a0a6`](https://github.com/centopw/RRouter/commit/ab6a0a64870ada6bb82f84506700e638aefbeae4))
 
 ## 0.42.0 — 2026-12-11
 
 ### Features
 
-- feat(routing): Ollama native support, routing rules, sticky and load-aware strategies, budget diversion ([`1b16922`](https://github.com/centopw/RRouter/commit/1b16922e5ec7b350441210472030aa2496b417a2))
-- feat(gateway): wire retry policy, health, context fit, cache breakpoints, attribution and Retry-After ([`a0d052d`](https://github.com/centopw/RRouter/commit/a0d052df1dc2ba97de9484a84b52c8052a0339a5))
-- feat(ops): paid-path liveness probes, health and budget webhooks, usage attribution filters ([`982b7f3`](https://github.com/centopw/RRouter/commit/982b7f3515cca8bdf151107d7f02866805517bfe))
-- feat(translate): place Anthropic prompt-cache breakpoints automatically ([`93bc76c`](https://github.com/centopw/RRouter/commit/93bc76c61c727a422f22b8edbd22e7128575800e))
-- feat(store): attribute usage to end users and tags ([`ae02609`](https://github.com/centopw/RRouter/commit/ae026093da244ad20fdd5a0445b7c64d5becaaf2))
-- feat(router): error-class retry policy, rolling candidate health, provider sort and context fit ([`0779bfd`](https://github.com/centopw/RRouter/commit/0779bfdebb9c357de3c8b49da95029a4eff6a189))
+- feat(routing): Ollama native support, routing rules, sticky and load-aware strategies, budget diversion ([`75a2f15`](https://github.com/centopw/RRouter/commit/75a2f156281ba3c14b79d8acb792730496d666dd))
+- feat(gateway): wire retry policy, health, context fit, cache breakpoints, attribution and Retry-After ([`e0c1762`](https://github.com/centopw/RRouter/commit/e0c17623a94f1c90bba74dbfd6f18828258fc900))
+- feat(ops): paid-path liveness probes, health and budget webhooks, usage attribution filters ([`a2e1ee4`](https://github.com/centopw/RRouter/commit/a2e1ee465a01637ee12ea9b90707d5a03545fa28))
+- feat(translate): place Anthropic prompt-cache breakpoints automatically ([`a263fb2`](https://github.com/centopw/RRouter/commit/a263fb2f98ff8966cf0828786ede5483647d2aa3))
+- feat(store): attribute usage to end users and tags ([`315886d`](https://github.com/centopw/RRouter/commit/315886dca4110c2768ffe3e43bb32b3c7a1225ff))
+- feat(router): error-class retry policy, rolling candidate health, provider sort and context fit ([`bf40a29`](https://github.com/centopw/RRouter/commit/bf40a297fae05ea650976f4bbb176db06d7356c5))
 
 ### Bug Fixes
 
-- fix(deploy): mount a writable /tmp under the read-only root filesystem ([`bdcb2a4`](https://github.com/centopw/RRouter/commit/bdcb2a47738f0c9e89cabf87d09ad7daacc882f3))
-- fix(ui): load the theme bootstrap from a file so the CSP allows it ([`8cf1a46`](https://github.com/centopw/RRouter/commit/8cf1a468f3aff37a003e8b5e6e5420f89363e208))
-- fix(gateway): let internal probe and eval calls through auth, cache admission lookups ([`83bc606`](https://github.com/centopw/RRouter/commit/83bc6065ecf94f9f9860bb5befbe72bd603927ca))
-- fix(store): keep SQLite temp data in memory and pool read-only connections ([`58f5711`](https://github.com/centopw/RRouter/commit/58f57117d9333c8c47e9fba8724cb2ca56bfe0ad))
-- fix(gateway): authenticate before admission, account for disconnects, drain usage on shutdown ([`d591bf4`](https://github.com/centopw/RRouter/commit/d591bf4d0bf2b4dd368ada596418c5de4bc80e61))
-- fix(router): commit streams at the first real frame, bound timeouts and reads, epoch-bound breaker success ([`6fb8913`](https://github.com/centopw/RRouter/commit/6fb8913b9ff081103b606c78272d842cfd77791b))
-- fix(translate): harden stream decoders against truncation, huge indices and lost signatures ([`f98f24c`](https://github.com/centopw/RRouter/commit/f98f24c3aecc179ad943b11a1e94cc55e7c9d359))
-- fix(store): run SQLite on the blocking pool with one bounded batched writer ([`28d839b`](https://github.com/centopw/RRouter/commit/28d839b086f82f5788dcd11a6d85c4403bf98ee5))
+- fix(deploy): mount a writable /tmp under the read-only root filesystem ([`4809582`](https://github.com/centopw/RRouter/commit/480958222cddb4f95849996c978f4bf8a63e35c4))
+- fix(ui): load the theme bootstrap from a file so the CSP allows it ([`46ba40c`](https://github.com/centopw/RRouter/commit/46ba40c9e0636729bf0ffad1890691b3c87170d2))
+- fix(gateway): let internal probe and eval calls through auth, cache admission lookups ([`f3778da`](https://github.com/centopw/RRouter/commit/f3778da2cf050351e36dfdf30b1d5bab82b0da27))
+- fix(store): keep SQLite temp data in memory and pool read-only connections ([`9cf2105`](https://github.com/centopw/RRouter/commit/9cf210534ca49f55c17f062201b2c0332f27eb29))
+- fix(gateway): authenticate before admission, account for disconnects, drain usage on shutdown ([`07d3221`](https://github.com/centopw/RRouter/commit/07d32215309699964f5c5835be21b7f1d85441a7))
+- fix(router): commit streams at the first real frame, bound timeouts and reads, epoch-bound breaker success ([`0717ed0`](https://github.com/centopw/RRouter/commit/0717ed0a026f0d69e6de73e24b98fd307d90e5f7))
+- fix(translate): harden stream decoders against truncation, huge indices and lost signatures ([`538562a`](https://github.com/centopw/RRouter/commit/538562ab004936041a3fa2b08801daa78e34a99f))
+- fix(store): run SQLite on the blocking pool with one bounded batched writer ([`389f48d`](https://github.com/centopw/RRouter/commit/389f48d7f6c0a2087caaabd01f5dd2de7cbb0890))
 
 ### Documentation
 
-- docs(bench): record the post-pool benchmark run ([`aa7bfad`](https://github.com/centopw/RRouter/commit/aa7bfad508bd6058f9b16b674a5aac1c5921ff56))
-- docs: production plan, architecture, feature matrix, risk register, verification and maintenance ([`6f3f71f`](https://github.com/centopw/RRouter/commit/6f3f71f5e578234fdbe4771e07d4cfb4b494836c))
+- docs(bench): record the post-pool benchmark run ([`7416dd5`](https://github.com/centopw/RRouter/commit/7416dd5078b632c5db9798615964e38097533557))
+- docs: production plan, architecture, feature matrix, risk register, verification and maintenance ([`884f83d`](https://github.com/centopw/RRouter/commit/884f83de69dff648cf4a7a4124549674f025ce9c))
 
 ### Other Changes
 
-- test(bench): add load generator, codec benches and the first baseline ([`0abed21`](https://github.com/centopw/RRouter/commit/0abed212ae7f17c4a82e60f0d481eed9ac23b658))
-- test(gateway): add a chaos fault-injection harness and soak script ([`703da96`](https://github.com/centopw/RRouter/commit/703da9646c89dc6545ba0e30a3b892684303f872))
+- test(bench): add load generator, codec benches and the first baseline ([`33c9bb4`](https://github.com/centopw/RRouter/commit/33c9bb4cf690b60be98d40d6154cd218dd062ca4))
+- test(gateway): add a chaos fault-injection harness and soak script ([`a86cd5f`](https://github.com/centopw/RRouter/commit/a86cd5f949bedf0fa951de1d352003aa52c33782))
 
 ## 0.41.1 — 2026-12-11
 
 ### Bug Fixes
 
-- fix(deps): bump serde_json to 1.0.157 for RUSTSEC-2026-0659 and two related advisories ([`0fae616`](https://github.com/centopw/RRouter/commit/0fae6167158de3332ea617ad0915654ee6a3c9e1))
+- fix(deps): bump serde_json to 1.0.157 for RUSTSEC-2026-0659 and two related advisories ([`e9ee48b`](https://github.com/centopw/RRouter/commit/e9ee48ba5fd9873bfb899d029cc9917f4b5ad5d5))
 
 ## 0.41.0 — 2026-12-10
 
 ### Features
 
-- feat(models): detect metadata and per-request, tiered and non-USD pricing from any provider model list ([`903c74c`](https://github.com/centopw/RRouter/commit/903c74c48f359c997bba22d1367bb1d02bce75ba))
-- feat(activity): show tokens per second in the request inspector ([`9a493a4`](https://github.com/centopw/RRouter/commit/9a493a4592faaf60a2c2d59c441bbbf9d1daa802))
-- feat(models): probe model capacity and capabilities from the models page and provider import ([`c10147c`](https://github.com/centopw/RRouter/commit/c10147c44e5f5ecebf28abd7f2a5bf412458e7ab))
+- feat(models): detect metadata and per-request, tiered and non-USD pricing from any provider model list ([`9372ba7`](https://github.com/centopw/RRouter/commit/9372ba70e681513b649bd9118c024fdc9215d667))
+- feat(activity): show tokens per second in the request inspector ([`1a7635e`](https://github.com/centopw/RRouter/commit/1a7635efe6a01dd55eadf632a227e50dd67edc53))
+- feat(models): probe model capacity and capabilities from the models page and provider import ([`28ebd05`](https://github.com/centopw/RRouter/commit/28ebd052a67d1631946343e737350ede67cec08b))
 
 ### Bug Fixes
 
-- fix(reasoning): translate thinking budgets to the intended effort and clamp to supported levels ([`4ea0c66`](https://github.com/centopw/RRouter/commit/4ea0c66da87af5ef91f2285b3ba22f73b26a4ab0))
-- fix(models): prune preset and combo entries of removed providers ([`0fd431c`](https://github.com/centopw/RRouter/commit/0fd431c8643b292372e0ad976476362ce8b081b8))
+- fix(reasoning): translate thinking budgets to the intended effort and clamp to supported levels ([`a9b1117`](https://github.com/centopw/RRouter/commit/a9b1117981ba452beec77f242cae583837d8a06f))
+- fix(models): prune preset and combo entries of removed providers ([`98e869c`](https://github.com/centopw/RRouter/commit/98e869c7a91873a48f93ea10011ba73d62bd2e88))
 
 ### Performance
 
-- perf(combos): keep a conversation on one round-robin member so provider prompt caches stay warm ([`505a09b`](https://github.com/centopw/RRouter/commit/505a09b84e7ef62b2734204ac397783d357c6fb8))
+- perf(combos): keep a conversation on one round-robin member so provider prompt caches stay warm ([`25042f9`](https://github.com/centopw/RRouter/commit/25042f949a60781bf7cd8bd07305b6cde1aea0ad))
 
 ### Refactoring
 
-- refactor: strip code comments, enforce the no-comments rule, and record rationale as ADRs ([`ea57c60`](https://github.com/centopw/RRouter/commit/ea57c6075fb4d68f53e7f52cd710531c8571206e))
+- refactor: strip code comments, enforce the no-comments rule, and record rationale as ADRs ([`8bf3802`](https://github.com/centopw/RRouter/commit/8bf38023829c867594272e4ebe1684738e4b3ba4))
 
 ## 0.40.2 — 2026-12-01
 
 ### Bug Fixes
 
-- fix(docker): copy the edge relay source into the build stage ([`fe4abd6`](https://github.com/centopw/RRouter/commit/fe4abd6936ab86f72d099cdbd8604148fc7693e7))
+- fix(docker): copy the edge relay source into the build stage ([`22077b7`](https://github.com/centopw/RRouter/commit/22077b7aabc397b76a94c67a087866ba70e40f2a))
 
 ## 0.40.1 — 2026-12-01
 
 ### Bug Fixes
 
-- fix(docs): regenerate surface map with the egress deploy guide ([`58d28db`](https://github.com/centopw/RRouter/commit/58d28db6554fd974c508eda3d4da536940ef833f))
+- fix(docs): regenerate surface map with the egress deploy guide ([`66ab284`](https://github.com/centopw/RRouter/commit/66ab2845a0678e8481f7e6393c78f40d809c37a5))
 
 ## 0.40.0 — 2026-12-01
 
 ### Features
 
-- feat: custom providers own their name and code; edge egress pool (#19) ([`db3462e`](https://github.com/centopw/RRouter/commit/db3462e6149c8dd80201c7089c5aff7021a095bc))
+- feat: custom providers own their name and code; edge egress pool (#19) ([`cf3f00b`](https://github.com/centopw/RRouter/commit/cf3f00bf1b69d7a3fc3d1ae644e1bf47a46f47dd))
 
 ## 0.39.0 — 2026-12-01
 
 ### Features
 
-- feat(ui): redesign the operator console and resolve the UX review ([`25dab7c`](https://github.com/centopw/RRouter/commit/25dab7c2561b7dfd623edda1eab431c08c607a69))
-- feat(gateway): serve the dashboard under /app with SPA-safe routing ([`5901056`](https://github.com/centopw/RRouter/commit/5901056fc0f9fbbab0c3e48c6d02a3f3ae605cf8))
+- feat(ui): redesign the operator console and resolve the UX review ([`fd33260`](https://github.com/centopw/RRouter/commit/fd33260351809a2566fd4f543537fbd4b0963c4c))
+- feat(gateway): serve the dashboard under /app with SPA-safe routing ([`2bdfa72`](https://github.com/centopw/RRouter/commit/2bdfa726a7c849b709137c790e53170411d266d0))
 
 ### Other Changes
 
-- chore(ui): ignore Playwright test results ([`fcb7825`](https://github.com/centopw/RRouter/commit/fcb78255a48663c3dc2925df8466980a514c83a0))
+- chore(ui): ignore Playwright test results ([`5a18ed8`](https://github.com/centopw/RRouter/commit/5a18ed842ae0a23cd61af076462dbdf83a5687e5))
 
 ## 0.38.0 — 2026-11-25
 
 ### Features
 
-- feat(ui): one surface map for every page, flags and CI check ([`31481b9`](https://github.com/centopw/RRouter/commit/31481b93897fa419f01add8572228ca5710ac66a))
-- feat(naming): canonical model names, V49 backfill and request resolution ([`462f724`](https://github.com/centopw/RRouter/commit/462f724d2024befb60f26544b0503ac77b3d3438))
+- feat(ui): one surface map for every page, flags and CI check ([`adba9b2`](https://github.com/centopw/RRouter/commit/adba9b2cbf79dabdd2ddb6cf6030f7bf60380e2c))
+- feat(naming): canonical model names, V49 backfill and request resolution ([`09c3b7c`](https://github.com/centopw/RRouter/commit/09c3b7c16239b6feb0352666851df4b142317df7))
 
 ### Bug Fixes
 
-- fix(antigravity): stop sending sessionId in the cloudcode envelope ([`d64b560`](https://github.com/centopw/RRouter/commit/d64b560c4a65abf9edb4fd94390d8f87f637ea47))
+- fix(antigravity): stop sending sessionId in the cloudcode envelope ([`efa11e2`](https://github.com/centopw/RRouter/commit/efa11e283993b762e0c34cdaeec3dcab93e45986))
 
 ### Build & CI
 
-- build(deps-dev): bump vite in /ui in the dashboard group (#12) ([`2416561`](https://github.com/centopw/RRouter/commit/241656151d3571ded880fc2d54c35a84d2639b97))
-- build(deps): bump the rust group with 2 updates (#13) ([`52fdd72`](https://github.com/centopw/RRouter/commit/52fdd7258af8d680c4eac3bd9b3ca37695c70f56))
+- build(deps-dev): bump vite in /ui in the dashboard group (#12) ([`de872ca`](https://github.com/centopw/RRouter/commit/de872ca2493e6dbd0b93da66036f087239b798a9))
+- build(deps): bump the rust group with 2 updates (#13) ([`2126e56`](https://github.com/centopw/RRouter/commit/2126e56f72ef5c1634cbe978935575854f53d824))
 
 ### Other Changes
 
-- test(e2e): read the canonical group name from /v1/models ([`48b595a`](https://github.com/centopw/RRouter/commit/48b595a4107b00b0cccf2cb31020d270c339f15d))
-- chore(ui): rebuild the served bundle and refresh the surface map ([`723b2d0`](https://github.com/centopw/RRouter/commit/723b2d014a0092bf146ff80d422cce2a3c062375))
-- style: rustfmt the merged slices ([`ab6ec38`](https://github.com/centopw/RRouter/commit/ab6ec388b7f2a8e2d4098e4d6bd683a0d6a70b19))
+- test(e2e): read the canonical group name from /v1/models ([`c64b60f`](https://github.com/centopw/RRouter/commit/c64b60fdc8aaf5142e7f186bfe91b5efbfb69049))
+- chore(ui): rebuild the served bundle and refresh the surface map ([`4c541cb`](https://github.com/centopw/RRouter/commit/4c541cb4fbaaa00c86cb821c1fcc7609718b5d30))
+- style: rustfmt the merged slices ([`9ab5d1f`](https://github.com/centopw/RRouter/commit/9ab5d1ffebc1ce36b002b192802832cad0d52518))
 
 ## 0.37.0 — 2026-11-25
 
 ### Features
 
-- feat(ui): redesign providers page as cards with a status strip and configurable existing providers ([`022e994`](https://github.com/centopw/RRouter/commit/022e9948943b8f2c2c949f00b9cd547304d065fa))
+- feat(ui): redesign providers page as cards with a status strip and configurable existing providers ([`f7295ce`](https://github.com/centopw/RRouter/commit/f7295ceefd2509e8f289e20770e0ed6e4bed24a0))
 
 ### Bug Fixes
 
-- fix(free-mode): keep a teardown marker so the next state read does not re-discover the catalogs ([`1ce19f0`](https://github.com/centopw/RRouter/commit/1ce19f0882f0b0d7f624114b2720e156e98212ae))
-- fix(free-mode): answer the enable toggle without waiting for the probe round ([`0454bfb`](https://github.com/centopw/RRouter/commit/0454bfb123b369f9c64fd4a826281a3e037f30de))
+- fix(free-mode): keep a teardown marker so the next state read does not re-discover the catalogs ([`375ed18`](https://github.com/centopw/RRouter/commit/375ed18af469e130a1ac803892081f824f6be67c))
+- fix(free-mode): answer the enable toggle without waiting for the probe round ([`e3e8865`](https://github.com/centopw/RRouter/commit/e3e88654591803738bac714d0488c6bcac39ae7c))
 
 ### Other Changes
 
-- chore(ui): rebuild the served bundle ([`d0f9089`](https://github.com/centopw/RRouter/commit/d0f9089f4d5d33b36172f790189ccfd864badacf))
+- chore(ui): rebuild the served bundle ([`075548b`](https://github.com/centopw/RRouter/commit/075548b1608aebd61f84e414fb8d8c822f6007cb))
 
 ## 0.36.0 — 2026-11-24
 
 ### Features
 
-- feat(ui): redesign providers and models pages on shared Meter, KpiTile and HealthBadge ([`e14c4f4`](https://github.com/centopw/RRouter/commit/e14c4f4021cdd0f51954db088156ab56bd21841f))
+- feat(ui): redesign providers and models pages on shared Meter, KpiTile and HealthBadge ([`4b3ed5f`](https://github.com/centopw/RRouter/commit/4b3ed5f8833d2e304dc7ae29b38a9134252960cd))
 
 ### Other Changes
 
-- chore(ui): rebuild the served bundle ([`bcfbdfc`](https://github.com/centopw/RRouter/commit/bcfbdfc80c46c758b1549e8e9d3211f0a255709c))
+- chore(ui): rebuild the served bundle ([`ff44ed8`](https://github.com/centopw/RRouter/commit/ff44ed8077afc8e2b0ce907658ca66e6c5a37e27))
 
 ## 0.35.1 — 2026-11-24
 
 ### Other Changes
 
-- style: cargo fmt ([`4f813a2`](https://github.com/centopw/RRouter/commit/4f813a2c64549a9cb7a4dce511c30ad8a4c01168))
+- style: cargo fmt ([`8218f63`](https://github.com/centopw/RRouter/commit/8218f636a384f3ef16d1a5254270628a9ff21061))
 
 ## 0.35.0 — 2026-11-24
 
@@ -412,105 +412,105 @@ All notable changes. Dates are local; versions follow semver once tagged.
 
 ### Other Changes
 
-- test(e2e): group models are advertised under the stable slug ([`5446cb9`](https://github.com/centopw/RRouter/commit/5446cb9877412fff6f2156effc58c6a2e1e92860))
+- test(e2e): group models are advertised under the stable slug ([`9956577`](https://github.com/centopw/RRouter/commit/995657749f49f56bf148ecbd40f7ca47bbf30e3e))
 
 ## 0.34.0 — 2026-11-24
 
 ### Features
 
-- feat(ui): redesign free mode, providers, models and usage; show requested vs routed model ([`5d0ab97`](https://github.com/centopw/RRouter/commit/5d0ab97b16a30166561ff0f6852f704d486b7db3))
-- feat(routing): zero-config free mode, stable group slugs and per-key default group ([`be82d23`](https://github.com/centopw/RRouter/commit/be82d23f7ced6f8d067591e63d6a51b19ada9d96))
+- feat(ui): redesign free mode, providers, models and usage; show requested vs routed model ([`8dda587`](https://github.com/centopw/RRouter/commit/8dda58786330fbc2dc7bf53d5b18b5adbf6ff24b))
+- feat(routing): zero-config free mode, stable group slugs and per-key default group ([`2aa3c7d`](https://github.com/centopw/RRouter/commit/2aa3c7df59025fdbd3cc2a499173593165439847))
 
 ### Other Changes
 
-- chore(ui): rebuild the served bundle ([`d986b3f`](https://github.com/centopw/RRouter/commit/d986b3fadc8a07d4b9e6b792b71a2b043273f3fc))
+- chore(ui): rebuild the served bundle ([`5d3b101`](https://github.com/centopw/RRouter/commit/5d3b101ac2da951ceaf806db7b37622b0e056b2a))
 
 ## 0.33.0 — 2026-11-23
 
 ### Features
 
-- feat(ui): usage page leads with the limit, the pace and a forecast chart ([`97a8240`](https://github.com/centopw/RRouter/commit/97a8240139f80e65be2ee343175403654c143e77))
-- feat(gateway): quota history endpoint, concurrent quota fetch, 35-day sample retention ([`e315285`](https://github.com/centopw/RRouter/commit/e31528588f1167ca8ab46cd9f94f560f304e6d26))
+- feat(ui): usage page leads with the limit, the pace and a forecast chart ([`a2042d9`](https://github.com/centopw/RRouter/commit/a2042d9b39a549e5b4a07a67576a06b6354b8b8d))
+- feat(gateway): quota history endpoint, concurrent quota fetch, 35-day sample retention ([`a6e1d03`](https://github.com/centopw/RRouter/commit/a6e1d03644003f937c72eaa4477d3dbc07099495))
 
 ### Bug Fixes
 
-- fix(deps): bump url to 2.5.9 for RUSTSEC-2026-0592 ([`10c6838`](https://github.com/centopw/RRouter/commit/10c6838ec7f0d20b992f2331bf2f8679393c6103))
+- fix(deps): bump url to 2.5.9 for RUSTSEC-2026-0592 ([`1a6e515`](https://github.com/centopw/RRouter/commit/1a6e5150fd4d8c8bbb1a1d20dc77c05ecd63d6ce))
 
 ### Performance
 
-- perf(store): let usage and compression range filters use the ts index ([`5587c47`](https://github.com/centopw/RRouter/commit/5587c47cf4fea5a8d31d256db9004ed388dea3e0))
+- perf(store): let usage and compression range filters use the ts index ([`12b97fe`](https://github.com/centopw/RRouter/commit/12b97fe4108d23d01bd9372a3af7295852576a4b))
 
 ### Build & CI
 
-- ci: release builds the dashboard itself instead of trusting the committed bundle ([`005bcf2`](https://github.com/centopw/RRouter/commit/005bcf2bccba1ea954506514bcc13a4a3d545eb1))
-- ci: audit stays a visible check but no longer gates image publish ([`5be29c6`](https://github.com/centopw/RRouter/commit/5be29c6a1a33711cfee39bcf2663a48a8feb6aee))
-- ci: build and test each commit once; re-tag instead of rebuild on release ([`5f23dc5`](https://github.com/centopw/RRouter/commit/5f23dc51be6424aaa508614814357029db5c6941))
+- ci: release builds the dashboard itself instead of trusting the committed bundle ([`98cdf4d`](https://github.com/centopw/RRouter/commit/98cdf4dfee870d23c57ef151447ef4b8c05c1cfa))
+- ci: audit stays a visible check but no longer gates image publish ([`ceaf381`](https://github.com/centopw/RRouter/commit/ceaf38168e35dc8b0b70a5bed4edb98cb1daa590))
+- ci: build and test each commit once; re-tag instead of rebuild on release ([`6a70fe7`](https://github.com/centopw/RRouter/commit/6a70fe7a82a95ae7ec8279030b6a4e96d03f3c03))
 
 ### Other Changes
 
-- chore(ui): rebuild the served bundle ([`daaee8b`](https://github.com/centopw/RRouter/commit/daaee8b8922714d7120721a74c4111297c7261ba))
+- chore(ui): rebuild the served bundle ([`d5d0629`](https://github.com/centopw/RRouter/commit/d5d06299f26743ebd2d38e5a911eae7df60d797c))
 
 ## 0.32.0 — 2026-11-21
 
 ### Features
 
-- feat(proxy): route every account's calls through its own egress proxy ([`bf441d1`](https://github.com/centopw/RRouter/commit/bf441d100efa4613e711938e6700b7974448c69e))
-- feat(free-mode): import document, discovery and admin CLI ([`d0d7835`](https://github.com/centopw/RRouter/commit/d0d78357c1af33f94244a3d74506af39266a8ead))
-- feat(router): reserved free refs and anti-rate-limit rotation ([`1faf179`](https://github.com/centopw/RRouter/commit/1faf179e6f6f123a77b66b73fd31dfaa19458652))
-- feat(ui): free-mode dashboard with document import and model selection ([`1a5be53`](https://github.com/centopw/RRouter/commit/1a5be5333d853279888aafaa9f5fbc9fbb5f83d3))
-- feat(free-mode): per-account proxy credential and free-mode storage ([`b4c1b0f`](https://github.com/centopw/RRouter/commit/b4c1b0fb227e684d59b327140f0d7ede953475e9))
-- feat(ui): show a provider refusal as its own badge, not as a disable ([`0f61b71`](https://github.com/centopw/RRouter/commit/0f61b71ab6be832e5e280e989bafa714b42b2706))
-- feat(ui): map connection refusal tokens to copy and severity ([`206fbde`](https://github.com/centopw/RRouter/commit/206fbde4b148e5661f19a38355c417ef8507566d))
-- feat(store,gateway): persist the reason for a recoverable account refusal ([`f171458`](https://github.com/centopw/RRouter/commit/f171458e560c40f3a8291965280e2fa5d09d2a7a))
-- feat(gateway): retire claude accounts on an entitlement refusal ([`b904f85`](https://github.com/centopw/RRouter/commit/b904f85bcbf8a464a44d0729e66282ea34de1ed2))
-- feat(core,translate): classify Claude subscription refusals ([`807dbaf`](https://github.com/centopw/RRouter/commit/807dbaf6a900ebdf79689c89043438e55f773756))
-- feat(gateway): refresh once and retry on a pre-stream 401 ([`79686f5`](https://github.com/centopw/RRouter/commit/79686f595c2f9a8e08b50b9e34fbe6954885e15a))
-- feat(auth): refresh a credential the upstream rejected ([`84f940c`](https://github.com/centopw/RRouter/commit/84f940ccef993c896a080d72761ec0a2ad139b1f))
-- feat(gateway): retire permanently-refused accounts ([`092c7a8`](https://github.com/centopw/RRouter/commit/092c7a813f10db52de63f292c8fb78ac9fe2c6fd))
-- feat(translate): classify upstream account refusals ([`856310c`](https://github.com/centopw/RRouter/commit/856310c5e7742076af3337997ebd4561927c60cd))
+- feat(proxy): route every account's calls through its own egress proxy ([`6429ce1`](https://github.com/centopw/RRouter/commit/6429ce191aadb8358d862e9fed432a4932cbee3c))
+- feat(free-mode): import document, discovery and admin CLI ([`e2e230c`](https://github.com/centopw/RRouter/commit/e2e230cbb5d93ac96cf30a6c246be4aa9c72a56b))
+- feat(router): reserved free refs and anti-rate-limit rotation ([`3a2fb54`](https://github.com/centopw/RRouter/commit/3a2fb5470c4684b5b84b90ca477a8ca5a001f993))
+- feat(ui): free-mode dashboard with document import and model selection ([`db836c0`](https://github.com/centopw/RRouter/commit/db836c01a948bad43d8cdef806d8d63e4b52eed6))
+- feat(free-mode): per-account proxy credential and free-mode storage ([`881750f`](https://github.com/centopw/RRouter/commit/881750fb61ea3746831819a11ce4013ae797210f))
+- feat(ui): show a provider refusal as its own badge, not as a disable ([`f9a5357`](https://github.com/centopw/RRouter/commit/f9a535753560e0b86587709a60f0c81c7a8b32ef))
+- feat(ui): map connection refusal tokens to copy and severity ([`f5dc25e`](https://github.com/centopw/RRouter/commit/f5dc25e2c167a1bf0849f099afac5e75847a8c28))
+- feat(store,gateway): persist the reason for a recoverable account refusal ([`9249ef5`](https://github.com/centopw/RRouter/commit/9249ef534c6fafe9663d5d28bcc17dff3470ccef))
+- feat(gateway): retire claude accounts on an entitlement refusal ([`954637e`](https://github.com/centopw/RRouter/commit/954637e02260dcac2db2bf32d470a9ac429e1267))
+- feat(core,translate): classify Claude subscription refusals ([`5adc900`](https://github.com/centopw/RRouter/commit/5adc9001c1ff214bec77c645c69973e708c488f8))
+- feat(gateway): refresh once and retry on a pre-stream 401 ([`9e4e719`](https://github.com/centopw/RRouter/commit/9e4e71934571c42bf1c24a2d9eb543c4caf9a978))
+- feat(auth): refresh a credential the upstream rejected ([`f74726a`](https://github.com/centopw/RRouter/commit/f74726a1a6aec28faa27dfc17de707470fb26f5c))
+- feat(gateway): retire permanently-refused accounts ([`7015a16`](https://github.com/centopw/RRouter/commit/7015a1671165cb146c624e5c9329ff876028be39))
+- feat(translate): classify upstream account refusals ([`b14980f`](https://github.com/centopw/RRouter/commit/b14980fdfb6d5b2acea96e6e026497921d99e015))
 - feat(ui): provider cards and live tryout on Search, Rerank, Embeddings ([`22f4248`](https://github.com/centopw/RRouter/commit/22f4248eef13327ebbcbb924fb6500d12ae36ed0))
 - feat(compression): record and surface what compression removed ([`57b8fef`](https://github.com/centopw/RRouter/commit/57b8fef8ae35db7b4b3de31715b46bf9554cc1b3))
 - feat: compression page, capability defaults, and appearance settings ([`00de2e1`](https://github.com/centopw/RRouter/commit/00de2e101a33b08836e8610a49ddaa6c880b5c86))
 
 ### Bug Fixes
 
-- fix(free-mode): discovery leaves through the account's proxy; prove account rotation ([`4674782`](https://github.com/centopw/RRouter/commit/467478257b9c76f2028409d90b50e05ff8f8c5c8))
-- fix(auth): refresh the OAuth override cache on demand ([`03a9aeb`](https://github.com/centopw/RRouter/commit/03a9aeb783e1d2eff903a960010c8eab037a5178))
-- fix(gateway): bench and retire an account refused inside a stream ([`3ff36d9`](https://github.com/centopw/RRouter/commit/3ff36d90f3070eea26474fde422ad2a53adc4a50))
-- fix(antigravity): derive wire marker and platform enum from one identity ([`687d7f1`](https://github.com/centopw/RRouter/commit/687d7f1dcce961824d4edec9b846557c0676983f))
-- fix(translate): never repair away the CCA envelope's identity fields ([`673534c`](https://github.com/centopw/RRouter/commit/673534c4f870139a19d6adfa1eb5c821eb8aad64))
+- fix(free-mode): discovery leaves through the account's proxy; prove account rotation ([`17b6467`](https://github.com/centopw/RRouter/commit/17b6467a8c0cd60fcf2b5f0d3296fc84b104da93))
+- fix(auth): refresh the OAuth override cache on demand ([`5315216`](https://github.com/centopw/RRouter/commit/5315216355264200e97a321d7a757e16580f78dc))
+- fix(gateway): bench and retire an account refused inside a stream ([`6fb1b8a`](https://github.com/centopw/RRouter/commit/6fb1b8a14ca5667f7f7754f391c88da76250f769))
+- fix(antigravity): derive wire marker and platform enum from one identity ([`f9e7cc5`](https://github.com/centopw/RRouter/commit/f9e7cc5dc6ed5f8e2263e92b2fb1e5592dea7dd3))
+- fix(translate): never repair away the CCA envelope's identity fields ([`d5850ad`](https://github.com/centopw/RRouter/commit/d5850adb9eb2c3a19d1372cf52b4c22658e6c05b))
 - fix(ui): consolidate Quick start into one card with modals ([`44aa35e`](https://github.com/centopw/RRouter/commit/44aa35e93ba8fcb657865f50e6870a1330ac6a64))
 
 ### Documentation
 
-- docs(gateway): retire-on-refusal write is retried; record the mid-stream rule ([`17cfc87`](https://github.com/centopw/RRouter/commit/17cfc87d0e9d406406b00eab7a6e8f62f2e2a340))
+- docs(gateway): retire-on-refusal write is retried; record the mid-stream rule ([`a8d7e28`](https://github.com/centopw/RRouter/commit/a8d7e28de864b27c0302bc6e69c969f7f33056b1))
 - docs: describe compression effectiveness and the capability catalog ([`5b56d13`](https://github.com/centopw/RRouter/commit/5b56d13bec8edb0606264b6d4dc40aacb8e42563))
 
 ### Build & CI
 
-- build(deps): bump the dashboard group in /ui with 5 updates (#10) ([`0879d2d`](https://github.com/centopw/RRouter/commit/0879d2dfc0bbbc6779ed57780d5a86cc5e739caf))
-- build(deps): bump the rust group across 1 directory with 3 updates (#11) ([`3be4e07`](https://github.com/centopw/RRouter/commit/3be4e073ae4579e49a66400fdc3593c4d4a51508))
+- build(deps): bump the dashboard group in /ui with 5 updates (#10) ([`7ea3f27`](https://github.com/centopw/RRouter/commit/7ea3f27306a8719115996d906962b7708e966304))
+- build(deps): bump the rust group across 1 directory with 3 updates (#11) ([`e7f2ebb`](https://github.com/centopw/RRouter/commit/e7f2ebb67de1041545f0358944031e7d72a8ef6f))
 
 ### Other Changes
 
-- test(free-mode): treat any non-200 state read as blocked, not a failure ([`df37270`](https://github.com/centopw/RRouter/commit/df37270e0788d185bd52ffe91ba34407428e2d37))
-- test(free-mode): acceptance harness for import, discovery and free routing ([`e2d7e0d`](https://github.com/centopw/RRouter/commit/e2d7e0d40d0dbbf501ac11b7d9bdfa66e7fd04ce))
-- test(store): pin free-mode upsert, ordering and document round-trip ([`bf9859c`](https://github.com/centopw/RRouter/commit/bf9859c01b238bfb299972e6fbd6a082b1ae39aa))
-- merge fix/test-temp-dirs ([`d8be8ad`](https://github.com/centopw/RRouter/commit/d8be8ad9436b230c834bf7548cbb27e0fe7a4812))
-- test(gateway): give the remaining temp-dir helpers the same guard ([`35ed4df`](https://github.com/centopw/RRouter/commit/35ed4dfb965dacdbf53f3e44d0fd5354cb3f6f5f))
-- test(gateway): hold the temp data dir in the test harnesses ([`64606f5`](https://github.com/centopw/RRouter/commit/64606f59b8414e63010b7838f1db8a19f8908035))
-- test(gateway): add a shared temp data-dir guard for the integration tests ([`5f69970`](https://github.com/centopw/RRouter/commit/5f699701455dd42b80eeaa7e50c9c6ec5b33aed5))
-- merge fix/refusal-badge ([`89fca32`](https://github.com/centopw/RRouter/commit/89fca3259b8ab78ab527dc79a50432da8b541971))
-- merge fix/verify-reason-persist ([`a11a269`](https://github.com/centopw/RRouter/commit/a11a26919a6b3be524e37bac0dcc356918e3e162))
-- merge fix/cca-stream-retire ([`36206e9`](https://github.com/centopw/RRouter/commit/36206e9110652e941c58c0cd809bd4ea9c6b95f7))
-- chore(ui): rebuild the served bundle ([`1612d7c`](https://github.com/centopw/RRouter/commit/1612d7c8ec204eacebd0c25502e01bafe8a5798b))
-- test: a recoverable refusal is recorded and still routable ([`f8a9b35`](https://github.com/centopw/RRouter/commit/f8a9b357aeed26c59f3817071bc79406c274e3ef))
-- merge fix/cc-401-refresh ([`933f7e7`](https://github.com/centopw/RRouter/commit/933f7e77ed4525dd16c78d4562bfcb38b32c5fec))
-- merge fix/cc-refusal-taxonomy ([`c24f645`](https://github.com/centopw/RRouter/commit/c24f64544bd18ac46fdc014585b312aa0fc167ee))
-- test(antigravity): keep provider wording out of assertion sinks ([`5dc7192`](https://github.com/centopw/RRouter/commit/5dc71921642579bd281352ed72815a57ae4fb69f))
-- merge fix/ban-classification ([`d65d143`](https://github.com/centopw/RRouter/commit/d65d143bb8c7607190871ac6ec155dc43599dae7))
-- merge fix/identity-consistency ([`5fed2a8`](https://github.com/centopw/RRouter/commit/5fed2a811eb640df1efb6e121a6b9d32a96d6a97))
-- merge fix/envelope-repair ([`0c12ba2`](https://github.com/centopw/RRouter/commit/0c12ba2bca06844b3da881d2f7f72682e84ca1fa))
+- test(free-mode): treat any non-200 state read as blocked, not a failure ([`b831b46`](https://github.com/centopw/RRouter/commit/b831b4645fec03e3abf80cfa2d81175c8986a554))
+- test(free-mode): acceptance harness for import, discovery and free routing ([`ff3272d`](https://github.com/centopw/RRouter/commit/ff3272dfbcf476e1a41e97ac060a4a4bad7e3613))
+- test(store): pin free-mode upsert, ordering and document round-trip ([`95d9f57`](https://github.com/centopw/RRouter/commit/95d9f572a02439f55f9844009deacbe079ae1934))
+- merge fix/test-temp-dirs ([`97098a8`](https://github.com/centopw/RRouter/commit/97098a8e45220fb1660fa2cb02cb1258cddf1343))
+- test(gateway): give the remaining temp-dir helpers the same guard ([`68ad62d`](https://github.com/centopw/RRouter/commit/68ad62d9aa2348a05cbc95aa1c208757f047eb98))
+- test(gateway): hold the temp data dir in the test harnesses ([`d438a12`](https://github.com/centopw/RRouter/commit/d438a12fad684d9246415f30e33aa9e57b00d897))
+- test(gateway): add a shared temp data-dir guard for the integration tests ([`2997acd`](https://github.com/centopw/RRouter/commit/2997acda41215ee55ab8e925041f24ad77c600da))
+- merge fix/refusal-badge ([`d02a375`](https://github.com/centopw/RRouter/commit/d02a375c1739c404cb4d52a954e4659e6ec9da7f))
+- merge fix/verify-reason-persist ([`b37457f`](https://github.com/centopw/RRouter/commit/b37457f279f7a6666363b08881d6bb9fa06ce869))
+- merge fix/cca-stream-retire ([`d455d2b`](https://github.com/centopw/RRouter/commit/d455d2b9405420223a7aa9c266d439b2f7304af8))
+- chore(ui): rebuild the served bundle ([`7f56c38`](https://github.com/centopw/RRouter/commit/7f56c383d9c14fc21cb7474f2280a24b74b1ce1d))
+- test: a recoverable refusal is recorded and still routable ([`d273d15`](https://github.com/centopw/RRouter/commit/d273d15752cd07b16c7f5fde3dc5bf81e87a66a9))
+- merge fix/cc-401-refresh ([`89f26b5`](https://github.com/centopw/RRouter/commit/89f26b5e67df6d225026cbba5f3bf60fe85796e0))
+- merge fix/cc-refusal-taxonomy ([`de0c8ab`](https://github.com/centopw/RRouter/commit/de0c8ab0a49504e07760102c68c7353b2eafda9c))
+- test(antigravity): keep provider wording out of assertion sinks ([`c74555c`](https://github.com/centopw/RRouter/commit/c74555c5653acb8863a8946531e99eecf52ace38))
+- merge fix/ban-classification ([`badaa37`](https://github.com/centopw/RRouter/commit/badaa37cae2fdf39a78a3e2da26993c0d1f8d1c7))
+- merge fix/identity-consistency ([`0daf254`](https://github.com/centopw/RRouter/commit/0daf254a3aac852404ed4014cb1f01d8b0426a06))
+- merge fix/envelope-repair ([`d778e18`](https://github.com/centopw/RRouter/commit/d778e1878ac9a839484e3a914432489ee386ab09))
 
 ## Unreleased
 
