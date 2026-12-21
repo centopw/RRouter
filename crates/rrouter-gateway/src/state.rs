@@ -8,7 +8,7 @@ use axum::http::HeaderMap;
 use rrouter_auth::{Credentials, ProviderSpec};
 use rrouter_core::{Dialect, Error, Result};
 use rrouter_router::{model_allowed, Catalog};
-use rrouter_store::{ApiKey, Guardrails, KeyKind, KeyScope, Store, Team};
+use rrouter_store::{ApiKey, Guardrails, KeyKind, KeyScope, Store};
 use uuid::Uuid;
 
 use crate::config::{
@@ -520,7 +520,7 @@ impl AppState {
     pub async fn authenticate(&self, headers: &HeaderMap) -> Result<Caller> {
         let presented = crate::auth_header(headers);
         let key = match &presented {
-            Some(token) => self.presented_key(token).await?,
+            Some(token) => self.auth.api_key(self.store.as_ref(), token).await?,
             None => None,
         };
         let Some(key) = key else {
@@ -569,57 +569,8 @@ impl AppState {
                 message: "the doctor key is accepted only from the context doctor".to_string(),
             });
         }
-        self.touch_key_last_used(&key);
+        self.auth.note_last_used(Arc::clone(&self.store), &key);
         Ok(Caller::Key(key))
-    }
-
-    async fn presented_key(&self, presented: &str) -> Result<Option<ApiKey>> {
-        let hash = crate::auth_cache::api_key_hash(presented);
-        if let Some(cached) = self.auth.cache.get_key(&hash) {
-            return Ok(cached.as_deref().cloned());
-        }
-        let generation = self.auth.cache.generation();
-        let key = self.store.verify_api_key(presented).await?;
-        self.auth
-            .cache
-            .put_key(&hash, generation, key.clone().map(Arc::new));
-        Ok(key)
-    }
-
-    fn touch_key_last_used(&self, key: &ApiKey) {
-        if !self.auth.cache.note_last_used(&key.key_hash) {
-            return;
-        }
-        let store = Arc::clone(&self.store);
-        let now = crate::now_unix();
-        let id = key.id;
-        tokio::spawn(async move {
-            if let Err(e) = store.touch_api_key_last_used(id, now).await {
-                tracing::warn!(error = %e, "api key last-used stamp failed");
-            }
-        });
-    }
-
-    async fn key_team(&self, key: &ApiKey) -> Result<Option<Arc<Team>>> {
-        if key.team_id.is_none() {
-            return Ok(None);
-        }
-        if let Some(cached) = self.auth.cache.get_team(key.id) {
-            return Ok(cached);
-        }
-        let team = self.store.key_team_row(key.id).await?.map(Arc::new);
-        self.auth.cache.put_team(key.id, team.clone());
-        Ok(team)
-    }
-
-    async fn key_model_target(&self, key_id: Uuid, from: &str) -> Result<Option<String>> {
-        if let Some(models) = self.auth.cache.get_models(key_id) {
-            return Ok(models.iter().find(|m| m.from == from).map(|m| m.to.clone()));
-        }
-        let models = Arc::new(self.store.key_models(key_id).await?);
-        let target = models.iter().find(|m| m.from == from).map(|m| m.to.clone());
-        self.auth.cache.put_models(key_id, models);
-        Ok(target)
     }
 
     fn is_doctor_request(&self, headers: &HeaderMap) -> bool {
@@ -664,7 +615,8 @@ impl AppState {
     pub async fn mapped_model(&self, key: Option<Uuid>, model: &str) -> Result<String> {
         let mapped = match key {
             Some(id) => self
-                .key_model_target(id, model)
+                .auth
+                .model_target(self.store.as_ref(), id, model)
                 .await?
                 .unwrap_or_else(|| model.to_string()),
             None => model.to_string(),
@@ -673,13 +625,7 @@ impl AppState {
     }
 
     pub async fn default_preset(&self) -> Result<Arc<Option<rrouter_store::ModelPreset>>> {
-        if let Some(cached) = self.auth.cache.get_preset() {
-            return Ok(cached);
-        }
-        let generation = self.auth.cache.generation();
-        let preset = Arc::new(self.store.default_model_preset().await?);
-        self.auth.cache.put_preset(generation, Arc::clone(&preset));
-        Ok(preset)
+        self.auth.default_preset(self.store.as_ref()).await
     }
 
     async fn normalize_group_ref(&self, model: &str) -> Result<String> {
@@ -728,7 +674,7 @@ impl AppState {
         if key.budget_tokens > 0 || key.budget_micros > 0 {
             ids.push(key.id);
         }
-        if let Some(team) = self.key_team(key).await? {
+        if let Some(team) = self.auth.team_for(self.store.as_ref(), key).await? {
             if team.budget_tokens > 0 || team.budget_micros > 0 {
                 ids.push(team.id);
             }
@@ -849,7 +795,7 @@ impl AppState {
             }
             budget_micros_remaining = Some(key.budget_micros - spent);
         }
-        if let Some(team) = self.key_team(key).await? {
+        if let Some(team) = self.auth.team_for(self.store.as_ref(), key).await? {
             if team.budget_tokens > 0 || team.budget_micros > 0 {
                 let since = rrouter_store::window_start(team.budget_window, crate::now_unix());
                 let spend = self.store.team_spend(team.id, since).await?;
@@ -1019,7 +965,7 @@ impl AppState {
                 });
             }
         }
-        if let Some(team) = self.key_team(key).await? {
+        if let Some(team) = self.auth.team_for(self.store.as_ref(), key).await? {
             if let Some(allowed) = team.allowed_models.as_deref() {
                 let matched = model_allowed(allowed, &resolved)
                     || explicit_group_provider_ref

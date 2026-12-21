@@ -39,7 +39,7 @@ async fn repeated_requests_hit_the_key_cache_after_one_store_read() {
         let caller = gw.state.authenticate(&headers).await.expect("auth");
         assert_eq!(caller.key_id(), Some(key.id));
     }
-    let stats = gw.state.auth.cache.stats();
+    let stats = gw.state.auth.cache_stats();
     assert_eq!(stats.misses, 1, "one store read fills the entry: {stats:?}");
     assert_eq!(stats.hits, 4, "{stats:?}");
 }
@@ -62,7 +62,7 @@ async fn a_revoked_key_is_rejected_once_its_entry_is_dropped() {
         gw.state.authenticate(&bearer(&plaintext)).await.is_ok(),
         "a cached entry outlives its row inside the TTL window"
     );
-    gw.state.auth.cache.invalidate_key(key.id);
+    gw.state.auth.key_changed(key.id);
     let err = gw
         .state
         .authenticate(&bearer(&plaintext))
@@ -122,7 +122,7 @@ async fn an_updated_rate_limit_applies_to_the_next_request() {
         )
         .await
         .expect("raise");
-    gw.state.auth.cache.invalidate_key(key.id);
+    gw.state.auth.key_changed(key.id);
 
     let caller = gw
         .state
@@ -174,7 +174,7 @@ async fn key_model_mappings_are_cached_and_invalidated() {
         "deep"
     );
 
-    gw.state.auth.cache.invalidate_key(key.id);
+    gw.state.auth.key_changed(key.id);
     assert_eq!(
         gw.state
             .mapped_model(Some(key.id), "quick")
@@ -216,7 +216,7 @@ async fn the_default_preset_snapshot_is_shared_between_reads() {
     let second = gw.state.default_preset().await.expect("preset");
     assert!(Arc::ptr_eq(&first, &second), "reads must not refetch");
 
-    gw.state.auth.cache.invalidate_config();
+    gw.state.auth.preset_changed();
     let third = gw.state.default_preset().await.expect("preset");
     assert!(!Arc::ptr_eq(&first, &third), "invalidation refetches");
 }
@@ -427,6 +427,6 @@ async fn store_call_costs() {
     })
     .await;
 
-    let stats = state.auth.cache.stats();
+    let stats = state.auth.cache_stats();
     println!("cache stats after probe: {stats:?}");
 }

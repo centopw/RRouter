@@ -252,6 +252,87 @@ impl Raw {
     fn head(&self) -> &str {
         &self.head
     }
+
+    fn text(&self) -> &str {
+        self.value.trim()
+    }
+
+    fn untrimmed(&self) -> &str {
+        &self.value
+    }
+
+    fn owned(&self) -> String {
+        self.text().to_string()
+    }
+
+    fn into_owned(self) -> String {
+        self.value
+    }
+
+    fn path(&self) -> PathBuf {
+        PathBuf::from(&self.value)
+    }
+
+    fn list(&self, separator: char) -> impl Iterator<Item = &str> {
+        self.value.split(separator)
+    }
+
+    fn number<T: std::str::FromStr>(
+        &self,
+        problems: &mut Vec<String>,
+        expected: &str,
+    ) -> Option<T> {
+        match self.value.parse::<T>() {
+            Ok(value) => Some(value),
+            Err(_) => {
+                problems.push(format!("{} {expected}", self.describe()));
+                None
+            }
+        }
+    }
+
+    fn flag(&self, problems: &mut Vec<String>, fallback: bool) -> bool {
+        parse_bool(&self.value).unwrap_or_else(|| {
+            problems.push(format!("{} is not a boolean", self.describe()));
+            fallback
+        })
+    }
+
+    fn count(&self, problems: &mut Vec<String>, fallback: usize) -> usize {
+        self.number(problems, "is not a non-negative integer")
+            .unwrap_or(fallback)
+    }
+
+    fn secs(&self, problems: &mut Vec<String>, allow_zero: bool, fallback: u64) -> u64 {
+        match self.value.parse::<u64>() {
+            Ok(seconds) if seconds > 0 || (allow_zero && seconds == 0) => seconds,
+            _ => {
+                problems.push(if allow_zero {
+                    format!(
+                        "{}={:?} is not a number of seconds (0 disables the wait)",
+                        self.head, self.value
+                    )
+                } else {
+                    format!(
+                        "{}={:?} is not a positive number of seconds",
+                        self.head, self.value
+                    )
+                });
+                fallback
+            }
+        }
+    }
+
+    fn secret(&self, problems: &mut Vec<String>, bytes: usize) -> String {
+        let characters = bytes * 2;
+        if self.value.len() != characters || !self.value.bytes().all(|b| b.is_ascii_hexdigit()) {
+            problems.push(format!(
+                "{} must be {characters} hex characters ({bytes} bytes)",
+                self.head
+            ));
+        }
+        self.value.clone()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -498,19 +579,15 @@ fn otel_setting(source: &mut Source, problems: &mut Vec<String>) -> Option<OtelC
         .raw("otel_service_name", "RROUTER_OTEL_SERVICE_NAME")
         .map_or_else(
             || OtelConfig::DEFAULT_SERVICE_NAME.to_string(),
-            |raw| raw.value,
+            |raw| raw.into_owned(),
         );
     let ratio = match source.raw("otel_sample_ratio", "RROUTER_OTEL_SAMPLE_RATIO") {
         None => OtelConfig::DEFAULT_SAMPLE_RATIO,
-        Some(raw) => raw.value.parse::<f64>().unwrap_or_else(|_| {
-            problems.push(format!(
-                "{} is not a ratio between 0.0 and 1.0",
-                raw.describe()
-            ));
-            OtelConfig::DEFAULT_SAMPLE_RATIO
-        }),
+        Some(raw) => raw
+            .number(&mut problems, "is not a ratio between 0.0 and 1.0")
+            .unwrap_or(OtelConfig::DEFAULT_SAMPLE_RATIO),
     };
-    match OtelConfig::validate(&endpoint.value, &service_name, ratio) {
+    match OtelConfig::validate(endpoint.untrimmed(), &service_name, ratio) {
         Ok(config) => Some(config),
         Err(message) => {
             problems.push(format!("{}: {message}", endpoint.describe()));
@@ -1159,35 +1236,24 @@ impl Config {
 
         let port = match source.raw("port", "RROUTER_PORT") {
             None => DEFAULT_PORT,
-            Some(raw) => raw.value.parse::<u16>().unwrap_or_else(|_| {
-                problems.push(format!("{} is not a port number", raw.describe()));
-                0
-            }),
+            Some(raw) => raw
+                .number(&mut problems, "is not a port number")
+                .unwrap_or(0),
         };
         let host = match source.raw("host", "RROUTER_HOST") {
             None => DEFAULT_HOST
                 .parse()
                 .unwrap_or(std::net::Ipv4Addr::LOCALHOST.into()),
-            Some(raw) => raw.value.parse::<IpAddr>().unwrap_or_else(|_| {
-                problems.push(format!("{} is not an IP address", raw.describe()));
-                std::net::Ipv4Addr::LOCALHOST.into()
-            }),
+            Some(raw) => raw
+                .number(&mut problems, "is not an IP address")
+                .unwrap_or_else(|| std::net::Ipv4Addr::LOCALHOST.into()),
         };
-        let data_dir = source.raw("data_dir", "RROUTER_DATA_DIR").map_or_else(
-            || PathBuf::from(DEFAULT_DATA_DIR),
-            |raw| PathBuf::from(raw.value),
-        );
+        let data_dir = source
+            .raw("data_dir", "RROUTER_DATA_DIR")
+            .map_or_else(|| PathBuf::from(DEFAULT_DATA_DIR), |raw| raw.path());
         let master_key = source
             .raw_set("master_key", "RROUTER_MASTER_KEY")
-            .map(|raw| {
-                if raw.value.len() != 64 || !raw.value.bytes().all(|b| b.is_ascii_hexdigit()) {
-                    problems.push(format!(
-                        "{} must be 64 hex characters (32 bytes)",
-                        raw.head()
-                    ));
-                }
-                raw.value
-            });
+            .map(|raw| raw.secret(&mut problems, 32));
         let require_api_key = bool_var(
             source.raw("require_api_key", "RROUTER_REQUIRE_API_KEY"),
             false,
@@ -1233,16 +1299,15 @@ impl Config {
         );
         let log_filter = source
             .raw("log_filter", "RUST_LOG")
-            .map_or_else(|| DEFAULT_LOG.to_string(), |raw| raw.value);
+            .map_or_else(|| DEFAULT_LOG.to_string(), |raw| raw.into_owned());
         let static_dir = source
             .raw_set("static_dir", "RROUTER_STATIC_DIR")
-            .map(|raw| PathBuf::from(raw.value));
+            .map(|raw| raw.path());
         let cors_origins: Vec<String> = match source.raw("cors_origins", "RROUTER_CORS_ORIGINS") {
             None => Vec::new(),
             Some(raw) => {
                 let origins: Vec<String> = raw
-                    .value
-                    .split(',')
+                    .list(',')
                     .map(|origin| origin.trim().trim_end_matches('/').to_string())
                     .filter(|origin| !origin.is_empty())
                     .collect();
@@ -1262,7 +1327,7 @@ impl Config {
         );
         let admin_token = source
             .raw_set("admin_token", "RROUTER_ADMIN_TOKEN")
-            .map(|raw| raw.value);
+            .map(|raw| raw.into_owned());
         let max_concurrency = usize_var(
             source.raw("max_concurrency", "RROUTER_MAX_CONCURRENCY"),
             DEFAULT_MAX_CONCURRENCY,
@@ -1303,7 +1368,7 @@ impl Config {
 
         let cache = match source.raw("cache", "RROUTER_CACHE") {
             None => CacheMode::Off,
-            Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
+            Some(raw) => CacheMode::parse(raw.untrimmed()).unwrap_or_else(|| {
                 problems.push(format!(
                     "{} is not one of off, sqlite, redis",
                     raw.describe()
@@ -1343,7 +1408,7 @@ impl Config {
         let canary = canary_setting(source.raw("canary", "RROUTER_CANARY"), &mut problems);
         let semantic_cache = match source.raw("semantic_cache", "RROUTER_SEMANTIC_CACHE") {
             None => CacheMode::Off,
-            Some(raw) => CacheMode::parse(&raw.value).unwrap_or_else(|| {
+            Some(raw) => CacheMode::parse(raw.untrimmed()).unwrap_or_else(|| {
                 problems.push(format!(
                     "{} is not one of off, sqlite, redis",
                     raw.describe()
@@ -1363,7 +1428,7 @@ impl Config {
                 "semantic_embedding_model",
                 "RROUTER_SEMANTIC_EMBEDDING_MODEL",
             )
-            .map(|raw| raw.value.trim().to_string())
+            .map(|raw| raw.owned())
             .filter(|value| !value.is_empty());
         if semantic_cache != CacheMode::Off {
             match semantic_embedding_model.as_deref() {
@@ -1416,7 +1481,7 @@ impl Config {
             "RROUTER_SUBSCRIPTION_RESERVE_PERCENT",
         ) {
             None => DEFAULT_SUBSCRIPTION_RESERVE_PERCENT,
-            Some(raw) => match raw.value.parse::<u8>() {
+            Some(raw) => match raw.untrimmed().parse::<u8>() {
                 Ok(value) if value <= 100 => value,
                 _ => {
                     problems.push(format!(
@@ -1442,7 +1507,7 @@ impl Config {
         let cache_breakpoint_ttl =
             match source.raw("cache_breakpoint_ttl", "RROUTER_CACHE_BREAKPOINT_TTL") {
                 None => rrouter_translate::cache::CacheTtl::FiveMinutes,
-                Some(raw) => match rrouter_translate::cache::CacheTtl::parse(&raw.value) {
+                Some(raw) => match rrouter_translate::cache::CacheTtl::parse(raw.untrimmed()) {
                     Some(ttl) => ttl,
                     None => {
                         problems.push(format!("{} must be \"5m\" or \"1h\"", raw.describe()));
@@ -1517,24 +1582,25 @@ impl Config {
 
         let database_url = source
             .raw_set("database_url", "RROUTER_DATABASE_URL")
-            .map(|raw| raw.value.trim().to_string())
+            .map(|raw| raw.owned())
             .filter(|v| !v.is_empty());
-        let store_backend = match source.raw("store_backend", "RROUTER_STORE_BACKEND") {
-            None => {
-                if database_url
-                    .as_deref()
-                    .is_some_and(|u| u.starts_with("postgres://") || u.starts_with("postgresql://"))
-                {
-                    rrouter_store::StoreBackendKind::Postgres
-                } else {
-                    rrouter_store::StoreBackendKind::Sqlite
+        let store_backend =
+            match source.raw("store_backend", "RROUTER_STORE_BACKEND") {
+                None => {
+                    if database_url.as_deref().is_some_and(|u| {
+                        u.starts_with("postgres://") || u.starts_with("postgresql://")
+                    }) {
+                        rrouter_store::StoreBackendKind::Postgres
+                    } else {
+                        rrouter_store::StoreBackendKind::Sqlite
+                    }
                 }
-            }
-            Some(raw) => rrouter_store::StoreBackendKind::parse(&raw.value).unwrap_or_else(|| {
-                problems.push(format!("{} is not one of sqlite, postgres", raw.describe()));
-                rrouter_store::StoreBackendKind::Sqlite
-            }),
-        };
+                Some(raw) => rrouter_store::StoreBackendKind::parse(raw.untrimmed())
+                    .unwrap_or_else(|| {
+                        problems.push(format!("{} is not one of sqlite, postgres", raw.describe()));
+                        rrouter_store::StoreBackendKind::Sqlite
+                    }),
+            };
         if store_backend == rrouter_store::StoreBackendKind::Postgres {
             if database_url.is_none() {
                 problems.push(
@@ -1558,17 +1624,17 @@ impl Config {
         );
         let redis_url = source
             .raw_set("redis_url", "RROUTER_REDIS_URL")
-            .map(|raw| raw.value.trim().to_string())
+            .map(|raw| raw.owned())
             .filter(|v| !v.is_empty());
         let redis_key_prefix = source
             .raw("redis_key_prefix", "RROUTER_REDIS_KEY_PREFIX")
-            .map(|raw| raw.value.trim().to_string())
+            .map(|raw| raw.owned())
             .filter(|v| !v.is_empty())
             .unwrap_or_else(|| DEFAULT_REDIS_KEY_PREFIX.to_string());
         let redis_failure_policy =
             match source.raw("redis_failure_policy", "RROUTER_REDIS_FAILURE_POLICY") {
                 None => RedisFailurePolicy::FailOpen,
-                Some(raw) => RedisFailurePolicy::parse(&raw.value).unwrap_or_else(|| {
+                Some(raw) => RedisFailurePolicy::parse(raw.untrimmed()).unwrap_or_else(|| {
                     problems.push(format!(
                         "{} is not one of fail_open, fail_closed",
                         raw.describe()
@@ -1585,7 +1651,7 @@ impl Config {
         }
         let replica_id = source
             .raw_set("replica_id", "RROUTER_REPLICA_ID")
-            .map(|raw| raw.value.trim().to_string())
+            .map(|raw| raw.owned())
             .filter(|v| !v.is_empty())
             .or_else(|| env("POD_NAME").filter(|v| !v.trim().is_empty()))
             .or_else(|| env("HOSTNAME").filter(|v| !v.trim().is_empty()))
@@ -1692,10 +1758,7 @@ fn parse_bool(raw: &str) -> Option<bool> {
 fn bool_var(raw: Option<Raw>, default: bool, problems: &mut Vec<String>) -> bool {
     match raw {
         None => default,
-        Some(raw) => parse_bool(&raw.value).unwrap_or_else(|| {
-            problems.push(format!("{} is not a boolean", raw.describe()));
-            default
-        }),
+        Some(raw) => raw.flag(problems, default),
     }
 }
 
@@ -1715,31 +1778,14 @@ fn secs_var_in(
 ) -> u64 {
     match raw {
         None => default,
-        Some(raw) => match raw.value.parse::<u64>() {
-            Ok(v) if v > 0 || (allow_zero && v == 0) => v,
-            _ => {
-                let head = raw.head();
-                problems.push(if allow_zero {
-                    format!(
-                        "{head}={:?} is not a number of seconds (0 disables the wait)",
-                        raw.value
-                    )
-                } else {
-                    format!("{head}={:?} is not a positive number of seconds", raw.value)
-                });
-                default
-            }
-        },
+        Some(raw) => raw.secs(problems, allow_zero, default),
     }
 }
 
 fn usize_var(raw: Option<Raw>, default: usize, problems: &mut Vec<String>) -> usize {
     match raw {
         None => default,
-        Some(raw) => raw.value.parse::<usize>().unwrap_or_else(|_| {
-            problems.push(format!("{} is not a non-negative integer", raw.describe()));
-            default
-        }),
+        Some(raw) => raw.count(problems, default),
     }
 }
 
@@ -1756,13 +1802,9 @@ fn clamped_var(
 ) -> usize {
     match raw {
         None => default,
-        Some(raw) => match raw.value.parse::<usize>() {
-            Ok(v) => v.clamp(min, max),
-            Err(_) => {
-                problems.push(format!("{} is not a non-negative integer", raw.describe()));
-                default
-            }
-        },
+        Some(raw) => raw
+            .number::<usize>(problems, "is not a non-negative integer")
+            .map_or(default, |value| value.clamp(min, max)),
     }
 }
 
@@ -1777,7 +1819,7 @@ fn clamp_cache_entries(raw: usize) -> usize {
 fn log_format_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> LogFormat {
     match raw {
         None => LogFormat::Text,
-        Some(raw) => LogFormat::parse(&raw.value).unwrap_or_else(|| {
+        Some(raw) => LogFormat::parse(raw.untrimmed()).unwrap_or_else(|| {
             problems.push(format!("{} is not one of text, json", raw.describe()));
             LogFormat::Text
         }),
@@ -1831,7 +1873,7 @@ fn budget_diversion_model_setting(file: Option<&FileLayer>) -> Option<String> {
 fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Strategy {
     match raw {
         None => Strategy::Priority,
-        Some(raw) => Strategy::parse(&raw.value).unwrap_or_else(|| {
+        Some(raw) => Strategy::parse(raw.untrimmed()).unwrap_or_else(|| {
             problems.push(format!(
                 "{} is not one of priority, weighted, least_latency, least_busy,                  usage_based, cheapest",
                 raw.describe()
@@ -1844,16 +1886,13 @@ fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Strategy {
 fn access_log_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> bool {
     match raw {
         None => true,
-        Some(raw) => parse_bool(&raw.value).unwrap_or_else(|| {
-            problems.push(format!("{} is not a boolean", raw.describe()));
-            true
-        }),
+        Some(raw) => raw.flag(problems, true),
     }
 }
 
 fn canary_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Option<CanaryRule> {
     let raw = raw?;
-    let value = raw.value.trim();
+    let value = raw.text();
     if value.is_empty() || value.eq_ignore_ascii_case("off") {
         return None;
     }
@@ -1901,7 +1940,7 @@ fn canary_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> Option<Canary
 fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
     match raw {
         None => DEFAULT_SEMANTIC_THRESHOLD,
-        Some(raw) => match raw.value.trim().parse::<f64>() {
+        Some(raw) => match raw.text().parse::<f64>() {
             Ok(value) if (0.0..=1.0).contains(&value) => value,
             _ => {
                 problems.push(format!("{} must be a number in 0..=1", raw.describe()));
@@ -1914,7 +1953,7 @@ fn threshold_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
 fn headroom_hysteresis_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> f64 {
     match raw {
         None => rrouter_router::DEFAULT_HEADROOM_HYSTERESIS_DELTA,
-        Some(raw) => match raw.value.trim().parse::<f64>() {
+        Some(raw) => match raw.text().parse::<f64>() {
             Ok(value) if value.is_finite() && (0.0..=1.0).contains(&value) => value,
             _ => {
                 problems.push(format!("{} must be a number in 0..=1", raw.describe()));

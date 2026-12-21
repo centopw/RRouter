@@ -1038,7 +1038,7 @@ async fn call_model(state: &Arc<AppState>, model: &str, input: &Value) -> ModelC
         .await
     {
         Ok((plaintext, key, _)) => {
-            state.auth.cache.invalidate_key(key.id);
+            state.auth.key_changed(key.id);
             plaintext
         }
         Err(e) => {

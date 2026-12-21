@@ -1,15 +1,18 @@
 use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use axum::http::header::{COOKIE, SET_COOKIE};
 use axum::http::{HeaderMap, HeaderValue};
 use axum::response::Response;
 use jsonwebtoken::{decode, encode, Algorithm, DecodingKey, EncodingKey, Header, Validation};
-use rrouter_store::{hash_secret, random_setup_code, random_token, Store, User};
+use rrouter_store::{
+    hash_secret, random_setup_code, random_token, ApiKey, ModelPreset, Store, Team, User,
+};
 use serde::{Deserialize, Serialize};
+use uuid::Uuid;
 
 pub const SESSION_COOKIE: &str = "rrouter_session";
 pub const CSRF_HEADER: &str = "x-rrouter-csrf";
@@ -33,7 +36,7 @@ pub struct Auth {
     setup_code: Mutex<Option<String>>,
     retired: Mutex<bool>,
     attempts: Mutex<HashMap<String, Attempt>>,
-    pub cache: crate::auth_cache::AuthCache,
+    cache: crate::auth_cache::AuthCache,
 }
 
 impl Auth {
@@ -168,6 +171,95 @@ impl Auth {
             .ok()
             .flatten()?;
         (user.id.to_string() == claims.sub).then_some(user)
+    }
+
+    pub async fn api_key(
+        &self,
+        store: &Store,
+        presented: &str,
+    ) -> rrouter_core::Result<Option<ApiKey>> {
+        let hash = crate::auth_cache::api_key_hash(presented);
+        if let Some(cached) = self.cache.get_key(&hash) {
+            return Ok(cached.as_deref().cloned());
+        }
+        let generation = self.cache.generation();
+        let key = store.verify_api_key(presented).await?;
+        self.cache
+            .put_key(&hash, generation, key.clone().map(Arc::new));
+        Ok(key)
+    }
+
+    pub fn note_last_used(&self, store: Arc<Store>, key: &ApiKey) {
+        if !self.cache.note_last_used(&key.key_hash) {
+            return;
+        }
+        let now = crate::now_unix();
+        let id = key.id;
+        tokio::spawn(async move {
+            if let Err(e) = store.touch_api_key_last_used(id, now).await {
+                tracing::warn!(error = %e, "api key last-used stamp failed");
+            }
+        });
+    }
+
+    pub async fn team_for(
+        &self,
+        store: &Store,
+        key: &ApiKey,
+    ) -> rrouter_core::Result<Option<Arc<Team>>> {
+        if key.team_id.is_none() {
+            return Ok(None);
+        }
+        if let Some(cached) = self.cache.get_team(key.id) {
+            return Ok(cached);
+        }
+        let team = store.key_team_row(key.id).await?.map(Arc::new);
+        self.cache.put_team(key.id, team.clone());
+        Ok(team)
+    }
+
+    pub async fn model_target(
+        &self,
+        store: &Store,
+        key_id: Uuid,
+        from: &str,
+    ) -> rrouter_core::Result<Option<String>> {
+        if let Some(models) = self.cache.get_models(key_id) {
+            return Ok(models.iter().find(|m| m.from == from).map(|m| m.to.clone()));
+        }
+        let models = Arc::new(store.key_models(key_id).await?);
+        let target = models.iter().find(|m| m.from == from).map(|m| m.to.clone());
+        self.cache.put_models(key_id, models);
+        Ok(target)
+    }
+
+    pub async fn default_preset(
+        &self,
+        store: &Store,
+    ) -> rrouter_core::Result<Arc<Option<ModelPreset>>> {
+        if let Some(cached) = self.cache.get_preset() {
+            return Ok(cached);
+        }
+        let generation = self.cache.generation();
+        let preset = Arc::new(store.default_model_preset().await?);
+        self.cache.put_preset(generation, Arc::clone(&preset));
+        Ok(preset)
+    }
+
+    pub fn cache_stats(&self) -> crate::auth_cache::CacheStats {
+        self.cache.stats()
+    }
+
+    pub fn key_changed(&self, key_id: Uuid) {
+        self.cache.invalidate_key(key_id);
+    }
+
+    pub fn access_changed(&self) {
+        self.cache.invalidate_admission();
+    }
+
+    pub fn preset_changed(&self) {
+        self.cache.invalidate_config();
     }
 }
 

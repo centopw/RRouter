@@ -651,7 +651,7 @@ async fn upsert_alias(state: &AppState, body: Body) -> Response {
     }
     match state.store.upsert_alias(&alias, &target).await {
         Ok(()) => {
-            state.auth.cache.invalidate_config();
+            state.auth.preset_changed();
             ok_json(json!({ "alias": alias, "target": target }))
         }
         Err(e) => admin_error(&e),
@@ -668,7 +668,7 @@ pub async fn delete_alias(
     };
     match state.store.delete_alias(&alias).await {
         Ok(true) => {
-            state.auth.cache.invalidate_config();
+            state.auth.preset_changed();
             ok_json(json!({ "deleted": true, "alias": alias }))
         }
         Ok(false) => admin_error(&Error::NotFound(format!("alias {alias}"))),

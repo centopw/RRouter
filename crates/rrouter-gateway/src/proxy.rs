@@ -16,7 +16,7 @@ use rrouter_core::{
     ChatRequest, ChatResponse, Dialect, Error, Part, Refusal, Result, StreamEvent, Usage,
 };
 use rrouter_router::{Candidate, Plan, PlanRequest, ProviderPolicy};
-use rrouter_store::{AttemptRecord, Guardrails, UsageRecord};
+use rrouter_store::{ApiKey, AttemptRecord, Guardrails, UsageRecord};
 use serde_json::Value;
 use tracing::Instrument;
 use uuid::Uuid;
@@ -693,7 +693,7 @@ pub async fn proxy(State(state): State<Arc<AppState>>, req: Request) -> Response
         Ok(permit) => permit,
         Err(_) => return trace.respond(started, overloaded_response(inbound)),
     };
-    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
+    trace.note_inbound_body(&raw);
     let supported = matches!(
         inbound,
         Dialect::OpenAiChat | Dialect::OpenAiResponses | Dialect::AnthropicMessages
@@ -756,7 +756,7 @@ pub async fn embeddings(State(state): State<Arc<AppState>>, req: Request) -> Res
         Ok(permit) => permit,
         Err(_) => return trace.respond(started, overloaded_response(Dialect::OpenAiEmbeddings)),
     };
-    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
+    trace.note_inbound_body(&raw);
     capture_request(
         &state,
         trace.request_id,
@@ -840,7 +840,7 @@ async fn special(state: &Arc<AppState>, req: Request, kind: Special) -> Response
         Ok(permit) => permit,
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
-    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
+    trace.note_inbound_body(&raw);
     capture_request(
         state,
         trace.request_id,
@@ -879,7 +879,7 @@ async fn special_inner(
     admit_or_explain(state, &caller, &model, trace).await?;
     let policy = provider_policy(&body, headers)?;
     let config = state.config.load();
-    let canary_seed = canary_seed_for(trace, None);
+    let canary_seed = trace.canary_seed(None);
     let plan = state
         .planner
         .plan(
@@ -1135,7 +1135,7 @@ async fn passthrough(state: &Arc<AppState>, req: Request, kind: Pass) -> Respons
         Ok(permit) => permit,
         Err(_) => return trace.respond(started, overloaded_response(kind.dialect())),
     };
-    trace.set_input_estimate((raw.len() / 4).min(u32::MAX as usize) as u32);
+    trace.note_inbound_body(&raw);
     capture_request(
         state,
         trace.request_id,
@@ -1345,7 +1345,7 @@ async fn json_plan(
     admit_or_explain(state, caller, &model, trace).await?;
     let policy = provider_policy(body, headers)?;
     let config = state.config.load();
-    let canary_seed = canary_seed_for(trace, None);
+    let canary_seed = trace.canary_seed(None);
     let plan = state
         .planner
         .plan(
@@ -1585,7 +1585,7 @@ async fn transcriptions_inner(
             admit_or_explain(state, caller, &model, trace).await?;
             let policy = provider_policy(&Value::Null, headers)?;
             let config = state.config.load();
-            let canary_seed = canary_seed_for(trace, None);
+            let canary_seed = trace.canary_seed(None);
             state
                 .planner
                 .plan(
@@ -2242,7 +2242,7 @@ async fn handle(
         );
     }
     state.sync_lease_config(&routing);
-    let canary_seed = canary_seed_for(trace, Some(affinity));
+    let canary_seed = trace.canary_seed(Some(affinity));
     let combo_start = combo_rotation(state, &model, &canonical, affinity, key_id, trace).await?;
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(&body)?;
@@ -2875,7 +2875,7 @@ pub async fn complete_for(
     let team_id = match key {
         Some(id) => {
             if let Some(api_key) = state.store.get_api_key(id).await? {
-                trace.set_track_tpm(api_key.tpm > 0);
+                trace.track_tpm_for(&api_key);
                 api_key.team_id
             } else {
                 None
@@ -2947,7 +2947,7 @@ async fn complete_traced(
     )?;
     divert_on_budget(state, &routing, key, &mut model).await?;
     trace.set_model(&model);
-    let canary_seed = canary_seed_for(trace, Some(affinity));
+    let canary_seed = trace.canary_seed(Some(affinity));
     let capacity = crate::provider_usage::cached_hints();
     let fit_models = rrouter_router::request_models(body)?;
     let fit = rrouter_router::ContextFit {
@@ -5226,10 +5226,6 @@ fn json_chat_as_sse(body: &Value, model: &str) -> Bytes {
     Bytes::from(frames)
 }
 
-fn canary_seed_for(trace: &RequestTrace, affinity: Option<u64>) -> u64 {
-    affinity.unwrap_or_else(|| rrouter_router::canary_seed(trace.request_id.as_bytes()))
-}
-
 struct AttemptAbort<'a> {
     trace: &'a RequestTrace,
     state: &'a Arc<AppState>,
@@ -5363,8 +5359,21 @@ impl RequestTrace {
         Arc::clone(&self.recorded)
     }
 
-    fn set_input_estimate(&self, tokens: u32) {
-        self.input_tokens_est.store(tokens, Ordering::Relaxed);
+    fn canary_seed(&self, affinity: Option<u64>) -> u64 {
+        affinity.unwrap_or_else(|| rrouter_router::canary_seed(self.request_id.as_bytes()))
+    }
+
+    fn note_inbound_body(&self, body: &[u8]) {
+        let estimate = (body.len() / 4).min(u32::MAX as usize) as u32;
+        self.input_tokens_est.store(estimate, Ordering::Relaxed);
+    }
+
+    fn attempt_context(&self) -> crate::telemetry::TraceContext {
+        self.trace.child(&mut crate::telemetry::RandomIds)
+    }
+
+    fn track_tpm_for(&self, key: &ApiKey) {
+        self.set_track_tpm(key.tpm > 0);
     }
 
     fn meta(&self) -> RequestMeta {
@@ -6568,56 +6577,38 @@ struct ResponseStream {
     bytes_out: u64,
 }
 
+struct SettledStream {
+    finish: Option<rrouter_core::FinishReason>,
+    usage: Option<Usage>,
+    tokens: Usage,
+    ttft: Option<Duration>,
+    status: u16,
+    error: Option<String>,
+    refusal: Option<(Refusal, String)>,
+    accumulator: Option<StreamAccumulator>,
+    cacheable: bool,
+    inbound: Dialect,
+}
+
 impl ResponseStream {
     fn commit(&mut self, completed: bool) {
         let Some(mut pending) = self.pending.take() else {
             return;
         };
         pending.recorded.store(true, Ordering::Release);
-        let usage = self.inner.usage;
-        let mut tokens = usage.unwrap_or_default();
-        if usage.is_none() && !completed {
-            tokens.output_tokens = (self.bytes_out / 4).min(u64::from(u32::MAX)) as u32;
-        }
-        let ttft = self
+        let settled = self
             .inner
-            .first_output
-            .map(|at| at.saturating_duration_since(pending.started));
-        if let Some(refusal) = self.inner.terminal_refusal {
-            self.inner.hang_up();
-            let detail = self
-                .inner
-                .terminal_error
-                .as_ref()
-                .map(|(_, message)| message.as_str())
-                .unwrap_or_default();
+            .settle(completed, pending.started, self.bytes_out);
+        if let Some((refusal, detail)) = settled.refusal {
             if let Some(conn_id) =
                 rrouter_router::free_mode::logged_connection_id(pending.candidate.connection)
             {
-                record_account_refusal(&pending.state, conn_id, refusal, detail);
+                record_account_refusal(&pending.state, conn_id, refusal, &detail);
             }
         }
-        let (status, error) = match self.inner.blocked.as_deref() {
-            Some(message) => (403, Some(message)),
-            None => match self.inner.terminal_error.as_ref() {
-                Some((status, message)) => (*status, Some(message.as_str())),
-                None if !completed => (
-                    CLIENT_CLOSED,
-                    Some("client closed the connection before the stream completed"),
-                ),
-                None => (200, None),
-            },
-        };
-        let accumulator = self.inner.accumulator.take();
         let cache_write = pending.cache_write.take();
-        if completed
-            && status == 200
-            && self.inner.blocked.is_none()
-            && self.inner.terminal_error.is_none()
-            && !self.inner.failed
-            && !cache_exempt(&pending.candidate.provider)
-        {
-            if let (Some(cache_write), Some(accumulator)) = (cache_write, accumulator) {
+        if settled.cacheable && !cache_exempt(&pending.candidate.provider) {
+            if let (Some(cache_write), Some(accumulator)) = (cache_write, settled.accumulator) {
                 match accumulator.into_cached_response() {
                     Ok(Some(response)) => {
                         spawn_cache_write(Arc::clone(&pending.state), cache_write, response);
@@ -6641,29 +6632,82 @@ impl ResponseStream {
                 model: &pending.model,
                 resolved_ref: pending.resolved_ref.clone(),
                 route_trail: pending.route_trail.clone(),
-                endpoint: endpoint_of(self.inner.inbound),
-                usage: tokens,
+                endpoint: endpoint_of(settled.inbound),
+                usage: settled.tokens,
                 key: pending.key,
                 track_tpm: pending.track_tpm,
                 request_id: pending.request_id,
                 trace_id: &pending.trace_id,
                 meta: pending.meta.clone(),
-                finish_reason: self.inner.finish.map(|f| f.openai()),
+                finish_reason: settled.finish.map(|f| f.openai()),
                 started: pending.started,
                 upstream_ms: pending.upstream_ms,
-                ttft,
+                ttft: settled.ttft,
                 streamed: true,
-                status,
-                error,
+                status: settled.status,
+                error: settled.error.as_deref(),
                 budget_hold: pending.budget_hold,
             },
         );
         if !completed {
             tracing::debug!(
                 provider = %pending.candidate.provider,
-                usage_known = usage.is_some(),
+                usage_known = settled.usage.is_some(),
                 "client disconnected mid-stream"
             );
+        }
+    }
+}
+
+impl Wire {
+    fn settle(&mut self, completed: bool, started: Instant, bytes_out: u64) -> SettledStream {
+        let usage = self.usage;
+        let mut tokens = usage.unwrap_or_default();
+        if usage.is_none() && !completed {
+            tokens.output_tokens = (bytes_out / 4).min(u64::from(u32::MAX)) as u32;
+        }
+        let ttft = self
+            .first_output
+            .map(|at| at.saturating_duration_since(started));
+        let refusal = match self.terminal_refusal {
+            Some(refusal) => {
+                self.hang_up();
+                let detail = self
+                    .terminal_error
+                    .as_ref()
+                    .map(|(_, message)| message.clone())
+                    .unwrap_or_default();
+                Some((refusal, detail))
+            }
+            None => None,
+        };
+        let (status, error) = match self.blocked.as_deref() {
+            Some(message) => (403, Some(message.to_string())),
+            None => match self.terminal_error.as_ref() {
+                Some((status, message)) => (*status, Some(message.clone())),
+                None if !completed => (
+                    CLIENT_CLOSED,
+                    Some("client closed the connection before the stream completed".to_string()),
+                ),
+                None => (200, None),
+            },
+        };
+        let cacheable = completed
+            && status == 200
+            && self.blocked.is_none()
+            && self.terminal_error.is_none()
+            && !self.failed;
+        SettledStream {
+            finish: self.finish,
+            usage,
+            tokens,
+            ttft,
+            status,
+            error,
+            refusal,
+            accumulator: self.accumulator.take(),
+            cacheable,
+            inbound: self.inbound,
         }
     }
 }
@@ -7247,7 +7291,7 @@ async fn embeddings_inner(
     admit_or_explain(state, &caller, &model, trace).await?;
     let policy = provider_policy(&body, headers)?;
     let config = state.config.load();
-    let canary_seed = canary_seed_for(trace, None);
+    let canary_seed = trace.canary_seed(None);
     let plan = state
         .planner
         .plan(
@@ -7310,7 +7354,7 @@ async fn embeddings_inner(
         .map(|base| rewrite_embeddings(&base, spec.base_url))
         .unwrap_or_else(|| embeddings_url(spec.base_url));
     let (number, started) = trace.next_attempt();
-    let child = trace.trace.child(&mut crate::telemetry::RandomIds);
+    let child = trace.attempt_context();
     let attempt_trace = AttemptTrace {
         context: child.clone(),
         tracestate: trace.tracestate.clone(),
