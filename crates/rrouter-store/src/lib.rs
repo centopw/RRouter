@@ -1,26 +1,20 @@
 mod audit;
 pub mod backend;
-mod crypto;
-mod errors;
 mod evals;
 pub mod export;
 mod layout;
 mod migrations;
 mod names;
-mod pg_migrations;
 mod presets;
 mod probes;
-mod read_pool;
 mod store;
 mod teams;
 mod tenancy;
 mod users;
 mod webhooks;
-mod writer;
 
 pub use audit::{AuditCategory, AuditEvent};
 pub use backend::StoreBackendKind;
-pub use crypto::KEY_FILE_NAME;
 pub use evals::{
     eval_passes, EvalCase, EvalResult, EvalRun, EvalRunStatus, EvalSuite, EvalSummary,
     EVAL_RUN_PAGE, MAX_EVAL_CASES, MAX_EVAL_MODEL, MAX_EVAL_NAME, MAX_EVAL_SYSTEM_PROMPT,
@@ -40,6 +34,8 @@ pub use presets::{
 };
 pub use probes::{ProbeRun, ProbeRunStatus, MAX_PROBE_MODEL};
 pub use rrouter_auth::{CredentialStore, Credentials};
+pub use store::credentials::KEY_FILE_NAME;
+pub use store::writer::{AttemptRecord, UsageRecord};
 pub use store::{
     cache_key, window_reset, window_start, zero_config_routing, AccountQuota, AccountQuotaState,
     AccountUsage, ApiKey, ApiKeyPatch, BudgetScope, BudgetUtilisation, BudgetWindow, CacheEntry,
@@ -67,8 +63,7 @@ pub use webhooks::{
     MAX_PAYLOAD_LEN, MAX_SECRET_ENV_LEN, MAX_URL_LEN, MAX_WEBHOOKS, OUTBOX_RETENTION_SECS,
     STATUS_DEAD, STATUS_DELIVERED, STATUS_DELIVERING, STATUS_PENDING, STATUS_UNMATCHED,
 };
-pub use writer::{AttemptRecord, UsageRecord};
 
 pub fn sqlite_memstatus_disabled() -> bool {
-    read_pool::memstatus_disabled()
+    backend::read_pool::memstatus_disabled()
 }

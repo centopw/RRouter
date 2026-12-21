@@ -6,10 +6,9 @@ use rusqlite::{Connection as Sql, OpenFlags};
 
 use rrouter_core::{Error, Result};
 
+use crate::backend::errors::{db_err, pg_err};
 use crate::backend::{connect_pg, DbValue};
-use crate::crypto::Cipher;
-use crate::errors::{db_err, pg_err};
-use crate::{migrations, pg_migrations};
+use crate::store::credentials::Cipher;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MigrationReport {
@@ -642,10 +641,10 @@ fn migrate_sqlite_to_postgres_inner(
 
     let mut sqlite = Sql::open_with_flags(sqlite_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
         .map_err(|e| Error::Store(format!("open sqlite {}: {e}", sqlite_path.display())))?;
-    migrations::migrate(&mut sqlite)?;
+    crate::migrations::sqlite::migrate(&mut sqlite)?;
 
     let mut pg = connect_pg(pg_url)?;
-    pg_migrations::migrate(&mut pg)?;
+    crate::migrations::postgres::migrate(&mut pg)?;
 
     let mut report = MigrationReport::default();
 
@@ -750,12 +749,11 @@ fn migrate_sqlite_to_postgres_inner(
 #[cfg(test)]
 mod tests {
     use super::TABLES;
-    use crate::migrations;
 
     #[test]
     fn export_tables_cover_migrations_columns_and_context_analytics() {
         let mut conn = rusqlite::Connection::open_in_memory().expect("sqlite");
-        migrations::migrate(&mut conn).expect("migrate");
+        crate::migrations::sqlite::migrate(&mut conn).expect("migrate");
         for table in ["context_snapshots", "context_tool_groups"] {
             assert!(
                 TABLES.iter().any(|(name, _, _)| *name == table),

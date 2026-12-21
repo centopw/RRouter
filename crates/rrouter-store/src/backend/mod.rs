@@ -1,3 +1,6 @@
+pub(crate) mod errors;
+pub(crate) mod read_pool;
+
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
@@ -9,7 +12,7 @@ use postgres::{Client as PgClient, NoTls, Row as PgRow};
 use rrouter_core::{Error, Result};
 use rusqlite::{Connection as Sql, Row as SqlRow};
 
-use crate::errors::{db_err, pg_err};
+use self::errors::{db_err, pg_err};
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub enum StoreBackendKind {
@@ -825,7 +828,7 @@ pub(crate) enum DbConn<'a> {
 
 pub(crate) enum ConnGuard<'a> {
     Sqlite(std::sync::MutexGuard<'a, Sql>),
-    SqliteRead(crate::read_pool::PooledReader),
+    SqliteRead(self::read_pool::PooledReader),
     Postgres(PooledPg),
 }
 

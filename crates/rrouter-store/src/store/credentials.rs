@@ -1,14 +1,184 @@
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
+use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::RwLock;
+
 #[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
-use std::path::Path;
 
 use aes_gcm::aead::{Aead, KeyInit, Payload};
 use aes_gcm::{Aes256Gcm, Nonce};
 use rand::RngCore;
+use uuid::Uuid;
 
+use rrouter_auth::Credentials;
 use rrouter_core::{Error, Result};
+
+use crate::store::connections::{Connection, RawConnection};
+use crate::store::Store;
+
+pub const CREDENTIAL_CACHE_MAX: usize = 2048;
+
+#[derive(Default)]
+pub(super) struct CredentialCacheEntries {
+    generation: u64,
+    by_id: HashMap<Uuid, Credentials>,
+}
+
+#[derive(Default)]
+pub(super) struct CredentialCache {
+    entries: RwLock<CredentialCacheEntries>,
+    hits: AtomicU64,
+    loads: AtomicU64,
+}
+
+impl CredentialCache {
+    fn get(&self, id: Uuid, generation: u64) -> Option<Credentials> {
+        let found = {
+            let guard = self
+                .entries
+                .read()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if guard.generation != generation {
+                None
+            } else {
+                guard.by_id.get(&id).cloned()
+            }
+        };
+        match found {
+            Some(creds) => {
+                self.hits.fetch_add(1, Ordering::Relaxed);
+                Some(creds)
+            }
+            None => {
+                self.loads.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+        }
+    }
+
+    fn insert(&self, id: Uuid, generation: u64, creds: Credentials) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if guard.generation != generation {
+            guard.by_id.clear();
+            guard.generation = generation;
+        }
+        if guard.by_id.len() >= CREDENTIAL_CACHE_MAX && !guard.by_id.contains_key(&id) {
+            return;
+        }
+        guard.by_id.insert(id, creds);
+    }
+
+    fn remove(&self, id: Uuid) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.by_id.remove(&id);
+    }
+
+    fn hits(&self) -> u64 {
+        self.hits.load(Ordering::Relaxed)
+    }
+
+    fn loads(&self) -> u64 {
+        self.loads.load(Ordering::Relaxed)
+    }
+
+    fn clear(&self) {
+        let mut guard = self
+            .entries
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner());
+        guard.by_id.clear();
+    }
+
+    fn len(&self) -> usize {
+        self.entries
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .by_id
+            .len()
+    }
+}
+
+impl Store {
+    pub fn credential_cache_hits(&self) -> u64 {
+        self.credentials.hits()
+    }
+
+    pub fn credential_cache_loads(&self) -> u64 {
+        self.credentials.loads()
+    }
+
+    pub fn credential_cache_len(&self) -> usize {
+        self.credentials.len()
+    }
+
+    pub(crate) fn invalidate_credential(&self, id: Uuid) {
+        self.credentials.remove(id);
+    }
+
+    pub(crate) fn clear_credential_cache(&self) {
+        self.credentials.clear();
+    }
+
+    pub async fn load_credentials(&self, id: Uuid) -> Result<Credentials> {
+        let generation = self.config_generation();
+        if let Some(cached) = self.credentials.get(id, generation) {
+            return Ok(cached);
+        }
+        let creds = self
+            .get_connection(id)
+            .await?
+            .map(|c| c.credentials)
+            .ok_or_else(|| Error::NotFound(format!("connection {id}")))?;
+        if self.config_generation() == generation {
+            self.credentials.insert(id, generation, creds.clone());
+        }
+        Ok(creds)
+    }
+
+    pub(super) fn seal(&self, id: &Uuid, creds: &Credentials) -> Result<Vec<u8>> {
+        let plain = serde_json::to_vec(creds)?;
+        self.cipher.seal(id.as_bytes(), &plain)
+    }
+
+    pub(super) fn decode(&self, raw: RawConnection) -> Result<Connection> {
+        let plain = self.cipher.open(raw.id.as_bytes(), &raw.data)?;
+        let credentials: Credentials = serde_json::from_slice(&plain).map_err(|e| {
+            Error::Store(format!(
+                "credential blob for {} is not valid JSON: {e}",
+                raw.id
+            ))
+        })?;
+        Ok(Connection {
+            id: raw.id,
+            provider: raw.provider,
+            auth_type: raw.auth_type,
+            name: raw.name,
+            email: raw.email,
+            priority: raw.priority,
+            weight: raw.weight,
+            is_active: raw.is_active,
+            credentials,
+            backoff_level: raw.backoff_level,
+            last_error: raw.last_error,
+            last_error_code: raw.last_error_code,
+            last_error_at: raw.last_error_at,
+            refusal: raw.refusal,
+            team_id: raw.team_id,
+            owner_user_id: raw.owner_user_id,
+            created_at: raw.created_at,
+            updated_at: raw.updated_at,
+        })
+    }
+}
 
 const KEY_LEN: usize = 32;
 const NONCE_LEN: usize = 12;

@@ -8,7 +8,7 @@ use std::time::Duration;
 use rrouter_core::{Error, Result};
 use rusqlite::Connection as Sql;
 
-use crate::errors::db_err;
+use crate::backend::errors::db_err;
 
 const BUSY_TIMEOUT: Duration = Duration::from_millis(5000);
 
