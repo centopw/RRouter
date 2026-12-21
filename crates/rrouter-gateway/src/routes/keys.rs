@@ -12,7 +12,7 @@ use rrouter_store::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, str_field};
 use crate::state::AppState;
 
 fn row(
@@ -146,7 +146,7 @@ pub async fn create(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    let name = super::models::str_field(&value, "name");
+    let name = str_field(&value, "name");
     let team_id = match cut_team_id(&value) {
         Ok(team) => team.flatten(),
         Err(e) => return admin_error(&e),

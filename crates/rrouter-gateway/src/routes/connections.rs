@@ -10,7 +10,7 @@ use rrouter_store::Connection;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, str_field};
 use crate::state::AppState;
 
 #[derive(serde::Serialize)]
@@ -73,13 +73,6 @@ impl From<&Connection> for ConnectionView {
             created_at: c.created_at,
             updated_at: c.updated_at,
         }
-    }
-}
-
-pub(crate) fn in_scope(conn: &Connection, scope: &Option<Vec<Uuid>>) -> bool {
-    match scope {
-        None => true,
-        Some(teams) => conn.team_id.is_some_and(|team| teams.contains(&team)),
     }
 }
 
@@ -180,7 +173,7 @@ pub async fn list(
         Ok(conns) => {
             let data: Vec<ConnectionView> = conns
                 .iter()
-                .filter(|conn| in_scope(conn, &scope))
+                .filter(|conn| super::teams::connection_in_scope(conn, &scope))
                 .filter(|conn| requested.is_none_or(|team| conn.team_id == Some(team)))
                 .map(ConnectionView::from)
                 .collect();
@@ -203,7 +196,9 @@ pub async fn get(
         Err(response) => return *response,
     };
     match state.store.get_connection(uuid).await {
-        Ok(Some(conn)) if in_scope(&conn, &scope) => ok_json(ConnectionView::from(&conn)),
+        Ok(Some(conn)) if super::teams::connection_in_scope(&conn, &scope) => {
+            ok_json(ConnectionView::from(&conn))
+        }
         Ok(_) => admin_error(&Error::NotFound(format!("connection {uuid}"))),
         Err(e) => admin_error(&e),
     }
@@ -219,7 +214,7 @@ pub async fn create(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    let Some(segment) = super::models::str_field(&value, "provider") else {
+    let Some(segment) = str_field(&value, "provider") else {
         return admin_error(&Error::BadRequest("provider is required".into()));
     };
     let Some(provider) = state.provider_by_ref(&segment) else {
@@ -228,9 +223,9 @@ pub async fn create(
     let Some(spec) = state.provider_spec(&provider) else {
         return admin_error(&Error::BadRequest(format!("unknown provider {provider}")));
     };
-    let auth_type = super::models::str_field(&value, "auth_type")
-        .unwrap_or_else(|| default_auth_type(spec).to_string());
-    let name = super::models::str_field(&value, "name");
+    let auth_type =
+        str_field(&value, "auth_type").unwrap_or_else(|| default_auth_type(spec).to_string());
+    let name = str_field(&value, "name");
     let mut creds = match credentials_from(&value) {
         Ok(c) => c,
         Err(e) => return admin_error(&e),
@@ -398,8 +393,7 @@ pub async fn remove(
     };
     match state.store.delete_connection(uuid).await {
         Ok(true) => {
-            super::model_presets::sweep_preset_rows(&state, Some(&existing.provider)).await;
-            super::combos::sweep_combo_members(&state, Some(&existing.provider)).await;
+            super::provider_refs::prune_provider_refs(&state, Some(&existing.provider)).await;
             audit_mutation(
                 &state,
                 &headers,
@@ -434,7 +428,7 @@ pub async fn test(
         Ok(scope) => scope,
         Err(response) => return *response,
     };
-    if !in_scope(&conn, &scope) {
+    if !super::teams::connection_in_scope(&conn, &scope) {
         return admin_error(&Error::NotFound(format!("connection {uuid}")));
     }
     let Some(spec) = state.provider_spec(&conn.provider) else {
@@ -821,7 +815,7 @@ async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Err
     };
     let mut patch = Credentials::default();
     let mut has_patch = false;
-    if let Some(email) = super::models::str_field(&value, "email") {
+    if let Some(email) = str_field(&value, "email") {
         patch.account_label = Some(email);
         has_patch = true;
     }
@@ -893,7 +887,7 @@ pub fn credentials_from(value: &Value) -> Result<Credentials, Error> {
         Some(creds) => credentials_patch(creds)?,
         None => Credentials::default(),
     };
-    if let Some(email) = super::models::str_field(value, "email") {
+    if let Some(email) = str_field(value, "email") {
         out.account_label = Some(email);
     }
     if let Some(proxy) = proxy_field(value)? {

@@ -13,7 +13,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, query_param, str_field};
 use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::models_registry::{self, SOURCE_CUSTOM, SOURCE_UPSTREAM};
 use crate::state::{AppState, Caller};
@@ -920,7 +920,7 @@ pub async fn providers(State(state): State<Arc<AppState>>, headers: HeaderMap) -
     let mut shared: BTreeSet<String> = BTreeSet::new();
     for conn in connections
         .into_iter()
-        .filter(|conn| conn.is_active && super::connections::in_scope(conn, &scope))
+        .filter(|conn| conn.is_active && super::teams::connection_in_scope(conn, &scope))
     {
         if conn.team_id.is_none() {
             shared.insert(conn.provider.clone());
@@ -1594,63 +1594,9 @@ fn u32_field(value: &Value, key: &str) -> Option<u32> {
         .and_then(|n| u32::try_from(n).ok())
 }
 
-pub(crate) fn str_field(value: &Value, key: &str) -> Option<String> {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-}
-
-pub(crate) fn query_param(query: &str, key: &str) -> Option<String> {
-    query.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=')?;
-        (percent_decode(k) == key).then(|| percent_decode(v))
-    })
-}
-
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&raw[i + 1..i + 3], 16) {
-                Ok(byte) => {
-                    out.push(byte);
-                    i += 3;
-                }
-                Err(_) => {
-                    out.push(b'%');
-                    i += 1;
-                }
-            },
-            b'+' => {
-                out.push(b' ');
-                i += 1;
-            }
-            byte => {
-                out.push(byte);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn query_params_decode() {
-        assert_eq!(
-            query_param("a=1&model=claude%2Fsonnet-4-5", "model").as_deref(),
-            Some("claude/sonnet-4-5")
-        );
-        assert_eq!(query_param("alias=", "alias").as_deref(), Some(""));
-        assert_eq!(query_param("x=1", "alias"), None);
-    }
 
     #[tokio::test]
     async fn cca_fetch_posts_the_project_and_parses_the_catalogue() {

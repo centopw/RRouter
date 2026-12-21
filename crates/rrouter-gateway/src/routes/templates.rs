@@ -79,7 +79,7 @@ pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response 
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    let Some(name) = super::models::str_field(&value, "name") else {
+    let Some(name) = super::str_field(&value, "name") else {
         return admin_error(&Error::BadRequest("name is required".into()));
     };
     let Some(text) = body_field(&value) else {

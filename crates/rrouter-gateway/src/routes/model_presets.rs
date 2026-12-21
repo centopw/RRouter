@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -11,136 +10,8 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use super::auth::{actor, audit, current_user};
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, str_field};
 use crate::state::AppState;
-
-const PRUNE_ACTOR: &str = "system:preset-prune";
-
-pub(crate) fn serves_without_connection(provider: &str) -> bool {
-    rrouter_router::free_mode::supports_anonymous_free(provider)
-}
-
-pub(crate) async fn preset_universe(state: &AppState) -> Option<HashSet<(String, String)>> {
-    let mut pairs = HashSet::new();
-    for info in state.catalog.all() {
-        pairs.insert((info.provider, info.id));
-    }
-    match state.store.list_models().await {
-        Ok(rows) => {
-            for row in rows {
-                if row.source == crate::models_registry::SOURCE_CUSTOM {
-                    pairs.insert((row.provider, row.model));
-                }
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "reading model rows for a preset sweep failed; keeping boards as stored");
-            return None;
-        }
-    }
-    match state.store.list_aliases().await {
-        Ok(aliases) => {
-            for alias in aliases {
-                pairs.insert(("rrouter".to_string(), alias.alias));
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "reading aliases for a preset sweep failed; keeping boards as stored");
-            return None;
-        }
-    }
-    match state.store.list_combos().await {
-        Ok(combos) => {
-            for combo in combos {
-                pairs.insert(("rrouter".to_string(), combo.name));
-            }
-        }
-        Err(e) => {
-            tracing::warn!(error = %e, "reading combos for a preset sweep failed; keeping boards as stored");
-            return None;
-        }
-    }
-    Some(pairs)
-}
-
-pub(crate) async fn sweep_preset_rows(state: &AppState, only: Option<&str>) {
-    let presets = match state.store.list_model_presets().await {
-        Ok(presets) => presets,
-        Err(e) => {
-            tracing::warn!(error = %e, "reading presets for a sweep failed; serving as stored");
-            return;
-        }
-    };
-    let connections = match state.store.list_connections(None).await {
-        Ok(connections) => connections,
-        Err(e) => {
-            tracing::warn!(error = %e, "reading connections for a sweep failed; serving as stored");
-            return;
-        }
-    };
-    let connected: HashSet<&str> = connections
-        .iter()
-        .map(|conn| conn.provider.as_str())
-        .collect();
-    let mut candidates: HashSet<String> = HashSet::new();
-    for preset in &presets {
-        for item in &preset.layout.items {
-            let provider = item.provider.trim();
-            if only.is_some_and(|want| want != provider) {
-                continue;
-            }
-            if connected.contains(provider) || serves_without_connection(provider) {
-                continue;
-            }
-            candidates.insert(provider.to_string());
-        }
-    }
-    if candidates.is_empty() {
-        return;
-    }
-    let Some(universe) = preset_universe(state).await else {
-        return;
-    };
-    let mut entries: HashSet<(String, String)> = HashSet::new();
-    for preset in &presets {
-        for item in &preset.layout.items {
-            let provider = item.provider.trim();
-            if !candidates.contains(provider) {
-                continue;
-            }
-            let pair = (provider.to_string(), item.id.trim().to_string());
-            if !universe.contains(&pair) {
-                entries.insert(pair);
-            }
-        }
-    }
-    let live_providers: HashSet<&str> = universe
-        .iter()
-        .map(|(provider, _)| provider.as_str())
-        .collect();
-    let gone: HashSet<String> = candidates
-        .iter()
-        .filter(|provider| !live_providers.contains(provider.as_str()))
-        .cloned()
-        .collect();
-    if entries.is_empty() && gone.is_empty() {
-        return;
-    }
-    match state
-        .store
-        .prune_preset_entries(&entries, &gone, PRUNE_ACTOR)
-        .await
-    {
-        Ok(changed) if !changed.is_empty() => tracing::info!(
-            entries = entries.len(),
-            providers = gone.len(),
-            presets = changed.len(),
-            "pruned preset rows no provider can serve"
-        ),
-        Ok(_) => {}
-        Err(e) => tracing::warn!(error = %e, "pruning unserved preset rows failed"),
-    }
-}
 
 fn preset_json(preset: &ModelPreset) -> Result<Value, Error> {
     let mut value = serde_json::to_value(preset)?;
@@ -246,7 +117,7 @@ fn layout_field(value: &Value) -> Result<LayoutDocument, Box<Response>> {
 
 pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let user = current_user(&state, &headers).await;
-    sweep_preset_rows(&state, None).await;
+    super::provider_refs::prune_preset_rows(&state, None).await;
     let presets = match state.store.list_model_presets().await {
         Ok(presets) => presets,
         Err(e) => return admin_error(&e),
@@ -281,7 +152,7 @@ pub async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Res
 
 pub async fn active(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     let user = current_user(&state, &headers).await;
-    sweep_preset_rows(&state, None).await;
+    super::provider_refs::prune_preset_rows(&state, None).await;
     match state
         .store
         .active_model_preset(user.as_ref().map(|user| user.id))
@@ -300,7 +171,7 @@ pub async fn get(State(state): State<Arc<AppState>>, Path(id): Path<String>) -> 
         Ok(id) => id,
         Err(response) => return *response,
     };
-    sweep_preset_rows(&state, None).await;
+    super::provider_refs::prune_preset_rows(&state, None).await;
     match state.store.get_model_preset(id).await {
         Ok(Some(preset)) => match preset_json(&preset) {
             Ok(value) => ok_json(value),
@@ -321,10 +192,10 @@ pub async fn create(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    let Some(name) = super::models::str_field(&value, "name") else {
+    let Some(name) = str_field(&value, "name") else {
         return bad_request("name is required");
     };
-    let description = super::models::str_field(&value, "description");
+    let description = str_field(&value, "description");
     let layout = match layout_field(&value) {
         Ok(layout) => layout,
         Err(response) => return *response,
@@ -369,7 +240,7 @@ pub async fn update(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    let name = super::models::str_field(&value, "name");
+    let name = str_field(&value, "name");
     let description: Option<Option<String>> = match value.get("description") {
         None => None,
         Some(Value::Null) => Some(None),
@@ -464,7 +335,7 @@ pub async fn duplicate(
         Ok(value) => value,
         Err(response) => return *response,
     };
-    let Some(name) = super::models::str_field(&value, "name") else {
+    let Some(name) = str_field(&value, "name") else {
         return bad_request("name is required");
     };
     let actor = actor(&state, &headers).await;

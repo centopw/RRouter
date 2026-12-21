@@ -90,6 +90,16 @@ pub(crate) async fn scoped_teams(
     }
 }
 
+pub(crate) fn connection_in_scope(
+    conn: &rrouter_store::Connection,
+    scope: &Option<Vec<Uuid>>,
+) -> bool {
+    match scope {
+        None => true,
+        Some(teams) => conn.team_id.is_some_and(|team| teams.contains(&team)),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TeamAuthority {
     Admin,

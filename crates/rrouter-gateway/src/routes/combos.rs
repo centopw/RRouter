@@ -1,4 +1,3 @@
-use std::collections::HashSet;
 use std::sync::Arc;
 
 use axum::body::Body;
@@ -6,117 +5,9 @@ use axum::extract::State;
 use axum::response::Response;
 use serde_json::{json, Value};
 
-use super::{admin_error, body_json, ok_json};
+use super::{admin_error, body_json, ok_json, query_param, str_field};
 use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::state::AppState;
-
-fn member_pair(
-    state: &AppState,
-    groups: &[rrouter_store::LayoutGroup],
-    member: &str,
-) -> Option<(String, String)> {
-    let (head, rest) = member.split_once('/')?;
-    if rest.is_empty() {
-        return None;
-    }
-    if let Some(provider) = state.provider_by_ref(head) {
-        return Some((provider, rest.to_string()));
-    }
-    let (segment, id) = rest.split_once('/')?;
-    if id.is_empty() {
-        return None;
-    }
-    let grouped = groups.iter().any(|group| {
-        group.provider.is_none() && (group.slug.as_deref() == Some(head) || group.name == head)
-    });
-    if !grouped {
-        return None;
-    }
-    state
-        .provider_by_ref(segment)
-        .map(|provider| (provider, id.to_string()))
-}
-
-pub(crate) async fn sweep_combo_members(state: &AppState, only: Option<&str>) {
-    let combos = match state.store.list_combos().await {
-        Ok(combos) => combos,
-        Err(e) => {
-            tracing::warn!(error = %e, "reading combos for a sweep failed; serving as stored");
-            return;
-        }
-    };
-    if combos.is_empty() {
-        return;
-    }
-    let connections = match state.store.list_connections(None).await {
-        Ok(connections) => connections,
-        Err(e) => {
-            tracing::warn!(error = %e, "reading connections for a combo sweep failed; serving as stored");
-            return;
-        }
-    };
-    let groups: Vec<rrouter_store::LayoutGroup> = state
-        .store
-        .default_model_preset()
-        .await
-        .ok()
-        .flatten()
-        .map(|preset| preset.layout.groups)
-        .unwrap_or_default();
-    let connected: HashSet<&str> = connections
-        .iter()
-        .map(|conn| conn.provider.as_str())
-        .collect();
-    let mut candidates: HashSet<(String, String)> = HashSet::new();
-    for combo in &combos {
-        for member in &combo.models {
-            let Some((provider, model)) = member_pair(state, &groups, member) else {
-                continue;
-            };
-            if only.is_some_and(|want| want != provider)
-                || connected.contains(provider.as_str())
-                || super::model_presets::serves_without_connection(&provider)
-            {
-                continue;
-            }
-            candidates.insert((provider, model));
-        }
-    }
-    if candidates.is_empty() {
-        return;
-    }
-    let Some(universe) = super::model_presets::preset_universe(state).await else {
-        return;
-    };
-    let mut removals: std::collections::HashMap<uuid::Uuid, Vec<String>> =
-        std::collections::HashMap::new();
-    for combo in &combos {
-        for member in &combo.models {
-            let Some((provider, model)) = member_pair(state, &groups, member) else {
-                continue;
-            };
-            let pair = (provider, model);
-            if candidates.contains(&pair) && !universe.contains(&pair) {
-                removals.entry(combo.id).or_default().push(member.clone());
-            }
-        }
-    }
-    if removals.is_empty() {
-        return;
-    }
-    match state.store.prune_combo_members(&removals).await {
-        Ok((changed, left_empty)) if !changed.is_empty() || !left_empty.is_empty() => {
-            tracing::info!(
-                combos = changed.len(),
-                left_empty = left_empty.len(),
-                refs = removals.values().map(Vec::len).sum::<usize>(),
-                "pruned combo members no provider can serve"
-            );
-        }
-        Ok(_) => {}
-        Err(e) => tracing::warn!(error = %e, "pruning unserved combo members failed"),
-    }
-}
 
 fn combo_view(c: &rrouter_store::Combo, metadata: &ComboMetadata) -> serde_json::Value {
     json!({
@@ -134,7 +25,7 @@ fn combo_view(c: &rrouter_store::Combo, metadata: &ComboMetadata) -> serde_json:
 }
 
 pub async fn list(State(state): State<Arc<AppState>>) -> Response {
-    sweep_combo_members(&state, None).await;
+    super::provider_refs::prune_combo_members(&state, None).await;
     let combos = match state.store.list_combos().await {
         Ok(combos) => combos,
         Err(e) => return admin_error(&e),
@@ -157,7 +48,7 @@ pub async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response 
         Ok(v) => v,
         Err(resp) => return *resp,
     };
-    let Some(name) = super::models::str_field(&value, "name") else {
+    let Some(name) = str_field(&value, "name") else {
         return admin_error(&rrouter_core::Error::BadRequest("name is required".into()));
     };
     match state.store.alias_target(&name).await {
@@ -285,12 +176,12 @@ async fn apply_tier(
 
 pub async fn remove(State(state): State<Arc<AppState>>, req: axum::extract::Request) -> Response {
     let query = req.uri().query().unwrap_or("").to_string();
-    let name = match super::models::query_param(&query, "name") {
+    let name = match query_param(&query, "name") {
         Some(name) if !name.is_empty() => name,
         _ => {
             let (_, body) = req.into_parts();
             match body_json(body).await {
-                Ok(value) => match super::models::str_field(&value, "name") {
+                Ok(value) => match str_field(&value, "name") {
                     Some(name) => name,
                     None => {
                         return admin_error(&rrouter_core::Error::BadRequest(
