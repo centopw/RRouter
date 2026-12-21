@@ -16,6 +16,8 @@ use rrouter_store::Store;
 use serde_json::{json, Value};
 use tower::ServiceExt;
 
+mod egress_proxy;
+
 #[derive(Clone)]
 struct Relay {
     ip: String,

@@ -13,6 +13,10 @@ use tower::ServiceExt;
 
 use crate::support;
 
+mod auth_cache;
+mod keys;
+mod oauth_providers;
+
 struct H {
     state: Arc<AppState>,
     router: Router,

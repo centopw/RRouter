@@ -13,6 +13,9 @@ use tower::ServiceExt;
 
 use crate::support;
 
+mod connection_scope;
+mod team_allowlist;
+
 struct H {
     state: Arc<AppState>,
     router: Router,
