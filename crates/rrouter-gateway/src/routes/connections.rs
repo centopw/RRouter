@@ -281,7 +281,7 @@ pub async fn create(
                     return admin_error(&e);
                 }
             }
-            super::models::wait_initial_fetch(Arc::clone(&state), created.id).await;
+            crate::models_registry::wait_initial_fetch(Arc::clone(&state), created.id).await;
             match state.store.get_connection(created.id).await {
                 Ok(Some(c)) => {
                     (StatusCode::CREATED, axum::Json(ConnectionView::from(&c))).into_response()
@@ -358,7 +358,7 @@ pub async fn update(
         }
     }
     if value.get("credentials").is_some() || value.get("base_url_override").is_some() {
-        super::models::wait_initial_fetch(Arc::clone(&state), uuid).await;
+        crate::models_registry::wait_initial_fetch(Arc::clone(&state), uuid).await;
     }
     match state.store.get_connection(uuid).await {
         Ok(Some(c)) => {
@@ -1207,7 +1207,7 @@ mod tests {
         let state = test_state(Arc::clone(&store));
         let spec = rrouter_auth::get("opencode").expect("opencode spec");
 
-        let parsed = crate::models_registry::parse_models(&json!({
+        let parsed = crate::provider_catalog::parse_models(&json!({
             "data": [
                 {
                     "id": "jev-1.13-free",
@@ -1274,7 +1274,7 @@ mod tests {
             "must skip jev-1.13-free (systemone), responses-only, and usable:false"
         );
 
-        let pickle = &crate::models_registry::parse_models(&json!({
+        let pickle = &crate::provider_catalog::parse_models(&json!({
             "data": [{
                 "id": "big-pickle",
                 "recommended_api": "chat-completions",
@@ -1324,7 +1324,7 @@ mod tests {
                 .await
                 .expect("connection");
 
-            for item in crate::models_registry::parse_models(&json!({
+            for item in crate::provider_catalog::parse_models(&json!({
                 "data": [
                     {
                         "id": "jev-1.13-free",

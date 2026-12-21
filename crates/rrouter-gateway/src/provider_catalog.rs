@@ -3,6 +3,228 @@ use std::collections::{BTreeMap, HashMap};
 use rrouter_auth::ProviderSpec;
 use rrouter_core::Dialect;
 use rrouter_store::{ProviderProfile, Store};
+use serde_json::{Map, Value};
+
+use crate::model_shapes::{normalize, FetchedModel};
+
+pub const MAX_FETCHED_IDS: usize = 5000;
+
+pub fn models_url(base: &str) -> String {
+    let trimmed = base.trim_end_matches('/');
+    let root = ["/chat/completions", "/v1/messages", "/messages"]
+        .iter()
+        .find_map(|suffix| trimmed.strip_suffix(suffix))
+        .unwrap_or(trimmed);
+    if root.ends_with("/v1") {
+        format!("{root}/models")
+    } else {
+        format!("{root}/v1/models")
+    }
+}
+
+pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
+    let entries = match body {
+        Value::Array(entries) => entries,
+        Value::Object(object) => match ["data", "models"]
+            .iter()
+            .find_map(|key| object.get(*key).and_then(Value::as_array))
+        {
+            Some(entries) => entries,
+            None => return Vec::new(),
+        },
+        _ => return Vec::new(),
+    };
+    let mut out: Vec<FetchedModel> = Vec::with_capacity(entries.len());
+    for entry in entries {
+        let model = match entry {
+            Value::String(id) => FetchedModel {
+                id: id.trim().to_string(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: Value::Object(Map::new()),
+                cost: None,
+                model_type: None,
+                recommended_api: None,
+                apis: Vec::new(),
+                chat_usable: true,
+            },
+            Value::Object(object) => fetched_model(object),
+            _ => continue,
+        };
+        if model.id.is_empty() || out.iter().any(|seen| seen.id == model.id) {
+            continue;
+        }
+        out.push(model);
+    }
+    out
+}
+
+fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
+    let text = |key: &str| {
+        object
+            .get(key)
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_string)
+    };
+    let facts = normalize(object);
+    let first_text = |keys: &[&str]| keys.iter().find_map(|key| text(key));
+    let model_type = text("type");
+    let recommended_api = text("recommended_api");
+    let apis: Vec<String> = object
+        .get("api")
+        .and_then(Value::as_object)
+        .map(|map| {
+            map.keys()
+                .map(|k| k.trim())
+                .filter(|k| !k.is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
+    let chat_usable = is_chat_usable(model_type.as_deref(), recommended_api.as_deref(), &apis);
+    let mut caps = upstream_caps(object, facts.caps);
+    if let Some(map) = caps.as_object_mut() {
+        if let Some(kind) = &model_type {
+            map.insert("model_type".to_string(), Value::String(kind.clone()));
+        }
+        if let Some(rec) = &recommended_api {
+            map.insert("recommended_api".to_string(), Value::String(rec.clone()));
+        }
+        if !apis.is_empty() {
+            let api_values = Value::Array(apis.iter().cloned().map(Value::String).collect());
+            if bounded(&api_values, 1024) {
+                map.insert("apis".to_string(), api_values);
+            }
+        }
+        if !chat_usable {
+            map.insert("chat_usable".to_string(), Value::Bool(false));
+        }
+    }
+    FetchedModel {
+        id: text("id")
+            .or_else(|| first_text(&["model_name", "key", "model"]))
+            .or_else(|| {
+                text("name").map(|name| {
+                    name.strip_prefix("models/")
+                        .map(str::to_string)
+                        .unwrap_or(name)
+                })
+            })
+            .unwrap_or_default(),
+        display: text("display_name")
+            .or_else(|| text("displayName"))
+            .or_else(|| text("name")),
+        context: facts.context,
+        max_output: facts.max_output,
+        caps,
+        cost: facts.cost,
+        model_type,
+        recommended_api,
+        apis,
+        chat_usable,
+    }
+}
+
+pub(crate) fn is_supported_api_name(name: &str) -> bool {
+    matches!(
+        name.trim().to_ascii_lowercase().as_str(),
+        "chat-completions"
+            | "chat_completions"
+            | "responses"
+            | "messages"
+            | "chat"
+            | "openai"
+            | "anthropic"
+    )
+}
+
+pub fn is_chat_usable(
+    model_type: Option<&str>,
+    recommended_api: Option<&str>,
+    apis: &[String],
+) -> bool {
+    if let Some(kind) = model_type {
+        let lower = kind.trim().to_ascii_lowercase();
+        if !lower.is_empty()
+            && !matches!(
+                lower.as_str(),
+                "chat"
+                    | "text"
+                    | "llm"
+                    | "vlm"
+                    | "model"
+                    | "completion"
+                    | "completions"
+                    | "language"
+                    | "text-generation"
+                    | "base"
+                    | "fine-tuned"
+            )
+        {
+            return false;
+        }
+    }
+    if !apis.is_empty() {
+        return apis.iter().any(|api| is_supported_api_name(api));
+    }
+    if let Some(rec) = recommended_api {
+        return is_supported_api_name(rec);
+    }
+    true
+}
+
+fn upstream_caps(entry: &Map<String, Value>, mut caps: Map<String, Value>) -> Value {
+    if let Some(native) = entry.get("capabilities").and_then(Value::as_object) {
+        let mut extra = match caps.remove("native") {
+            Some(Value::Object(map)) => map,
+            _ => Map::new(),
+        };
+        for key in [
+            "thinkingFormat",
+            "thinkingCanDisable",
+            "thinkingRange",
+            "thinkingEffortSupported",
+            "thinkingOffType",
+            "forcedToolChoice",
+        ] {
+            let Some(value) = native.get(key) else {
+                continue;
+            };
+            let keep = match key {
+                "thinkingFormat" | "thinkingOffType" => value.is_string(),
+                "thinkingCanDisable" | "thinkingEffortSupported" | "forcedToolChoice" => {
+                    value.is_boolean()
+                }
+                "thinkingRange" => value.is_object() || value.is_array() || value.is_null(),
+                _ => false,
+            };
+            if keep {
+                extra.insert(key.to_string(), value.clone());
+            }
+        }
+        if !extra.is_empty() {
+            caps.insert("native".to_string(), Value::Object(extra));
+        }
+    }
+    if let Some(api) = entry
+        .get("api_capabilities")
+        .filter(|value| value.is_object() && bounded(value, 4096))
+    {
+        caps.insert("api_capabilities".to_string(), api.clone());
+    }
+    Value::Object(caps)
+}
+
+fn bounded(value: &Value, max_bytes: usize) -> bool {
+    serde_json::to_string(value).is_ok_and(|encoded| encoded.len() <= max_bytes)
+}
+
+pub fn can_list(provider: &str) -> bool {
+    !matches!(provider, "codex" | "azure")
+}
 
 pub const MAX_CODE_LEN: usize = 16;
 
@@ -272,5 +494,167 @@ impl crate::state::AppState {
             *current = next;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn providers_without_a_plain_model_list_cannot_be_fetched() {
+        assert!(!can_list("codex"));
+        assert!(!can_list("azure"));
+        assert!(can_list("google-antigravity"));
+        assert!(can_list("openai"));
+        assert!(can_list("mistral"));
+        assert!(can_list("claude"));
+    }
+
+    #[test]
+    fn models_url_drops_operation_and_avoids_v1_v1() {
+        assert_eq!(
+            models_url("https://api.openai.com/v1/chat/completions"),
+            "https://api.openai.com/v1/models"
+        );
+        assert_eq!(
+            models_url("https://api.anthropic.com/v1/messages"),
+            "https://api.anthropic.com/v1/models"
+        );
+        assert_eq!(
+            models_url("https://api.githubcopilot.com/chat/completions"),
+            "https://api.githubcopilot.com/v1/models"
+        );
+        assert_eq!(
+            models_url("http://127.0.0.1:9/"),
+            "http://127.0.0.1:9/v1/models"
+        );
+        assert_eq!(
+            models_url("https://api.groq.com/openai/v1"),
+            "https://api.groq.com/openai/v1/models"
+        );
+    }
+
+    #[test]
+    fn parse_models_dedupes_and_ignores_empty() {
+        let body = json!({"data": [{"id": "a"}, {"id": "a"}, {"id": ""}, {"id": "b"}]});
+        let parsed = parse_models(&body);
+        assert_eq!(
+            parsed
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"]
+        );
+        let parsed = parse_models(&json!(["x", "x", " "]));
+        assert_eq!(
+            parsed
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["x"]
+        );
+        assert!(parse_models(&json!({"nope": []})).is_empty());
+    }
+
+    #[test]
+    fn parse_models_keeps_deepseek_limits_modalities_and_effort() {
+        let body = json!({"object": "list", "data": [{
+            "id": "deepseek-flash",
+            "object": "model",
+            "owned_by": "deepseek",
+            "name": "DeepSeek-V4.1-Flash",
+            "context_window": 1_048_576,
+            "max_output_tokens": 393_216,
+            "input_modalities": ["text", "image", "audio"],
+            "output_modalities": ["text", "image"],
+            "effort": {
+                "supported_levels": ["low", "high", "max"],
+                "default_level": "high",
+                "ignored": true
+            },
+            "api_capabilities": {
+                "anthropic_messages": {"system_prompt_update": "in-history"}
+            }
+        }]});
+        let model = &parse_models(&body)[0];
+        assert_eq!(model.display.as_deref(), Some("DeepSeek-V4.1-Flash"));
+        assert_eq!(model.context, Some(1_048_576));
+        assert_eq!(model.max_output, Some(393_216));
+        assert_eq!(model.caps["vision"], true);
+        assert_eq!(model.caps["audio_input"], true);
+        assert_eq!(model.caps["image_output"], true);
+        assert_eq!(model.caps["audio_output"], false);
+        assert_eq!(
+            model.caps["effort"],
+            json!({"supported_levels": ["low", "high", "max"], "default_level": "high"})
+        );
+        assert_eq!(
+            model.caps["api_capabilities"],
+            json!({"anthropic_messages": {"system_prompt_update": "in-history"}})
+        );
+    }
+
+    #[test]
+    fn parse_models_reads_nested_limits_and_thinking_keys() {
+        let body = json!({"data": [{
+            "id": "core",
+            "capabilities": {
+                "vision": true,
+                "pdf": true,
+                "audioInput": false,
+                "videoInput": false,
+                "imageOutput": false,
+                "audioOutput": false,
+                "search": true,
+                "tools": true,
+                "reasoning": true,
+                "thinkingFormat": "claude-adaptive",
+                "thinkingCanDisable": true,
+                "thinkingRange": null,
+                "contextWindow": 200_000,
+                "maxOutput": 128_000
+            }
+        }]});
+        let model = &parse_models(&body)[0];
+        assert_eq!(model.context, Some(200_000));
+        assert_eq!(model.max_output, Some(128_000));
+        assert_eq!(model.caps["vision"], true);
+        assert_eq!(model.caps["audio_input"], false);
+        assert_eq!(
+            model.caps["native"],
+            json!({
+                "thinkingFormat": "claude-adaptive",
+                "thinkingCanDisable": true,
+                "thinkingRange": null
+            })
+        );
+    }
+
+    #[test]
+    fn parse_models_leaves_an_id_only_list_unenriched() {
+        let body = json!({"data": [{
+            "id": "gpt-4.1", "object": "model", "created": 1, "owned_by": "system"
+        }]});
+        let model = &parse_models(&body)[0];
+        assert_eq!(model.context, None);
+        assert_eq!(model.max_output, None);
+        assert_eq!(model.caps, json!({}));
+    }
+
+    #[test]
+    fn parse_models_refuses_hostile_metadata() {
+        let body = json!({"data": [{
+            "id": "x",
+            "context_window": 0,
+            "max_output_tokens": -1,
+            "effort": {"supported_levels": [1, 2]},
+            "api_capabilities": "nope",
+            "capabilities": {"thinkingFormat": 5, "tools": "yes"}
+        }]});
+        let model = &parse_models(&body)[0];
+        assert_eq!(model.context, None);
+        assert_eq!(model.max_output, None);
+        assert_eq!(model.caps, json!({}));
     }
 }

@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::models_registry::{self, FetchedModel};
+use crate::model_shapes::FetchedModel;
 use crate::provider_catalog::{self, ProviderCatalog};
 use crate::state::AppState;
 
@@ -896,7 +896,7 @@ pub async fn discover(
         let mut free_ids: BTreeSet<String> = BTreeSet::new();
         match fetch_models(state, conn).await {
             Ok(items) => {
-                for item in items.into_iter().take(models_registry::MAX_FETCHED_IDS) {
+                for item in items.into_iter().take(provider_catalog::MAX_FETCHED_IDS) {
                     let id = item.id.trim().to_string();
                     if id.is_empty() || !seen.insert(id.clone()) {
                         continue;
@@ -999,7 +999,7 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
     let Some(spec) = state.provider_spec(&conn.provider) else {
         return Err(format!("unknown provider {}", conn.provider));
     };
-    if !models_registry::can_list(&conn.provider) {
+    if !provider_catalog::can_list(&conn.provider) {
         return Err(format!("{} has no model-list endpoint", conn.provider));
     }
     let creds = state
@@ -1011,9 +1011,9 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
         .map_err(|error| scrub(&error.to_string(), &conn.credentials))?;
     let base = creds.base_url_override.as_deref().unwrap_or(spec.base_url);
     let url = match (creds.base_url_override.as_deref(), spec.models_url) {
-        (Some(_), _) => models_registry::models_url(base),
+        (Some(_), _) => provider_catalog::models_url(base),
         (None, Some(explicit)) => explicit.to_string(),
-        (None, None) => models_registry::models_url(base),
+        (None, None) => provider_catalog::models_url(base),
     };
     let headers = provider_headers(spec, &creds)?;
     let response = egress(state, &creds)?
@@ -1041,7 +1041,7 @@ async fn fetch_models(state: &AppState, conn: &Connection) -> Result<Vec<Fetched
         .json()
         .await
         .map_err(|error| format!("unreadable model list: {error}"))?;
-    Ok(models_registry::parse_models(&body))
+    Ok(provider_catalog::parse_models(&body))
 }
 
 fn provider_headers(

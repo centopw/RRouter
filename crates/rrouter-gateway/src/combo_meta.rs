@@ -5,7 +5,8 @@ use rrouter_router::MAX_RESOLUTION_DEPTH;
 use rrouter_store::{Combo, ComboStrategy, FreeModel, LayoutDocument, LayoutGroup, ModelAlias};
 use serde_json::{json, Map, Value};
 
-use crate::models_registry::{self, Capabilities, ModelItem};
+use crate::model_shapes::{Capabilities, Cost, ModelItem, ReasoningSupport};
+use crate::models_registry;
 use crate::state::AppState;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -143,7 +144,7 @@ pub struct Aggregate {
     pub pricing: Option<Pricing>,
     pub guaranteed_capabilities: Option<Capabilities>,
     pub supported_capabilities: Option<Capabilities>,
-    pub reasoning: Option<models_registry::ReasoningSupport>,
+    pub reasoning: Option<ReasoningSupport>,
     pub effort: Option<Value>,
     pub api_capabilities: Option<Value>,
     pub capabilities_extra: Option<Map<String, Value>>,
@@ -496,7 +497,7 @@ impl<'a> RegistryIndex<'a> {
                     effort: None,
                     api_capabilities: None,
                     reasoning: None,
-                    cost: Some(models_registry::Cost {
+                    cost: Some(Cost {
                         input: 0.0,
                         output: 0.0,
                         cache_read: None,
@@ -628,7 +629,7 @@ pub fn aggregate(
             .then(|| first.capabilities_extra.clone())
             .flatten()
     };
-    let identical_reasoning = || -> Option<models_registry::ReasoningSupport> {
+    let identical_reasoning = || -> Option<ReasoningSupport> {
         let first = targets.first()?;
         if any_unknown {
             return None;
@@ -799,7 +800,6 @@ impl RegistrySnapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models_registry::Cost;
 
     fn item(provider: &str, id: &str, context: u32, max_output: u32) -> ModelItem {
         ModelItem {

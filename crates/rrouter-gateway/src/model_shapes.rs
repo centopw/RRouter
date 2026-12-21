@@ -1,4 +1,216 @@
+use std::collections::BTreeMap;
+
+use serde::Serialize;
 use serde_json::{Map, Value};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Capabilities {
+    pub vision: bool,
+    pub pdf: bool,
+    pub audio_input: bool,
+    pub video_input: bool,
+    pub image_output: bool,
+    pub audio_output: bool,
+    pub tools: bool,
+    pub reasoning: bool,
+    pub search: bool,
+}
+
+impl Default for Capabilities {
+    fn default() -> Self {
+        Self {
+            vision: false,
+            pdf: false,
+            audio_input: false,
+            video_input: false,
+            image_output: false,
+            audio_output: false,
+            tools: true,
+            reasoning: false,
+            search: false,
+        }
+    }
+}
+
+impl Capabilities {
+    pub fn overlay(&mut self, caps: &Value) {
+        let Some(object) = caps.as_object() else {
+            return;
+        };
+        for (key, flag) in object {
+            let Some(flag) = flag.as_bool() else { continue };
+            match key.as_str() {
+                "vision" => self.vision = flag,
+                "pdf" => self.pdf = flag,
+                "audio_input" => self.audio_input = flag,
+                "audioInput" => self.audio_input = flag,
+                "video_input" => self.video_input = flag,
+                "videoInput" => self.video_input = flag,
+                "image_output" => self.image_output = flag,
+                "imageOutput" => self.image_output = flag,
+                "audio_output" => self.audio_output = flag,
+                "audioOutput" => self.audio_output = flag,
+                "tools" => self.tools = flag,
+                "reasoning" => self.reasoning = flag,
+                "search" => self.search = flag,
+                _ => {}
+            }
+        }
+    }
+    pub fn union(self, other: Self) -> Self {
+        Self {
+            vision: self.vision || other.vision,
+            pdf: self.pdf || other.pdf,
+            audio_input: self.audio_input || other.audio_input,
+            video_input: self.video_input || other.video_input,
+            image_output: self.image_output || other.image_output,
+            audio_output: self.audio_output || other.audio_output,
+            tools: self.tools || other.tools,
+            reasoning: self.reasoning || other.reasoning,
+            search: self.search || other.search,
+        }
+    }
+
+    pub fn intersect(self, other: Self) -> Self {
+        Self {
+            vision: self.vision && other.vision,
+            pdf: self.pdf && other.pdf,
+            audio_input: self.audio_input && other.audio_input,
+            video_input: self.video_input && other.video_input,
+            image_output: self.image_output && other.image_output,
+            audio_output: self.audio_output && other.audio_output,
+            tools: self.tools && other.tools,
+            reasoning: self.reasoning && other.reasoning,
+            search: self.search && other.search,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct TierRates {
+    pub input: f64,
+    pub output: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Cost {
+    pub input: f64,
+    pub output: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_read: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cache_write: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_request: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_tier: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tiers: Option<BTreeMap<String, TierRates>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReasoningSupport {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub supported_efforts: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_effort: Option<String>,
+    pub default_enabled: bool,
+    pub supports_max_tokens: bool,
+    pub mandatory: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelItem {
+    #[serde(rename = "ref")]
+    pub reference: String,
+    pub provider: String,
+    pub code: String,
+    pub id: String,
+    pub display: Option<String>,
+    pub context: Option<u32>,
+    pub max_output: Option<u32>,
+    pub capabilities: Capabilities,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub capabilities_extra: Option<Map<String, Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effort: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub api_capabilities: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ReasoningSupport>,
+    pub cost: Option<Cost>,
+    pub source: String,
+    pub enabled: bool,
+    pub available: bool,
+    pub deprecated: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct FetchedModel {
+    pub id: String,
+    pub display: Option<String>,
+    pub context: Option<u32>,
+    pub max_output: Option<u32>,
+    pub caps: Value,
+    pub cost: Option<Value>,
+    pub model_type: Option<String>,
+    pub recommended_api: Option<String>,
+    pub apis: Vec<String>,
+    pub chat_usable: bool,
+}
+
+impl Cost {
+    pub fn token_rates(&self) -> (f64, Option<f64>) {
+        let picked = self.tiers.as_ref().and_then(|tiers| {
+            self.default_tier
+                .as_deref()
+                .and_then(|name| tiers.get(name))
+        });
+        match picked {
+            Some(tier) => (tier.input, tier.cache_read),
+            None => (self.input, self.cache_read),
+        }
+    }
+
+    pub fn micros(&self, usage: rrouter_core::Usage, tier: Option<&str>) -> u64 {
+        let billable = usage.input_tokens
+            | usage.output_tokens
+            | usage.cache_read_tokens
+            | usage.cache_write_tokens
+            != 0;
+        if !billable {
+            return 0;
+        }
+        let picked = self.tiers.as_ref().and_then(|tiers| {
+            tier.and_then(|name| tiers.get(name)).or_else(|| {
+                self.default_tier
+                    .as_deref()
+                    .and_then(|name| tiers.get(name))
+            })
+        });
+        let (input, output, cache_read, cache_write) = match picked {
+            Some(t) => (t.input, t.output, t.cache_read, t.cache_write),
+            None => (self.input, self.output, self.cache_read, self.cache_write),
+        };
+        let tokens = f64::from(usage.input_tokens) * input
+            + f64::from(usage.output_tokens) * output
+            + f64::from(usage.cache_read_tokens) * cache_read.unwrap_or(0.0)
+            + f64::from(usage.cache_write_tokens) * cache_write.unwrap_or(0.0);
+        let flat = self.request.unwrap_or(0.0) * 1_000_000.0;
+        let floor = self.min_request.unwrap_or(0.0) * 1_000_000.0;
+        let total = (tokens + flat).max(floor);
+        if !total.is_finite() || total <= 0.0 {
+            return 0;
+        }
+        total.round().min(u64::MAX as f64) as u64
+    }
+}
 
 pub struct Facts {
     pub context: Option<u32>,

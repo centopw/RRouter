@@ -1,14 +1,22 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+use std::sync::Arc;
 use std::time::Duration;
 
+use axum::http::HeaderMap;
+use rrouter_auth::ProviderSpec;
 use rrouter_core::{Error, Result};
 use rrouter_router::catalog::ingest_providers;
 use rrouter_router::ModelInfo;
-use rrouter_store::{ModelRow, Store};
+use rrouter_store::{Connection, ModelRow, Store};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
+use uuid::Uuid;
 
+use crate::model_shapes::{
+    Capabilities, Cost, FetchedModel, ModelItem, ReasoningSupport, TierRates,
+};
+use crate::provider_catalog;
 use crate::state::AppState;
 
 pub const SOURCE_CATALOG: &str = "catalog";
@@ -19,8 +27,6 @@ pub const SOURCE_CUSTOM: &str = "custom";
 pub const MODELS_DEV_URL: &str = "https://models.dev/api.json";
 pub const MODELS_DEV_URL_ENV: &str = "RROUTER_MODELS_DEV_URL";
 
-pub const MAX_FETCHED_IDS: usize = 5000;
-
 pub const DEFAULT_SYNC_INTERVAL_SECS: u64 = 6 * 60 * 60;
 pub const MIN_SYNC_INTERVAL_SECS: u64 = 300;
 pub const SYNC_INTERVAL_ENV: &str = "RROUTER_MODEL_SYNC_INTERVAL_SECS";
@@ -29,154 +35,6 @@ const SYNC_BOOT_DELAY_SECS: u64 = 60;
 static LAST_SYNC_AT: AtomicI64 = AtomicI64::new(0);
 static LAST_SYNC_MODELS: AtomicUsize = AtomicUsize::new(0);
 static LAST_SYNC_PROVIDERS: AtomicUsize = AtomicUsize::new(0);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct Capabilities {
-    pub vision: bool,
-    pub pdf: bool,
-    pub audio_input: bool,
-    pub video_input: bool,
-    pub image_output: bool,
-    pub audio_output: bool,
-    pub tools: bool,
-    pub reasoning: bool,
-    pub search: bool,
-}
-
-impl Default for Capabilities {
-    fn default() -> Self {
-        Self {
-            vision: false,
-            pdf: false,
-            audio_input: false,
-            video_input: false,
-            image_output: false,
-            audio_output: false,
-            tools: true,
-            reasoning: false,
-            search: false,
-        }
-    }
-}
-
-impl Capabilities {
-    pub fn overlay(&mut self, caps: &Value) {
-        let Some(object) = caps.as_object() else {
-            return;
-        };
-        for (key, flag) in object {
-            let Some(flag) = flag.as_bool() else { continue };
-            match key.as_str() {
-                "vision" => self.vision = flag,
-                "pdf" => self.pdf = flag,
-                "audio_input" => self.audio_input = flag,
-                "audioInput" => self.audio_input = flag,
-                "video_input" => self.video_input = flag,
-                "videoInput" => self.video_input = flag,
-                "image_output" => self.image_output = flag,
-                "imageOutput" => self.image_output = flag,
-                "audio_output" => self.audio_output = flag,
-                "audioOutput" => self.audio_output = flag,
-                "tools" => self.tools = flag,
-                "reasoning" => self.reasoning = flag,
-                "search" => self.search = flag,
-                _ => {}
-            }
-        }
-    }
-    pub fn union(self, other: Self) -> Self {
-        Self {
-            vision: self.vision || other.vision,
-            pdf: self.pdf || other.pdf,
-            audio_input: self.audio_input || other.audio_input,
-            video_input: self.video_input || other.video_input,
-            image_output: self.image_output || other.image_output,
-            audio_output: self.audio_output || other.audio_output,
-            tools: self.tools || other.tools,
-            reasoning: self.reasoning || other.reasoning,
-            search: self.search || other.search,
-        }
-    }
-
-    pub fn intersect(self, other: Self) -> Self {
-        Self {
-            vision: self.vision && other.vision,
-            pdf: self.pdf && other.pdf,
-            audio_input: self.audio_input && other.audio_input,
-            video_input: self.video_input && other.video_input,
-            image_output: self.image_output && other.image_output,
-            audio_output: self.audio_output && other.audio_output,
-            tools: self.tools && other.tools,
-            reasoning: self.reasoning && other.reasoning,
-            search: self.search && other.search,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
-pub struct TierRates {
-    pub input: f64,
-    pub output: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_read: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_write: Option<f64>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Cost {
-    pub input: f64,
-    pub output: f64,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_read: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cache_write: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub request: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub min_request: Option<f64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_tier: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tiers: Option<BTreeMap<String, TierRates>>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct ReasoningSupport {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub supported_efforts: Option<Vec<String>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub default_effort: Option<String>,
-    pub default_enabled: bool,
-    pub supports_max_tokens: bool,
-    pub mandatory: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ModelItem {
-    #[serde(rename = "ref")]
-    pub reference: String,
-    pub provider: String,
-    pub code: String,
-    pub id: String,
-    pub display: Option<String>,
-    pub context: Option<u32>,
-    pub max_output: Option<u32>,
-    pub capabilities: Capabilities,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub capabilities_extra: Option<Map<String, Value>>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub effort: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub api_capabilities: Option<Value>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub reasoning: Option<ReasoningSupport>,
-    pub cost: Option<Cost>,
-    pub source: String,
-    pub enabled: bool,
-    pub available: bool,
-    pub deprecated: bool,
-}
 
 impl ModelItem {
     fn new(provider: &str, id: &str, source: &str) -> Self {
@@ -501,53 +359,6 @@ fn cost_from(value: &Value, input: f64, output: f64) -> Cost {
             .and_then(Value::as_str)
             .map(str::to_string),
         tiers: (!tiers.is_empty()).then_some(tiers),
-    }
-}
-
-impl Cost {
-    pub fn token_rates(&self) -> (f64, Option<f64>) {
-        let picked = self.tiers.as_ref().and_then(|tiers| {
-            self.default_tier
-                .as_deref()
-                .and_then(|name| tiers.get(name))
-        });
-        match picked {
-            Some(tier) => (tier.input, tier.cache_read),
-            None => (self.input, self.cache_read),
-        }
-    }
-
-    pub fn micros(&self, usage: rrouter_core::Usage, tier: Option<&str>) -> u64 {
-        let billable = usage.input_tokens
-            | usage.output_tokens
-            | usage.cache_read_tokens
-            | usage.cache_write_tokens
-            != 0;
-        if !billable {
-            return 0;
-        }
-        let picked = self.tiers.as_ref().and_then(|tiers| {
-            tier.and_then(|name| tiers.get(name)).or_else(|| {
-                self.default_tier
-                    .as_deref()
-                    .and_then(|name| tiers.get(name))
-            })
-        });
-        let (input, output, cache_read, cache_write) = match picked {
-            Some(t) => (t.input, t.output, t.cache_read, t.cache_write),
-            None => (self.input, self.output, self.cache_read, self.cache_write),
-        };
-        let tokens = f64::from(usage.input_tokens) * input
-            + f64::from(usage.output_tokens) * output
-            + f64::from(usage.cache_read_tokens) * cache_read.unwrap_or(0.0)
-            + f64::from(usage.cache_write_tokens) * cache_write.unwrap_or(0.0);
-        let flat = self.request.unwrap_or(0.0) * 1_000_000.0;
-        let floor = self.min_request.unwrap_or(0.0) * 1_000_000.0;
-        let total = (tokens + flat).max(floor);
-        if !total.is_finite() || total <= 0.0 {
-            return 0;
-        }
-        total.round().min(u64::MAX as f64) as u64
     }
 }
 
@@ -940,187 +751,6 @@ fn caps_from_models_dev(entry: &Value, facts: crate::model_shapes::Facts) -> Val
     Value::Object(caps)
 }
 
-pub fn models_url(base: &str) -> String {
-    let trimmed = base.trim_end_matches('/');
-    let root = ["/chat/completions", "/v1/messages", "/messages"]
-        .iter()
-        .find_map(|suffix| trimmed.strip_suffix(suffix))
-        .unwrap_or(trimmed);
-    if root.ends_with("/v1") {
-        format!("{root}/models")
-    } else {
-        format!("{root}/v1/models")
-    }
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct FetchedModel {
-    pub id: String,
-    pub display: Option<String>,
-    pub context: Option<u32>,
-    pub max_output: Option<u32>,
-    pub caps: Value,
-    pub cost: Option<Value>,
-    pub model_type: Option<String>,
-    pub recommended_api: Option<String>,
-    pub apis: Vec<String>,
-    pub chat_usable: bool,
-}
-
-pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
-    let entries = match body {
-        Value::Array(entries) => entries,
-        Value::Object(object) => match ["data", "models"]
-            .iter()
-            .find_map(|key| object.get(*key).and_then(Value::as_array))
-        {
-            Some(entries) => entries,
-            None => return Vec::new(),
-        },
-        _ => return Vec::new(),
-    };
-    let mut out: Vec<FetchedModel> = Vec::with_capacity(entries.len());
-    for entry in entries {
-        let model = match entry {
-            Value::String(id) => FetchedModel {
-                id: id.trim().to_string(),
-                display: None,
-                context: None,
-                max_output: None,
-                caps: Value::Object(Map::new()),
-                cost: None,
-                model_type: None,
-                recommended_api: None,
-                apis: Vec::new(),
-                chat_usable: true,
-            },
-            Value::Object(object) => fetched_model(object),
-            _ => continue,
-        };
-        if model.id.is_empty() || out.iter().any(|seen| seen.id == model.id) {
-            continue;
-        }
-        out.push(model);
-    }
-    out
-}
-
-fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
-    let text = |key: &str| {
-        object
-            .get(key)
-            .and_then(Value::as_str)
-            .map(str::trim)
-            .filter(|value| !value.is_empty())
-            .map(str::to_string)
-    };
-    let facts = crate::model_shapes::normalize(object);
-    let first_text = |keys: &[&str]| keys.iter().find_map(|key| text(key));
-    let model_type = text("type");
-    let recommended_api = text("recommended_api");
-    let apis: Vec<String> = object
-        .get("api")
-        .and_then(Value::as_object)
-        .map(|map| {
-            map.keys()
-                .map(|k| k.trim())
-                .filter(|k| !k.is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
-    let chat_usable = is_chat_usable(model_type.as_deref(), recommended_api.as_deref(), &apis);
-    let mut caps = upstream_caps(object, facts.caps);
-    if let Some(map) = caps.as_object_mut() {
-        if let Some(kind) = &model_type {
-            map.insert("model_type".to_string(), Value::String(kind.clone()));
-        }
-        if let Some(rec) = &recommended_api {
-            map.insert("recommended_api".to_string(), Value::String(rec.clone()));
-        }
-        if !apis.is_empty() {
-            let api_values = Value::Array(apis.iter().cloned().map(Value::String).collect());
-            if bounded(&api_values, 1024) {
-                map.insert("apis".to_string(), api_values);
-            }
-        }
-        if !chat_usable {
-            map.insert("chat_usable".to_string(), Value::Bool(false));
-        }
-    }
-    FetchedModel {
-        id: text("id")
-            .or_else(|| first_text(&["model_name", "key", "model"]))
-            .or_else(|| {
-                text("name").map(|name| {
-                    name.strip_prefix("models/")
-                        .map(str::to_string)
-                        .unwrap_or(name)
-                })
-            })
-            .unwrap_or_default(),
-        display: text("display_name")
-            .or_else(|| text("displayName"))
-            .or_else(|| text("name")),
-        context: facts.context,
-        max_output: facts.max_output,
-        caps,
-        cost: facts.cost,
-        model_type,
-        recommended_api,
-        apis,
-        chat_usable,
-    }
-}
-
-fn is_supported_api_name(name: &str) -> bool {
-    matches!(
-        name.trim().to_ascii_lowercase().as_str(),
-        "chat-completions"
-            | "chat_completions"
-            | "responses"
-            | "messages"
-            | "chat"
-            | "openai"
-            | "anthropic"
-    )
-}
-
-pub fn is_chat_usable(
-    model_type: Option<&str>,
-    recommended_api: Option<&str>,
-    apis: &[String],
-) -> bool {
-    if let Some(kind) = model_type {
-        let lower = kind.trim().to_ascii_lowercase();
-        if !lower.is_empty()
-            && !matches!(
-                lower.as_str(),
-                "chat"
-                    | "text"
-                    | "llm"
-                    | "vlm"
-                    | "model"
-                    | "completion"
-                    | "completions"
-                    | "language"
-                    | "text-generation"
-                    | "base"
-                    | "fine-tuned"
-            )
-        {
-            return false;
-        }
-    }
-    if !apis.is_empty() {
-        return apis.iter().any(|api| is_supported_api_name(api));
-    }
-    if let Some(rec) = recommended_api {
-        return is_supported_api_name(rec);
-    }
-    true
-}
-
 pub fn is_probe_usable_row(row: &ModelRow, dialect: rrouter_core::Dialect) -> bool {
     let Some(caps) = row.caps.as_object() else {
         return true;
@@ -1143,7 +773,7 @@ pub fn is_probe_usable_row(row: &ModelRow, dialect: rrouter_core::Dialect) -> bo
                 .collect()
         })
         .unwrap_or_default();
-    if !is_chat_usable(model_type, recommended_api, &apis) {
+    if !provider_catalog::is_chat_usable(model_type, recommended_api, &apis) {
         return false;
     }
     if !apis.is_empty() {
@@ -1160,7 +790,7 @@ pub fn is_probe_usable_row(row: &ModelRow, dialect: rrouter_core::Dialect) -> bo
                 rrouter_core::Dialect::AnthropicMessages => {
                     matches!(lower.as_str(), "messages" | "anthropic")
                 }
-                _ => is_supported_api_name(&lower),
+                _ => provider_catalog::is_supported_api_name(&lower),
             }
         });
         if !supports_dialect {
@@ -1198,56 +828,6 @@ pub fn cost_to_usd(cost: &Value, usd_per_unit: f64) -> Value {
         return cost.clone();
     }
     scale(cost, usd_per_unit)
-}
-
-fn upstream_caps(entry: &Map<String, Value>, mut caps: Map<String, Value>) -> Value {
-    if let Some(native) = entry.get("capabilities").and_then(Value::as_object) {
-        let mut extra = match caps.remove("native") {
-            Some(Value::Object(map)) => map,
-            _ => Map::new(),
-        };
-        for key in [
-            "thinkingFormat",
-            "thinkingCanDisable",
-            "thinkingRange",
-            "thinkingEffortSupported",
-            "thinkingOffType",
-            "forcedToolChoice",
-        ] {
-            let Some(value) = native.get(key) else {
-                continue;
-            };
-            let keep = match key {
-                "thinkingFormat" | "thinkingOffType" => value.is_string(),
-                "thinkingCanDisable" | "thinkingEffortSupported" | "forcedToolChoice" => {
-                    value.is_boolean()
-                }
-                "thinkingRange" => value.is_object() || value.is_array() || value.is_null(),
-                _ => false,
-            };
-            if keep {
-                extra.insert(key.to_string(), value.clone());
-            }
-        }
-        if !extra.is_empty() {
-            caps.insert("native".to_string(), Value::Object(extra));
-        }
-    }
-    if let Some(api) = entry
-        .get("api_capabilities")
-        .filter(|value| value.is_object() && bounded(value, 4096))
-    {
-        caps.insert("api_capabilities".to_string(), api.clone());
-    }
-    Value::Object(caps)
-}
-
-fn bounded(value: &Value, max_bytes: usize) -> bool {
-    serde_json::to_string(value).is_ok_and(|encoded| encoded.len() <= max_bytes)
-}
-
-pub fn can_list(provider: &str) -> bool {
-    !matches!(provider, "codex" | "azure")
 }
 
 pub async fn sync(state: &AppState) -> Result<(usize, usize, i64)> {
@@ -1343,7 +923,7 @@ pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::
                     }
                     Err(error) => tracing::warn!(%error, "models.dev sync failed"),
                 }
-                let summary = crate::routes::models::refresh_upstream_all(&state).await;
+                let summary = refresh_all(&state).await;
                 tracing::info!(
                     providers = summary.providers_fetched,
                     models = summary.total_models,
@@ -1467,16 +1047,20 @@ pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<Fetc
         _ => Vec::new(),
     };
     if models.is_empty() {
-        let listed = http.get(models_url(base)).timeout(timeout).send().await;
+        let listed = http
+            .get(provider_catalog::models_url(base))
+            .timeout(timeout)
+            .send()
+            .await;
         if let Ok(response) = listed {
             if response.status().is_success() {
                 if let Ok(body) = response.json::<Value>().await {
-                    models = parse_models(&body);
+                    models = provider_catalog::parse_models(&body);
                 }
             }
         }
     }
-    models.truncate(MAX_FETCHED_IDS);
+    models.truncate(provider_catalog::MAX_FETCHED_IDS);
     for model in &mut models {
         let probe = http
             .post(format!("{root}/api/show"))
@@ -1517,19 +1101,761 @@ pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<Fetc
     Ok(models)
 }
 
+const INITIAL_FETCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(8);
+
+pub async fn initial_fetch(state: Arc<AppState>, id: Uuid) {
+    let Ok(Some(conn)) = state.store.get_connection(id).await else {
+        return;
+    };
+    let Some(spec) = state.provider_spec(&conn.provider) else {
+        return;
+    };
+    if !provider_catalog::can_list(&conn.provider) {
+        return;
+    }
+    if let Err(e) = fetch_upstream(&state, spec, &conn).await {
+        tracing::debug!(provider = %conn.provider, error = %e, "initial model fetch failed");
+    }
+}
+
+pub fn spawn_initial_fetch(state: Arc<AppState>, id: Uuid) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(initial_fetch(state, id))
+}
+
+pub async fn wait_initial_fetch_within(state: Arc<AppState>, id: Uuid, bound: std::time::Duration) {
+    let handle = spawn_initial_fetch(state, id);
+    if tokio::time::timeout(bound, handle).await.is_err() {
+        tracing::debug!(
+            connection = %id,
+            "initial model fetch still running after the bound; detached"
+        );
+    }
+}
+
+pub async fn wait_initial_fetch(state: Arc<AppState>, id: Uuid) {
+    wait_initial_fetch_within(state, id, INITIAL_FETCH_TIMEOUT).await;
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchReport {
+    pub provider: String,
+    pub status: u16,
+    pub count: usize,
+    pub added: usize,
+    pub data: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchedProvider {
+    pub provider: String,
+    pub status: u16,
+    pub count: usize,
+    pub added: usize,
+}
+
+impl From<FetchReport> for FetchedProvider {
+    fn from(report: FetchReport) -> Self {
+        Self {
+            provider: report.provider,
+            status: report.status,
+            count: report.count,
+            added: report.added,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct FetchFailure {
+    pub provider: String,
+    pub error: String,
+}
+
+#[derive(Debug, Default, Serialize)]
+pub struct FetchAllReport {
+    pub fetched: Vec<FetchedProvider>,
+    pub total_models: usize,
+    pub providers_fetched: usize,
+    pub errors: Vec<FetchFailure>,
+}
+
+pub async fn refresh_all(state: &AppState) -> FetchAllReport {
+    let mut report = FetchAllReport::default();
+    let connections = match state.store.list_connections(None).await {
+        Ok(connections) => connections,
+        Err(error) => {
+            report.errors.push(FetchFailure {
+                provider: "all".to_string(),
+                error: error.to_string(),
+            });
+            return report;
+        }
+    };
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    for conn in connections
+        .iter()
+        .filter(|conn| conn.is_active && provider_catalog::can_list(&conn.provider))
+    {
+        if !seen.insert(conn.provider.clone()) {
+            continue;
+        }
+        match fetch_connection(state, conn).await {
+            Ok(fetched) => {
+                report.total_models += fetched.count;
+                report.fetched.push(fetched.into());
+            }
+            Err(error) => report.errors.push(FetchFailure {
+                provider: conn.provider.clone(),
+                error: error.to_string(),
+            }),
+        }
+    }
+    report.providers_fetched = report.fetched.len();
+    if !report.fetched.is_empty() {
+        state.planner.invalidate_models();
+    }
+    report
+}
+
+pub async fn fetch_connection(
+    state: &AppState,
+    conn: &Connection,
+) -> rrouter_core::Result<FetchReport> {
+    let Some(spec) = state.provider_spec(&conn.provider) else {
+        return Err(Error::BadRequest(format!(
+            "unknown provider {}",
+            conn.provider
+        )));
+    };
+    if !provider_catalog::can_list(&conn.provider) {
+        return Err(Error::BadRequest(format!(
+            "{} has no model list endpoint; add models with POST /api/models/custom",
+            conn.provider
+        )));
+    }
+    fetch_upstream(state, spec, conn).await
+}
+
+pub async fn connection_for_provider(
+    state: &AppState,
+    provider: &str,
+) -> rrouter_core::Result<Connection> {
+    let connections = state.store.list_connections(Some(provider)).await?;
+    let conn = connections
+        .iter()
+        .find(|conn| conn.is_active)
+        .or_else(|| connections.first())
+        .cloned();
+    conn.ok_or_else(|| Error::NotFound(format!("connection for {provider}")))
+}
+
+async fn fetch_upstream(
+    state: &AppState,
+    spec: &'static ProviderSpec,
+    conn: &Connection,
+) -> rrouter_core::Result<FetchReport> {
+    let creds = state
+        .refresher
+        .fresh_via(state.store.as_ref(), spec, conn.id, |creds| {
+            state.http_for(creds)
+        })
+        .await?;
+    let http = state.http_for(&creds)?;
+
+    if spec.id == rrouter_auth::antigravity::PROVIDER_ID {
+        let project = rrouter_auth::antigravity::project_id(&creds).ok_or_else(|| {
+            Error::BadRequest(
+                "google-antigravity connection is missing credentials.extra.project_id".into(),
+            )
+        })?;
+        let token = creds
+            .access_token
+            .as_deref()
+            .filter(|token| !token.is_empty())
+            .ok_or_else(|| {
+                Error::Unauthorized("google-antigravity connection has no access token".to_string())
+            })?;
+        let (status, models) = fetch_cca_models(
+            &http,
+            &rrouter_auth::antigravity::prod_base(),
+            token,
+            project,
+        )
+        .await?;
+        let items = models
+            .into_iter()
+            .map(|model| FetchedModel {
+                id: model.id,
+                display: model.display,
+                context: None,
+                max_output: None,
+                caps: Value::Object(Map::new()),
+                cost: None,
+                model_type: None,
+                recommended_api: None,
+                apis: Vec::new(),
+                chat_usable: true,
+            })
+            .collect();
+        return store_fetched(state, conn, status, items).await;
+    }
+
+    if spec.id == rrouter_auth::qoder::PROVIDER_ID {
+        let signer = rrouter_auth::qoder::resolve(&http, &creds).await?;
+        let base = creds
+            .base_url_override
+            .as_deref()
+            .unwrap_or_else(|| rrouter_translate::qoder::base_for(&signer.token))
+            .trim_end_matches('/')
+            .to_string();
+        let catalog = rrouter_auth::qoder::catalog(&http, &signer, &base).await?;
+        let items = catalog
+            .entries()
+            .map(|(key, block)| FetchedModel {
+                id: key.to_string(),
+                display: block
+                    .get("display_name")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .filter(|name| !name.is_empty()),
+                context: block
+                    .get("max_input_tokens")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                max_output: block
+                    .get("max_output_tokens")
+                    .and_then(Value::as_u64)
+                    .and_then(|n| u32::try_from(n).ok()),
+                caps: json!({
+                    "vision": block.get("is_vl").and_then(Value::as_bool).unwrap_or(false),
+                    "reasoning": block.get("is_reasoning").and_then(Value::as_bool).unwrap_or(false),
+                    "tools": true,
+                }),
+                cost: None,
+                model_type: None,
+                recommended_api: None,
+                apis: Vec::new(),
+                chat_usable: true,
+            })
+            .collect();
+        return store_fetched(state, conn, 200, items).await;
+    }
+
+    let base = creds.base_url_override.as_deref().unwrap_or(spec.base_url);
+    if conn.provider == "ollama" {
+        let items = fetch_ollama(&http, base).await?;
+        let stored = store_fetched(state, conn, 200, items).await?;
+        state.planner.invalidate_models();
+        return Ok(stored);
+    }
+    let mut url = match (creds.base_url_override.as_deref(), spec.models_url) {
+        (Some(_), _) => provider_catalog::models_url(base),
+        (None, Some(explicit)) => explicit.to_string(),
+        (None, None) => provider_catalog::models_url(base),
+    };
+    if matches!(conn.provider.as_str(), "claude" | "anthropic") && !url.contains('?') {
+        url.push_str("?limit=1000");
+    }
+    let headers = provider_headers(spec, &creds)?;
+    let response = http
+        .get(&url)
+        .headers(headers)
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(transport_error)?;
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let body: String = response
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(512)
+            .collect();
+        return Err(Error::Upstream {
+            provider: conn.provider.clone(),
+            status,
+            body,
+            payload: None,
+        });
+    }
+    let body: Value = response.json().await.map_err(transport_error)?;
+    store_fetched(state, conn, status, provider_catalog::parse_models(&body)).await
+}
+
+async fn fetch_cca_models(
+    http: &reqwest::Client,
+    base: &str,
+    access_token: &str,
+    project: &str,
+) -> rrouter_core::Result<(u16, Vec<rrouter_auth::antigravity::AvailableModel>)> {
+    let url = format!(
+        "{}{}",
+        base.trim_end_matches('/'),
+        rrouter_auth::antigravity::FETCH_MODELS_PATH
+    );
+    let response = http
+        .post(&url)
+        .bearer_auth(access_token)
+        .header("accept", "application/json")
+        .header("user-agent", rrouter_translate::google_cca::user_agent())
+        .header(
+            "x-goog-api-client",
+            rrouter_translate::google_cca::CLIENT_HEADER,
+        )
+        .json(&json!({ "project": project }))
+        .timeout(Duration::from_secs(30))
+        .send()
+        .await
+        .map_err(transport_error)?;
+    let status = response.status().as_u16();
+    if !response.status().is_success() {
+        let body: String = response
+            .text()
+            .await
+            .unwrap_or_default()
+            .chars()
+            .take(512)
+            .collect();
+        return Err(Error::Upstream {
+            provider: rrouter_auth::antigravity::PROVIDER_ID.to_string(),
+            status,
+            body,
+            payload: None,
+        });
+    }
+    let body: Value = response.json().await.map_err(transport_error)?;
+    Ok((status, rrouter_auth::antigravity::available_models(&body)))
+}
+
+async fn store_fetched(
+    state: &AppState,
+    conn: &Connection,
+    status: u16,
+    mut items: Vec<FetchedModel>,
+) -> rrouter_core::Result<FetchReport> {
+    items.truncate(provider_catalog::MAX_FETCHED_IDS);
+
+    let known: BTreeSet<(String, String)> = state
+        .store
+        .list_models()
+        .await?
+        .into_iter()
+        .map(|row| (row.provider, row.model))
+        .collect();
+    let added = items
+        .iter()
+        .filter(|item| !known.contains(&(conn.provider.clone(), item.id.clone())))
+        .count();
+    let usd_per_unit = state
+        .store
+        .provider_profile(&conn.provider)
+        .await?
+        .map_or(1.0, |profile| profile.usd_rate);
+    for item in &items {
+        state
+            .store
+            .upsert_model(&ModelRow {
+                provider: conn.provider.clone(),
+                model: item.id.clone(),
+                display: item.display.clone(),
+                context: item.context,
+                max_output: item.max_output,
+                caps: item.caps.clone(),
+                cost: item
+                    .cost
+                    .as_ref()
+                    .map(|cost| cost_to_usd(cost, usd_per_unit)),
+                source: SOURCE_UPSTREAM.to_string(),
+                updated_at: 0,
+            })
+            .await?;
+    }
+    let keep: Vec<String> = items.iter().map(|item| item.id.clone()).collect();
+    state
+        .store
+        .prune_upstream_models(&conn.provider, &keep)
+        .await?;
+    let ids: Vec<String> = items.into_iter().map(|item| item.id).collect();
+    Ok(FetchReport {
+        provider: conn.provider.clone(),
+        status,
+        count: ids.len(),
+        added,
+        data: ids,
+    })
+}
+
+fn provider_headers(
+    spec: &ProviderSpec,
+    creds: &rrouter_auth::Credentials,
+) -> rrouter_core::Result<HeaderMap> {
+    let mut headers = HeaderMap::new();
+    for (name, value) in rrouter_auth::build_headers(spec, creds)? {
+        if let (Ok(name), Ok(value)) = (
+            axum::http::header::HeaderName::from_bytes(name.as_bytes()),
+            axum::http::header::HeaderValue::from_str(&value),
+        ) {
+            headers.append(name, value);
+        }
+    }
+    Ok(headers)
+}
+
+fn transport_error(e: reqwest::Error) -> Error {
+    if e.is_timeout() {
+        Error::Timeout(e.to_string())
+    } else {
+        Error::Transport(e.to_string())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
 
-    #[test]
-    fn providers_without_a_plain_model_list_cannot_be_fetched() {
-        assert!(!can_list("codex"));
-        assert!(!can_list("azure"));
-        assert!(can_list("google-antigravity"));
-        assert!(can_list("openai"));
-        assert!(can_list("mistral"));
-        assert!(can_list("claude"));
+    #[tokio::test]
+    async fn cca_fetch_posts_the_project_and_parses_the_catalogue() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1internal:fetchAvailableModels"))
+            .and(wiremock::matchers::header(
+                "authorization",
+                "Bearer at-antigravity",
+            ))
+            .and(wiremock::matchers::header(
+                "user-agent",
+                rrouter_translate::google_cca::user_agent(),
+            ))
+            .and(wiremock::matchers::body_json(json!({"project": "proj-1"})))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "models": {
+                    "gemini-3-pro": {
+                        "displayName": "Gemini 3 Pro",
+                        "quotaInfo": {"remainingFraction": 0.75}
+                    },
+                    "gemini-2.5-flash": {"displayName": "Gemini 2.5 Flash"}
+                }
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let (status, models) = fetch_cca_models(
+            &reqwest::Client::new(),
+            &server.uri(),
+            "at-antigravity",
+            "proj-1",
+        )
+        .await
+        .expect("catalogue");
+        assert_eq!(status, 200);
+        let ids: Vec<&str> = models.iter().map(|model| model.id.as_str()).collect();
+        assert_eq!(ids, vec!["gemini-2.5-flash", "gemini-3-pro"]);
+        assert_eq!(
+            models[1].display.as_deref(),
+            Some("Gemini 3 Pro"),
+            "displayName is carried into the upstream row"
+        );
+    }
+
+    #[tokio::test]
+    async fn cca_fetch_reports_upstream_rejection() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/v1internal:fetchAvailableModels"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(403)
+                    .set_body_json(json!({"error": {"message": "denied"}})),
+            )
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let err = fetch_cca_models(
+            &reqwest::Client::new(),
+            &server.uri(),
+            "at-secret",
+            "proj-1",
+        )
+        .await
+        .expect_err("rejected");
+        assert!(
+            matches!(err, Error::Upstream { status: 403, .. }),
+            "{err:?}"
+        );
+        assert!(!err.to_string().contains("at-secret"), "{err}");
+    }
+
+    fn test_state(store: Arc<rrouter_store::Store>) -> Arc<AppState> {
+        let config = crate::config::Config::resolve(&|_| None, None)
+            .expect("default config")
+            .config;
+        let data_dir = std::env::temp_dir().join(format!("rrouter-models-test-{}", Uuid::new_v4()));
+        let http = reqwest::Client::builder()
+            .timeout(std::time::Duration::from_secs(10))
+            .build()
+            .expect("http");
+        Arc::new(AppState {
+            store,
+            catalog: Arc::new(rrouter_router::Catalog::builtin()),
+            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
+            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
+            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
+                rrouter_router::Breaker::new(),
+            )),
+            http,
+            proxy_clients: Default::default(),
+            rtk_watermarks: Default::default(),
+            config: crate::config::ConfigSnapshot::from(config),
+            started: std::time::Instant::now(),
+            oauth: rrouter_auth::OAuthFlows::new(),
+            counters: Default::default(),
+            envelope_drops: Default::default(),
+            providers: Default::default(),
+            concurrency: std::sync::RwLock::new(None),
+            auth: crate::auth::Auth::load(&data_dir, false),
+        })
+    }
+
+    #[tokio::test]
+    async fn store_fetched_persists_live_pricing_and_keeps_unpriced_providers_unchanged() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "opencode",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("opencode connection");
+
+        store
+            .upsert_model(&ModelRow {
+                provider: "opencode".into(),
+                model: "legacy-synced".into(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: json!({}),
+                cost: Some(json!({"input": 2.0, "output": 8.0})),
+                source: SOURCE_SYNCED.into(),
+                updated_at: 0,
+            })
+            .await
+            .expect("seed synced");
+
+        let body = json!({
+            "data": [
+                {
+                    "id": "big-pickle",
+                    "name": "Big Pickle",
+                    "recommended_api": "chat-completions",
+                    "api": {
+                        "chat-completions": { "base_url": "https://opencode.ai/inference/openai/v1" }
+                    },
+                    "cost": { "text": { "input": { "price": 0 }, "output": { "price": 0 } } }
+                },
+                {
+                    "id": "jev-1.13-free",
+                    "name": "Jev 1.13 Free",
+                    "type": "decision",
+                    "recommended_api": "systemone",
+                    "api": {
+                        "systemone": { "base_url": "https://opencode.ai/inference/systemone/v1" }
+                    },
+                    "cost": { "text": { "input": { "price": 0 }, "output": { "price": 0 } } }
+                },
+                {
+                    "id": "legacy-synced"
+                }
+            ]
+        });
+        let parsed = provider_catalog::parse_models(&body);
+        store_fetched(&state, &conn, 200, parsed)
+            .await
+            .expect("store fetched");
+
+        let rows = store.list_models().await.expect("list");
+        let by_id = |id: &str| {
+            rows.iter()
+                .find(|r| r.provider == "opencode" && r.model == id)
+                .expect("stored row")
+        };
+
+        let pickle = by_id("big-pickle");
+        assert_eq!(pickle.cost, Some(json!({"input": 0.0, "output": 0.0})));
+        assert!(is_probe_usable_row(
+            pickle,
+            rrouter_core::Dialect::OpenAiChat
+        ));
+
+        let jev = by_id("jev-1.13-free");
+        assert_eq!(jev.cost, Some(json!({"input": 0.0, "output": 0.0})));
+        assert_eq!(jev.caps["chat_usable"], false);
+        assert!(!is_probe_usable_row(jev, rrouter_core::Dialect::OpenAiChat));
+
+        let legacy = by_id("legacy-synced");
+        assert_eq!(
+            legacy.cost,
+            Some(json!({"input": 2.0, "output": 8.0})),
+            "unpriced upstream entry preserves existing synced price"
+        );
+    }
+
+    #[tokio::test]
+    async fn store_fetched_removes_upstream_models_the_provider_dropped() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "opencode",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("opencode connection");
+        let seed = |provider: &str, model: &str, source: &str| ModelRow {
+            provider: provider.into(),
+            model: model.into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: json!({}),
+            cost: None,
+            source: source.into(),
+            updated_at: 0,
+        };
+        for row in [
+            seed("opencode", "keep", SOURCE_UPSTREAM),
+            seed("opencode", "gone", SOURCE_UPSTREAM),
+            seed("opencode", "pinned", SOURCE_CUSTOM),
+            seed("opencode", "synced", SOURCE_SYNCED),
+            seed("openai", "gone", SOURCE_UPSTREAM),
+        ] {
+            store.upsert_model(&row).await.expect("seed");
+        }
+        let fetched = provider_catalog::parse_models(&json!({
+            "data": [{ "id": "keep" }, { "id": "fresh" }]
+        }));
+        store_fetched(&state, &conn, 200, fetched)
+            .await
+            .expect("store fetched");
+
+        let rows = store.list_models().await.expect("list");
+        let models: Vec<(String, String)> = rows
+            .into_iter()
+            .map(|row| (row.provider, row.model))
+            .collect();
+        assert!(models.contains(&("opencode".into(), "keep".into())));
+        assert!(models.contains(&("opencode".into(), "fresh".into())));
+        assert!(
+            models.contains(&("opencode".into(), "pinned".into())),
+            "custom rows survive: {models:?}"
+        );
+        assert!(
+            models.contains(&("opencode".into(), "synced".into())),
+            "synced rows survive: {models:?}"
+        );
+        assert!(
+            models.contains(&("openai".into(), "gone".into())),
+            "other providers survive: {models:?}"
+        );
+        assert!(
+            !models.contains(&("opencode".into(), "gone".into())),
+            "dropped upstream row removed: {models:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn store_fetched_empty_list_keeps_existing_upstream_models() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "opencode",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("opencode connection");
+        store
+            .upsert_model(&ModelRow {
+                provider: "opencode".into(),
+                model: "kept".into(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: json!({}),
+                cost: None,
+                source: SOURCE_UPSTREAM.into(),
+                updated_at: 0,
+            })
+            .await
+            .expect("seed");
+        store_fetched(&state, &conn, 200, Vec::new())
+            .await
+            .expect("store fetched");
+        let rows = store.list_models().await.expect("list");
+        assert!(
+            rows.iter()
+                .any(|row| row.provider == "opencode" && row.model == "kept"),
+            "an empty fetch must not wipe the provider's models: {rows:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn fetch_all_with_no_connections_reports_an_empty_clean_summary() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let summary = refresh_all(&state).await;
+        assert_eq!(summary.providers_fetched, 0);
+        assert_eq!(summary.total_models, 0);
+        assert!(summary.fetched.is_empty());
+        assert!(summary.errors.is_empty());
+    }
+
+    #[tokio::test]
+    async fn fetch_all_skips_paused_and_unlistable_connections() {
+        let store = Arc::new(rrouter_store::Store::open_in_memory().expect("store"));
+        let state = test_state(Arc::clone(&store));
+        let conn = store
+            .create_connection(
+                "claude",
+                "api_key",
+                rrouter_auth::Credentials::default(),
+                None,
+            )
+            .await
+            .expect("connection");
+        store
+            .set_connection_active(conn.id, false)
+            .await
+            .expect("pause");
+        let summary = refresh_all(&state).await;
+        assert_eq!(summary.providers_fetched, 0);
+        assert!(summary.fetched.is_empty());
+        assert!(
+            summary.errors.is_empty(),
+            "paused connections are not errors"
+        );
+
+        let codex = store
+            .create_connection("codex", "oauth", rrouter_auth::Credentials::default(), None)
+            .await
+            .expect("codex connection");
+        assert!(codex.is_active);
+        let summary = refresh_all(&state).await;
+        assert!(
+            summary.fetched.is_empty(),
+            "codex exposes no plain model list"
+        );
+        assert!(summary.errors.is_empty());
     }
 
     #[test]
@@ -1583,30 +1909,6 @@ mod tests {
     }
 
     #[test]
-    fn models_url_drops_operation_and_avoids_v1_v1() {
-        assert_eq!(
-            models_url("https://api.openai.com/v1/chat/completions"),
-            "https://api.openai.com/v1/models"
-        );
-        assert_eq!(
-            models_url("https://api.anthropic.com/v1/messages"),
-            "https://api.anthropic.com/v1/models"
-        );
-        assert_eq!(
-            models_url("https://api.githubcopilot.com/chat/completions"),
-            "https://api.githubcopilot.com/v1/models"
-        );
-        assert_eq!(
-            models_url("http://127.0.0.1:9/"),
-            "http://127.0.0.1:9/v1/models"
-        );
-        assert_eq!(
-            models_url("https://api.groq.com/openai/v1"),
-            "https://api.groq.com/openai/v1/models"
-        );
-    }
-
-    #[test]
     fn models_dev_document_must_carry_models() {
         let empty = json!({});
         assert!(validate_models_dev(&empty)
@@ -1639,129 +1941,6 @@ mod tests {
             "unrouted-vendor": {"id": "unrouted-vendor", "models": {"m": {}}}
         });
         assert_eq!(validate_models_dev(&document), Ok(()));
-    }
-
-    #[test]
-    fn parse_models_dedupes_and_ignores_empty() {
-        let body = json!({"data": [{"id": "a"}, {"id": "a"}, {"id": ""}, {"id": "b"}]});
-        let parsed = parse_models(&body);
-        assert_eq!(
-            parsed
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["a", "b"]
-        );
-        let parsed = parse_models(&json!(["x", "x", " "]));
-        assert_eq!(
-            parsed
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            vec!["x"]
-        );
-        assert!(parse_models(&json!({"nope": []})).is_empty());
-    }
-
-    #[test]
-    fn parse_models_keeps_deepseek_limits_modalities_and_effort() {
-        let body = json!({"object": "list", "data": [{
-            "id": "deepseek-flash",
-            "object": "model",
-            "owned_by": "deepseek",
-            "name": "DeepSeek-V4.1-Flash",
-            "context_window": 1_048_576,
-            "max_output_tokens": 393_216,
-            "input_modalities": ["text", "image", "audio"],
-            "output_modalities": ["text", "image"],
-            "effort": {
-                "supported_levels": ["low", "high", "max"],
-                "default_level": "high",
-                "ignored": true
-            },
-            "api_capabilities": {
-                "anthropic_messages": {"system_prompt_update": "in-history"}
-            }
-        }]});
-        let model = &parse_models(&body)[0];
-        assert_eq!(model.display.as_deref(), Some("DeepSeek-V4.1-Flash"));
-        assert_eq!(model.context, Some(1_048_576));
-        assert_eq!(model.max_output, Some(393_216));
-        assert_eq!(model.caps["vision"], true);
-        assert_eq!(model.caps["audio_input"], true);
-        assert_eq!(model.caps["image_output"], true);
-        assert_eq!(model.caps["audio_output"], false);
-        assert_eq!(
-            model.caps["effort"],
-            json!({"supported_levels": ["low", "high", "max"], "default_level": "high"})
-        );
-        assert_eq!(
-            model.caps["api_capabilities"],
-            json!({"anthropic_messages": {"system_prompt_update": "in-history"}})
-        );
-    }
-
-    #[test]
-    fn parse_models_reads_nested_limits_and_thinking_keys() {
-        let body = json!({"data": [{
-            "id": "core",
-            "capabilities": {
-                "vision": true,
-                "pdf": true,
-                "audioInput": false,
-                "videoInput": false,
-                "imageOutput": false,
-                "audioOutput": false,
-                "search": true,
-                "tools": true,
-                "reasoning": true,
-                "thinkingFormat": "claude-adaptive",
-                "thinkingCanDisable": true,
-                "thinkingRange": null,
-                "contextWindow": 200_000,
-                "maxOutput": 128_000
-            }
-        }]});
-        let model = &parse_models(&body)[0];
-        assert_eq!(model.context, Some(200_000));
-        assert_eq!(model.max_output, Some(128_000));
-        assert_eq!(model.caps["vision"], true);
-        assert_eq!(model.caps["audio_input"], false);
-        assert_eq!(
-            model.caps["native"],
-            json!({
-                "thinkingFormat": "claude-adaptive",
-                "thinkingCanDisable": true,
-                "thinkingRange": null
-            })
-        );
-    }
-
-    #[test]
-    fn parse_models_leaves_an_id_only_list_unenriched() {
-        let body = json!({"data": [{
-            "id": "gpt-4.1", "object": "model", "created": 1, "owned_by": "system"
-        }]});
-        let model = &parse_models(&body)[0];
-        assert_eq!(model.context, None);
-        assert_eq!(model.max_output, None);
-        assert_eq!(model.caps, json!({}));
-    }
-
-    #[test]
-    fn parse_models_refuses_hostile_metadata() {
-        let body = json!({"data": [{
-            "id": "x",
-            "context_window": 0,
-            "max_output_tokens": -1,
-            "effort": {"supported_levels": [1, 2]},
-            "api_capabilities": "nope",
-            "capabilities": {"thinkingFormat": 5, "tools": "yes"}
-        }]});
-        let model = &parse_models(&body)[0];
-        assert_eq!(model.context, None);
-        assert_eq!(model.max_output, None);
-        assert_eq!(model.caps, json!({}));
     }
 
     #[test]
@@ -1976,7 +2155,7 @@ mod tests {
             ]
         });
 
-        let parsed = parse_models(&body);
+        let parsed = provider_catalog::parse_models(&body);
         assert_eq!(parsed.len(), 3);
 
         let pickle = &parsed[0];
@@ -2035,7 +2214,7 @@ mod tests {
             ]
         });
 
-        let parsed = parse_models(&body);
+        let parsed = provider_catalog::parse_models(&body);
         assert_eq!(parsed.len(), 4);
 
         let free_cost =
@@ -2057,7 +2236,7 @@ mod tests {
     const VND_PER_USD: f64 = 26000.0;
 
     fn vilao_models() -> Vec<FetchedModel> {
-        parse_models(&json!({"data": [
+        provider_catalog::parse_models(&json!({"data": [
             {
                 "id": "deepseek-ai/deepseek-v4.1-flash-1017",
                 "model_options": {"supports_reasoning": true, "supports_tools": true, "supports_vision": true},
@@ -2148,7 +2327,7 @@ mod tests {
     }
 
     fn sail(tiers: serde_json::Value, listed: serde_json::Value) -> FetchedModel {
-        parse_models(&json!([{
+        provider_catalog::parse_models(&json!([{
             "id": "deepseek-ai/DeepSeek-V4.1-Flash-1017",
             "input_modalities": ["text", "image"],
             "pricing_usd_per_million_tokens": tiers,
@@ -2218,7 +2397,8 @@ mod tests {
     }
 
     fn reasoning_entry(reasoning: serde_json::Value) -> ModelItem {
-        let fetched = parse_models(&json!([{"id": "m", "reasoning": reasoning}])).remove(0);
+        let fetched =
+            provider_catalog::parse_models(&json!([{"id": "m", "reasoning": reasoning}])).remove(0);
         let mut item = ModelItem::new("sail", "m", SOURCE_UPSTREAM);
         overlay(
             &mut item,
@@ -2279,7 +2459,7 @@ mod tests {
         let efforts = published_efforts(&model.caps).expect("efforts");
         assert_eq!(efforts.supported, ["xhigh", "high", "low", "none"]);
         assert!(!efforts.mandatory);
-        let glm = parse_models(&json!([{"id": "glm", "reasoning": {
+        let glm = provider_catalog::parse_models(&json!([{"id": "glm", "reasoning": {
             "supported_efforts": ["max", "high", "low"], "mandatory": true}}]));
         assert!(published_efforts(&glm[0].caps).expect("efforts").mandatory);
         assert_eq!(published_efforts(&json!({})), None);

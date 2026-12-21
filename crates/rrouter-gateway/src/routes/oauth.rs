@@ -133,7 +133,7 @@ pub async fn complete(
         .await
     {
         Ok(conn) => {
-            super::models::wait_initial_fetch(Arc::clone(&state), conn.id).await;
+            crate::models_registry::wait_initial_fetch(Arc::clone(&state), conn.id).await;
             ok_json(json!({
                 "id": conn.id.to_string(),
                 "provider": conn.provider,

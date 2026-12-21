@@ -10,7 +10,8 @@ use axum::routing::{get, post};
 use axum::Router;
 use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
-use rrouter_gateway::models_registry::{parse_models_dev, MAX_FETCHED_IDS, SOURCE_UPSTREAM};
+use rrouter_gateway::models_registry::{parse_models_dev, SOURCE_UPSTREAM};
+use rrouter_gateway::provider_catalog::MAX_FETCHED_IDS;
 use rrouter_gateway::routes::providers::migrate_legacy_custom_endpoints;
 use rrouter_gateway::{app, config::Config, AppState};
 use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
@@ -2091,7 +2092,7 @@ async fn a_timed_out_initial_fetch_is_detached_not_aborted() {
     let id = uuid::Uuid::parse_str(&h.connect("openai", &mock).await).expect("id");
 
     let started = Instant::now();
-    rrouter_gateway::routes::models::wait_initial_fetch_within(
+    rrouter_gateway::models_registry::wait_initial_fetch_within(
         Arc::clone(&h.state),
         id,
         Duration::from_millis(50),

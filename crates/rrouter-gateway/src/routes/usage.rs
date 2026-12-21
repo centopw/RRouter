@@ -851,7 +851,7 @@ struct ContextGroupAccum {
 
 fn group_bucket_usd(
     bucket: &rrouter_store::ContextToolGroupPricing,
-    rates: &HashMap<(String, String), Option<crate::models_registry::Cost>>,
+    rates: &HashMap<(String, String), Option<crate::model_shapes::Cost>>,
 ) -> (f64, f64) {
     let priced = bucket
         .provider
@@ -901,7 +901,7 @@ pub(crate) async fn context_waste_body(
         .context_client_unused_group_tokens(since, teams, key_id, client)
         .await?;
 
-    let mut rates: HashMap<(String, String), Option<crate::models_registry::Cost>> = HashMap::new();
+    let mut rates: HashMap<(String, String), Option<crate::model_shapes::Cost>> = HashMap::new();
     let mut pairs: Vec<(String, String)> = Vec::new();
     let mut seen_pairs: HashSet<(String, String)> = HashSet::new();
     for bucket in &pricing_buckets {

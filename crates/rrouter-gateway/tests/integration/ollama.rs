@@ -6,7 +6,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
-use rrouter_gateway::routes::models::initial_fetch;
+use rrouter_gateway::models_registry::initial_fetch;
 use rrouter_gateway::state::AppState;
 use serde_json::{json, Value};
 use tower::ServiceExt;

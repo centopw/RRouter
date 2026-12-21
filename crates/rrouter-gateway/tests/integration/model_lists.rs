@@ -1,4 +1,6 @@
-use rrouter_gateway::models_registry::{parse_models, parse_models_dev, FetchedModel};
+use rrouter_gateway::model_shapes::FetchedModel;
+use rrouter_gateway::models_registry::parse_models_dev;
+use rrouter_gateway::provider_catalog::parse_models;
 use serde_json::{json, Value};
 
 fn response(name: &str) -> Value {
