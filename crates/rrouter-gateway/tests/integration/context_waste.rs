@@ -96,17 +96,18 @@ async fn get(gateway: &Gateway, path: &str) -> (StatusCode, Value) {
 async fn wait_context_waste(
     gateway: &Gateway,
     hours: i64,
-    ready: impl Fn(&Value) -> bool,
+    mut ready: impl FnMut(&Value) -> bool,
 ) -> Value {
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    loop {
-        let (status, body) = get(gateway, &format!("/api/usage/context-waste?hours={hours}")).await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        if ready(&body) || std::time::Instant::now() >= deadline {
-            return body;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    crate::support::settle(
+        "the context waste report to catch up",
+        || async { get(gateway, &format!("/api/usage/context-waste?hours={hours}")).await },
+        |(status, body)| {
+            assert_eq!(*status, StatusCode::OK, "{body}");
+            ready(body)
+        },
+    )
+    .await
+    .1
 }
 
 fn cookie_of(headers: &HeaderMap) -> Option<String> {
@@ -347,20 +348,20 @@ async fn capture_on_keeps_capture_anatomy_and_analytics() {
     assert_eq!(status, StatusCode::OK, "{body}");
     let usage = gateway.settled_usage(1).await;
     let request_id = usage[0].request_id.expect("request id");
-    let deadline = std::time::Instant::now() + Duration::from_secs(3);
-    let capture = loop {
-        if let Some(capture) = gateway
-            .state
-            .store
-            .capture_by_request(request_id)
-            .await
-            .expect("capture lookup")
-        {
-            break capture;
-        }
-        assert!(std::time::Instant::now() < deadline, "capture was written");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let capture = crate::support::settle(
+        "the capture to be written",
+        || async {
+            gateway
+                .state
+                .store
+                .capture_by_request(request_id)
+                .await
+                .expect("capture lookup")
+        },
+        Option::is_some,
+    )
+    .await
+    .expect("capture was written");
     let anatomy: Value =
         serde_json::from_str(capture.request_anatomy.as_deref().expect("capture anatomy"))
             .expect("anatomy json");

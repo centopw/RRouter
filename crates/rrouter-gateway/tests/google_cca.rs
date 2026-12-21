@@ -698,19 +698,15 @@ async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
         "the message names the suspension: {body}"
     );
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let retired = loop {
-        let mut rows = h.state.store.list_connections(None).await.expect("list");
-        let row = rows.pop().expect("the account is still listed");
-        if !row.is_active {
-            break row;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the refused account was never taken out of rotation"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let retired = crate::support::settle(
+        "the refused account to leave rotation",
+        || async {
+            let mut rows = h.state.store.list_connections(None).await.expect("list");
+            rows.pop().expect("the account is still listed")
+        },
+        |row| !row.is_active,
+    )
+    .await;
     assert_eq!(
         retired.refusal.as_deref(),
         Some("account_suspended"),
@@ -763,19 +759,15 @@ async fn a_verification_requirement_cools_the_account_without_retiring_it() {
     assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "body: {body}");
     assert_eq!(body["error"]["code"], "account_verification_required");
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let row = loop {
-        let mut rows = h.state.store.list_connections(None).await.expect("list");
-        let row = rows.pop().expect("the account is still listed");
-        if row.last_error.is_some() {
-            break row;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the verification requirement was never recorded on the row"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    };
+    let row = crate::support::settle(
+        "the verification requirement to be recorded on the row",
+        || async {
+            let mut rows = h.state.store.list_connections(None).await.expect("list");
+            rows.pop().expect("the account is still listed")
+        },
+        |row| row.last_error.is_some(),
+    )
+    .await;
     assert!(
         row.is_active,
         "a verification requirement must not retire the account"
@@ -808,22 +800,21 @@ async fn only_connection(h: &Harness) -> uuid::Uuid {
 }
 
 async fn retired_row(h: &Harness) -> rrouter_store::Connection {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let rows = h.state.store.list_connections(None).await.expect("list");
-        let row = rows
-            .into_iter()
-            .next()
-            .expect("the account is still listed");
-        if !row.is_active {
-            return row;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "the refused account was never retired"
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::support::settle(
+        "the refused account to be retired",
+        || async {
+            h.state
+                .store
+                .list_connections(None)
+                .await
+                .expect("list")
+                .into_iter()
+                .next()
+                .expect("the account is still listed")
+        },
+        |row| !row.is_active,
+    )
+    .await
 }
 
 #[tokio::test]

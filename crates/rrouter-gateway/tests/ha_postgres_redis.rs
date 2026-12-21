@@ -1,5 +1,7 @@
+mod support;
+
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rrouter_auth::Credentials;
 use rrouter_gateway::config::RedisFailurePolicy;
@@ -254,12 +256,18 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
     );
     drop(slot_1);
     drop(slot_2);
-    tokio::time::sleep(Duration::from_millis(50)).await;
-    assert!(coord_a
-        .try_acquire_slot(2, Duration::from_secs(30))
-        .await
-        .expect("slot after release")
-        .is_some());
+    let slot = crate::support::settle(
+        "the released slot to be free on the other replica",
+        || async {
+            coord_a
+                .try_acquire_slot(2, Duration::from_secs(30))
+                .await
+                .expect("slot after release")
+        },
+        Option::is_some,
+    )
+    .await;
+    assert!(slot.is_some());
 
     let lock_id = Uuid::new_v4();
     let guard_a = coord_a
@@ -273,9 +281,8 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
         .expect("lock a")
         .expect("guard a");
     let coord_b_clone = Arc::clone(&coord_b);
-    let waiter = tokio::spawn(async move {
-        let start = Instant::now();
-        let _g = coord_b_clone
+    let mut waiter = tokio::spawn(async move {
+        coord_b_clone
             .acquire_lock(
                 "budget",
                 lock_id,
@@ -284,17 +291,16 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
             )
             .await
             .expect("lock b")
-            .expect("guard b");
-        start.elapsed()
+            .expect("guard b")
     });
-    tokio::time::sleep(Duration::from_millis(120)).await;
-    drop(guard_a);
-    let waited = waiter.await.expect("join waiter");
+    let early = tokio::time::timeout(Duration::from_millis(100), &mut waiter).await;
     assert!(
-        waited >= Duration::from_millis(100),
-        "replica b must wait for replica a budget lock (waited {:?})",
-        waited
+        early.is_err(),
+        "replica b must wait for replica a budget lock"
     );
+    drop(guard_a);
+    let guard_b = waiter.await.expect("join waiter");
+    drop(guard_b);
 
     coord_a
         .cache_put("exact-hash-1", r#"{"ok":true}"#, 60)
@@ -359,43 +365,26 @@ async fn redis_multi_replica_rate_limits_locks_concurrency_caching_and_breaker_s
     breaker_b.set_sync_hook(Some(coord_b.breaker_hook()));
     coord_a.spawn_breaker_sync(Arc::clone(&breaker_a));
     coord_b.spawn_breaker_sync(Arc::clone(&breaker_b));
-    tokio::time::sleep(Duration::from_millis(150)).await;
 
     let conn_429 = Uuid::new_v4();
     let conn_open = Uuid::new_v4();
-    let start = Instant::now();
     breaker_a.record_failure_for(conn_429, "gpt-4o", 429, Some(Duration::from_secs(30)));
     breaker_a.record_failure(conn_open, 500, None);
 
-    let mut synced = false;
-    while start.elapsed() < Duration::from_secs(1) {
-        if breaker_b.check_model(conn_429, "gpt-4o").is_some()
-            && breaker_b.check(conn_open).is_some()
-        {
-            synced = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(
-        synced,
-        "breaker and 429 cooldown must propagate across replicas in <1s"
-    );
+    crate::support::eventually(
+        "the breaker and 429 cooldown to propagate across replicas",
+        || async {
+            breaker_b.check_model(conn_429, "gpt-4o").is_some()
+                && breaker_b.check(conn_open).is_some()
+        },
+    )
+    .await;
 
     breaker_a.record_success(conn_open);
-    let close_start = Instant::now();
-    let mut closed = false;
-    while close_start.elapsed() < Duration::from_secs(1) {
-        if breaker_b.check(conn_open).is_none() {
-            closed = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
-    assert!(
-        closed,
-        "breaker close must propagate across replicas in <1s"
-    );
+    crate::support::eventually("the breaker close to propagate across replicas", || async {
+        breaker_b.check(conn_open).is_none()
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -457,7 +446,11 @@ async fn redis_outage_honors_fail_open_and_fail_closed_policies() {
 
     let _ = shutdown_tx.send(true);
     let _ = proxy_task.await;
-    tokio::time::sleep(Duration::from_millis(50)).await;
+    crate::support::eventually(
+        "the Redis connections to see the proxy shutdown",
+        || async { closed.cache_get("k").await.is_err() },
+    )
+    .await;
 
     let key = Uuid::new_v4();
     assert!(

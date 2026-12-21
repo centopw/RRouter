@@ -77,15 +77,23 @@ fn bench(state: &Arc<AppState>, connection: uuid::Uuid) {
     assert!(breaker.check_candidate(connection, MODEL).is_none());
 }
 
-async fn hits_reach(chaos: &Chaos, wanted: usize, bound: Duration) -> usize {
-    let deadline = Instant::now() + bound;
-    loop {
-        let hits = chaos.hits();
-        if hits >= wanted || Instant::now() >= deadline {
-            return hits;
+async fn hits_reach(chaos: &Chaos, wanted: usize) -> usize {
+    crate::support::settle(
+        &format!("{wanted} probe hits on the provider"),
+        || async { chaos.hits() },
+        |hits| *hits >= wanted,
+    )
+    .await
+}
+
+async fn hits_stay(chaos: &Chaos, at: usize, window: Duration) {
+    let probed = tokio::time::timeout(window, async {
+        while chaos.hits() == at {
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    })
+    .await;
+    assert!(probed.is_err(), "the paused probe called the provider");
 }
 
 #[tokio::test]
@@ -110,7 +118,7 @@ async fn a_reloaded_interval_starts_and_pauses_the_liveness_probe() {
     })
     .expect("the probe job is scheduled even when the interval is zero");
 
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    hits_stay(&chaos, 0, Duration::from_millis(400)).await;
     assert_eq!(chaos.hits(), 0, "a zero interval never probes");
 
     write_config(&file, dir.path(), 1);
@@ -123,15 +131,14 @@ async fn a_reloaded_interval_starts_and_pauses_the_liveness_probe() {
         outcome.changed_fields().collect::<Vec<_>>()
     );
     assert_eq!(state.health_probe_interval(), Some(Duration::from_secs(1)));
-    let after_start = hits_reach(&chaos, 1, Duration::from_secs(3)).await;
+    let after_start = hits_reach(&chaos, 1).await;
     assert!(after_start >= 1, "a reload to 1s starts the probe");
 
     write_config(&file, dir.path(), 0);
     state.reload_from(&file, &no_env).expect("reload to 0");
     assert_eq!(state.health_probe_interval(), None);
-    tokio::time::sleep(Duration::from_millis(500)).await;
     let paused_at = chaos.hits();
-    tokio::time::sleep(Duration::from_secs(2)).await;
+    hits_stay(&chaos, paused_at, Duration::from_secs(2)).await;
     assert_eq!(
         chaos.hits(),
         paused_at,

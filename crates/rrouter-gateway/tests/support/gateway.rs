@@ -1,5 +1,5 @@
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -30,8 +30,6 @@ pub struct Exchange {
     pub body_len: usize,
     pub body_error: Option<String>,
     pub timed_out: bool,
-    pub first_byte: Option<Duration>,
-    pub elapsed: Duration,
 }
 
 impl Exchange {
@@ -119,68 +117,54 @@ impl Gateway {
     }
 
     pub async fn exchange(&self, path: &str, body: Value, limit: Duration) -> Exchange {
-        let started = Instant::now();
         let request = Request::builder()
             .method("POST")
             .uri(path)
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .expect("request");
-        let response = match tokio::time::timeout(limit, self.router.clone().oneshot(request)).await
-        {
-            Ok(response) => response.expect("oneshot"),
-            Err(_) => {
-                return Exchange {
-                    status: StatusCode::REQUEST_TIMEOUT,
-                    headers: HeaderMap::new(),
-                    body: Vec::new(),
-                    body_len: 0,
-                    body_error: None,
-                    timed_out: true,
-                    first_byte: None,
-                    elapsed: started.elapsed(),
-                }
-            }
-        };
-        let status = response.status();
-        let headers = response.headers().clone();
-        let mut body = response.into_body();
-        let mut kept = Vec::new();
-        let mut body_len = 0;
-        let mut body_error = None;
-        let mut timed_out = false;
-        let mut first_byte = None;
-        loop {
-            let left = limit.saturating_sub(started.elapsed());
-            match tokio::time::timeout(left, body.frame()).await {
-                Err(_) => {
-                    timed_out = true;
-                    break;
-                }
-                Ok(None) => break,
-                Ok(Some(Err(e))) => {
-                    body_error = Some(e.to_string());
-                    break;
-                }
-                Ok(Some(Ok(frame))) => {
-                    if let Ok(data) = frame.into_data() {
-                        first_byte.get_or_insert_with(|| started.elapsed());
-                        body_len += data.len();
-                        let room = KEEP_BYTES.saturating_sub(kept.len());
-                        kept.extend_from_slice(&data[..data.len().min(room)]);
+        let served = async {
+            let response = self.router.clone().oneshot(request).await.expect("oneshot");
+            let status = response.status();
+            let headers = response.headers().clone();
+            let mut body = response.into_body();
+            let mut kept = Vec::new();
+            let mut body_len = 0;
+            let mut body_error = None;
+            while let Some(frame) = body.frame().await {
+                match frame {
+                    Err(e) => {
+                        body_error = Some(e.to_string());
+                        break;
+                    }
+                    Ok(frame) => {
+                        if let Ok(data) = frame.into_data() {
+                            body_len += data.len();
+                            let room = KEEP_BYTES.saturating_sub(kept.len());
+                            kept.extend_from_slice(&data[..data.len().min(room)]);
+                        }
                     }
                 }
             }
-        }
-        Exchange {
-            status,
-            headers,
-            body: kept,
-            body_len,
-            body_error,
-            timed_out,
-            first_byte,
-            elapsed: started.elapsed(),
+            Exchange {
+                status,
+                headers,
+                body: kept,
+                body_len,
+                body_error,
+                timed_out: false,
+            }
+        };
+        match tokio::time::timeout(limit, served).await {
+            Ok(exchange) => exchange,
+            Err(_) => Exchange {
+                status: StatusCode::REQUEST_TIMEOUT,
+                headers: HeaderMap::new(),
+                body: Vec::new(),
+                body_len: 0,
+                body_error: None,
+                timed_out: true,
+            },
         }
     }
 
@@ -196,14 +180,12 @@ impl Gateway {
     }
 
     pub async fn settled_usage(&self, expected: usize) -> Vec<UsageRecord> {
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let rows = self.usage_rows().await;
-            if rows.len() >= expected || Instant::now() >= deadline {
-                return rows;
-            }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        super::settle(
+            &format!("{expected} usage rows"),
+            || self.usage_rows(),
+            |rows| rows.len() >= expected,
+        )
+        .await
     }
 
     pub async fn metrics(&self) -> String {
@@ -239,7 +221,7 @@ fn build_state(config: Config) -> AppState {
         dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
         http,
         config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: Instant::now(),
+        started: std::time::Instant::now(),
         oauth: rrouter_auth::OAuthFlows::new(),
         counters: Default::default(),
         envelope_drops: Default::default(),

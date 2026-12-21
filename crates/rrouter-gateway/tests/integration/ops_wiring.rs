@@ -185,7 +185,7 @@ async fn provider_up_follows_healthy_samples() {
     for _ in 0..7 {
         breaker.record_success_for(connection, MODEL);
     }
-    let report = liveness_round(&gateway.state, &mut watch, Instant::now()).await;
+    let report = liveness_round(&gateway.state, &mut watch, now).await;
     assert_eq!(report.candidates, 0, "healthy again, nothing to probe");
     assert_eq!(report.sent, 0);
     assert!(!watch.health().is_down(connection, MODEL));
@@ -203,7 +203,9 @@ async fn the_liveness_job_idles_while_the_interval_is_zero() {
 
     let handle = spawn_liveness_probe(&gateway.state, |_| Duration::ZERO)
         .expect("the job is scheduled even when the interval is zero");
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    for _ in 0..1_000 {
+        tokio::task::yield_now().await;
+    }
     assert!(
         !handle.is_finished(),
         "a zero interval pauses the job instead of stopping it"
@@ -221,10 +223,12 @@ async fn the_liveness_job_probes_the_paid_path_when_scheduled() {
 
     let handle = spawn_liveness_probe(&gateway.state, |_| Duration::from_millis(25))
         .expect("a positive interval spawns the job");
-    let deadline = Instant::now() + Duration::from_secs(2);
-    while chaos.hits() == 0 && Instant::now() < deadline {
-        tokio::time::sleep(Duration::from_millis(10)).await;
-    }
+    crate::support::settle(
+        "the scheduled liveness job to probe",
+        || async { chaos.hits() },
+        |hits| *hits >= 1,
+    )
+    .await;
     handle.abort();
     assert!(chaos.hits() >= 1, "the scheduled job probed the candidate");
 }

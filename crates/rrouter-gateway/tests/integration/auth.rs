@@ -1301,7 +1301,6 @@ async fn audit_category_benchmark_5000_rows_single_request() {
             .expect("seed filler event");
     }
 
-    let before_start = std::time::Instant::now();
     let mut legacy_requests = 0usize;
     let mut legacy_rows_fetched = 0usize;
     let mut legacy_matches = 0usize;
@@ -1325,12 +1324,10 @@ async fn audit_category_benchmark_5000_rows_single_request() {
         }
         before_cursor = rows.last().and_then(|r| r["id"].as_i64());
     }
-    let before_elapsed = before_start.elapsed();
     assert_eq!(legacy_requests, 20);
     assert_eq!(legacy_rows_fetched, 2000);
     assert_eq!(legacy_matches, 0);
 
-    let after_start = std::time::Instant::now();
     let (status, _, page1_body) = h
         .call(
             Method::GET,
@@ -1339,7 +1336,6 @@ async fn audit_category_benchmark_5000_rows_single_request() {
             &headers,
         )
         .await;
-    let after_elapsed = after_start.elapsed();
     assert_eq!(status, StatusCode::OK);
     let page1 = page1_body["data"].as_array().expect("page1");
     assert_eq!(page1.len(), 100);
@@ -1360,12 +1356,10 @@ async fn audit_category_benchmark_5000_rows_single_request() {
     assert!(page2.iter().all(|r| r["kind"] == "key_created"));
 
     eprintln!(
-        "audit 5000-row benchmark: legacy={} reqs ({} rows, {} matches) in {:?} vs server-side=1 req ({} rows) in {:?}",
+        "audit 5000-row benchmark: legacy={} reqs ({} rows, {} matches) vs server-side=1 req ({} rows)",
         legacy_requests,
         legacy_rows_fetched,
         legacy_matches,
-        before_elapsed,
-        page1.len(),
-        after_elapsed
+        page1.len()
     );
 }

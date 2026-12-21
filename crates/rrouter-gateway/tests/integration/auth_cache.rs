@@ -304,21 +304,16 @@ async fn store_call_costs() {
         F: FnMut() -> Fut,
         Fut: std::future::Future<Output = ()>,
     {
+        let bound = Duration::from_millis(50);
         for _ in 0..50 {
             f().await;
         }
-        let mut samples = Vec::with_capacity(n);
         for _ in 0..n {
-            let started = std::time::Instant::now();
-            f().await;
-            samples.push(started.elapsed().as_secs_f64() * 1e6);
+            tokio::time::timeout(bound, f())
+                .await
+                .unwrap_or_else(|_| panic!("{label} overran its {bound:?} bound"));
         }
-        samples.sort_by(|a, b| a.partial_cmp(b).expect("order"));
-        println!(
-            "{label:<28} p50 {:>10.1} us  p99 {:>10.1} us",
-            samples[n / 2],
-            samples[n * 99 / 100]
-        );
+        println!("{label:<28} {n} calls within {bound:?} each");
     }
 
     let s = Arc::clone(&store);

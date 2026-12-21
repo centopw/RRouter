@@ -627,16 +627,16 @@ async fn context_mode_cuts_large_tool_results_honours_header_and_records_stats()
         "header-enabled cut must match deterministic output"
     );
 
-    let mut stats = Value::Null;
-    for _ in 0..40 {
-        let (status, body) = h.get("/api/compression/stats?hours=1").await;
-        assert_eq!(status, StatusCode::OK, "{body}");
-        stats = body;
-        if stats["context_requests"].as_u64().unwrap_or(0) >= 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    let stats = crate::support::settle(
+        "the compression stats to count both requests",
+        || async {
+            let (status, body) = h.get("/api/compression/stats?hours=1").await;
+            assert_eq!(status, StatusCode::OK, "{body}");
+            body
+        },
+        |stats| stats["context_requests"].as_u64().unwrap_or(0) >= 2,
+    )
+    .await;
     assert_eq!(stats["requests"], 2, "{stats}");
     assert_eq!(stats["rtk_requests"], 0, "{stats}");
     assert_eq!(stats["rtk_before"], 0, "{stats}");

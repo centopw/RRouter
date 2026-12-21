@@ -298,61 +298,56 @@ impl Harness {
     }
 
     async fn usage_for(&self, request_id: uuid::Uuid) -> rrouter_store::UsageRecord {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            if let Some(row) = self
-                .state
-                .store
-                .usage_by_request(request_id)
-                .await
-                .expect("usage lookup")
-            {
-                return row;
-            }
-            assert!(Instant::now() < deadline, "no usage row for {request_id}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::support::settle(
+            &format!("the usage row for {request_id}"),
+            || async {
+                self.state
+                    .store
+                    .usage_by_request(request_id)
+                    .await
+                    .expect("usage lookup")
+            },
+            Option::is_some,
+        )
+        .await
+        .expect("a usage row")
     }
 
     async fn capture_for(&self, request_id: uuid::Uuid) -> Option<CaptureRecord> {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            if let Some(row) = self
-                .state
-                .store
-                .capture_by_request(request_id)
-                .await
-                .expect("capture lookup")
-            {
-                return Some(row);
+        let row = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let row = self
+                    .state
+                    .store
+                    .capture_by_request(request_id)
+                    .await
+                    .expect("capture lookup");
+                if row.is_some() {
+                    return row;
+                }
+                tokio::task::yield_now().await;
             }
-            if Instant::now() >= deadline {
-                return None;
-            }
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        })
+        .await;
+        row.unwrap_or(None)
     }
 
     async fn captured_response_for(&self, request_id: uuid::Uuid) -> CaptureRecord {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            if let Some(row) = self
-                .state
-                .store
-                .capture_by_request(request_id)
-                .await
-                .expect("capture lookup")
-            {
-                if row.response_body.is_some() {
-                    return row;
-                }
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no captured response for {request_id}"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::support::settle(
+            &format!("the captured response for {request_id}"),
+            || async {
+                self.state
+                    .store
+                    .capture_by_request(request_id)
+                    .await
+                    .expect("capture lookup")
+            },
+            |row: &Option<CaptureRecord>| {
+                row.as_ref().is_some_and(|row| row.response_body.is_some())
+            },
+        )
+        .await
+        .expect("a captured response")
     }
 }
 

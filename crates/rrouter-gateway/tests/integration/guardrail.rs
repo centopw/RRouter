@@ -95,7 +95,7 @@ struct Hook {
 enum HookReply {
     Json(Value),
     Status(u16),
-    Delay(u64, Value),
+    Hang,
 }
 
 impl Hook {
@@ -178,10 +178,7 @@ async fn hook_handle(State(hook): State<Hook>, req: Request<Body>) -> Response {
         HookReply::Status(status) => StatusCode::from_u16(status)
             .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
             .into_response(),
-        HookReply::Delay(ms, value) => {
-            tokio::time::sleep(Duration::from_millis(ms)).await;
-            axum::Json(value).into_response()
-        }
+        HookReply::Hang => std::future::pending().await,
     }
 }
 
@@ -503,7 +500,7 @@ async fn pre_redact_replaces_the_messages() {
 async fn a_slow_hook_fails_open_by_default() {
     let _guard = lock_switches().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
-    let hook = Hook::start(vec![HookReply::Delay(400, json!({"action": "allow"}))]).await;
+    let hook = Hook::start(vec![HookReply::Hang]).await;
     let h = harness();
     h.connect("openai", &upstream).await;
     h.configure(&hook, "pre", 50, true).await;
@@ -525,7 +522,7 @@ async fn a_slow_hook_fails_open_by_default() {
 async fn a_slow_hook_fails_closed_when_configured() {
     let _guard = lock_switches().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
-    let hook = Hook::start(vec![HookReply::Delay(400, json!({"action": "allow"}))]).await;
+    let hook = Hook::start(vec![HookReply::Hang]).await;
     let h = harness();
     h.connect("openai", &upstream).await;
     h.configure(&hook, "pre", 50, false).await;

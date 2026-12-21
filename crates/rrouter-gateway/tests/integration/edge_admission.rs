@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use crate::support::chaos::*;
 use crate::support::gateway::*;
+use crate::support::Gate;
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
 use rrouter_gateway::config::Config;
@@ -32,7 +33,6 @@ async fn authenticated_gateway(tweak: impl FnOnce(&mut Config)) -> (Gateway, Str
 }
 
 async fn send(gw: &Gateway, path: &str, body: Value, headers: &[(&str, &str)]) -> Exchange {
-    let started = std::time::Instant::now();
     let mut builder = Request::builder()
         .method("POST")
         .uri(path)
@@ -51,8 +51,6 @@ async fn send(gw: &Gateway, path: &str, body: Value, headers: &[(&str, &str)]) -
                 body_len: 0,
                 body_error: None,
                 timed_out: true,
-                first_byte: None,
-                elapsed: started.elapsed(),
             }
         }
     };
@@ -69,8 +67,6 @@ async fn send(gw: &Gateway, path: &str, body: Value, headers: &[(&str, &str)]) -
         body_len: bytes.len(),
         body_error: None,
         timed_out: false,
-        first_byte: None,
-        elapsed: started.elapsed(),
     }
 }
 
@@ -139,11 +135,15 @@ async fn a_client_disconnect_on_a_non_streaming_request_writes_a_client_closed_r
         router.oneshot(request).await
     });
 
-    tokio::time::sleep(Duration::from_millis(150)).await;
+    crate::support::settle(
+        "the request to reach the provider",
+        || async { chaos.hits() },
+        |hits| *hits >= 1,
+    )
+    .await;
     client.abort();
     let _ = client.await;
 
-    tokio::time::sleep(Duration::from_millis(700)).await;
     let rows = gw.settled_usage(1).await;
     assert_eq!(
         rows.len(),
@@ -311,7 +311,6 @@ async fn a_body_that_never_arrives_is_cut_by_the_body_deadline() {
         .body(Body::from_stream(body))
         .expect("request");
 
-    let started = std::time::Instant::now();
     let response =
         tokio::time::timeout(Duration::from_secs(10), gw.router.clone().oneshot(request))
             .await
@@ -323,7 +322,6 @@ async fn a_body_that_never_arrives_is_cut_by_the_body_deadline() {
         StatusCode::GATEWAY_TIMEOUT,
         "a stalled body is a timeout, not a parse error"
     );
-    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[tokio::test]
@@ -497,20 +495,18 @@ async fn sigterm_drains_in_flight_requests_within_shutdown_grace_secs() {
     }
 
     let arrived = Arc::new(AtomicUsize::new(0));
-    let all_arrived = Arc::new(tokio::sync::Notify::new());
+    let gate = Arc::new(Gate::new());
     let arrived_cl = Arc::clone(&arrived);
-    let all_arrived_cl = Arc::clone(&all_arrived);
+    let gate_cl = Arc::clone(&gate);
 
     let upstream_router = axum::Router::new().route(
         "/v1/chat/completions",
         axum::routing::post(move || {
             let arrived = Arc::clone(&arrived_cl);
-            let all_arrived = Arc::clone(&all_arrived_cl);
+            let gate = Arc::clone(&gate_cl);
             async move {
-                if arrived.fetch_add(1, Ordering::SeqCst) + 1 >= 5 {
-                    all_arrived.notify_waiters();
-                }
-                tokio::time::sleep(Duration::from_secs(6)).await;
+                arrived.fetch_add(1, Ordering::SeqCst);
+                gate.pass().await;
                 axum::Json(json!({
                     "id": "cmpl-drain",
                     "object": "chat.completion",
@@ -572,17 +568,18 @@ async fn sigterm_drains_in_flight_requests_within_shutdown_grace_secs() {
         .expect("client");
 
     let health_url = format!("http://127.0.0.1:{gw_port}/health");
-    let mut ready = false;
-    for _ in 0..100 {
-        if let Ok(resp) = client.get(&health_url).send().await {
-            if resp.status() == reqwest::StatusCode::OK {
-                ready = true;
-                break;
+    let healthy = tokio::time::timeout(Duration::from_secs(10), async {
+        loop {
+            if let Ok(resp) = client.get(&health_url).send().await {
+                if resp.status() == reqwest::StatusCode::OK {
+                    return;
+                }
             }
+            tokio::task::yield_now().await;
         }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-    assert!(ready, "rrouter binary did not become healthy");
+    })
+    .await;
+    assert!(healthy.is_ok(), "rrouter binary did not become healthy");
 
     let conn_resp = client
         .post(format!("http://127.0.0.1:{gw_port}/api/connections"))
@@ -620,19 +617,30 @@ async fn sigterm_drains_in_flight_requests_within_shutdown_grace_secs() {
         }));
     }
 
-    tokio::time::timeout(Duration::from_secs(5), async {
-        while arrived.load(Ordering::SeqCst) < 5 {
-            all_arrived.notified().await;
-        }
-    })
-    .await
-    .expect("all 5 requests reached upstream");
+    crate::support::settle(
+        "all 5 requests to reach upstream",
+        || async { arrived.load(Ordering::SeqCst) },
+        |arrived| *arrived >= 5,
+    )
+    .await;
 
     let kill_status = std::process::Command::new("kill")
         .args(["-TERM", &pid.to_string()])
         .status()
         .expect("send SIGTERM");
     assert!(kill_status.success(), "kill -TERM failed");
+
+    crate::support::settle(
+        "the listener to close once the drain begins",
+        || async {
+            tokio::net::TcpStream::connect(("127.0.0.1", gw_port))
+                .await
+                .is_err()
+        },
+        |refused| *refused,
+    )
+    .await;
+    gate.open();
 
     for (idx, handle) in inflight.into_iter().enumerate() {
         let status = tokio::time::timeout(Duration::from_secs(12), handle)
@@ -647,20 +655,12 @@ async fn sigterm_drains_in_flight_requests_within_shutdown_grace_secs() {
     }
 
     let mut child = guard.child.take().expect("child");
-    let exit_status = tokio::task::spawn_blocking(move || {
-        let deadline = std::time::Instant::now() + Duration::from_secs(10);
-        loop {
-            if let Some(status) = child.try_wait().expect("try_wait") {
-                return status;
-            }
-            assert!(
-                std::time::Instant::now() < deadline,
-                "rrouter did not exit cleanly after draining"
-            );
-            std::thread::sleep(Duration::from_millis(50));
-        }
-    })
+    let exit_status = tokio::time::timeout(
+        Duration::from_secs(10),
+        tokio::task::spawn_blocking(move || child.wait().expect("wait child")),
+    )
     .await
+    .expect("rrouter did not exit cleanly after draining")
     .expect("wait child");
     assert!(exit_status.success(), "rrouter exited with {exit_status}");
 

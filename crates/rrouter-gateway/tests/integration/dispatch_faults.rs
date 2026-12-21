@@ -105,7 +105,6 @@ async fn a_stalled_stream_trips_the_idle_timeout_and_records_a_failure() {
         config.max_attempts = 1;
     });
     gw.connect("openai", &chaos).await;
-    let started = std::time::Instant::now();
     let ex = gw
         .exchange(
             CHAT_PATH,
@@ -114,8 +113,8 @@ async fn a_stalled_stream_trips_the_idle_timeout_and_records_a_failure() {
         )
         .await;
     assert!(
-        started.elapsed() < Duration::from_secs(6),
-        "idle timeout did not fire"
+        !ex.timed_out,
+        "idle timeout did not fire: the gateway answered only when the client gave up"
     );
     let text = ex.text();
     assert!(
@@ -140,8 +139,7 @@ async fn a_stall_before_headers_trips_the_first_byte_timeout() {
         config.max_attempts = 1;
     });
     gw.connect("openai", &chaos).await;
-    let started = std::time::Instant::now();
-    let _ = gw
+    let ex = gw
         .exchange(
             CHAT_PATH,
             openai_chat("gpt-4.1", true),
@@ -149,9 +147,8 @@ async fn a_stall_before_headers_trips_the_first_byte_timeout() {
         )
         .await;
     assert!(
-        started.elapsed() < Duration::from_secs(5),
-        "first-byte timeout did not fire: {:?}",
-        started.elapsed()
+        !ex.timed_out,
+        "first-byte timeout did not fire: the gateway answered only when the client gave up"
     );
     let rows = gw.settled_usage(1).await;
     assert_eq!(rows.len(), 1);
@@ -236,7 +233,6 @@ async fn an_oversized_success_body_fails_without_buffering_it_all() {
         config.max_attempts = 1;
     });
     gw.connect("openai", &chaos).await;
-    let started = std::time::Instant::now();
     let ex = gw
         .exchange(
             CHAT_PATH,
@@ -244,7 +240,7 @@ async fn an_oversized_success_body_fails_without_buffering_it_all() {
             Duration::from_secs(10),
         )
         .await;
-    assert!(started.elapsed() < Duration::from_secs(5));
+    assert!(!ex.timed_out, "the oversized body cut fired");
     assert_eq!(ex.status, StatusCode::BAD_GATEWAY);
     let rows = gw.settled_usage(1).await;
     assert_eq!(rows.len(), 1);

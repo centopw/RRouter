@@ -50,32 +50,32 @@ async fn mock_chat(State(_mock): State<Mock>) -> Response {
 
 #[derive(Clone)]
 struct SlowMock {
-    delay: Duration,
+    gate: Arc<support::Gate>,
     hits: Arc<AtomicUsize>,
 }
 
 async fn slow_models(State(mock): State<SlowMock>) -> Response {
     mock.hits.fetch_add(1, Ordering::SeqCst);
-    tokio::time::sleep(mock.delay).await;
+    mock.gate.pass().await;
     mock_models(State(Mock)).await
 }
 
-async fn start_slow_mock(delay: Duration) -> (String, Arc<AtomicUsize>) {
+async fn start_slow_mock() -> (String, SlowMock) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind mock");
     let addr = listener.local_addr().expect("addr");
-    let hits = Arc::new(AtomicUsize::new(0));
+    let mock = SlowMock {
+        gate: Arc::new(support::Gate::new()),
+        hits: Arc::new(AtomicUsize::new(0)),
+    };
     let router = Router::new()
         .route("/v1/models", get(slow_models))
-        .with_state(SlowMock {
-            delay,
-            hits: Arc::clone(&hits),
-        });
+        .with_state(mock.clone());
     tokio::spawn(async move {
         let _ = axum::serve(listener, router).await;
     });
-    (format!("http://{addr}"), hits)
+    (format!("http://{addr}"), mock)
 }
 
 async fn start_mock() -> String {
@@ -2088,24 +2088,37 @@ async fn connection_update_refreshes_models_on_credential_change() {
 #[tokio::test]
 async fn a_timed_out_initial_fetch_is_detached_not_aborted() {
     let h = harness();
-    let (mock, hits) = start_slow_mock(Duration::from_millis(400)).await;
-    let id = uuid::Uuid::parse_str(&h.connect("openai", &mock).await).expect("id");
+    let (upstream, mock) = start_slow_mock().await;
+    let id = uuid::Uuid::parse_str(&h.connect("openai", &upstream).await).expect("id");
 
-    let started = Instant::now();
-    rrouter_gateway::models_registry::wait_initial_fetch_within(
-        Arc::clone(&h.state),
-        id,
-        Duration::from_millis(50),
+    let waited = tokio::time::timeout(
+        Duration::from_secs(1),
+        rrouter_gateway::models_registry::wait_initial_fetch_within(
+            Arc::clone(&h.state),
+            id,
+            Duration::from_millis(50),
+        ),
     )
     .await;
     assert!(
-        started.elapsed() < Duration::from_secs(1),
+        waited.is_ok(),
         "the wait must return at its bound, not the provider's pace"
     );
+    mock.gate.open();
 
-    tokio::time::sleep(Duration::from_millis(600)).await;
-    assert!(hits.load(Ordering::SeqCst) >= 1, "the detached task ran");
-    let rows = h.state.store.list_models().await.expect("models");
+    let rows = crate::support::settle(
+        "the detached initial fetch to write its rows",
+        || async { h.state.store.list_models().await.expect("models") },
+        |rows| {
+            rows.iter()
+                .any(|row| row.provider == "openai" && row.model == "alpha")
+        },
+    )
+    .await;
+    assert!(
+        mock.hits.load(Ordering::SeqCst) >= 1,
+        "the detached task ran"
+    );
     assert!(
         rows.iter()
             .any(|row| row.provider == "openai" && row.model == "alpha"),
@@ -2715,22 +2728,21 @@ async fn stable_group_slug_reference_also_matches_and_normalization() {
         )
         .await;
     assert_eq!(status, StatusCode::OK, "{body}");
-    let mut events = Vec::new();
-    for _ in 0..50 {
-        events = h
-            .state
-            .store
-            .recent_usage(&rrouter_store::UsageQuery {
-                limit: 10,
-                ..Default::default()
-            })
-            .await
-            .expect("usage");
-        if !events.is_empty() {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    let events = crate::support::settle(
+        "the usage row for the request",
+        || async {
+            h.state
+                .store
+                .recent_usage(&rrouter_store::UsageQuery {
+                    limit: 10,
+                    ..Default::default()
+                })
+                .await
+                .expect("usage")
+        },
+        |events| !events.is_empty(),
+    )
+    .await;
     let latest = events.first().expect("usage row");
     assert_eq!(
         latest.requested_model.as_deref(),
@@ -3460,9 +3472,10 @@ async fn registry_list_benchmark_large_layout_and_count_payload() {
         .await
         .expect("layout write");
 
-    let list_started = Instant::now();
-    let (list_status, list_bytes, list_body) = h.get_with_bytes("/api/models").await;
-    let list_elapsed = list_started.elapsed();
+    let (list_status, list_bytes, list_body) =
+        tokio::time::timeout(Duration::from_secs(5), h.get_with_bytes("/api/models"))
+            .await
+            .expect("the model list answers within its bound");
     assert_eq!(list_status, StatusCode::OK);
     let listed = list_body["data"].as_array().expect("data");
     assert_eq!(listed.len(), 500);
@@ -3472,18 +3485,18 @@ async fn registry_list_benchmark_large_layout_and_count_payload() {
             .is_some_and(|r| r.starts_with("group-") && r.contains("/bench/bench-model-"))
     }));
 
-    let count_started = Instant::now();
-    let (count_status, count_bytes, count_body) = h.get_with_bytes("/api/models/count").await;
-    let count_elapsed = count_started.elapsed();
+    let (count_status, count_bytes, count_body) = tokio::time::timeout(
+        Duration::from_secs(5),
+        h.get_with_bytes("/api/models/count"),
+    )
+    .await
+    .expect("the model count answers within its bound");
     assert_eq!(count_status, StatusCode::OK);
     assert_eq!(count_body["count"], 500);
     assert!(count_bytes < list_bytes);
 
     eprintln!(
-        "BENCHMARK models=500 items=5000 groups=200 list_ms={:.3} list_bytes={} count_ms={:.3} count_bytes={}",
-        list_elapsed.as_secs_f64() * 1000.0,
-        list_bytes,
-        count_elapsed.as_secs_f64() * 1000.0,
-        count_bytes
+        "BENCHMARK models=500 items=5000 groups=200 list_bytes={} count_bytes={}",
+        list_bytes, count_bytes
     );
 }

@@ -258,40 +258,38 @@ impl Harness {
     }
 
     async fn usage_for(&self, request_id: uuid::Uuid) -> rrouter_store::UsageRecord {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            if let Some(row) = self
-                .state
-                .store
-                .usage_by_request(request_id)
-                .await
-                .expect("usage lookup")
-            {
-                return row;
-            }
-            assert!(Instant::now() < deadline, "no usage row for {request_id}");
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::support::settle(
+            &format!("the usage row for {request_id}"),
+            || async {
+                self.state
+                    .store
+                    .usage_by_request(request_id)
+                    .await
+                    .expect("usage lookup")
+            },
+            Option::is_some,
+        )
+        .await
+        .expect("a usage row")
     }
 
     async fn capture_ready_for(&self, request_id: uuid::Uuid) {
-        let deadline = Instant::now() + Duration::from_secs(2);
-        loop {
-            let capture = self
-                .state
-                .store
-                .capture_by_request(request_id)
-                .await
-                .expect("capture lookup");
-            if capture.is_some_and(|capture| capture.response_body.is_some()) {
-                return;
-            }
-            assert!(
-                Instant::now() < deadline,
-                "no captured request and response for {request_id}"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
+        crate::support::settle(
+            &format!("the captured request and response for {request_id}"),
+            || async {
+                self.state
+                    .store
+                    .capture_by_request(request_id)
+                    .await
+                    .expect("capture lookup")
+            },
+            |capture: &Option<rrouter_store::CaptureRecord>| {
+                capture
+                    .as_ref()
+                    .is_some_and(|capture| capture.response_body.is_some())
+            },
+        )
+        .await;
     }
 }
 

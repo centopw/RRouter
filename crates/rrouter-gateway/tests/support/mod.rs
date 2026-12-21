@@ -3,6 +3,7 @@
 pub mod chaos;
 pub mod gateway;
 
+use std::future::Future;
 use std::ops::Deref;
 use std::path::{Path, PathBuf};
 
@@ -12,21 +13,89 @@ pub async fn lock_settings() -> tokio::sync::MutexGuard<'static, ()> {
     SETTINGS_LOCK.lock().await
 }
 
+const SPINS: usize = 5_000_000;
+
+pub async fn settle<T, F, Fut>(what: &str, mut poll: F, mut done: impl FnMut(&T) -> bool) -> T
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = T>,
+{
+    let mut value = poll().await;
+    for _ in 0..SPINS {
+        if done(&value) {
+            return value;
+        }
+        tokio::task::yield_now().await;
+        value = poll().await;
+    }
+    panic!("{what} never settled");
+}
+
+pub async fn eventually<F, Fut>(what: &str, mut ready: F)
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = bool>,
+{
+    for _ in 0..SPINS {
+        if ready().await {
+            return;
+        }
+        tokio::task::yield_now().await;
+    }
+    panic!("{what} never happened");
+}
+
 pub async fn await_startup_sweeps(store: &rrouter_store::Store) {
     const SWEEPS: u64 = 3;
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
+    for _ in 0..SPINS {
         let recorded = store.write_query_count();
         if recorded >= SWEEPS {
             return;
         }
-        if std::time::Instant::now() >= deadline {
-            panic!(
-                "startup sweeps (evals, probes, doctor fail_orphan_runs) recorded {recorded} of \
-                 {SWEEPS} writes; the writer queue never observed all three"
-            );
+        tokio::task::yield_now().await;
+    }
+    panic!(
+        "startup sweeps (evals, probes, doctor fail_orphan_runs) never recorded all {SWEEPS} \
+         writes; the writer queue never observed them"
+    );
+}
+
+pub struct Gate {
+    open: std::sync::atomic::AtomicBool,
+    changed: tokio::sync::Notify,
+}
+
+impl Gate {
+    pub fn new() -> Self {
+        Self {
+            open: std::sync::atomic::AtomicBool::new(false),
+            changed: tokio::sync::Notify::new(),
         }
-        tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+    }
+
+    pub async fn pass(&self) {
+        use std::sync::atomic::Ordering;
+        if self.open.load(Ordering::SeqCst) {
+            return;
+        }
+        loop {
+            let changed = self.changed.notified();
+            if self.open.load(Ordering::SeqCst) {
+                return;
+            }
+            changed.await;
+        }
+    }
+
+    pub fn open(&self) {
+        self.open.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.changed.notify_waiters();
+    }
+}
+
+impl Default for Gate {
+    fn default() -> Self {
+        Self::new()
     }
 }
 

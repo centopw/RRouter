@@ -441,14 +441,13 @@ impl Chaos {
     }
 
     pub async fn wait_until(&self, what: &str, mut ready: impl FnMut(&Chaos) -> bool) {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while !ready(self) {
-            assert!(
-                tokio::time::Instant::now() < deadline,
-                "timed out waiting for {what}"
-            );
-            tokio::time::sleep(Duration::from_millis(10)).await;
+        for _ in 0..super::SPINS {
+            if ready(self) {
+                return;
+            }
+            tokio::task::yield_now().await;
         }
+        panic!("timed out waiting for {what}");
     }
 
     async fn serve(self, socket: TcpStream) {

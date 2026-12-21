@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::{Body, Bytes};
 use axum::extract::State;
@@ -605,11 +605,12 @@ async fn the_spawned_worker_delivers_and_stops_with_the_server() {
         Arc::clone(&stop),
     );
 
-    let deadline = Instant::now() + Duration::from_secs(5);
-    while receiver.hits() == 0 {
-        assert!(Instant::now() < deadline, "worker never polled");
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    crate::support::settle(
+        "the webhook worker to poll",
+        || async { receiver.hits() },
+        |hits| *hits > 0,
+    )
+    .await;
     assert!(receiver.received()[0].valid);
 
     stop.notify_one();

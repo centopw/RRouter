@@ -362,23 +362,23 @@ impl H {
         assert_eq!(status, StatusCode::ACCEPTED, "start: {started}");
         let runs = started["runs"].as_array().expect("runs").clone();
         assert!(!runs.is_empty(), "{started}");
-        let deadline = std::time::Instant::now() + Duration::from_secs(60);
         let mut finished = Vec::with_capacity(runs.len());
         for run in runs {
             let id = run["id"].as_str().expect("run id").to_string();
-            loop {
-                let (status, body) = self
-                    .get(&format!("/api/probes/runs/{id}"), &auth(owner))
-                    .await;
-                assert_eq!(status, StatusCode::OK, "{body}");
-                let state = body["status"].as_str().unwrap_or("");
-                if state == "done" || state == "failed" {
-                    finished.push(body.clone());
-                    break;
-                }
-                assert!(std::time::Instant::now() < deadline, "run stuck: {body}");
-                tokio::time::sleep(Duration::from_millis(20)).await;
-            }
+            finished.push(
+                crate::support::settle(
+                    &format!("the probe run {id} to finish"),
+                    || async {
+                        let (status, body) = self
+                            .get(&format!("/api/probes/runs/{id}"), &auth(owner))
+                            .await;
+                        assert_eq!(status, StatusCode::OK, "{body}");
+                        body
+                    },
+                    |body| matches!(body["status"].as_str(), Some("done" | "failed")),
+                )
+                .await,
+            );
         }
         Value::Array(finished)
     }
@@ -618,18 +618,17 @@ async fn probe_upstream_rejecting_everything_records_a_failed_run() {
         .expect("run id")
         .to_string();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(30);
-    let finished = loop {
-        let (_, body) = h
-            .get(&format!("/api/probes/runs/{id}"), &auth(&owner))
-            .await;
-        let state = body["status"].as_str().unwrap_or("");
-        if state == "done" || state == "failed" {
-            break body.clone();
-        }
-        assert!(std::time::Instant::now() < deadline, "run stuck: {body}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let finished = crate::support::settle(
+        &format!("the probe run {id} to finish"),
+        || async {
+            let (_, body) = h
+                .get(&format!("/api/probes/runs/{id}"), &auth(&owner))
+                .await;
+            body
+        },
+        |body| matches!(body["status"].as_str(), Some("done" | "failed")),
+    )
+    .await;
     assert_eq!(finished["status"], "failed");
     assert_eq!(result_of(&finished, "vision")["status"], "error");
 

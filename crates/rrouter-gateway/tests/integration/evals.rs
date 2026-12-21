@@ -13,12 +13,13 @@ use rrouter_gateway::{app, auth::Auth, config::Config, AppState};
 use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
 use rrouter_store::{Credentials, Store};
 use serde_json::{json, Value};
+use tokio::sync::Barrier;
 use tower::ServiceExt;
 
 use crate::support;
 
 struct Mock {
-    delay: Duration,
+    pace: Option<Arc<Barrier>>,
     hits: AtomicUsize,
     in_flight: AtomicUsize,
     peak: AtomicUsize,
@@ -26,9 +27,9 @@ struct Mock {
 }
 
 impl Mock {
-    fn new(delay: Duration) -> Arc<Self> {
+    fn new(pace: Option<Arc<Barrier>>) -> Arc<Self> {
         Arc::new(Self {
-            delay,
+            pace,
             hits: AtomicUsize::new(0),
             in_flight: AtomicUsize::new(0),
             peak: AtomicUsize::new(0),
@@ -49,8 +50,8 @@ async fn mock_chat(State(mock): State<Arc<Mock>>, body: String) -> Response {
     let current = mock.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
     mock.peak.fetch_max(current, Ordering::SeqCst);
     *mock.last_body.lock().expect("body lock") = body.clone();
-    if !mock.delay.is_zero() {
-        tokio::time::sleep(mock.delay).await;
+    if let Some(pace) = &mock.pace {
+        pace.wait().await;
     }
     let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
     let messages = value
@@ -124,8 +125,8 @@ async fn mock_chat(State(mock): State<Arc<Mock>>, body: String) -> Response {
     .into_response()
 }
 
-async fn start_mock(delay: Duration) -> (Arc<Mock>, String) {
-    let mock = Mock::new(delay);
+async fn start_mock(pace: Option<Arc<Barrier>>) -> (Arc<Mock>, String) {
+    let mock = Mock::new(pace);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind mock");
@@ -337,19 +338,23 @@ impl H {
         let (status, body) = self.post("/api/evals/runs", body, &csrf(owner)).await;
         assert_eq!(status, StatusCode::ACCEPTED, "start: {body}");
         let id = body["data"]["id"].as_str().expect("run id").to_string();
-        let deadline = std::time::Instant::now() + Duration::from_secs(15);
-        loop {
-            let (status, body) = self
-                .get(&format!("/api/evals/runs/{id}"), &auth(owner))
-                .await;
-            assert_eq!(status, StatusCode::OK, "{body}");
-            let state = body["data"]["status"].as_str().unwrap_or("");
-            if state == "completed" || state == "failed" {
-                return body;
-            }
-            assert!(std::time::Instant::now() < deadline, "run stuck: {body}");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        crate::support::settle(
+            "the eval run to finish",
+            || async {
+                let (status, body) = self
+                    .get(&format!("/api/evals/runs/{id}"), &auth(owner))
+                    .await;
+                assert_eq!(status, StatusCode::OK, "{body}");
+                body
+            },
+            |body| {
+                matches!(
+                    body["data"]["status"].as_str(),
+                    Some("completed" | "failed")
+                )
+            },
+        )
+        .await
     }
 }
 
@@ -480,7 +485,7 @@ async fn suite_and_case_round_trip_with_validation() {
 
 #[tokio::test]
 async fn a_run_records_pass_and_fail_in_case_order() {
-    let (mock, url) = start_mock(Duration::ZERO).await;
+    let (mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -501,18 +506,22 @@ async fn a_run_records_pass_and_fail_in_case_order() {
     assert_eq!(started["data"]["progress"]["total"], 3);
     let run_id = started["data"]["id"].as_str().expect("run id").to_string();
 
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    let finished = loop {
-        let (_, body) = h
-            .get(&format!("/api/evals/runs/{run_id}"), &auth(&owner))
-            .await;
-        let state = body["data"]["status"].as_str().unwrap_or("");
-        if state == "completed" || state == "failed" {
-            break body;
-        }
-        assert!(std::time::Instant::now() < deadline, "run stuck: {body}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let finished = crate::support::settle(
+        "the eval run to finish",
+        || async {
+            let (_, body) = h
+                .get(&format!("/api/evals/runs/{run_id}"), &auth(&owner))
+                .await;
+            body
+        },
+        |body| {
+            matches!(
+                body["data"]["status"].as_str(),
+                Some("completed" | "failed")
+            )
+        },
+    )
+    .await;
     assert_eq!(finished["data"]["status"], "completed");
     let results = finished["results"].as_array().expect("results");
     assert_eq!(results.len(), 3, "{finished}");
@@ -537,7 +546,7 @@ async fn a_run_records_pass_and_fail_in_case_order() {
 
 #[tokio::test]
 async fn a_failing_case_is_recorded_and_the_run_still_completes() {
-    let (_mock, url) = start_mock(Duration::ZERO).await;
+    let (_mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -561,7 +570,7 @@ async fn a_failing_case_is_recorded_and_the_run_still_completes() {
 
 #[tokio::test]
 async fn cases_run_in_parallel_but_bounded() {
-    let (mock, url) = start_mock(Duration::from_millis(60)).await;
+    let (mock, url) = start_mock(Some(Arc::new(Barrier::new(4)))).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -577,12 +586,16 @@ async fn cases_run_in_parallel_but_bounded() {
         .await;
     }
 
-    let finished = h.run_to_completion(&owner, &suite, "openai/gpt-4.1").await;
+    let run = tokio::time::timeout(
+        Duration::from_secs(30),
+        h.run_to_completion(&owner, &suite, "openai/gpt-4.1"),
+    )
+    .await;
+    let finished = run.expect("four cases never met on the barrier");
     assert_eq!(finished["data"]["summary"]["passed"], 8);
     assert_eq!(mock.hits(), 8);
     let peak = mock.peak();
-    assert!(peak <= 4, "at most four cases in flight, saw {peak}");
-    assert!(peak >= 2, "the runner is parallel, saw {peak}");
+    assert_eq!(peak, 4, "four cases in flight, never more, saw {peak}");
 }
 
 #[tokio::test]
@@ -627,7 +640,7 @@ async fn a_reader_can_view_but_not_change_evals() {
 
 #[tokio::test]
 async fn the_run_credential_never_reaches_a_result() {
-    let (_mock, url) = start_mock(Duration::ZERO).await;
+    let (_mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -649,20 +662,22 @@ async fn the_run_credential_never_reaches_a_result() {
     );
 
     let run_id = started["data"]["id"].as_str().expect("run id").to_string();
-    let deadline = std::time::Instant::now() + Duration::from_secs(15);
-    let finished = loop {
-        let (_, body) = h
-            .get(&format!("/api/evals/runs/{run_id}"), &auth(&owner))
-            .await;
-        if matches!(
-            body["data"]["status"].as_str(),
-            Some("completed" | "failed")
-        ) {
-            break body;
-        }
-        assert!(std::time::Instant::now() < deadline, "run stuck: {body}");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let finished = crate::support::settle(
+        "the eval run to finish",
+        || async {
+            let (_, body) = h
+                .get(&format!("/api/evals/runs/{run_id}"), &auth(&owner))
+                .await;
+            body
+        },
+        |body| {
+            matches!(
+                body["data"]["status"].as_str(),
+                Some("completed" | "failed")
+            )
+        },
+    )
+    .await;
     let results = finished["results"].as_array().expect("results");
     assert_eq!(results.len(), 1);
     assert!(
@@ -676,7 +691,7 @@ async fn the_run_credential_never_reaches_a_result() {
 
 #[tokio::test]
 async fn suite_system_prompt_precedes_each_case() {
-    let (mock, url) = start_mock(Duration::ZERO).await;
+    let (mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -729,7 +744,7 @@ async fn suite_system_prompt_precedes_each_case() {
 
 #[tokio::test]
 async fn judge_model_scores_criteria_and_round_trips_on_the_run() {
-    let (mock, url) = start_mock(Duration::ZERO).await;
+    let (mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;
@@ -773,7 +788,7 @@ async fn judge_model_scores_criteria_and_round_trips_on_the_run() {
 
 #[tokio::test]
 async fn judge_parse_failure_is_a_case_error_not_a_score() {
-    let (_mock, url) = start_mock(Duration::ZERO).await;
+    let (_mock, url) = start_mock(None).await;
     let h = harness();
     h.connect("openai", &url).await;
     let owner = h.setup().await;

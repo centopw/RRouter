@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::http::{HeaderMap, Request, StatusCode};
@@ -135,18 +135,19 @@ async fn model_cost(gateway: &Gateway) {
 }
 
 async fn wait_doctor(gateway: &Gateway, mut ready: impl FnMut(&Value) -> bool) -> Value {
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
+    let poll = || async {
         let (status, body) = get(gateway, "/api/doctor").await;
         assert_eq!(status, StatusCode::OK, "{body}");
         let running = body["running"].as_bool().unwrap_or(true);
         let last_run = &body["last_run"];
         let finished = !running && !last_run.is_null() && last_run["status"] != "running";
-        if (finished && ready(&body)) || Instant::now() >= deadline {
-            return body;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+        (finished, body)
+    };
+    let (_, body) = support::settle("the doctor run to finish", poll, |(finished, body)| {
+        *finished && ready(body)
+    })
+    .await;
+    body
 }
 
 async fn seed_requests(gateway: &Gateway, chaos: &Chaos, count: usize) {
@@ -176,15 +177,15 @@ async fn seed_requests(gateway: &Gateway, chaos: &Chaos, count: usize) {
     }
     let usage = gateway.settled_usage(count).await;
     assert_eq!(usage.len(), count, "seeded usage rows");
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let (_, body) = get(gateway, "/api/usage/context-waste?hours=168").await;
-        if body["requests"].as_u64().unwrap_or(0) >= count as u64 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "context snapshots settled");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    support::settle(
+        "the context snapshots to settle",
+        || async {
+            let (_, body) = get(gateway, "/api/usage/context-waste?hours=168").await;
+            body["requests"].as_u64().unwrap_or(0)
+        },
+        |requests| *requests >= count as u64,
+    )
+    .await;
 }
 
 #[tokio::test]
@@ -544,19 +545,19 @@ async fn doctor_llm_mode_merges_valid_json_and_falls_back_on_garbage() {
     assert!(!serialized.contains("arg-sentinel"));
     assert!(!serialized.contains("codex_cli_rs"));
 
-    let deadline = Instant::now() + Duration::from_secs(3);
-    let doctor_row = loop {
-        let usage = gateway.usage_rows().await;
-        if let Some(row) = usage
-            .iter()
-            .find(|row| row.tag.as_deref() == Some("doctor"))
-            .cloned()
-        {
-            break row;
-        }
-        assert!(Instant::now() < deadline, "doctor usage row tagged");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    };
+    let doctor_row = support::settle(
+        "the doctor usage row to be tagged",
+        || async {
+            gateway
+                .usage_rows()
+                .await
+                .into_iter()
+                .find(|row| row.tag.as_deref() == Some("doctor"))
+        },
+        Option::is_some,
+    )
+    .await
+    .expect("doctor usage row tagged");
     assert!(doctor_row.key_id.is_some(), "doctor spend is keyed");
     let doctor_key = gateway
         .state
@@ -727,15 +728,15 @@ async fn doctor_preview_aliases_untrusted_tool_names() {
         assert_eq!(status, StatusCode::OK, "{response}");
     }
     assert_eq!(gateway.settled_usage(5).await.len(), 5);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let (_, waste) = get(&gateway, "/api/usage/context-waste?hours=168").await;
-        if waste["requests"].as_u64().unwrap_or(0) >= 5 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "snapshots settled");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    support::settle(
+        "the context snapshots to settle",
+        || async {
+            let (_, waste) = get(&gateway, "/api/usage/context-waste?hours=168").await;
+            waste["requests"].as_u64().unwrap_or(0)
+        },
+        |requests| *requests >= 5,
+    )
+    .await;
     let (status, preview) = get(&gateway, "/api/doctor/preview").await;
     assert_eq!(status, StatusCode::OK, "{preview}");
     let text = serde_json::to_string(&preview).expect("preview json");
@@ -837,15 +838,15 @@ async fn doctor_privacy_holds_with_capture_on_and_off() {
             assert_eq!(status, StatusCode::OK, "{body}");
         }
         assert_eq!(gateway.settled_usage(2).await.len(), 2);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        loop {
-            let (_, waste) = get(&gateway, "/api/usage/context-waste?hours=168").await;
-            if waste["requests"].as_u64().unwrap_or(0) >= 2 {
-                break;
-            }
-            assert!(Instant::now() < deadline, "snapshots settled");
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
+        support::settle(
+            "the context snapshots to settle",
+            || async {
+                let (_, waste) = get(&gateway, "/api/usage/context-waste?hours=168").await;
+                waste["requests"].as_u64().unwrap_or(0)
+            },
+            |requests| *requests >= 2,
+        )
+        .await;
         let (status, preview) = get(&gateway, "/api/doctor/preview").await;
         assert_eq!(status, StatusCode::OK, "{preview}");
         let preview_text = serde_json::to_string(&preview).expect("preview json");
@@ -1018,15 +1019,15 @@ async fn doctor_dismissal_hides_finding_and_reappears_at_double_tokens() {
     }
     let usage = gateway.settled_usage(16).await;
     assert_eq!(usage.len(), 16);
-    let deadline = Instant::now() + Duration::from_secs(3);
-    loop {
-        let (_, body) = get(&gateway, "/api/usage/context-waste?hours=168").await;
-        if body["oversized_results"]["requests"].as_u64().unwrap_or(0) >= 16 {
-            break;
-        }
-        assert!(Instant::now() < deadline, "more snapshots settled");
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
+    support::settle(
+        "more context snapshots to settle",
+        || async {
+            let (_, body) = get(&gateway, "/api/usage/context-waste?hours=168").await;
+            body["oversized_results"]["requests"].as_u64().unwrap_or(0)
+        },
+        |requests| *requests >= 16,
+    )
+    .await;
     let (_, waste) = get(&gateway, "/api/usage/context-waste?hours=168").await;
     let revived = waste["findings"]
         .as_array()

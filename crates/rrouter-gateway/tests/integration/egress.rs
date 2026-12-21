@@ -1117,22 +1117,16 @@ async fn startup_probe_rearms_a_persisted_pool() {
     );
 
     h.state.spawn_egress_health(std::time::Duration::ZERO);
-    let mut ready = false;
-    for _ in 0..300 {
-        if h.state
-            .egress()
-            .get("restart-me")
-            .is_some_and(|member| member.health.keys)
-        {
-            ready = true;
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
-    assert!(
-        ready,
-        "the startup probe must re-establish the member capability"
-    );
+    crate::support::eventually(
+        "the startup probe to re-establish the member capability",
+        || async {
+            h.state
+                .egress()
+                .get("restart-me")
+                .is_some_and(|member| member.health.keys)
+        },
+    )
+    .await;
     assert!(acquire_at(&h.state, "mock-free", now).is_some());
 }
 

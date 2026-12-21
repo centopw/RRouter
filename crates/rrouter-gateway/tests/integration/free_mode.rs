@@ -327,24 +327,21 @@ async fn enabling_the_pool_answers_without_waiting_for_probes() {
     let (status, imported) = h.post("/api/free-mode/import", h.document()).await;
     assert_eq!(status, StatusCode::OK, "{imported}");
 
-    let started = Instant::now();
-    let (status, body) = h
-        .call(
+    let (status, body) = tokio::time::timeout(
+        Duration::from_secs(2),
+        h.call(
             Request::builder()
                 .method("PATCH")
                 .uri("/api/free-mode")
                 .header("content-type", "application/json")
                 .body(Body::from(json!({ "enabled": true }).to_string()))
                 .expect("request"),
-        )
-        .await;
-    let elapsed = started.elapsed();
+        ),
+    )
+    .await
+    .expect("the toggle must not wait for the probe round");
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["enabled"], true);
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "the toggle must not wait for the probe round: {elapsed:?}"
-    );
     let config = h
         .state
         .store
