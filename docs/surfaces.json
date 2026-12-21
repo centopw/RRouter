@@ -31,6 +31,7 @@
     "docs/decisions/0103-context-doctor.md",
     "docs/decisions/0104-strip-claude-sampling.md",
     "docs/decisions/0105-model-scoped-access-cooldowns.md",
+    "docs/decisions/0107-gateway-module-layers.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -2931,7 +2932,8 @@
         "docs/README.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
-        "docs/decisions/0103-context-doctor.md"
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -3419,7 +3421,8 @@
         "docs/OBSERVABILITY.md",
         "docs/decisions/0101-context-mode-excerpt-only.md",
         "docs/decisions/0102-context-analytics-without-capture.md",
-        "docs/decisions/0103-context-doctor.md"
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "endpoints": [
         "/api/compression/stats",
@@ -3849,6 +3852,7 @@
         "docs/ROUTING.md",
         "docs/decisions/0104-strip-claude-sampling.md",
         "docs/decisions/0105-model-scoped-access-cooldowns.md",
+        "docs/decisions/0107-gateway-module-layers.md",
         "docs/deploy/EGRESS.md",
         "docs/redesign/DESIGN.md"
       ],
@@ -4706,6 +4710,7 @@
         "docs/ROUTING.md",
         "docs/decisions/0001-no-prepaid-credits.md",
         "docs/decisions/0104-strip-claude-sampling.md",
+        "docs/decisions/0107-gateway-module-layers.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -8068,7 +8073,8 @@
       "docs": [
         "docs/API.md",
         "docs/OBSERVABILITY.md",
-        "docs/decisions/0102-context-analytics-without-capture.md"
+        "docs/decisions/0102-context-analytics-without-capture.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [],
       "ui": [
@@ -8087,7 +8093,8 @@
         "docs/ARCHITECTURE.md",
         "docs/COMPRESSION.md",
         "docs/OBSERVABILITY.md",
-        "docs/decisions/0103-context-doctor.md"
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [],
       "ui": [
@@ -8098,7 +8105,8 @@
     "context_analytics": {
       "docs": [
         "docs/OBSERVABILITY.md",
-        "docs/decisions/0102-context-analytics-without-capture.md"
+        "docs/decisions/0102-context-analytics-without-capture.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [],
       "ui": [
@@ -8109,7 +8117,8 @@
     "context_mode": {
       "docs": [
         "docs/COMPRESSION.md",
-        "docs/OBSERVABILITY.md"
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [],
       "ui": [
@@ -8138,14 +8147,18 @@
       ]
     },
     "record_attempts": {
-      "docs": [],
+      "docs": [
+        "docs/decisions/0107-gateway-module-layers.md"
+      ],
       "handler": [],
       "ui": [
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
     "record_audit": {
-      "docs": [],
+      "docs": [
+        "docs/decisions/0107-gateway-module-layers.md"
+      ],
       "handler": [],
       "ui": [
         "ui/src/pages/settings/runtime.tsx"
@@ -8157,7 +8170,8 @@
         "docs/COMPRESSION.md",
         "docs/OBSERVABILITY.md",
         "docs/ROADMAP.md",
-        "docs/decisions/0103-context-doctor.md"
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [],
       "ui": [
@@ -8174,7 +8188,8 @@
     },
     "system_logs": {
       "docs": [
-        "docs/DEPLOY.md"
+        "docs/DEPLOY.md",
+        "docs/decisions/0107-gateway-module-layers.md"
       ],
       "handler": [
         "crates/rrouter-gateway/src/routes/settings.rs"
