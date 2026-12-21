@@ -233,7 +233,13 @@ fn best_effort(result: Result<usize>) {
 mod tests {
     use super::*;
     use crate::store::Store;
-    use std::time::Duration;
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::task::{Context, Poll, Waker};
+
+    fn poll_once<F: Future>(future: Pin<&mut F>) -> Poll<F::Output> {
+        future.poll(&mut Context::from_waker(Waker::noop()))
+    }
 
     fn usage(i: i64) -> UsageRecord {
         UsageRecord {
@@ -306,16 +312,16 @@ mod tests {
         assert!((4..50).contains(&accepted), "accepted {accepted}");
         assert_eq!(store.writer_rejected(), rejected);
 
-        let blocked = {
-            let store = store.clone();
-            tokio::spawn(async move { store.record_usage(&usage(999)).await })
-        };
-        tokio::time::sleep(Duration::from_millis(100)).await;
-        assert!(!blocked.is_finished(), "record_usage must wait for room");
+        let row = usage(999);
+        let mut blocked = std::pin::pin!(store.record_usage(&row));
+        assert!(
+            poll_once(blocked.as_mut()).is_pending(),
+            "record_usage must wait for room"
+        );
 
         release.send(()).unwrap();
         holder.join().unwrap();
-        blocked.await.unwrap().unwrap();
+        blocked.await.unwrap();
         store.drain().await.unwrap();
         assert_eq!(count(&store, "usage"), accepted + 1);
     }
@@ -397,32 +403,35 @@ mod tests {
         assert_eq!(hits(), 1);
     }
 
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    #[tokio::test]
     async fn a_locked_connection_does_not_park_every_worker() {
         let store = Store::open_in_memory().unwrap();
-        let held = std::thread::spawn({
+        let (held, is_held) = std::sync::mpsc::channel();
+        let (release, is_released) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn({
             let store = store.clone();
             move || {
                 let _guard = store.conn();
-                std::thread::sleep(Duration::from_millis(300));
+                held.send(()).unwrap();
+                let _ = is_released.recv();
             }
         });
-        tokio::time::sleep(Duration::from_millis(50)).await;
-        let mut ticks = 0u32;
-        let blocked = {
-            let store = store.clone();
-            tokio::spawn(async move { store.cache_get("k", 0).await })
-        };
-        while !blocked.is_finished() {
-            ticks += 1;
-            tokio::time::sleep(Duration::from_millis(10)).await;
-        }
-        held.join().unwrap();
+        is_held.recv().unwrap();
+        let reads_before = store.read_query_count();
+        let mut blocked = std::pin::pin!(store.cache_get("k", 0));
         assert!(
-            ticks > 5,
-            "the runtime kept only {ticks} ticks while the mutex was held"
+            poll_once(blocked.as_mut()).is_pending(),
+            "cache_get must hand a locked read to a blocking thread"
         );
-        assert!(blocked.await.unwrap().unwrap().is_none());
+        assert_eq!(
+            store.read_query_count(),
+            reads_before + 1,
+            "the read was handed off rather than run on the polling thread"
+        );
+
+        release.send(()).unwrap();
+        holder.join().unwrap();
+        assert!(blocked.await.unwrap().is_none());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -480,19 +489,15 @@ mod tests {
         assert!((4..50).contains(&accepted), "accepted {accepted}");
         assert_eq!(store.writer_rejected(), rejected);
 
-        let blocked = {
-            let store = store.clone();
-            tokio::spawn(async move { store.record_connection_latency(conn_id, 500).await })
-        };
-        tokio::time::sleep(Duration::from_millis(100)).await;
+        let mut blocked = std::pin::pin!(store.record_connection_latency(conn_id, 500));
         assert!(
-            !blocked.is_finished(),
+            poll_once(blocked.as_mut()).is_pending(),
             "record_connection_latency must wait for writer room"
         );
 
         release.send(()).unwrap();
         holder.join().unwrap();
-        blocked.await.unwrap().unwrap();
+        blocked.await.unwrap();
         store.drain().await.unwrap();
 
         let expected_final = expected.unwrap() * 0.8 + 500.0 * 0.2;

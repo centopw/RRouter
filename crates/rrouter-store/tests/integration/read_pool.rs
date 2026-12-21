@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rrouter_store::{
     BudgetWindow, ModelRow, SemanticCacheEntry, SemanticCacheScope, Store, UsageAttributionQuery,
@@ -230,19 +230,25 @@ fn reads_complete_while_a_writer_holds_its_transaction() {
     )
     .expect("hold write lock");
 
-    let start = Instant::now();
+    let reads_before = store.read_query_count();
+    let writes_before = store.write_query_count();
     rt().block_on(async {
         for _ in 0..25 {
             store.verify_api_key(&plaintext).await.expect("verify");
             store.list_models().await.expect("models");
         }
     });
-    let elapsed = start.elapsed();
-    held.execute_batch("ROLLBACK").expect("release");
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "reads waited on the held write transaction: {elapsed:?}"
+    assert_eq!(
+        store.read_query_count(),
+        reads_before + 50,
+        "every read ran on the read pool"
     );
+    assert_eq!(
+        store.write_query_count(),
+        writes_before,
+        "a read must never take the writer while a write transaction is held"
+    );
+    held.execute_batch("ROLLBACK").expect("release");
     assert!(rt().block_on(store.list_models()).is_ok());
 }
 
@@ -326,11 +332,18 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
     )
     .expect("hold write lock");
 
+    let writes_before = store.write_query_count();
     let blocked_writer = {
         let store = store.clone();
-        rt().spawn(async move { store.upsert_alias("blocked-alias", "seed/seed").await })
+        rt().spawn(async move {
+            store
+                .cache_put("blocked-k", "{\"ok\":true}", 100, 10_000, 64)
+                .await
+        })
     };
-    std::thread::sleep(Duration::from_millis(100));
+    while store.write_query_count() == writes_before {
+        std::thread::yield_now();
+    }
 
     let teams = [team.id];
     let query = UsageQuery {
@@ -346,7 +359,6 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
         constraint_hash: "c1",
     };
 
-    let start = Instant::now();
     rt().block_on(async {
         assert_eq!(
             store.cache_get("cache-k", 200).await.expect("cache_get"),
@@ -431,17 +443,16 @@ fn hot_cache_session_and_usage_reads_complete_while_writer_holds_lock() {
             .await
             .is_ok());
     });
-    let elapsed = start.elapsed();
+    assert_eq!(
+        store.write_query_count(),
+        writes_before + 1,
+        "only the blocked upsert took the writer; the hot reads never did"
+    );
 
     held.execute_batch("ROLLBACK").expect("release");
     rt().block_on(blocked_writer)
         .expect("join writer")
         .expect("writer succeeded after rollback");
-
-    assert!(
-        elapsed < Duration::from_secs(2),
-        "hot reads waited on the held write mutex: {elapsed:?}"
-    );
 }
 
 fn analytics_burst(store: &Store, tasks: usize) {
@@ -534,7 +545,6 @@ fn concurrent_usage_analytics_do_not_stall_writer_queue() {
 
     rt().block_on(store.usage_summary(None)).expect("warm");
 
-    let start = Instant::now();
     rt().block_on(async {
         let mut handles = Vec::new();
         for _ in 0..4 {
@@ -581,10 +591,8 @@ fn concurrent_usage_analytics_do_not_stall_writer_queue() {
         }
         store.drain().await.expect("drain");
     });
-    let elapsed = start.elapsed();
     let rejected = store.writer_rejected();
-    eprintln!("read_pool_harness elapsed={elapsed:?} writer_rejected={rejected}");
-    assert_eq!(rejected, 0);
+    assert_eq!(rejected, 0, "the writer queue dropped rows");
 }
 
 #[test]

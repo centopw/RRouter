@@ -1318,7 +1318,6 @@ mod tests {
             let http = http.clone();
             async move { flows.complete(&http, &id).await }
         });
-        tokio::time::sleep(Duration::from_millis(60)).await;
         let port: u16 = redirect_uri
             .rsplit(':')
             .next()

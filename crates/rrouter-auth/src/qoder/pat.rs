@@ -149,7 +149,7 @@ async fn exchange(http: &reqwest::Client, pat: &str, openapi_base: &str) -> Resu
         })?;
     Ok(Exchanged {
         token: token.to_string(),
-        expires: expiry(&payload),
+        expires: Instant::now() + ttl(&payload, unix_now()),
     })
 }
 
@@ -176,17 +176,16 @@ async fn user_info(http: &reqwest::Client, token: &str, openapi_base: &str) -> O
         .map(str::to_string)
 }
 
-fn expiry(payload: &Value) -> Instant {
+fn ttl(payload: &Value, unix_now: i64) -> Duration {
     if let Some(at) = payload.get("expires_at").and_then(unix_of) {
-        let now = unix_now();
-        return Instant::now() + Duration::from_secs(at.saturating_sub(now).max(0) as u64);
+        return Duration::from_secs(at.saturating_sub(unix_now).max(0) as u64);
     }
     if let Some(ms) = payload.get("expires_in").and_then(Value::as_u64) {
         if ms > 0 {
-            return Instant::now() + Duration::from_millis(ms);
+            return Duration::from_millis(ms);
         }
     }
-    Instant::now() + DEFAULT_TTL
+    DEFAULT_TTL
 }
 
 fn unix_of(value: &Value) -> Option<i64> {
@@ -304,16 +303,16 @@ mod tests {
 
     #[test]
     fn an_expiry_prefers_a_timestamp_then_milliseconds_then_the_default() {
-        let far = Instant::now() + DEFAULT_TTL - Duration::from_secs(60);
+        let now = 1_724_000_000i64;
         let absolute = json!({"expires_at": "2999-01-01T00:00:00Z"});
-        assert!(expiry(&absolute) > far);
+        assert!(ttl(&absolute, now) > DEFAULT_TTL - Duration::from_secs(60));
 
         let millis = json!({"expires_in": 60_000});
-        let remaining = expiry(&millis).saturating_duration_since(Instant::now());
-        assert!(remaining > Duration::from_secs(50) && remaining <= Duration::from_secs(60));
+        assert_eq!(ttl(&millis, now), Duration::from_secs(60));
 
         let none = json!({});
-        assert!(expiry(&none) > far);
+        assert_eq!(ttl(&none, now), DEFAULT_TTL);
+        assert_eq!(ttl(&json!({"expires_in": 0}), now), DEFAULT_TTL);
     }
 
     #[test]

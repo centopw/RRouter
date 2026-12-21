@@ -2602,7 +2602,8 @@ fn a_terminated_connection_records_why_it_left_rotation() {
 
 #[test]
 fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
-    let store = Store::open_in_memory().expect("mem");
+    let dir = TempDir::new("refusal-reason");
+    let store = dir.store();
     let s = &store;
     rt().block_on(async {
         let conn = s
@@ -2656,7 +2657,15 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
         assert!(listed[0].is_active, "the account still serves the planner");
 
         let first = row.last_error_at;
-        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        assert!(first.is_some(), "a fresh reason is stamped");
+        {
+            let raw = rusqlite::Connection::open(dir.db()).expect("raw");
+            raw.execute(
+                "UPDATE connections SET last_error_at = 1_000 WHERE id = ?1",
+                [conn.id.to_string()],
+            )
+            .expect("age the refusal stamp");
+        }
         s.record_connection_refusal_reason(
             conn.id,
             "account_verification_required",
@@ -2667,7 +2676,8 @@ fn a_recoverable_refusal_records_its_reason_and_keeps_routing() {
         .expect("record again");
         let again = s.get_connection(conn.id).await.expect("get").expect("row");
         assert_eq!(
-            again.last_error_at, first,
+            again.last_error_at,
+            Some(1_000),
             "an unchanged refusal must write nothing"
         );
         assert_eq!(
@@ -4168,12 +4178,6 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
             .create_connection("claude", "oauth", creds("f"), Some("free"))
             .await
             .expect("free");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
-        let day_start = window_start(BudgetWindow::Daily, now).expect("daily start");
-        let week_start = window_start(BudgetWindow::Weekly, now).expect("weekly start");
 
         store
             .set_account_quota(&AccountQuota {
@@ -4195,6 +4199,22 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
             })
             .await
             .expect("weekly quota");
+        let starts = store.account_quota_states().await.expect("states");
+        let reset_of = |connection: Uuid| -> i64 {
+            starts
+                .iter()
+                .find(|s| s.quota.connection_id == connection)
+                .and_then(|s| s.resets_at)
+                .expect("a windowed quota advertises its reset")
+        };
+        const DAY: i64 = 86_400;
+        let day_start = reset_of(daily.id) - DAY;
+        let week_start = reset_of(weekly.id) - 7 * DAY;
+        assert_eq!(
+            window_start(BudgetWindow::Daily, day_start + 1),
+            Some(day_start),
+            "the store's reset settles on a daily window start"
+        );
 
         let rec = |connection: Uuid, ts: i64| UsageRecord {
             id: None,
@@ -4257,8 +4277,10 @@ fn account_quota_exhausts_only_on_usage_inside_its_window() {
         assert_eq!(daily_state.usage.requests, 1);
         assert!(daily_state.exhausted, "1 request against a limit of 1");
         assert!(
-            daily_state.resets_at.is_some_and(|reset| reset > now),
-            "a reset is advertised"
+            daily_state
+                .resets_at
+                .is_some_and(|reset| reset > day_start + 1),
+            "the reset lies past the usage inside the window"
         );
 
         let exhausted = store.exhausted_accounts().await.expect("exhausted");
@@ -4294,10 +4316,6 @@ fn account_quota_enforces_token_and_cost_limits() {
             .create_connection("claude", "oauth", creds("t"), Some("tokens"))
             .await
             .expect("tokens");
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs() as i64)
-            .unwrap_or(0);
         store
             .set_account_quota(&AccountQuota {
                 connection_id: cost.id,
@@ -4318,9 +4336,16 @@ fn account_quota_enforces_token_and_cost_limits() {
             })
             .await
             .expect("token quota");
+        let states = store.account_quota_states().await.expect("states");
+        let day_start = states
+            .iter()
+            .find(|s| s.quota.connection_id == cost.id)
+            .and_then(|s| s.resets_at)
+            .expect("a daily quota advertises its reset")
+            - 86_400;
         let rec = |connection: Uuid, cost_micros: u64, input: u32, output: u32| UsageRecord {
             id: None,
-            ts: now - 10,
+            ts: day_start + 10,
             request_id: Some(Uuid::new_v4()),
             trace_id: None,
             provider: "claude".to_string(),

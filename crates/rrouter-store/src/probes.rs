@@ -444,7 +444,13 @@ mod tests {
     fn orphan_sweep_fails_only_older_running_runs() {
         let store = Store::open_in_memory().expect("store");
         let stale = block(store.create_probe_run("a", &kinds(&["context"]))).expect("create");
-        std::thread::sleep(std::time::Duration::from_millis(1_100));
+        store
+            .conn()
+            .execute(
+                "UPDATE probe_runs SET created_at = 1_000 WHERE id = ?1",
+                rusqlite::params![stale.id.to_string()],
+            )
+            .expect("age the stale run");
         let live = block(store.create_probe_run("b", &kinds(&["context"]))).expect("create");
         let finished = block(store.create_probe_run("c", &kinds(&["context"]))).expect("create");
         block(store.finish_probe_run(

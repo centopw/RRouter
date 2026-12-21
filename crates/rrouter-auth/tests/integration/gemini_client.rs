@@ -58,14 +58,10 @@ impl CredentialStore for Store {
 }
 
 fn expired() -> Credentials {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_secs() as i64;
     Credentials {
         access_token: Some("at-old".into()),
         refresh_token: Some("rt-old".into()),
-        expires_at: Some(now - 3600),
+        expires_at: Some(1_000_000_000),
         ..Credentials::default()
     }
 }

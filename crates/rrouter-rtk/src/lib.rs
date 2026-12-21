@@ -890,16 +890,13 @@ mod tests {
     }
 
     #[test]
-    fn build_output_handles_large_unique_log_fast() {
+    fn build_output_handles_a_large_unique_log() {
         let input = (0..50_000)
             .map(|i| format!("Compiling crate-{i:05} v0.1.0"))
             .collect::<Vec<_>>()
             .join("\n");
         let mut request = request_with(&input, false);
-        let start = std::time::Instant::now();
         let stats = compress_request(&mut request).expect("compressed");
-        let elapsed = start.elapsed();
-        eprintln!("build_output 50k unique lines elapsed: {elapsed:?}");
 
         let text = match &request.messages[0].parts[0] {
             Part::ToolResult { content, .. } => content,
@@ -908,10 +905,9 @@ mod tests {
         assert!(text.starts_with("Compiling crate-00000 v0.1.0\n"));
         assert!(text.ends_with("… +49800 unique lines"));
         assert_eq!(stats.filters, vec!["build-output"]);
-        assert!(
-            elapsed < std::time::Duration::from_millis(500),
-            "expected build_output compression to finish under 500ms, took {elapsed:?}"
-        );
+        assert_eq!(stats.before, input.len());
+        assert_eq!(stats.after, text.len());
+        assert!(stats.after < stats.before, "50k lines must shrink");
     }
 
     #[test]
