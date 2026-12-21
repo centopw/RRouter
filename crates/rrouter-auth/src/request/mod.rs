@@ -1,11 +1,19 @@
+mod base_url;
+mod endpoint;
+mod query;
+
 use crate::credentials::Credentials;
 use crate::registry::{AuthStyle, ProviderKind, ProviderSpec};
+
+pub use base_url::{effective_base_url, validate_base_url_override};
+pub use endpoint::capability_endpoint;
+pub use query::with_query;
 
 pub fn build_headers(
     provider: &ProviderSpec,
     c: &Credentials,
 ) -> rrouter_core::Result<Vec<(String, String)>> {
-    crate::base_url::checked_base_url(provider, c)?;
+    base_url::checked_base_url(provider, c)?;
     let mut headers: Vec<(String, String)> = Vec::with_capacity(provider.extra_headers.len() + 2);
 
     match provider.auth {

@@ -159,7 +159,7 @@ impl LoopbackServer {
     }
 }
 
-pub fn parse_callback_url(input: &str, expected_state: &str) -> Result<Callback> {
+pub(super) fn parse_callback_url(input: &str, expected_state: &str) -> Result<Callback> {
     let input = input.trim();
     if input.is_empty() {
         return Err(Error::BadRequest("callback URL is empty".into()));

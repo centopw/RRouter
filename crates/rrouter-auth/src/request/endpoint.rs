@@ -1,4 +1,4 @@
-use crate::query::with_query;
+use super::query::with_query;
 use crate::registry::ProviderSpec;
 
 pub fn capability_endpoint(

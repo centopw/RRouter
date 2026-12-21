@@ -1,3 +1,8 @@
+mod loopback;
+mod pkce;
+
+pub use loopback::LoopbackServer;
+
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -7,16 +12,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::Mutex as AsyncMutex;
 
+use self::loopback::PageContext;
 use crate::antigravity;
 use crate::credentials::Credentials;
 use crate::fresh::TokenResponse;
-use crate::loopback::{self, LoopbackServer, PageContext};
 use crate::oauth::{DeviceFlow, LoginFlow, PkceFlow, RefreshBody};
 use crate::overrides::oauth_client;
-use crate::pkce;
 use crate::registry::{get, login_flow_for, ProviderSpec};
 
-pub const PENDING_TTL: Duration = Duration::from_secs(15 * 60);
+pub(crate) const PENDING_TTL: Duration = Duration::from_secs(15 * 60);
 const COMPLETE_WAIT: Duration = Duration::from_secs(20);
 const POLL_TIMEOUT: Duration = Duration::from_secs(30);
 const MANUAL_REDIRECT_PORT: u16 = 54_545;
@@ -45,7 +49,7 @@ pub struct SignedIn {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PendingState {
+pub(crate) enum PendingState {
     Waiting,
     Finished,
 }
