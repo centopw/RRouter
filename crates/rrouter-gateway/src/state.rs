@@ -345,12 +345,8 @@ impl AppState {
         self.dispatcher.breaker()
     }
 
-    pub fn health(&self) -> &rrouter_router::health::Health {
-        self.dispatcher.breaker().health()
-    }
-
     pub fn health_config(&self) -> rrouter_router::health::HealthConfig {
-        self.dispatcher.breaker().config()
+        self.dispatcher.liveness().config()
     }
 
     pub fn cache_breakpoints(&self) -> bool {

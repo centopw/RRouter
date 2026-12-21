@@ -1,4 +1,4 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rrouter_router::breaker::ProbeTicket;
 use rrouter_router::health::{Health, HealthConfig, HealthSignal, HealthView};
@@ -9,14 +9,14 @@ fn signal_of(health: &Health, conn: Uuid, model: &str) -> HealthSignal {
     health.signal(conn, model)
 }
 
-#[test]
-fn rolling_error_rate_tracks_only_the_window() {
+#[tokio::test(start_paused = true)]
+async fn rolling_error_rate_tracks_only_the_window() {
     let health = Health::new(HealthConfig {
         window_secs: 60,
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     for index in 0..4 {
         health.record_at(conn, "m", true, Some(Duration::from_millis(100)), start);
@@ -35,8 +35,8 @@ fn rolling_error_rate_tracks_only_the_window() {
     assert_eq!(health.tracked(), 0, "an idle candidate is dropped");
 }
 
-#[test]
-fn allowed_fails_benches_the_candidate_for_the_cooldown() {
+#[tokio::test(start_paused = true)]
+async fn allowed_fails_benches_the_candidate_for_the_cooldown() {
     let health = Health::new(HealthConfig {
         allowed_fails: 3,
         cooldown_time_secs: 45,
@@ -45,7 +45,7 @@ fn allowed_fails_benches_the_candidate_for_the_cooldown() {
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     for _ in 0..2 {
         health.record_at(conn, "m", false, None, start);
@@ -70,8 +70,8 @@ fn allowed_fails_benches_the_candidate_for_the_cooldown() {
     );
 }
 
-#[test]
-fn error_rate_threshold_benches_before_allowed_fails() {
+#[tokio::test(start_paused = true)]
+async fn error_rate_threshold_benches_before_allowed_fails() {
     let health = Health::new(HealthConfig {
         allowed_fails: 50,
         cooldown_time_secs: 30,
@@ -81,7 +81,7 @@ fn error_rate_threshold_benches_before_allowed_fails() {
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     for _ in 0..2 {
         health.record_at(conn, "m", true, None, start);
@@ -129,14 +129,14 @@ fn cooldown_is_capped_and_config_is_sanitized() {
     assert_eq!(clamped.error_rate, 1.0);
 }
 
-#[test]
-fn samples_are_bounded_per_candidate() {
+#[tokio::test(start_paused = true)]
+async fn samples_are_bounded_per_candidate() {
     let health = Health::new(HealthConfig {
         window_secs: 3600,
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
     for _ in 0..200 {
         health.record_at(conn, "m", true, None, start);
     }
@@ -163,8 +163,8 @@ fn serde_round_trip_accepts_litellm_keys() {
     );
 }
 
-#[test]
-fn planner_view_scores_and_skips_unhealthy_candidates() {
+#[tokio::test(start_paused = true)]
+async fn planner_view_scores_and_skips_unhealthy_candidates() {
     let health = Health::new(HealthConfig {
         allowed_fails: 3,
         cooldown_time_secs: 30,
@@ -176,7 +176,7 @@ fn planner_view_scores_and_skips_unhealthy_candidates() {
     });
     let healthy = Uuid::new_v4();
     let sick = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     for _ in 0..4 {
         health.record_at(healthy, "m", true, Some(Duration::from_millis(50)), start);
@@ -205,8 +205,8 @@ fn planner_view_scores_and_skips_unhealthy_candidates() {
     assert_eq!(ranked, vec![healthy, sick]);
 }
 
-#[test]
-fn breaker_benches_a_degraded_candidate_without_opening_the_connection() {
+#[tokio::test(start_paused = true)]
+async fn breaker_benches_a_degraded_candidate_without_opening_the_connection() {
     let breaker = Breaker::with_health(HealthConfig {
         allowed_fails: 10,
         cooldown_time_secs: 30,
@@ -216,7 +216,7 @@ fn breaker_benches_a_degraded_candidate_without_opening_the_connection() {
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
 
     for _ in 0..4 {
         breaker.record_failure_for_at(conn, "m", 500, None, now);
@@ -256,11 +256,11 @@ fn breaker_benches_a_degraded_candidate_without_opening_the_connection() {
     );
 }
 
-#[test]
-fn breaker_retry_after_benches_the_candidate_for_every_status() {
+#[tokio::test(start_paused = true)]
+async fn breaker_retry_after_benches_the_candidate_for_every_status() {
     let breaker = Breaker::new();
     let conn = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
 
     breaker.record_failure_for_at(conn, "m", 503, Some(Duration::from_secs(120)), now);
     assert_eq!(
@@ -285,11 +285,11 @@ fn breaker_retry_after_benches_the_candidate_for_every_status() {
     assert!(breaker.check_candidate_at(conn, "m", now).is_none());
 }
 
-#[test]
-fn retry_after_is_capped_at_the_backoff_ceiling() {
+#[tokio::test(start_paused = true)]
+async fn retry_after_is_capped_at_the_backoff_ceiling() {
     let breaker = Breaker::new();
     let conn = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     breaker.record_failure_for_at(conn, "m", 503, Some(Duration::from_secs(86_400)), now);
     assert_eq!(
         breaker
@@ -299,11 +299,11 @@ fn retry_after_is_capped_at_the_backoff_ceiling() {
     );
 }
 
-#[test]
-fn a_probe_ok_follows_the_epoch_bound_path() {
+#[tokio::test(start_paused = true)]
+async fn a_probe_ok_follows_the_epoch_bound_path() {
     let breaker = Breaker::new();
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
     for _ in 0..3 {
         breaker.record_failure_at(conn, 500, None, start);
     }
@@ -334,14 +334,14 @@ fn a_probe_ok_follows_the_epoch_bound_path() {
     assert_eq!(breaker.health_signal(conn, "m").samples, 1);
 }
 
-#[test]
-fn a_stale_probe_ok_cannot_close_a_reopened_breaker() {
+#[tokio::test(start_paused = true)]
+async fn a_stale_probe_ok_cannot_close_a_reopened_breaker() {
     let breaker = Breaker::with_health(HealthConfig {
         window_secs: 3600,
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     breaker.record_failure_for_at(conn, "m", 429, Some(Duration::from_secs(3600)), start);
     for _ in 0..3 {
@@ -387,15 +387,15 @@ fn a_stale_probe_ok_cannot_close_a_reopened_breaker() {
     assert_eq!(breaker.health_signal(conn, "m").samples, before.samples + 1);
 }
 
-#[test]
-fn a_probe_fail_records_a_failure_through_the_same_path() {
+#[tokio::test(start_paused = true)]
+async fn a_probe_fail_records_a_failure_through_the_same_path() {
     let breaker = Breaker::with_health(HealthConfig {
         allowed_fails: 1,
         cooldown_time_secs: 30,
         ..HealthConfig::default()
     });
     let conn = Uuid::new_v4();
-    let start = Instant::now();
+    let start = tokio::time::Instant::now().into_std();
 
     assert!(breaker.record_probe_fail(conn, "m", 500, None, ProbeTicket::None));
     assert!(

@@ -358,7 +358,7 @@ impl FreeRotation {
     }
 
     pub fn admit(&self, connection: Uuid, rpm: Option<u32>) -> bool {
-        let now = Instant::now();
+        let now = tokio::time::Instant::now().into_std();
         let mut state = self.lock();
         let window = state.sends.entry(connection).or_default();
         window.prune(now);
@@ -370,7 +370,7 @@ impl FreeRotation {
     }
 
     pub fn note(&self, connection: Uuid) {
-        let now = Instant::now();
+        let now = tokio::time::Instant::now().into_std();
         let mut state = self.lock();
         let window = state.sends.entry(connection).or_default();
         window.prune(now);
@@ -378,7 +378,7 @@ impl FreeRotation {
     }
 
     pub fn pressure(&self, connection: Uuid) -> f64 {
-        let now = Instant::now();
+        let now = tokio::time::Instant::now().into_std();
         let mut state = self.lock();
         let Some(window) = state.sends.get_mut(&connection) else {
             return 0.0;
@@ -400,7 +400,12 @@ impl FreeRotation {
     }
 
     pub fn record_provider_limit(&self, connection: Uuid, provider: &str, wait: Duration) {
-        self.record_provider_limit_at(connection, provider, wait, Instant::now());
+        self.record_provider_limit_at(
+            connection,
+            provider,
+            wait,
+            tokio::time::Instant::now().into_std(),
+        );
     }
 
     pub fn record_provider_limit_at(
@@ -418,7 +423,7 @@ impl FreeRotation {
     }
 
     pub fn provider_limit_wait(&self, connection: Uuid, provider: &str) -> Option<Duration> {
-        self.provider_limit_wait_at(connection, provider, Instant::now())
+        self.provider_limit_wait_at(connection, provider, tokio::time::Instant::now().into_std())
     }
 
     pub fn provider_limit_wait_at(
@@ -477,7 +482,12 @@ impl FreeRotation {
     }
 
     pub fn note_model_send(&self, connection: Uuid, model: &str) {
-        self.note_model_send_at(connection, model, Instant::now(), now_unix_secs());
+        self.note_model_send_at(
+            connection,
+            model,
+            tokio::time::Instant::now().into_std(),
+            now_unix_secs(),
+        );
     }
 
     pub fn note_model_send_at(
@@ -541,7 +551,7 @@ impl FreeRotation {
             connection,
             model,
             tokens,
-            Instant::now(),
+            tokio::time::Instant::now().into_std(),
             now_unix_secs(),
         );
     }
@@ -570,7 +580,13 @@ impl FreeRotation {
     }
 
     pub fn note_model_tokens(&self, connection: Uuid, model: &str, tokens: u64) {
-        self.note_model_tokens_at(connection, model, tokens, Instant::now(), now_unix_secs());
+        self.note_model_tokens_at(
+            connection,
+            model,
+            tokens,
+            tokio::time::Instant::now().into_std(),
+            now_unix_secs(),
+        );
     }
 
     pub fn note_model_tokens_at(
@@ -608,7 +624,12 @@ impl FreeRotation {
     }
 
     pub fn record_model_daily_park(&self, connection: Uuid, model: &str, wait: Duration) {
-        self.record_model_daily_park_at(connection, model, wait, Instant::now());
+        self.record_model_daily_park_at(
+            connection,
+            model,
+            wait,
+            tokio::time::Instant::now().into_std(),
+        );
     }
 
     pub fn record_model_daily_park_at(
@@ -626,7 +647,7 @@ impl FreeRotation {
     }
 
     pub fn model_daily_park_wait(&self, connection: Uuid, model: &str) -> Option<Duration> {
-        self.model_daily_park_wait_at(connection, model, Instant::now())
+        self.model_daily_park_wait_at(connection, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn model_daily_park_wait_at(
@@ -689,7 +710,13 @@ impl FreeRotation {
         model: &str,
         limits: ModelLimits,
     ) -> Option<ModelCapHit> {
-        self.check_model_caps_at(connection, model, limits, Instant::now(), now_unix_secs())
+        self.check_model_caps_at(
+            connection,
+            model,
+            limits,
+            tokio::time::Instant::now().into_std(),
+            now_unix_secs(),
+        )
     }
 
     pub fn check_model_caps_at(
@@ -825,10 +852,10 @@ mod tests {
         assert!(!supports_anonymous_free("openrouter"));
     }
 
-    #[test]
-    fn provider_limit_expires_and_can_be_cleared() {
+    #[tokio::test(start_paused = true)]
+    async fn provider_limit_expires_and_can_be_cleared() {
         let rot = FreeRotation::new();
-        let now = Instant::now();
+        let now = tokio::time::Instant::now().into_std();
         rot.record_provider_limit_at(
             ANONYMOUS_CONNECTION,
             "opencode",
@@ -885,13 +912,13 @@ mod tests {
         );
     }
 
-    #[test]
-    fn per_model_rpd_tpd_rpm_tpm_and_daily_park_to_utc_midnight() {
+    #[tokio::test(start_paused = true)]
+    async fn per_model_rpd_tpd_rpm_tpm_and_daily_park_to_utc_midnight() {
         let rot = FreeRotation::new();
         let conn = Uuid::new_v4();
         let day_start = 1_767_312_000;
         let now_unix = day_start + 3_600;
-        let t0 = Instant::now();
+        let t0 = tokio::time::Instant::now().into_std();
 
         let limits = ModelLimits {
             rpm: Some(2),
@@ -973,14 +1000,14 @@ mod tests {
         assert_eq!(rot.model_day_tokens_at(conn, "gemini-2.5-flash", u_next), 0);
     }
 
-    #[test]
-    fn tpd_exhaustion_parks_until_midnight_and_untracked_models_stay_untouched() {
+    #[tokio::test(start_paused = true)]
+    async fn tpd_exhaustion_parks_until_midnight_and_untracked_models_stay_untouched() {
         let rot = FreeRotation::new();
         let free_conn = Uuid::new_v4();
         let paid_conn = Uuid::new_v4();
         let day_start = 1_767_312_000;
         let now_unix = day_start + 7_200;
-        let t0 = Instant::now();
+        let t0 = tokio::time::Instant::now().into_std();
 
         rot.note_model_tokens_if_tracked_at(
             paid_conn,

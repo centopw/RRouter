@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rrouter_core::{ChatResponse, Error, FinishReason, Refusal, Usage};
 use rrouter_router::dispatch::RetryPolicy;
@@ -235,7 +235,7 @@ async fn content_policy_is_its_own_class_and_stops() {
     assert_eq!(seen.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn retry_after_above_the_ceiling_skips_the_candidate_and_tells_the_breaker() {
     let breaker = Breaker::with_policy(1, Duration::from_secs(30), 1);
     let shared = Arc::new(breaker);
@@ -250,7 +250,7 @@ async fn retry_after_above_the_ceiling_skips_the_candidate_and_tells_the_breaker
     let plan = plan_of(&["a", "b"]);
     let first = plan.candidates[0].connection;
     let seen = Arc::new(AtomicUsize::new(0));
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, |c| {
             let seen = Arc::clone(&seen);
@@ -301,7 +301,7 @@ async fn retry_after_inside_the_ceiling_keeps_the_same_candidate() {
     assert_eq!(seen.load(Ordering::SeqCst), 2);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_lowered_ceiling_skips_a_short_hint() {
     let policy = FailurePolicy {
         retry_after_ceiling_secs: 0,
@@ -310,7 +310,7 @@ async fn a_lowered_ceiling_skips_a_short_hint() {
     let dispatcher = policy_dispatcher(3, 4).with_failure_policy(policy);
     let plan = plan_of(&["a"]);
     let seen = Arc::new(AtomicUsize::new(0));
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let err = dispatcher
         .run(&plan, |_c| {
             let seen = Arc::clone(&seen);

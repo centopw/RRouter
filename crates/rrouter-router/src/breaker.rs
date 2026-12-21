@@ -203,7 +203,7 @@ impl Breaker {
     }
 
     pub fn apply_remote_event(&self, event: BreakerEvent) {
-        let now = Instant::now();
+        let now = tokio::time::Instant::now().into_std();
         match event {
             BreakerEvent::ConnOpen {
                 conn,
@@ -322,7 +322,7 @@ impl Breaker {
     }
 
     pub fn check_model(&self, conn: Uuid, model: &str) -> Option<Duration> {
-        self.check_model_at(conn, model, Instant::now())
+        self.check_model_at(conn, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn check_model_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Duration> {
@@ -337,7 +337,7 @@ impl Breaker {
     }
 
     pub fn check_candidate(&self, conn: Uuid, model: &str) -> Option<Duration> {
-        self.check_candidate_at(conn, model, Instant::now())
+        self.check_candidate_at(conn, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn check_candidate_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Duration> {
@@ -346,7 +346,7 @@ impl Breaker {
     }
 
     pub fn block_reason(&self, conn: Uuid, model: &str) -> Option<Blocked> {
-        self.block_reason_at(conn, model, Instant::now())
+        self.block_reason_at(conn, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn block_reason_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<Blocked> {
@@ -400,7 +400,7 @@ impl Breaker {
     }
 
     pub fn claim_candidate(&self, conn: Uuid, model: &str) -> Result<ProbeTicket, Duration> {
-        self.claim_candidate_at(conn, model, Instant::now())
+        self.claim_candidate_at(conn, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn claim_candidate_at(
@@ -416,7 +416,7 @@ impl Breaker {
     }
 
     pub fn check(&self, conn: Uuid) -> Option<Duration> {
-        self.check_at(conn, Instant::now())
+        self.check_at(conn, tokio::time::Instant::now().into_std())
     }
 
     pub fn check_at(&self, conn: Uuid, now: Instant) -> Option<Duration> {
@@ -431,7 +431,7 @@ impl Breaker {
     }
 
     pub fn claim(&self, conn: Uuid) -> Result<ProbeTicket, Duration> {
-        self.claim_at(conn, Instant::now())
+        self.claim_at(conn, tokio::time::Instant::now().into_std())
     }
 
     pub fn claim_at(&self, conn: Uuid, now: Instant) -> Result<ProbeTicket, Duration> {
@@ -564,7 +564,7 @@ impl Breaker {
     }
 
     pub fn record_probe_ok(&self, conn: Uuid, model: &str, ticket: ProbeTicket) -> bool {
-        self.record_probe_ok_at(conn, model, ticket, Instant::now())
+        self.record_probe_ok_at(conn, model, ticket, tokio::time::Instant::now().into_std())
     }
 
     pub fn record_probe_ok_at(
@@ -605,7 +605,14 @@ impl Breaker {
         retry_after: Option<Duration>,
         ticket: ProbeTicket,
     ) -> bool {
-        self.record_probe_fail_at(conn, model, status, retry_after, ticket, Instant::now())
+        self.record_probe_fail_at(
+            conn,
+            model,
+            status,
+            retry_after,
+            ticket,
+            tokio::time::Instant::now().into_std(),
+        )
     }
 
     pub fn record_probe_fail_at(
@@ -660,7 +667,13 @@ impl Breaker {
         status: u16,
         retry_after: Option<Duration>,
     ) {
-        self.record_failure_for_at(conn, model, status, retry_after, Instant::now());
+        self.record_failure_for_at(
+            conn,
+            model,
+            status,
+            retry_after,
+            tokio::time::Instant::now().into_std(),
+        );
     }
 
     pub fn record_failure_for_at(
@@ -675,7 +688,7 @@ impl Breaker {
     }
 
     pub fn record_error_for(&self, conn: Uuid, model: &str, err: &Error) {
-        self.record_error_for_at(conn, model, err, Instant::now());
+        self.record_error_for_at(conn, model, err, tokio::time::Instant::now().into_std());
     }
 
     pub fn record_error_for_at(&self, conn: Uuid, model: &str, err: &Error, now: Instant) {
@@ -710,7 +723,7 @@ impl Breaker {
             retry_after,
             class,
             cause,
-            Instant::now(),
+            tokio::time::Instant::now().into_std(),
         );
     }
 
@@ -833,7 +846,12 @@ impl Breaker {
     }
 
     pub fn record_failure(&self, conn: Uuid, status: u16, retry_after: Option<Duration>) {
-        self.record_failure_at(conn, status, retry_after, Instant::now());
+        self.record_failure_at(
+            conn,
+            status,
+            retry_after,
+            tokio::time::Instant::now().into_std(),
+        );
     }
 
     pub fn record_failure_at(
@@ -905,12 +923,16 @@ impl Breaker {
         }
     }
 
+    pub fn liveness(&self) -> Liveness<'_> {
+        Liveness { breaker: self }
+    }
+
     pub fn is_available(&self, conn: Uuid) -> bool {
         self.check(conn).is_none()
     }
 
     pub fn state(&self, conn: Uuid) -> BreakerState {
-        self.state_at(conn, Instant::now())
+        self.state_at(conn, tokio::time::Instant::now().into_std())
     }
 
     pub fn state_at(&self, conn: Uuid, now: Instant) -> BreakerState {
@@ -926,16 +948,75 @@ impl Breaker {
         }
     }
 }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    Ok,
+    Failed {
+        status: u16,
+        retry_after: Option<Duration>,
+    },
+    Abandoned,
+}
+
+#[derive(Clone, Copy)]
+pub struct Liveness<'a> {
+    breaker: &'a Breaker,
+}
+
+impl<'a> Liveness<'a> {
+    pub fn config(&self) -> HealthConfig {
+        self.breaker.config
+    }
+
+    pub fn snapshot_at(&self, now: Instant) -> Vec<(Uuid, String, HealthSignal)> {
+        self.breaker.health.snapshot_at(now)
+    }
+
+    pub fn claim(&self, conn: Uuid, model: &str) -> Option<ProbeTicket> {
+        self.breaker.claim_candidate(conn, model).ok()
+    }
+
+    pub fn claim_at(&self, conn: Uuid, model: &str, now: Instant) -> Option<ProbeTicket> {
+        self.breaker.claim_candidate_at(conn, model, now).ok()
+    }
+
+    pub fn record_success(&self, conn: Uuid, model: &str, ticket: ProbeTicket) {
+        self.breaker.record_success_for_ticket(conn, model, ticket);
+    }
+
+    pub fn settle_at(
+        &self,
+        conn: Uuid,
+        model: &str,
+        ticket: ProbeTicket,
+        now: Instant,
+        outcome: ProbeOutcome,
+    ) {
+        match outcome {
+            ProbeOutcome::Ok => {
+                self.breaker.record_probe_ok_at(conn, model, ticket, now);
+            }
+            ProbeOutcome::Failed {
+                status,
+                retry_after,
+            } => {
+                self.breaker
+                    .record_probe_fail_at(conn, model, status, retry_after, ticket, now);
+            }
+            ProbeOutcome::Abandoned => self.breaker.release_probe(conn, ticket),
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_success_from_a_stale_probe_epoch_does_not_close_the_breaker() {
+    #[tokio::test(start_paused = true)]
+    async fn a_success_from_a_stale_probe_epoch_does_not_close_the_breaker() {
         let breaker = Breaker::with_policy(1, Duration::from_secs(1), 1);
         let conn = Uuid::new_v4();
-        let start = Instant::now();
+        let start = tokio::time::Instant::now().into_std();
         breaker.record_failure_at(conn, 500, None, start);
         let stale = breaker
             .claim_at(conn, start + Duration::from_secs(2))

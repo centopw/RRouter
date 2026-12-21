@@ -5,7 +5,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use rrouter_core::{Error, Result};
 use uuid::Uuid;
 
-use crate::breaker::{Blocked, Breaker, ProbeTicket};
+use crate::breaker::{Blocked, Breaker, Liveness, ProbeTicket};
 use crate::candidate::{Candidate, Plan};
 pub(crate) use crate::retry::retry_after;
 use crate::retry::{FailurePolicy, RetryAction};
@@ -59,7 +59,7 @@ impl RetryPolicy {
 
     pub(crate) fn deadline(&self) -> Option<Instant> {
         self.budget
-            .and_then(|budget| Instant::now().checked_add(budget))
+            .and_then(|budget| tokio::time::Instant::now().into_std().checked_add(budget))
     }
 }
 
@@ -169,6 +169,10 @@ impl Dispatcher {
 
     pub fn breaker(&self) -> &Breaker {
         &self.breaker
+    }
+
+    pub fn liveness(&self) -> Liveness<'_> {
+        self.breaker.liveness()
     }
 
     pub(crate) fn verdict(
@@ -563,7 +567,7 @@ impl Dispatcher {
         let mut eligible = std::collections::VecDeque::with_capacity(plan.candidates.len());
         let mut remaining: Vec<usize> = (0..plan.candidates.len()).collect();
         let mut earliest: Option<Blocked> = None;
-        let give_up_at = Instant::now() + MAX_PROBE_WAIT;
+        let give_up_at = tokio::time::Instant::now().into_std() + MAX_PROBE_WAIT;
         loop {
             let mut blocked: Vec<(usize, Duration)> = Vec::new();
             for idx in remaining.drain(..) {
@@ -596,7 +600,7 @@ impl Dispatcher {
             let Some(&(_, wait)) = blocked.iter().min_by_key(|(_, wait)| *wait) else {
                 return (eligible, earliest);
             };
-            let now = Instant::now();
+            let now = tokio::time::Instant::now().into_std();
             if wait > MAX_SKIP_WAIT || now >= give_up_at || expired(deadline) {
                 return (eligible, earliest);
             }
@@ -692,7 +696,7 @@ pub(crate) fn blocked_plan(plan: &Plan, blocked: Option<Blocked>) -> Error {
 }
 
 pub(crate) fn expired(deadline: Option<Instant>) -> bool {
-    deadline.is_some_and(|at| Instant::now() >= at)
+    deadline.is_some_and(|at| tokio::time::Instant::now().into_std() >= at)
 }
 
 pub(crate) fn deadline_error() -> Error {
@@ -716,7 +720,8 @@ fn within_budget(deadline: Option<Instant>, wait: Duration) -> bool {
     let Some(deadline) = deadline else {
         return true;
     };
-    Instant::now()
+    tokio::time::Instant::now()
+        .into_std()
         .checked_add(wait)
         .is_some_and(|at| at <= deadline)
 }
@@ -726,9 +731,8 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
-    #[test]
-    fn closed_breaker_claim_arms_no_release() {
-        use std::time::Instant;
+    #[tokio::test(start_paused = true)]
+    async fn closed_breaker_claim_arms_no_release() {
         let breaker = Arc::new(Breaker::with_policy(1, Duration::from_secs(30), 1));
         let conn = Uuid::new_v4();
 
@@ -739,8 +743,9 @@ mod tests {
             ticket: ProbeTicket::None,
         };
 
-        breaker.record_failure(conn, 500, None);
-        let later = Instant::now() + Duration::from_secs(31);
+        let start = tokio::time::Instant::now().into_std();
+        breaker.record_failure_at(conn, 500, None, start);
+        let later = start + Duration::from_secs(31);
         assert!(
             matches!(breaker.claim_at(conn, later), Ok(ProbeTicket::Probe { .. })),
             "B holds the only probe"
@@ -771,19 +776,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stale_guard_cannot_release_a_newer_episode_probe() {
-        use std::time::Instant;
+    #[tokio::test(start_paused = true)]
+    async fn stale_guard_cannot_release_a_newer_episode_probe() {
         let breaker = Arc::new(Breaker::with_policy(1, Duration::ZERO, 1));
         let conn = Uuid::new_v4();
 
-        breaker.record_failure(conn, 500, None);
-        let later = Instant::now() + Duration::from_secs(31);
+        let start = tokio::time::Instant::now().into_std();
+        breaker.record_failure_at(conn, 500, None, start);
+        let later = start + Duration::from_secs(31);
         let Ok(old_ticket) = breaker.claim_at(conn, later) else {
             panic!("probe N must be taken")
         };
 
-        breaker.record_failure(conn, 500, None);
+        breaker.record_failure_at(conn, 500, None, later);
         let later2 = later + Duration::from_secs(31);
         assert!(
             matches!(
@@ -826,7 +831,7 @@ mod tests {
         assert_eq!(dispatcher.retry_policy().budget, None);
     }
 
-    #[tokio::test]
+    #[tokio::test(start_paused = true)]
     async fn a_reloaded_budget_bounds_the_next_request() {
         let dispatcher = Dispatcher::new(Breaker::new())
             .with_max_attempts(2)
@@ -851,7 +856,7 @@ mod tests {
             route: Vec::new(),
         };
         let seen = std::sync::atomic::AtomicUsize::new(0);
-        let started = Instant::now();
+        let started = tokio::time::Instant::now();
         let result = dispatcher
             .run(&plan, |_candidate| async {
                 seen.fetch_add(1, std::sync::atomic::Ordering::SeqCst);

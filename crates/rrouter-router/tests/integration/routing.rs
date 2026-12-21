@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use bytes::Bytes;
 use futures_util::StreamExt;
@@ -1635,8 +1635,8 @@ async fn disabled_model_is_excluded() {
     assert!(matches!(err, Error::NoRoute { .. }), "{err:?}");
 }
 
-#[test]
-fn breaker_trips_opens_probes_and_reopens() {
+#[tokio::test(start_paused = true)]
+async fn breaker_trips_opens_probes_and_reopens() {
     let breaker = Breaker::new();
     let id = Uuid::new_v4();
     assert!(breaker.check(id).is_none());
@@ -1653,7 +1653,7 @@ fn breaker_trips_opens_probes_and_reopens() {
     );
     assert!(matches!(breaker.state(id), BreakerState::Open { .. }));
 
-    let later = Instant::now() + Duration::from_secs(31);
+    let later = tokio::time::Instant::now().into_std() + Duration::from_secs(31);
     assert!(breaker.check_at(id, later).is_none());
     assert!(matches!(
         breaker.state_at(id, later),
@@ -1665,21 +1665,23 @@ fn breaker_trips_opens_probes_and_reopens() {
     for _ in 0..3 {
         breaker.record_failure(id, 500, None);
     }
-    let later = Instant::now() + Duration::from_secs(31);
+    let later = tokio::time::Instant::now().into_std() + Duration::from_secs(31);
     assert!(breaker.check_at(id, later).is_none());
     breaker.record_failure(id, 500, None);
     assert!(matches!(breaker.state(id), BreakerState::Open { .. }));
-    assert!(breaker.check_at(id, Instant::now()).is_some());
+    assert!(breaker
+        .check_at(id, tokio::time::Instant::now().into_std())
+        .is_some());
 }
 
-#[test]
-fn half_open_admits_exactly_one_probe() {
+#[tokio::test(start_paused = true)]
+async fn half_open_admits_exactly_one_probe() {
     let breaker = Breaker::new();
     let id = Uuid::new_v4();
     for _ in 0..3 {
         breaker.record_failure(id, 500, None);
     }
-    let later = Instant::now() + Duration::from_secs(31);
+    let later = tokio::time::Instant::now().into_std() + Duration::from_secs(31);
 
     assert!(breaker.check_at(id, later).is_none());
     assert!(breaker.check_at(id, later).is_none());
@@ -1704,14 +1706,14 @@ fn half_open_admits_exactly_one_probe() {
     assert!(breaker.check(id).is_none());
 }
 
-#[test]
-fn unclaimed_candidate_never_leaks_a_probe_slot() {
+#[tokio::test(start_paused = true)]
+async fn unclaimed_candidate_never_leaks_a_probe_slot() {
     let breaker = Breaker::new();
     let id = Uuid::new_v4();
     for _ in 0..3 {
         breaker.record_failure(id, 500, None);
     }
-    let later = Instant::now() + Duration::from_secs(31);
+    let later = tokio::time::Instant::now().into_std() + Duration::from_secs(31);
     assert!(breaker.check_at(id, later).is_none());
     assert!(matches!(
         breaker.claim_at(id, later),
@@ -1757,11 +1759,11 @@ async fn streamed_success_settles_the_breaker_on_drop() {
     );
 }
 
-#[test]
-fn rate_limit_backoff_is_exponential_and_honors_retry_after() {
+#[tokio::test(start_paused = true)]
+async fn rate_limit_backoff_is_exponential_and_honors_retry_after() {
     let breaker = Breaker::new();
     let id = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     let mut last = Duration::ZERO;
     for expected in [30u64, 60, 120] {
         breaker.record_failure_at(id, 429, None, now);
@@ -1799,11 +1801,11 @@ fn model_rate_limit_does_not_clear_connection_failure_streak() {
     );
 }
 
-#[test]
-fn rate_limit_answered_closes_half_open_without_resetting_failures() {
+#[tokio::test(start_paused = true)]
+async fn rate_limit_answered_closes_half_open_without_resetting_failures() {
     let breaker = Breaker::new();
     let conn = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     for _ in 0..3 {
         breaker.record_failure_for_at(conn, "a", 500, None, now);
     }
@@ -2151,7 +2153,7 @@ async fn attempt_cap_is_honored() {
     assert_eq!(seen.load(Ordering::SeqCst), 4);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn rate_limited_candidate_does_not_block_an_eligible_one() {
     let breaker = Arc::new(Breaker::new());
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker));
@@ -2160,7 +2162,7 @@ async fn rate_limited_candidate_does_not_block_an_eligible_one() {
     let healthy = plan.candidates[1].connection;
     breaker.record_failure(blocked, 429, Some(Duration::from_secs(30)));
 
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, move |c| async move {
             if c.connection == blocked {
@@ -2179,7 +2181,7 @@ async fn rate_limited_candidate_does_not_block_an_eligible_one() {
     assert_eq!(outcome.candidate.connection, healthy);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn rate_limited_account_is_not_retried_before_failing_over() {
     let breaker = Arc::new(Breaker::new());
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker));
@@ -2189,7 +2191,7 @@ async fn rate_limited_account_is_not_retried_before_failing_over() {
     let first_sends = Arc::new(AtomicUsize::new(0));
     let counter = Arc::clone(&first_sends);
 
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, move |c| {
             let first_sends = Arc::clone(&counter);
@@ -2230,7 +2232,7 @@ async fn rate_limited_account_is_not_retried_before_failing_over() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn skipped_candidate_is_waited_for_once_when_nothing_else_is_eligible() {
     let breaker = Arc::new(Breaker::with_policy(1, Duration::from_millis(300), 1));
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker));
@@ -2239,7 +2241,7 @@ async fn skipped_candidate_is_waited_for_once_when_nothing_else_is_eligible() {
     breaker.record_failure(only, 500, None);
     assert!(breaker.check(only).is_some());
 
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, |_c| async move { Ok(resp("m")) })
         .await
@@ -2382,12 +2384,12 @@ async fn client_error_is_never_retried() {
     ));
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn retry_after_never_exceeds_the_backoff_ceiling() {
     let dispatcher = retrying(1, 1, 10);
     let plan = plan_of(1);
     let seen = AtomicUsize::new(0);
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let err = dispatcher
         .run(&plan, |_c| {
             seen.fetch_add(1, Ordering::SeqCst);
@@ -2446,7 +2448,7 @@ async fn retries_count_as_one_breaker_failure() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn retry_sleep_never_passes_the_headers_deadline() {
     let dispatcher = Dispatcher::new(Breaker::new()).with_retry_policy(RetryPolicy {
         attempts: 2,
@@ -2456,7 +2458,7 @@ async fn retry_sleep_never_passes_the_headers_deadline() {
     });
     let plan = plan_of(1);
     let seen = AtomicUsize::new(0);
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let err = dispatcher
         .run(&plan, |_c| {
             seen.fetch_add(1, Ordering::SeqCst);
@@ -2561,12 +2563,12 @@ impl Drop for DropFlag {
     }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hedge_starts_after_the_threshold_and_wins() {
     let plan = plan_with(&[("slow", 0), ("fast", 0)]);
     let dispatcher = hedging(4, 20);
     let sent = Arc::new(AtomicUsize::new(0));
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
 
     let outcome = dispatcher
         .run(&plan, |c| {
@@ -2616,7 +2618,7 @@ async fn an_immediate_primary_wins_without_starting_the_hedge() {
     assert_eq!(sent.load(Ordering::SeqCst), 1, "no hedge was launched");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_cancelled_hedge_leg_is_dropped() {
     let plan = plan_with(&[("a", 0), ("b", 0)]);
     let dispatcher = hedging(4, 10);
@@ -2647,12 +2649,12 @@ async fn a_cancelled_hedge_leg_is_dropped() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hedge_never_crosses_a_priority_group() {
     let plan = plan_with(&[("a", 0), ("b", 1)]);
     let dispatcher = hedging(4, 10);
     let sent = Arc::new(AtomicUsize::new(0));
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
 
     let outcome = dispatcher
         .run(&plan, |c| {
@@ -2671,7 +2673,7 @@ async fn a_hedge_never_crosses_a_priority_group() {
     assert_eq!(sent.load(Ordering::SeqCst), 1, "a lower tier is not hedged");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_single_candidate_is_never_hedged() {
     let plan = plan_with(&[("only", 0)]);
     let dispatcher = hedging(4, 10);
@@ -2693,7 +2695,7 @@ async fn a_single_candidate_is_never_hedged() {
     assert_eq!(sent.load(Ordering::SeqCst), 1);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_hedge_race_falls_back_inside_the_budget() {
     let plan = plan_with(&[("a", 0), ("b", 0), ("c", 0)]);
     let dispatcher = hedging(4, 10);
@@ -2725,7 +2727,7 @@ async fn a_failed_hedge_race_falls_back_inside_the_budget() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_failed_hedge_race_never_exceeds_the_send_budget() {
     let plan = plan_with(&[("a", 0), ("b", 0), ("c", 0)]);
     let dispatcher = hedging(2, 10);
@@ -2811,7 +2813,7 @@ async fn streamed_model_rate_limit_does_not_block_a_sibling_model() {
     assert!(breaker.check(connection).is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_account_refusal_fails_over_without_retrying_the_refused_account() {
     for refusal in [Refusal::Terminated, Refusal::Verification] {
         let plan = plan_of(2);
@@ -2851,7 +2853,10 @@ async fn an_account_refusal_fails_over_without_retrying_the_refused_account() {
         );
         assert!(
             breaker
-                .check_at(refused, Instant::now() + Duration::from_secs(301))
+                .check_at(
+                    refused,
+                    tokio::time::Instant::now().into_std() + Duration::from_secs(301)
+                )
                 .is_none(),
             "the account is eligible again after the cooldown ({refusal:?})"
         );
@@ -2877,11 +2882,11 @@ fn connection_wide_failures_still_block_every_model() {
     }
 }
 
-#[test]
-fn model_cooldown_expires_and_success_clears_it() {
+#[tokio::test(start_paused = true)]
+async fn model_cooldown_expires_and_success_clears_it() {
     let breaker = Breaker::new();
     let connection = Uuid::new_v4();
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     breaker.record_failure_for_at(connection, "a", 429, Some(Duration::from_secs(30)), now);
     assert_eq!(
         breaker
@@ -2902,7 +2907,7 @@ fn model_cooldown_expires_and_success_clears_it() {
     assert!(breaker.check_model(connection, "b").is_none());
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_hedge_skips_a_cooling_model_on_the_same_connection() {
     let connection = Uuid::new_v4();
     let plan = plan_models(connection, &["a", "b"]);
@@ -2912,7 +2917,7 @@ async fn a_hedge_skips_a_cooling_model_on_the_same_connection() {
         "a",
         429,
         Some(Duration::from_secs(30)),
-        Instant::now(),
+        tokio::time::Instant::now().into_std(),
     );
     let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker))
         .with_max_attempts(4)
@@ -2944,12 +2949,12 @@ async fn a_hedge_skips_a_cooling_model_on_the_same_connection() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn all_candidates_cooling_down_is_a_429_not_a_404() {
     let connection = Uuid::new_v4();
     let plan = plan_models(connection, &["a", "b"]);
     let breaker = Arc::new(Breaker::new());
-    let now = Instant::now();
+    let now = tokio::time::Instant::now().into_std();
     for model in ["a", "b"] {
         breaker.record_failure_for_at(connection, model, 429, None, now);
     }
@@ -2982,7 +2987,7 @@ async fn all_candidates_cooling_down_is_a_429_not_a_404() {
     assert_eq!(error.status(), 404, "{error:?}");
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_request_waits_for_an_in_flight_probe() {
     let connection = Uuid::new_v4();
     let plan = plan_models(connection, &["a"]);
@@ -3001,7 +3006,7 @@ async fn a_request_waits_for_an_in_flight_probe() {
             budget: Some(Duration::from_secs(3)),
             ..RetryPolicy::default()
         });
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, |_| async { Ok::<_, Error>(resp("a")) })
         .await
@@ -3014,7 +3019,7 @@ async fn a_request_waits_for_an_in_flight_probe() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_probe_still_in_flight_reports_a_short_retry() {
     let connection = Uuid::new_v4();
     let plan = plan_models(connection, &["a"]);
@@ -3027,7 +3032,7 @@ async fn a_probe_still_in_flight_reports_a_short_retry() {
             budget: Some(Duration::from_millis(300)),
             ..RetryPolicy::default()
         });
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let error = dispatcher
         .run(&plan, |_| async { Ok::<_, Error>(resp("a")) })
         .await
@@ -3049,7 +3054,7 @@ async fn a_probe_still_in_flight_reports_a_short_retry() {
     );
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_short_cooldown_after_failover_is_waited_for() {
     let first = Uuid::new_v4();
     let second = Uuid::new_v4();
@@ -3080,7 +3085,7 @@ async fn a_short_cooldown_after_failover_is_waited_for() {
         "m",
         429,
         Some(Duration::from_millis(400)),
-        Instant::now(),
+        tokio::time::Instant::now().into_std(),
     );
     let dispatcher =
         Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_retry_policy(RetryPolicy {
@@ -3089,7 +3094,7 @@ async fn a_short_cooldown_after_failover_is_waited_for() {
             ..RetryPolicy::default()
         });
     let sent: Arc<Mutex<Vec<Uuid>>> = Arc::default();
-    let started = Instant::now();
+    let started = tokio::time::Instant::now();
     let outcome = dispatcher
         .run(&plan, |candidate| {
             let sent = Arc::clone(&sent);

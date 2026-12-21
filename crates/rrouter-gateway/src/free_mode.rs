@@ -2532,10 +2532,10 @@ async fn run_single_probe(
             let norm_model =
                 rrouter_router::free_mode::normalize_model_key(&target.provider, &target.model);
             if resp.status().is_success() {
-                let breaker = state.dispatcher.breaker();
-                let ticket = match breaker.claim_candidate(conn_id_for_breaker, &target.model) {
-                    Ok(ticket) => ticket,
-                    Err(_) => {
+                let probe = state.dispatcher.liveness();
+                let ticket = match probe.claim(conn_id_for_breaker, &target.model) {
+                    Some(ticket) => ticket,
+                    None => {
                         return SingleProbeResponse {
                             provider: target.provider.clone(),
                             model: target.model.clone(),
@@ -2551,7 +2551,7 @@ async fn run_single_probe(
                         }
                     }
                 };
-                breaker.record_success_for_ticket(conn_id_for_breaker, &target.model, ticket);
+                probe.record_success(conn_id_for_breaker, &target.model, ticket);
                 state
                     .planner
                     .free_rotation()

@@ -233,7 +233,13 @@ impl Health {
         ok: bool,
         latency: Option<Duration>,
     ) -> HealthSignal {
-        self.record_at(conn, model, ok, latency, Instant::now())
+        self.record_at(
+            conn,
+            model,
+            ok,
+            latency,
+            tokio::time::Instant::now().into_std(),
+        )
     }
 
     pub fn record_at(
@@ -265,7 +271,7 @@ impl Health {
     }
 
     pub fn signal(&self, conn: Uuid, model: &str) -> HealthSignal {
-        self.signal_at(conn, model, Instant::now())
+        self.signal_at(conn, model, tokio::time::Instant::now().into_std())
     }
 
     pub fn signal_at(&self, conn: Uuid, model: &str, now: Instant) -> HealthSignal {
@@ -339,7 +345,7 @@ impl Health {
     }
 
     pub fn view(&self) -> HealthView {
-        self.view_at(Instant::now())
+        self.view_at(tokio::time::Instant::now().into_std())
     }
 
     pub fn view_at(&self, now: Instant) -> HealthView {

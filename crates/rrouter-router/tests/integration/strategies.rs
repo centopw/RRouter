@@ -58,14 +58,12 @@ fn request(model: &str, strategy: Strategy) -> PlanRequest<'_> {
     }
 }
 
-async fn record_tokens(store: &Store, connection: Uuid, tokens: u32) {
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .expect("clock")
-        .as_secs() as i64;
+const IN_WINDOW: i64 = i64::MAX;
+
+async fn record_tokens(store: &Store, connection: Uuid, tokens: u32, ts: i64) {
     store
         .record_usage(&UsageRecord {
-            ts: now,
+            ts,
             request_id: Some(Uuid::new_v4()),
             provider: "openai".to_string(),
             model: "gpt-4.1".to_string(),
@@ -118,7 +116,7 @@ async fn usage_based_orders_the_lightest_account_first() {
         .map(|conn| conn.id)
         .collect::<Vec<_>>();
     let (heavy, light) = (ids[0], ids[1]);
-    record_tokens(&store, heavy, 5_000).await;
+    record_tokens(&store, heavy, 5_000, IN_WINDOW).await;
 
     let plan = Planner::new()
         .plan(
@@ -147,7 +145,7 @@ async fn priority_still_outranks_the_activity_strategies() {
         .find(|conn| conn.priority == 1)
         .expect("priority 1")
         .id;
-    record_tokens(&store, high, 9_000).await;
+    record_tokens(&store, high, 9_000, IN_WINDOW).await;
 
     let plan = Planner::new()
         .plan(

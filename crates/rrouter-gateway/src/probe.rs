@@ -1140,9 +1140,9 @@ pub async fn liveness_round(
     watch: &mut LivenessWatch,
     now: Instant,
 ) -> LivenessReport {
-    let breaker = state.dispatcher.breaker();
-    let config = breaker.config();
-    let rows = breaker.health().snapshot_at(now);
+    let probe = state.dispatcher.liveness();
+    let config = probe.config();
+    let rows = probe.snapshot_at(now);
     let transitions = watch.health.observe(now, &rows, &config);
     emit_health_transitions(state, &transitions).await;
 
@@ -1161,7 +1161,7 @@ pub async fn liveness_round(
     use futures_util::StreamExt as _;
     let outcomes = futures_util::stream::iter(candidates)
         .map(|(connection, model)| async move {
-            probe_candidate(state, breaker, connection, model, now).await
+            probe_candidate(state, probe, connection, model, now).await
         })
         .buffer_unordered(LIVENESS_CONCURRENCY)
         .collect::<Vec<_>>()
@@ -1184,48 +1184,52 @@ pub async fn liveness_round(
 
 async fn probe_candidate(
     state: &std::sync::Arc<crate::state::AppState>,
-    breaker: &rrouter_router::Breaker,
+    probe: rrouter_router::Liveness<'_>,
     connection: uuid::Uuid,
     model: String,
     now: Instant,
 ) -> PingOutcome {
-    let ticket = match breaker.claim_candidate_at(connection, &model, now) {
-        Ok(ticket) => ticket,
-        Err(_) => return PingOutcome::Unsupported,
+    let Some(ticket) = probe.claim_at(connection, &model, now) else {
+        return PingOutcome::Unsupported;
     };
     let conn = match state.store.get_connection(connection).await {
         Ok(Some(conn)) if conn.is_active => conn,
         _ => {
-            breaker.release_probe(connection, ticket);
+            probe.settle_at(
+                connection,
+                &model,
+                ticket,
+                now,
+                rrouter_router::ProbeOutcome::Abandoned,
+            );
             return PingOutcome::Unsupported;
         }
     };
     let Some(spec) = state.provider_spec(&conn.provider) else {
-        breaker.release_probe(connection, ticket);
+        probe.settle_at(
+            connection,
+            &model,
+            ticket,
+            now,
+            rrouter_router::ProbeOutcome::Abandoned,
+        );
         return PingOutcome::Unsupported;
     };
     let outcome = send_ping(state, spec, &conn, &model).await;
     let finished = Instant::now();
-    match outcome {
-        PingOutcome::Ok => {
-            breaker.record_probe_ok_at(connection, &model, ticket, finished);
-            PingOutcome::Ok
-        }
+    let settled = match outcome {
+        PingOutcome::Ok => rrouter_router::ProbeOutcome::Ok,
         PingOutcome::Failed {
             status,
             retry_after,
-        } => {
-            breaker.record_probe_fail_at(connection, &model, status, retry_after, ticket, finished);
-            PingOutcome::Failed {
-                status,
-                retry_after,
-            }
-        }
-        PingOutcome::Unsupported => {
-            breaker.release_probe(connection, ticket);
-            PingOutcome::Unsupported
-        }
-    }
+        } => rrouter_router::ProbeOutcome::Failed {
+            status,
+            retry_after,
+        },
+        PingOutcome::Unsupported => rrouter_router::ProbeOutcome::Abandoned,
+    };
+    probe.settle_at(connection, &model, ticket, finished, settled);
+    outcome
 }
 
 async fn send_ping(
