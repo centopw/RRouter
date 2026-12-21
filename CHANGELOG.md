@@ -2,6 +2,31 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.48.4 — 2026-12-21
+
+### Documentation
+
+- docs(changelog): point commit links at the rewritten history ([`8de181a`](https://github.com/centopw/RRouter/commit/8de181a84061d8a1980696a3d06597df358ad6b1))
+
+### Refactoring
+
+- refactor(store): split the store by domain and group schema and backend modules ([`0bf8826`](https://github.com/centopw/RRouter/commit/0bf88268e7b90c1c76a4d1a6b39327d34c7cc19b))
+- refactor(gateway): split config and models_registry into modules by responsibility ([`d1d3386`](https://github.com/centopw/RRouter/commit/d1d338697ad14f9a5ba68f596f52414036ae8168))
+- refactor(gateway): split proxy into modules by responsibility ([`28d9d6f`](https://github.com/centopw/RRouter/commit/28d9d6f1276f4286aaf5c2dd9c254fe7e091b2cc))
+- refactor(gateway): split free_mode into modules by responsibility ([`f360dab`](https://github.com/centopw/RRouter/commit/f360dab820b7f465ac62215f9dad7a36b21ad187))
+- refactor(gateway): pass elapsed time into watermarks, key counters and traces ([`aa338f1`](https://github.com/centopw/RRouter/commit/aa338f185719bf3758629c5f4dbe6405c3b68ae0))
+- refactor(router): give probes a Liveness handle and run dispatch on one clock ([`c3f26bd`](https://github.com/centopw/RRouter/commit/c3f26bd56c258dbfe33813004ef24a04cdd6bf49))
+- refactor(gateway): hide the auth cache, config raw values and trace internals ([`70e2fc6`](https://github.com/centopw/RRouter/commit/70e2fc6b6c5b17904fe8c288f461cc246c58c57a))
+- refactor(gateway): give egress members, deploys and event counters their own behaviour ([`9089965`](https://github.com/centopw/RRouter/commit/9089965dcb3d55c642ddb0f7942200cc19b078be))
+
+### Other Changes
+
+- test(gateway): group integration tests by surface and split the models suite ([`3e592d5`](https://github.com/centopw/RRouter/commit/3e592d54b6c30c6e7b31a17c58ed6f841d0e5361))
+- test: split the store and router routing integration suites by surface ([`a869d6b`](https://github.com/centopw/RRouter/commit/a869d6bb5f804273a9ce19f6885c52d2e70334f0))
+- test(gateway): let edge, shutdown and logging tests wait on events ([`7566b80`](https://github.com/centopw/RRouter/commit/7566b8084c6c2b753637bb3b78dc779b34fdf6a9))
+- test(gateway): wait on effects, not the wall clock, in integration tests ([`3f15dea`](https://github.com/centopw/RRouter/commit/3f15dea9d4fae8daec1e86757341c1cc91c5d092))
+- test: let store, auth and rtk tests set or wait on time, not the wall clock ([`2b286b9`](https://github.com/centopw/RRouter/commit/2b286b939228c1e172653f4fd7f0e7bc2279ad5c))
+
 ## 0.48.3 — 2026-12-21
 
 ### Bug Fixes
