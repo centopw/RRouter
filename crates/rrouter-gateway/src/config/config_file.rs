@@ -485,3 +485,34 @@ impl<'de> Deserialize<'de> for StrictValue {
         deserializer.deserialize_any(StrictVisitor)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::super::tests::{file_at, temp_file};
+
+    #[test]
+    fn a_multi_line_key_file_is_refused() {
+        let material = "deadbeef".repeat(8);
+        let key = temp_file("multiline-key", &format!("{material}\n{material}\n"));
+        let json = format!(r#"{{"master_key":{{"key_file":"{}"}}}}"#, key.display());
+        let error = file_at("/etc/rrouter.json", &json).expect_err("multi-line key file");
+        std::fs::remove_file(&key).ok();
+
+        assert!(error.contains("single line"), "{error}");
+        assert!(
+            !error.contains(&material),
+            "the material must never be echoed: {error}"
+        );
+    }
+
+    #[test]
+    fn a_key_file_may_end_with_whitespace() {
+        let material = "cafe".repeat(16);
+        let key = temp_file("newline-key", &format!("{material}\n\n"));
+        let json = format!(r#"{{"master_key":{{"key_file":"{}"}}}}"#, key.display());
+        let layer = file_at("/etc/rrouter.json", &json).expect("a trailing newline is normal");
+        std::fs::remove_file(&key).ok();
+
+        assert_eq!(layer.get("master_key"), Some(material.as_str()));
+    }
+}
