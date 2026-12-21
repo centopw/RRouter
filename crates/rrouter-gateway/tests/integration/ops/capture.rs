@@ -18,10 +18,6 @@ use tower::ServiceExt;
 
 use crate::support;
 
-async fn lock_switches() -> tokio::sync::MutexGuard<'static, ()> {
-    support::lock_settings().await
-}
-
 #[derive(Clone)]
 struct Mock {
     hits: Arc<AtomicUsize>,
@@ -373,7 +369,7 @@ fn chat_body() -> Value {
 
 #[tokio::test]
 async fn capture_is_opt_in_and_dies_with_its_usage_row() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let mock = Mock::start(vec![
         openai_reply("off"),
         openai_reply("on"),
@@ -479,7 +475,7 @@ async fn capture_is_opt_in_and_dies_with_its_usage_row() {
 
 #[tokio::test]
 async fn system_log_entries_can_be_deleted_one_by_one() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let h = harness();
     let (status, body) = h.put("/api/system/logs", json!({"enabled": true})).await;
     assert_eq!(status, StatusCode::OK, "{body}");

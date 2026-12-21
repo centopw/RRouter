@@ -18,10 +18,6 @@ use tower::ServiceExt;
 
 use crate::support;
 
-async fn lock_switches() -> tokio::sync::MutexGuard<'static, ()> {
-    support::lock_settings().await
-}
-
 #[derive(Clone)]
 struct Mock {
     hits: Arc<AtomicUsize>,
@@ -315,7 +311,7 @@ fn chat_body() -> Value {
 
 #[tokio::test]
 async fn replay_swaps_the_model_and_tags_the_new_request() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let mock = Mock::start(vec![openai_reply("original"), openai_reply("replayed")]).await;
     let h = harness(None);
     h.connect("openai", &mock).await;
@@ -378,7 +374,7 @@ async fn replay_swaps_the_model_and_tags_the_new_request() {
 
 #[tokio::test]
 async fn replay_refuses_missing_truncated_and_redacted_captures() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let h = harness(None);
 
     let uncaptured = uuid::Uuid::new_v4();
@@ -482,7 +478,7 @@ async fn replay_refuses_missing_truncated_and_redacted_captures() {
 
 #[tokio::test]
 async fn replay_requires_an_admin_caller() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let h = harness(Some("adm-test"));
     let (plain, _) = h
         .state

@@ -17,10 +17,6 @@ use serde_json::{json, Value};
 
 use crate::support;
 
-async fn serial() -> tokio::sync::MutexGuard<'static, ()> {
-    support::lock_settings().await
-}
-
 #[derive(Clone)]
 enum Reply {
     Status(u16),
@@ -230,7 +226,7 @@ fn release_json(version: &str, notes: &str) -> Value {
 
 #[tokio::test]
 async fn an_older_release_is_not_an_update() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -253,7 +249,7 @@ async fn an_older_release_is_not_an_update() {
 
 #[tokio::test]
 async fn a_cached_release_from_an_older_build_is_dropped_and_rechecked() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -306,7 +302,7 @@ async fn a_cached_release_from_an_older_build_is_dropped_and_rechecked() {
 
 #[tokio::test]
 async fn conditional_get_reuses_the_cached_release_on_304() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -357,7 +353,7 @@ async fn conditional_get_reuses_the_cached_release_on_304() {
 
 #[tokio::test]
 async fn without_a_token_discovery_uses_the_release_redirect_and_never_calls_the_api() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -394,7 +390,7 @@ async fn without_a_token_discovery_uses_the_release_redirect_and_never_calls_the
 
 #[tokio::test]
 async fn a_rate_limited_api_sets_backoff_and_a_second_automatic_check_sends_nothing() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -481,7 +477,7 @@ async fn a_rate_limited_api_sets_backoff_and_a_second_automatic_check_sends_noth
 
 #[tokio::test]
 async fn a_malformed_reset_uses_the_safe_default_backoff() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -520,7 +516,7 @@ async fn a_malformed_reset_uses_the_safe_default_backoff() {
 
 #[tokio::test]
 async fn an_api_failure_falls_back_and_keeps_cached_notes_while_never_echoing_the_token() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (mock, base) = mock_server().await;
     let (state, _dir) = harness();
@@ -581,7 +577,7 @@ async fn download_urls_follow_the_release_layout() {
 
 #[tokio::test]
 async fn status_json_keeps_existing_fields_and_adds_backoff_fields() {
-    let _guard = serial().await;
+    let _guard = support::lock_settings().await;
     updates::reset_for_tests();
     let (state, _dir) = harness();
     let status = updates::snapshot(&state).await;

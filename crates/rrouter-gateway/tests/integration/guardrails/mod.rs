@@ -18,10 +18,6 @@ use tower::ServiceExt;
 
 use crate::support;
 
-async fn lock_switches() -> tokio::sync::MutexGuard<'static, ()> {
-    support::lock_settings().await
-}
-
 #[derive(Clone)]
 struct Upstream {
     hits: Arc<AtomicUsize>,
@@ -417,7 +413,7 @@ async fn reset(h: &Harness) {
 
 #[tokio::test]
 async fn pre_allow_forwards_the_prompt_and_counts_the_decision() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
     let hook = Hook::start(vec![HookReply::Json(json!({"action": "allow"}))]).await;
     let h = harness();
@@ -445,7 +441,7 @@ async fn pre_allow_forwards_the_prompt_and_counts_the_decision() {
 
 #[tokio::test]
 async fn pre_block_refuses_before_dispatch() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
     let hook = Hook::start(vec![HookReply::Json(
         json!({"action": "block", "reason": "no secrets in prompts"}),
@@ -477,7 +473,7 @@ async fn pre_block_refuses_before_dispatch() {
 
 #[tokio::test]
 async fn pre_redact_replaces_the_messages() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
     let hook = Hook::start(vec![HookReply::Json(json!({
         "action": "redact",
@@ -498,7 +494,7 @@ async fn pre_redact_replaces_the_messages() {
 
 #[tokio::test]
 async fn a_slow_hook_fails_open_by_default() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
     let hook = Hook::start(vec![HookReply::Hang]).await;
     let h = harness();
@@ -520,7 +516,7 @@ async fn a_slow_hook_fails_open_by_default() {
 
 #[tokio::test]
 async fn a_slow_hook_fails_closed_when_configured() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("hi")).await;
     let hook = Hook::start(vec![HookReply::Hang]).await;
     let h = harness();
@@ -537,7 +533,7 @@ async fn a_slow_hook_fails_closed_when_configured() {
 
 #[tokio::test]
 async fn post_block_refuses_the_completion() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("dangerous answer")).await;
     let hook = Hook::start(vec![HookReply::Json(
         json!({"action": "block", "reason": "unsafe completion"}),
@@ -565,7 +561,7 @@ async fn post_block_refuses_the_completion() {
 
 #[tokio::test]
 async fn post_redact_replaces_the_completion() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("dangerous answer")).await;
     let hook = Hook::start(vec![HookReply::Json(json!({
         "action": "redact",
@@ -587,7 +583,7 @@ async fn post_redact_replaces_the_completion() {
 
 #[tokio::test]
 async fn a_post_hook_http_error_fails_open() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("answer")).await;
     let hook = Hook::start(vec![HookReply::Status(500)]).await;
     let h = harness();
@@ -602,7 +598,7 @@ async fn a_post_hook_http_error_fails_open() {
 
 #[tokio::test]
 async fn both_runs_pre_and_post_and_the_shared_secret_stays_write_only() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let upstream = Upstream::start(openai_reply("answer")).await;
     let hook = Hook::start(vec![
         HookReply::Json(json!({"action": "allow"})),
@@ -654,7 +650,7 @@ async fn both_runs_pre_and_post_and_the_shared_secret_stays_write_only() {
 
 #[tokio::test]
 async fn the_settings_api_rejects_an_unusable_hook() {
-    let _guard = lock_switches().await;
+    let _guard = support::lock_settings().await;
     let h = harness();
 
     for patch in [
