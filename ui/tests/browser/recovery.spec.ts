@@ -102,12 +102,12 @@ test("audit category tabs issue one request per selection and paginate with befo
   }
 
   await operator.getByRole("radio", { name: "Keys", exact: true }).click();
-  await expect(operator.getByText("100 matching events loaded · older events are not loaded")).toBeVisible();
+  await expect(operator.getByText("100 matching events loaded, older ones are not loaded")).toBeVisible();
   const beforeLoadOlder = requests.length;
   await operator.getByRole("button", { name: "Load older events" }).click();
   await expect.poll(() => requests.length).toBe(beforeLoadOlder + 1);
   expect(requests[requests.length - 1]).toBe("/api/audit?limit=100&category=keys&before=101");
-  await expect(operator.getByText("101 matching events loaded · that is the whole log")).toBeVisible();
+  await expect(operator.getByText("101 matching events loaded, which is the whole log")).toBeVisible();
 });
 
 test("token sign-in validates the admin token before storing it or leaving the form", async ({ page, gateway }) => {

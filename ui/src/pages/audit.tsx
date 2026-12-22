@@ -4,10 +4,8 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
   CopyButton,
-  EmptyState,
+  Dot,
   ErrorNote,
   Modal,
   PageHeader,
@@ -15,6 +13,7 @@ import {
   Segmented,
   Select,
 } from "../components/ui";
+import { Tile } from "../components/molecules/Tile";
 import { DataTable, type Column } from "../components/table";
 import { AUDIT_PAGE_SIZE, listAudit, type AuditEvent } from "../lib/auth";
 import { qk } from "../lib/queries";
@@ -84,6 +83,11 @@ export function categoryOf(kind: string): Exclude<Category, "all"> {
   return "auth";
 }
 
+function eventLabel(kind: string): string {
+  const words = kind.replaceAll("_", " ");
+  return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
 function fullWhen(ts: number): string {
   return new Date(ts * 1000).toLocaleString(undefined, {
     dateStyle: "full",
@@ -99,8 +103,7 @@ function AuditDetail({ event, onClose }: { event: AuditEvent; onClose: () => voi
       open
       onClose={onClose}
       width="md"
-      description="One row of this gateway's security trail, shown in full."
-      footer={
+            footer={
         <Button variant="primary" onClick={onClose}>
           Done
         </Button>
@@ -108,9 +111,9 @@ function AuditDetail({ event, onClose }: { event: AuditEvent; onClose: () => voi
     >
       <div className="flex flex-col gap-6">
         <dl className="grid grid-cols-[6.5rem_minmax(0,1fr)] gap-x-4 gap-y-3 text-small">
-          <dt className="text-faint">when</dt>
+          <dt className="text-muted">When</dt>
           <dd className="text-fg tnum">{fullWhen(event.ts)}</dd>
-          <dt className="text-faint">event</dt>
+          <dt className="text-muted">Event</dt>
           <dd className="flex flex-wrap items-center gap-2">
             <Badge
               tone={
@@ -121,22 +124,22 @@ function AuditDetail({ event, onClose }: { event: AuditEvent; onClose: () => voi
                     : "neutral"
               }
             >
-              {event.kind.replaceAll("_", " ")}
+              {eventLabel(event.kind)}
             </Badge>
             <span className="font-mono text-caption text-muted">{event.kind}</span>
           </dd>
-          <dt className="text-faint">actor</dt>
+          <dt className="text-muted">Who</dt>
           <dd className="break-words text-fg">{event.actor ?? "—"}</dd>
-          <dt className="text-faint">source</dt>
+          <dt className="text-muted">Address</dt>
           <dd className="break-all font-mono text-fg tnum">{event.ip ?? "—"}</dd>
         </dl>
 
         <div className="flex flex-col gap-2">
           <div className="flex items-center justify-between gap-3">
-            <SectionLabel>detail</SectionLabel>
+            <SectionLabel>Detail</SectionLabel>
             <CopyButton value={detail} label="Copy detail" />
           </div>
-          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-input)] border border-line bg-[var(--color-surface-2)] px-3 py-2.5 text-small text-fg">
+          <pre className="max-h-[50vh] overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-input)] bg-[var(--color-surface-2)] px-3 py-2.5 text-small text-fg">
             {detail || "—"}
           </pre>
         </div>
@@ -196,40 +199,45 @@ export default function Audit() {
 
   const columns: Array<Column<AuditEvent>> = [
     {
-      key: "ts",
-      title: "When",
-      width: "12rem",
-      cellTitle: (event) => fullWhen(event.ts),
-      render: (event) => <span className="font-mono text-small text-muted tnum">{when(event.ts)}</span>,
-    },
-    {
       key: "kind",
       title: "Event",
-      cellTitle: (event) => event.kind.replaceAll("_", " "),
+      wrap: true,
       render: (event) => (
-        <Badge tone={event.kind.includes("failed") ? "neg" : event.kind === "sign_in" ? "pos" : "neutral"}>
-          {event.kind.replaceAll("_", " ")}
-        </Badge>
+        <div className="min-w-0">
+          <p className="flex items-center gap-2 font-medium">
+            {event.kind.includes("failed") ? <Dot tone="neg" /> : null}
+            {eventLabel(event.kind)}
+          </p>
+          {event.detail ? <p className="line-clamp-2 text-small text-muted [overflow-wrap:anywhere]">{event.detail}</p> : null}
+          <p className="text-small text-muted tnum sm:hidden">
+            {[event.actor, when(event.ts)].filter(Boolean).join(", ")}
+          </p>
+        </div>
       ),
     },
     {
       key: "actor",
-      title: "Actor",
+      title: "Who",
+      width: "24%",
+      className: "max-sm:hidden",
       cellTitle: (event) => event.actor,
       render: (event) => event.actor ?? "—",
     },
     {
       key: "ip",
-      title: "Source",
-      width: "10rem",
+      title: "Address",
+      width: "9rem",
+      className: "max-[1180px]:hidden",
       cellTitle: (event) => event.ip,
-      render: (event) => <span className="font-mono text-caption text-muted tnum">{event.ip ?? "—"}</span>,
+      render: (event) => <span className="font-mono text-small text-muted">{event.ip ?? "—"}</span>,
     },
     {
-      key: "detail",
-      title: "Detail",
-      cellTitle: (event) => event.detail,
-      render: (event) => <span className="text-muted">{event.detail ?? "—"}</span>,
+      key: "ts",
+      title: "When",
+      width: "11rem",
+      className: "max-sm:hidden",
+      cellTitle: (event) => fullWhen(event.ts),
+      render: (event) => <span className="text-muted tnum">{when(event.ts)}</span>,
     },
   ];
 
@@ -246,53 +254,39 @@ export default function Audit() {
     <>
       <PageHeader
         title="Audit"
-        subtitle="Security events for this gateway: sign-ins, invitations, role changes, API key changes, provider updates, routing presets, and session revocations."
         actions={
-          <Button variant="quiet" onClick={() => void audit.refetch()} disabled={isFetching}>
+          <Button variant="secondary" onClick={() => void audit.refetch()} disabled={isFetching}>
             {isFetching ? "Refreshing…" : "Refresh"}
           </Button>
         }
       />
 
+      <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+        <Segmented options={CATEGORIES} value={category} onChange={onCategoryChange} ariaLabel="event category" />
+        <div className="w-[220px]">
+          <Select value={kind} onChange={setKind} ariaLabel="event kind">
+            <option value="">Every event</option>
+            {filteredKinds.map((name) => (
+              <option key={name} value={name}>
+                {eventLabel(name)}
+              </option>
+            ))}
+          </Select>
+        </div>
+        {dirty ? (
+          <Button variant="quiet" onClick={clearFilters}>
+            Clear filters
+          </Button>
+        ) : null}
+      </div>
+
       <QueryContent query={queryView} label="audit events">
-        <Card>
+        <Tile flush title="Security events" aside="Sign-ins, keys, accounts, providers and routing">
           <span role="status" aria-live="polite" className="sr-only">
             {category !== "all" && !isFetching
               ? `${rows.length.toLocaleString()} matching events loaded.`
               : ""}
           </span>
-          <CardHeader
-            title="Events"
-            action={
-              <div className="flex flex-wrap items-center gap-2">
-                <Segmented
-                  options={CATEGORIES}
-                  value={category}
-                  onChange={onCategoryChange}
-                  ariaLabel="event category"
-                />
-                <div className="w-[200px]">
-                  <Select
-                    value={kind}
-                    onChange={setKind}
-                    ariaLabel="event kind"
-                  >
-                    <option value="">All events</option>
-                    {filteredKinds.map((name) => (
-                      <option key={name} value={name}>
-                        {name.replaceAll("_", " ")}
-                      </option>
-                    ))}
-                  </Select>
-                </div>
-                {dirty ? (
-                  <Button variant="quiet" onClick={clearFilters}>
-                    Clear filters
-                  </Button>
-                ) : null}
-              </div>
-            }
-          />
           {failedPage && rows.length > 0 ? (
             <div className="px-4 pb-4">
               <ErrorNote
@@ -305,31 +299,13 @@ export default function Audit() {
             </div>
           ) : null}
           {rows.length === 0 ? (
-            <EmptyState>
-              {kind !== "" ? (
-                <>
-                  <div>
-                    No {kind.replaceAll("_", " ")} events recorded on this gateway.
-                  </div>
-                  <div className="mt-3">
-                    <Button variant="quiet" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  </div>
-                </>
-              ) : category !== "all" ? (
-                <>
-                  <div>No {categoryLabel} events recorded on this gateway.</div>
-                  <div className="mt-3">
-                    <Button variant="quiet" onClick={clearFilters}>
-                      Clear filters
-                    </Button>
-                  </div>
-                </>
-              ) : (
-                "No audit events yet. Signing in or inviting someone writes the first one."
-              )}
-            </EmptyState>
+            <p className="px-4 pb-4 text-body text-muted">
+              {kind !== ""
+                ? `No "${eventLabel(kind)}" events yet.`
+                : category !== "all"
+                  ? `No ${categoryLabel.toLowerCase()} events yet.`
+                  : "No audit events yet. Signing in or inviting someone writes the first one."}
+            </p>
           ) : (
             <>
               <DataTable
@@ -338,18 +314,19 @@ export default function Audit() {
                 rowKey={(event) => String(event.id)}
                 selectedKey={selected?.id}
                 onRowClick={setSelected}
+                tableLayout="fixed"
                 caption={category === "all" ? "events loaded" : "matching events"}
               />
-              <div className="flex flex-wrap items-center justify-between gap-3 border-t border-line px-4 py-3">
+              <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3">
                 <p className="text-caption text-muted tnum">
                   {category === "all"
                     ? `${rows.length.toLocaleString()} events loaded`
                     : `${rows.length.toLocaleString()} matching events loaded`}
-                  {audit.hasNextPage ? " · older events are not loaded" : " · that is the whole log"}
+                  {audit.hasNextPage ? ", older ones are not loaded" : ", which is the whole log"}
                 </p>
                 {audit.hasNextPage ? (
                   <Button
-                    variant="quiet"
+                    variant="secondary"
                     loading={audit.isFetchingNextPage}
                     pendingLabel="Loading older events…"
                     onClick={loadOlder}
@@ -360,7 +337,7 @@ export default function Audit() {
               </div>
             </>
           )}
-        </Card>
+        </Tile>
       </QueryContent>
 
       {selected ? (

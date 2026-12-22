@@ -4,11 +4,8 @@ import { Link } from "react-router-dom";
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
   ConfirmDialog,
   Dot,
-  EmptyState,
   ErrorNote,
   Field,
   Input,
@@ -18,8 +15,12 @@ import {
   Textarea,
   cx,
 } from "../components/ui";
+import { Plus } from "@phosphor-icons/react";
+import { TeamArt } from "../components/hero-art";
+import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../components/molecules/Tile";
+import { ProviderLogo } from "../components/provider-icon";
 import { DataTable, type Column } from "../components/table";
-import { compact, parseUsd, usd, usdInput, when } from "../lib/format";
+import { compact, parseUsd, usdDisplay, usdInput, when } from "../lib/format";
 import {
   useAddTeamMember,
   useAuthState,
@@ -33,7 +34,7 @@ import {
   useTeams,
   useUpdateTeam,
 } from "../lib/queries";
-import type { BudgetWindow, Connection, KeyResult, Team, TeamMember } from "../lib/api";
+import type { BudgetWindow, Connection, KeyResult, Team } from "../lib/api";
 
 
 const ROLES: ReadonlyArray<{ id: string; label: string }> = [
@@ -72,136 +73,19 @@ export default function Teams() {
     return map;
   }, [connections.data]);
 
-  const connectionsReady = connections.isSuccess;
+  const total = rows.reduce(
+    (sum, team) => ({
+      cost: sum.cost + team.spend.cost_micros,
+      tokens: sum.tokens + team.spend.tokens,
+      requests: sum.requests + team.spend.requests,
+    }),
+    { cost: 0, tokens: 0, requests: 0 },
+  );
   const connectionsAvailability: ConnectionsAvailability = {
     status: connections.isError ? "error" : connections.isPending ? "pending" : "success",
     error: connections.error,
     retry: () => void connections.refetch(),
   };
-
-  const columns: Array<Column<Team>> = [
-    {
-      key: "name",
-      title: "Team",
-      render: (team) => (
-        <button
-          type="button"
-          onClick={() => setSelectedId(team.id)}
-          className={cx(
-            "text-left font-medium hover:underline",
-            current?.id === team.id ? "text-accent-text" : "text-fg",
-          )}
-        >
-          {team.name}
-        </button>
-      ),
-    },
-    {
-      key: "members",
-      title: "Members",
-      width: "7rem",
-      render: (team) => <span className="text-muted tnum">{team.members}</span>,
-    },
-    {
-      key: "upstreams",
-      title: "Assigned provider connections",
-      render: (team) => {
-        const teamConns = connectionsByTeam.get(team.id) ?? [];
-        const activeCount = teamConns.filter((c) => c.is_active).length;
-        if (!connectionsReady) {
-          return (
-            <div className="flex flex-wrap items-center gap-2 text-small">
-              <span
-                className="text-caption text-faint"
-                title={
-                  connections.isError
-                    ? "the provider connections could not be loaded"
-                    : undefined
-                }
-              >
-                {connections.isError ? "Unknown" : "Checking…"}
-              </span>
-              {isAdmin ? (
-                <Link
-                  to={`/providers?team=${encodeURIComponent(team.id)}`}
-                  className="whitespace-nowrap text-caption font-medium text-[var(--color-accent-text)] hover:underline"
-                >
-                  View →
-                </Link>
-              ) : null}
-            </div>
-          );
-        }
-        return (
-          <div className="flex flex-wrap items-center gap-2 text-small">
-            {teamConns.length === 0 ? (
-              <Badge tone="warn" title="Team keys fail with 'no eligible upstream' until a provider connection is assigned">
-                <span className="font-mono tnum">0</span> assigned
-              </Badge>
-            ) : (
-              <Badge tone={activeCount > 0 ? "pos" : "warn"}>
-                <span className="font-mono tnum">
-                  {activeCount}/{teamConns.length}
-                </span>{" "}
-                active
-              </Badge>
-            )}
-            {isAdmin ? (
-              <Link
-                to={`/providers?team=${encodeURIComponent(team.id)}`}
-                className="whitespace-nowrap text-caption font-medium text-[var(--color-accent-text)] hover:underline"
-              >
-                {teamConns.length === 0 ? "Assign →" : "View →"}
-              </Link>
-            ) : null}
-          </div>
-        );
-      },
-    },
-    {
-      key: "budget",
-      title: "Budget",
-      render: (team) => <BudgetCell team={team} />,
-    },
-    {
-      key: "spend",
-      title: "Spend",
-      render: (team) => (
-        <span className="whitespace-nowrap text-small">
-          <span className="text-muted tnum">{compact(team.spend.tokens)} tokens</span>
-          <span className="text-faint"> · </span>
-          <span className="text-muted tnum">{usd(team.spend.cost_micros)}</span>
-          <span className="text-faint"> · </span>
-          <span className="text-faint tnum">{team.spend.requests} req</span>
-        </span>
-      ),
-    },
-    ...(isAdmin
-      ? [
-          {
-            key: "actions",
-            title: "",
-            align: "right" as const,
-            render: (team: Team) => (
-              <span className="flex items-center justify-end gap-1.5">
-                <Button variant="quiet" onClick={() => setRenaming(team)}>
-                  Rename
-                </Button>
-                <Button
-                  variant="danger"
-                  onClick={() => {
-                    remove.reset();
-                    setDeleting(team);
-                  }}
-                >
-                  Delete
-                </Button>
-              </span>
-            ),
-          },
-        ]
-      : []),
-  ];
 
   return (
     <>
@@ -210,9 +94,8 @@ export default function Teams() {
         title="Delete team"
         message={
           <>
-            Delete <span className="font-medium">{deleting?.name}</span>? Its keys are
-            released to instance-wide rather than deleted, and usage already recorded stays
-            attributed to this team in the request log.
+            Delete <span className="font-medium">{deleting?.name}</span>? Its keys keep working
+            without the team's budget and model limits, and recorded usage stays under its name.
           </>
         }
         confirmLabel="Delete team"
@@ -236,47 +119,56 @@ export default function Teams() {
         <RenameTeamModal team={renaming} onClose={() => setRenaming(null)} />
       ) : null}
 
-      <PageHeader
-        title="Teams"
-        subtitle={
-          isAdmin
-            ? "Group keys under a team, cap its spend and decide who can see it."
-            : "The teams you belong to, with their budgets and spend."
-        }
-        actions={
-          isAdmin ? (
-            <Button variant="primary" onClick={() => setCreating(true)}>
-              New team
-            </Button>
-          ) : undefined
-        }
-      />
+      <PageHeader title="Teams" />
 
       <QueryContent query={teams} label="teams">
-        <Card className="mb-6">
-          <CardHeader
-            title="All teams"
-            action={
-              <span className="text-caption text-faint tnum">
-                {rows.length} {rows.length === 1 ? "team" : "teams"}
-              </span>
+        <TileGrid>
+          <HeroTile
+            tone="amber"
+            title={rows.length === 0 ? "No teams yet" : rows.length === 1 ? "1 team" : `${rows.length} teams`}
+            detail={
+              isAdmin
+                ? "Give a group its own budget, models and provider accounts."
+                : rows.length === 0
+                  ? "Ask an administrator to add you to one."
+                  : "The teams you belong to, with their budgets and spend."
             }
-          />
-          {rows.length === 0 ? (
-            <EmptyState>
-              {isAdmin
-                ? "No teams yet. Create one, then assign keys to it from the API Keys page."
-                : "You are not a member of any team. Ask an administrator to add you to one."}
-            </EmptyState>
-          ) : (
-            <DataTable
-              columns={columns}
-              rows={rows}
-              rowKey={(team) => team.id}
-              selectedKey={current?.id}
-            />
-          )}
-        </Card>
+            art={<TeamArt />}
+          >
+            {isAdmin ? (
+              <button type="button" className={HERO_PRIMARY} onClick={() => setCreating(true)}>
+                <Plus size={18} aria-hidden />
+                New team
+              </button>
+            ) : null}
+          </HeroTile>
+          <Tile title="Spent by teams" span="col-span-12 min-[1180px]:col-span-4">
+            <p className="text-kpi font-bold tnum">{usdDisplay(total.cost)}</p>
+            <p className="text-small text-muted tnum">
+              {compact(total.tokens)} tokens in {total.requests.toLocaleString()} requests
+            </p>
+            <p className="mt-auto pt-3 text-small text-muted">Each team counts from its own last budget reset.</p>
+          </Tile>
+          {rows.map((team) => (
+            <button
+              key={team.id}
+              type="button"
+              aria-pressed={current?.id === team.id}
+              onClick={() => setSelectedId(team.id)}
+              className={cx(
+                "col-span-12 flex min-w-0 flex-col rounded-2xl bg-surface px-[22px] py-5 text-left transition-colors hover:bg-surface-2 md:col-span-6 min-[1180px]:col-span-4",
+                current?.id === team.id && "outline outline-2 -outline-offset-2 outline-accent",
+              )}
+            >
+              <span className="truncate text-heading font-semibold">{team.name}</span>
+              <span className="mt-0.5 text-small text-muted tnum">
+                {team.members === 1 ? "1 member" : `${team.members} members`}, {budgetText(team)}
+              </span>
+              <span className="mt-4 text-title font-bold tnum">{usdDisplay(team.spend.cost_micros)}</span>
+              <span className="text-small text-muted tnum">{compact(team.spend.tokens)} tokens</span>
+            </button>
+          ))}
+        </TileGrid>
       </QueryContent>
 
       {current ? (
@@ -286,36 +178,24 @@ export default function Teams() {
           isAdmin={isAdmin}
           assignedConnections={connectionsByTeam.get(current.id) ?? []}
           connections={connectionsAvailability}
+          onRename={() => setRenaming(current)}
+          onDelete={() => {
+            remove.reset();
+            setDeleting(current);
+          }}
         />
       ) : null}
     </>
   );
 }
 
-function BudgetCell({ team }: { team: Team }) {
-  const unlimited = team.budget_tokens === 0 && team.budget_micros === 0;
-  if (unlimited) {
-    return <span className="text-faint">unlimited</span>;
-  }
-  return (
-    <span className="whitespace-nowrap text-small">
-      {team.budget_tokens > 0 ? (
-        <span className="text-muted tnum">{compact(team.budget_tokens)} tokens</span>
-      ) : null}
-      {team.budget_tokens > 0 && team.budget_micros > 0 ? (
-        <span className="text-faint"> · </span>
-      ) : null}
-      {team.budget_micros > 0 ? (
-        <span className="text-muted tnum">{usd(team.budget_micros)}</span>
-      ) : null}
-      {team.budget_window !== "total" ? (
-        <>
-          <span className="text-faint"> · </span>
-          <span className="text-muted">{team.budget_window}</span>
-        </>
-      ) : null}
-    </span>
-  );
+function budgetText(team: Team): string {
+  const limits = [
+    team.budget_tokens > 0 ? `${compact(team.budget_tokens)} tokens` : null,
+    team.budget_micros > 0 ? usdDisplay(team.budget_micros) : null,
+  ].filter((part): part is string => part !== null);
+  if (limits.length === 0) return "no budget limit";
+  return `${limits.join(" or ")} ${team.budget_window === "total" ? "in total" : team.budget_window}`;
 }
 
 function TeamDetail({
@@ -323,11 +203,15 @@ function TeamDetail({
   isAdmin,
   assignedConnections,
   connections,
+  onRename,
+  onDelete,
 }: {
   team: Team;
   isAdmin: boolean;
   assignedConnections: Connection[];
   connections: ConnectionsAvailability;
+  onRename: () => void;
+  onDelete: () => void;
 }) {
   const members = useTeamMembers(team.id);
   const me = useAuthState().data?.user;
@@ -410,82 +294,22 @@ function TeamDetail({
     );
   };
 
-  const memberColumns: Array<Column<TeamMember>> = [
-    {
-      key: "who",
-      title: "Member",
-      render: (member) => (
-        <div className="min-w-0">
-          <div className="truncate font-medium text-fg">{member.name ?? "—"}</div>
-          <div className="truncate text-caption text-faint">{member.email ?? member.user_id}</div>
-        </div>
-      ),
-    },
-    {
-      key: "role",
-      title: "Role",
-      width: "8rem",
-      render: (member) => (
-        <Badge tone={member.role === "team_admin" ? "accent" : "neutral"}>
-          {member.role.replaceAll("_", " ")}
-        </Badge>
-      ),
-    },
-    {
-      key: "since",
-      title: "Since",
-      width: "9rem",
-      render: (member) => (
-        <span className="whitespace-nowrap text-muted tnum">{when(member.created_at)}</span>
-      ),
-    },
-    ...(canManageMembers
-      ? [
-          {
-            key: "actions",
-            title: "",
-            align: "right" as const,
-            render: (member: TeamMember) =>
-              member.user_id === me?.id ? (
-                <span className="text-caption text-faint" title="a team admin cannot change their own membership">
-                  you
-                </span>
-              ) : (
-                <Button
-                  variant="quiet"
-                  disabled={removeMember.isPending}
-                  onClick={() => {
-                    setRemovingMemberId(member.user_id);
-                    removeMember.mutate(
-                      { id: team.id, userId: member.user_id },
-                      { onSettled: () => setRemovingMemberId(null) },
-                    );
-                  }}
-                >
-                  {removingMemberId === member.user_id ? "removing…" : "remove"}
-                </Button>
-              ),
-          },
-        ]
-      : []),
-  ];
-
   const keyColumns: Array<Column<KeyResult>> = [
     {
       key: "name",
       title: "Key",
       render: (key) => (
         <span className="font-medium">
-          {key.name ?? <span className="text-faint">unnamed</span>}
+          {key.name ?? <span className="text-faint">No name</span>}
         </span>
       ),
     },
     {
       key: "scope",
-      title: "Scope",
+      title: "Type",
       width: "7rem",
       render: (key) => (
-        <Badge tone={key.scope === "admin" ? "accent" : "neutral"}>{key.scope}</Badge>
+        <Badge tone={key.scope === "admin" ? "accent" : "neutral"}>{key.scope === "admin" ? "Admin" : "User"}</Badge>
       ),
     },
     {
@@ -493,14 +317,14 @@ function TeamDetail({
       title: "Limits",
       render: (key) => {
         const parts = [
-          key.rpm > 0 ? `${key.rpm} rpm` : null,
-          key.tpm > 0 ? `${key.tpm} tpm` : null,
+          key.rpm > 0 ? `${key.rpm} requests a minute` : null,
+          key.tpm > 0 ? `${compact(key.tpm)} tokens a minute` : null,
           key.budget_tokens > 0 ? `${compact(key.budget_tokens)} tokens` : null,
-          key.budget_micros > 0 ? usd(key.budget_micros) : null,
+          key.budget_micros > 0 ? usdDisplay(key.budget_micros) : null,
         ].filter((part): part is string => part !== null);
         return (
           <span className="text-small text-muted tnum">
-            {parts.length > 0 ? parts.join(" · ") : <span className="text-faint">unlimited</span>}
+            {parts.length > 0 ? parts.join(", ") : <span className="text-faint">No limit</span>}
           </span>
         );
       },
@@ -510,28 +334,31 @@ function TeamDetail({
       title: "Spend",
       render: (key) => (
         <span className="whitespace-nowrap text-small text-muted tnum">
-          {compact(key.spent_tokens)} tokens · {usd(key.spent_micros)}
+          {usdDisplay(key.spent_micros)}, {compact(key.spent_tokens)} tokens
         </span>
       ),
     },
   ];
 
   return (
-    <div className="flex flex-col gap-6">
-      {failure ? <ErrorNote error={failure} /> : null}
+    <section aria-label={team.name}>
+      <div className="mb-3 mt-7 flex flex-wrap items-center justify-between gap-3 px-1">
+        <h2 className="text-title font-bold">{team.name}</h2>
+        {isAdmin ? (
+          <div className="flex gap-2">
+            <Button variant="secondary" onClick={onRename}>Rename</Button>
+            <Button variant="danger" onClick={onDelete}>Delete</Button>
+          </div>
+        ) : null}
+      </div>
+      {failure ? <div className="mb-2.5"><ErrorNote error={failure} /></div> : null}
+      <TileGrid>
 
-      <Card>
-        <CardHeader
-          title={`${team.name} · budget`}
-          action={
-            <span className="text-caption text-faint">
-              resets {team.budget_window === "total" ? "never" : team.budget_window}
-            </span>
-          }
-        />
-        <div className="grid gap-3 px-6 pb-5 sm:grid-cols-3">
-          <Field label="Token budget" hint="0 = unlimited">
+      <Tile title="Budget" span="col-span-12 min-[1180px]:col-span-6">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Token budget" hint="Empty or 0 means no limit">
             <Input
+              size="lg"
               type="number"
               value={tokens}
               onChange={setTokens}
@@ -539,206 +366,168 @@ function TeamDetail({
               disabled={!isAdmin}
             />
           </Field>
-          <Field label="Spend budget (USD)" hint="0 = unlimited">
+          <Field label="Spend budget (USD)" hint="Empty or 0 means no limit">
             <Input
+              size="lg"
               value={budget}
               onChange={setBudget}
               ariaLabel="team spend budget"
               disabled={!isAdmin}
             />
           </Field>
-          <Field label="Window">
+          <Field label="Starts again">
             <Select
+              className="h-11"
               value={window}
               onChange={(v) => setWindow(v as BudgetWindow)}
               ariaLabel="team budget window"
               disabled={!isAdmin}
             >
-              <option value="total">total (never)</option>
-              <option value="daily">daily</option>
-              <option value="weekly">weekly</option>
-              <option value="monthly">monthly</option>
+              <option value="total">Never</option>
+              <option value="daily">Every day</option>
+              <option value="weekly">Every week</option>
+              <option value="monthly">Every month</option>
             </Select>
           </Field>
           {problem ? (
-            <span role="alert" className="text-caption text-neg sm:col-span-3">
+            <span role="alert" className="text-caption text-neg sm:col-span-2">
               {problem}
             </span>
           ) : null}
         </div>
-        {isAdmin ? (
-          <div className="flex items-center justify-between gap-3 border-t border-line px-6 py-3">
-            <span className="text-caption text-faint tnum">
-              {team.spend.requests} requests · {compact(team.spend.tokens)} tokens ·{" "}
-              {usd(team.spend.cost_micros)} this window
-            </span>
-            <Button variant="primary" onClick={save} disabled={update.isPending}>
+        <div className="mt-auto flex flex-wrap items-center justify-between gap-3 pt-5">
+          <span className="text-small text-muted tnum">
+            {usdDisplay(team.spend.cost_micros)} and {compact(team.spend.tokens)} tokens used
+          </span>
+          {isAdmin ? (
+            <Button variant="secondary" onClick={save} disabled={update.isPending}>
               {update.isPending ? "Saving…" : "Save budget"}
             </Button>
-          </div>
-        ) : (
-          <div className="border-t border-line px-6 py-3 text-caption text-faint tnum">
-            {team.spend.requests} requests · {compact(team.spend.tokens)} tokens ·{" "}
-            {usd(team.spend.cost_micros)} this window
-          </div>
-        )}
-      </Card>
-
-      <Card>
-        <CardHeader
-          title="Model allowlist"
-          action={
-            <span className="text-caption text-faint">
-              {team.allowed_models && team.allowed_models.length > 0
-                ? `${team.allowed_models.length} ref${team.allowed_models.length === 1 ? "" : "s"} · every key in the team`
-                : "no team restriction"}
-            </span>
-          }
-        />
-        <div className="px-6 pb-5">
-          <Field
-            label="Models"
-            hint="One ref per line: provider/model is exact, provider/* is a whole provider, a bare id matches that id on any provider. Empty means no team restriction."
-          >
-            <Textarea
-              value={allowlist}
-              onChange={setAllowlist}
-              ariaLabel="team model allowlist"
-              mono
-              rows={4}
-              disabled={!isAdmin}
-              placeholder={"openai/gpt-4.1\nclaude/*"}
-            />
-          </Field>
-          <p className="mt-2 text-caption leading-relaxed text-faint">
-            A key in this team can use only models both this list and the key&apos;s own
-            allowlist permit. Keys without their own list inherit this one.
-          </p>
+          ) : null}
         </div>
-        {isAdmin ? (
-          <div className="flex items-center justify-between gap-3 border-t border-line px-6 py-3">
-            <span className="text-caption text-faint">
-              enforced for every request made with a key in this team
-            </span>
-            <Button variant="primary" onClick={saveAllowlist} disabled={update.isPending}>
-              {update.isPending ? "Saving…" : "Save allowlist"}
-            </Button>
-          </div>
-        ) : null}
-      </Card>
+      </Tile>
 
-      <Card>
-        <CardHeader
-          title="Assigned provider connections"
-          action={
-            connections.status === "success" ? (
-              <div className="flex flex-wrap items-center gap-3">
-                <span className="text-caption text-faint tnum">
-                  {assignedConnections.filter((c) => c.is_active).length} active of{" "}
-                  {assignedConnections.length} assigned
-                </span>
-                {isAdmin ? (
-                  <Link
-                    to={`/providers?team=${encodeURIComponent(team.id)}`}
-                    className="text-caption font-medium text-[var(--color-accent-text)] hover:underline"
-                  >
-                    Manage in Providers →
-                  </Link>
-                ) : null}
-              </div>
-            ) : (
-              <span className="text-caption text-faint">
-                {connections.status === "error"
-                  ? "connection list unavailable"
-                  : "checking assignments…"}
-              </span>
-            )
-          }
-        />
-        <div className="px-6 pb-5">
-          {connections.status === "error" ? (
-            <ErrorNote
-              title="Could not load the provider connections"
-              error={connections.error}
-              onRetry={connections.retry}
-            />
-          ) : connections.status === "pending" ? (
-            <p role="status" className="text-small text-muted">
-              Checking which provider connections are assigned…
-            </p>
-          ) : assignedConnections.filter((c) => c.is_active).length === 0 ? (
-            <div className="rounded-[var(--radius-card)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3.5 py-2.5 text-small text-[var(--color-warn-ink)]">
-              <span className="font-medium">No active provider connections assigned.</span>{" "}
-              Team-scoped keys will fail with <span className="font-mono">no eligible upstream</span>{" "}
-              until at least one active connection is assigned to this team.
-              {isAdmin ? (
-                <>
-                  {" "}
-                  <Link
-                    to={`/providers?team=${encodeURIComponent(team.id)}`}
-                    className="font-medium underline"
-                  >
-                    Assign provider connections →
-                  </Link>
-                </>
-              ) : null}
-            </div>
-          ) : (
-            <ul className="divide-y divide-[var(--color-rule)]">
+      <Tile
+        title="Models"
+        aside={team.allowed_models?.length ? `${team.allowed_models.length} allowed` : "Every model"}
+        span="col-span-12 min-[1180px]:col-span-6"
+      >
+        <Field
+          label="Allowed models"
+          hint="One per line. Use provider/* for a whole provider. Leave empty to allow every model."
+        >
+          <Textarea
+            value={allowlist}
+            onChange={setAllowlist}
+            ariaLabel="team model allowlist"
+            mono
+            rows={4}
+            disabled={!isAdmin}
+            placeholder={"openai/gpt-4.1\nclaude/*"}
+          />
+        </Field>
+        <div className="mt-auto flex flex-wrap items-end justify-between gap-3 pt-5">
+          <p className="min-w-0 flex-1 basis-[220px] text-small text-muted">
+            A key with its own list can use only the models on both lists.
+          </p>
+          {isAdmin ? (
+            <Button variant="secondary" onClick={saveAllowlist} disabled={update.isPending}>
+              {update.isPending ? "Saving…" : "Save models"}
+            </Button>
+          ) : null}
+        </div>
+      </Tile>
+
+      <Tile
+        title="Provider accounts"
+        aside={
+          isAdmin ? (
+            <Link to={`/providers?team=${encodeURIComponent(team.id)}`} className="font-semibold text-accent-text">
+              Manage
+            </Link>
+          ) : undefined
+        }
+        span="col-span-12 min-[1180px]:col-span-6"
+      >
+        {connections.status === "error" ? (
+          <ErrorNote
+            title="Could not load the provider accounts"
+            error={connections.error}
+            onRetry={connections.retry}
+          />
+        ) : connections.status === "pending" ? (
+          <p role="status" className="text-body text-muted">Checking which accounts this team has…</p>
+        ) : (
+          <>
+            {assignedConnections.some((c) => c.is_active) ? null : (
+              <p className="mb-4 rounded-xl bg-warn-tint px-4 py-3 text-small text-warn-ink">
+                This team has no working account, so requests with its keys fail. Assign at least one.
+              </p>
+            )}
+            <ul className="grid gap-4">
               {assignedConnections.map((c) => (
-                <li key={c.id} className="flex flex-wrap items-center gap-2.5 py-2 text-body">
-                  <Dot tone={!c.is_active ? "muted" : c.backoff_level > 0 ? "warn" : "pos"} />
-                  <span className="min-w-0 flex-1 truncate font-medium text-fg">
-                    {c.name ?? c.email ?? c.provider}
-                  </span>
-                  <span className="font-mono text-caption text-faint">{c.provider}</span>
-                  {c.backoff_level > 0 ? (
-                    <Badge tone="warn">
-                      <span className="font-mono tnum">backoff {c.backoff_level}</span>
-                    </Badge>
-                  ) : null}
-                  <Badge tone={c.is_active ? "pos" : "neutral"}>
-                    {c.is_active ? "active" : "disabled"}
-                  </Badge>
+                <li key={c.id} className="flex items-center gap-3">
+                  <ProviderLogo provider={c.provider} />
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-body font-medium">{c.name ?? c.email ?? c.provider}</p>
+                    <p className="flex items-center gap-2 text-small text-muted">
+                      <Dot tone={!c.is_active ? "muted" : c.backoff_level > 0 ? "warn" : "pos"} />
+                      {!c.is_active ? "Off" : c.backoff_level > 0 ? "Waiting to retry" : "Working"}
+                    </p>
+                  </div>
                   {isAdmin ? (
-                    <Link
-                      to={`/providers?inspect=${encodeURIComponent(c.id)}`}
-                      className="text-caption text-[var(--color-accent-text)] hover:underline"
-                    >
-                      Inspect →
+                    <Link to={`/providers?inspect=${encodeURIComponent(c.id)}`} className="text-small font-semibold text-accent-text">
+                      Open
                     </Link>
                   ) : null}
                 </li>
               ))}
             </ul>
-          )}
-        </div>
-      </Card>
+          </>
+        )}
+      </Tile>
 
-      <Card>
-        <CardHeader
-          title="Members"
-          action={
-            <span className="text-caption text-faint tnum">
-              {members.data?.length ?? team.members}
-            </span>
-          }
-        />
+      <Tile title="Members" span="col-span-12 min-[1180px]:col-span-6">
         {members.isError ? (
-          <div className="px-6 pb-5">
-            <ErrorNote error={members.error} onRetry={() => void members.refetch()} />
-          </div>
+          <ErrorNote error={members.error} onRetry={() => void members.refetch()} />
+        ) : members.isLoading ? (
+          <p role="status" className="text-body text-muted">Loading members…</p>
+        ) : members.data?.length ? (
+          <ul className="grid gap-4">
+            {members.data.map((member) => (
+              <li key={member.user_id} className="flex items-center gap-3">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body font-medium">{member.name ?? member.email ?? member.user_id}</p>
+                  <p className="truncate text-small text-muted">
+                    {ROLES.find((entry) => entry.id === member.role)?.label ?? member.role}, since {when(member.created_at)}
+                  </p>
+                </div>
+                {member.user_id === me?.id ? (
+                  <Badge tone="neutral">You</Badge>
+                ) : canManageMembers ? (
+                  <Button
+                    variant="secondary"
+                    ariaLabel={`Remove ${member.email ?? member.name ?? member.user_id}`}
+                    disabled={removeMember.isPending}
+                    onClick={() => {
+                      setRemovingMemberId(member.user_id);
+                      removeMember.mutate(
+                        { id: team.id, userId: member.user_id },
+                        { onSettled: () => setRemovingMemberId(null) },
+                      );
+                    }}
+                  >
+                    {removingMemberId === member.user_id ? "Removing…" : "Remove"}
+                  </Button>
+                ) : null}
+              </li>
+            ))}
+          </ul>
         ) : (
-          <DataTable
-            columns={memberColumns}
-            rows={members.data ?? []}
-            rowKey={(member) => member.user_id}
-            loading={members.isLoading}
-            empty="No members yet."
-          />
+          <p className="text-body text-muted">No members yet.</p>
         )}
         {removeMember.isError ? (
-          <div className="px-6 pb-4 pt-3">
+          <div className="mt-3">
             <ErrorNote
               title="Could not remove the member"
               error={removeMember.error}
@@ -746,10 +535,11 @@ function TeamDetail({
           </div>
         ) : null}
         {canManageMembers ? (
-          <div className="flex flex-wrap items-end gap-3 border-t border-line px-6 py-4">
+          <div className="mt-auto flex flex-wrap items-start gap-3 pt-5">
             <div className="min-w-[220px] flex-1">
-              <Field label="Email" hint="they must already have a dashboard account">
+              <Field label="Email" hint="They need a dashboard account first">
                 <Input
+              size="lg"
                   value={email}
                   onChange={setEmail}
                   placeholder="teammate@example.com"
@@ -759,7 +549,7 @@ function TeamDetail({
             </div>
             <div className="w-[148px]">
               <Field label="Role">
-                <Select value={role} onChange={setRole} ariaLabel="member role">
+                <Select className="h-11" value={role} onChange={setRole} ariaLabel="member role">
                   {ROLES.map((option) => (
                     <option key={option.id} value={option.id}>
                       {option.label}
@@ -769,28 +559,21 @@ function TeamDetail({
               </Field>
             </div>
             <Button
-              variant="primary"
+              variant="secondary"
+              className="mt-6"
               onClick={addMember}
               disabled={add.isPending || email.trim() === ""}
             >
-              {add.isPending ? "adding…" : "add member"}
+              {add.isPending ? "Adding…" : "Add member"}
             </Button>
           </div>
         ) : null}
-      </Card>
+      </Tile>
 
       {canManageMembers ? (
-        <Card>
-          <CardHeader
-            title="Keys"
-            action={
-              <span className="text-caption text-faint">
-                read-only · an administrator creates and edits keys
-              </span>
-            }
-          />
+        <Tile flush title="API keys" aside="An administrator creates and edits keys">
           {keys.isError ? (
-            <div className="px-6 pb-5">
+            <div className="px-4 pb-4">
               <ErrorNote error={keys.error} onRetry={() => void keys.refetch()} />
             </div>
           ) : (
@@ -802,9 +585,10 @@ function TeamDetail({
               empty="No keys are assigned to this team yet."
             />
           )}
-        </Card>
+        </Tile>
       ) : null}
-    </div>
+      </TileGrid>
+    </section>
   );
 }
 
@@ -848,36 +632,37 @@ function CreateTeamModal({ onClose }: { onClose: () => void }) {
       footer={
         <>
           <Button onClick={onClose} disabled={create.isPending}>
-            cancel
+            Cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={create.isPending}>
-            {create.isPending ? "creating…" : "create team"}
+            {create.isPending ? "Creating…" : "Create team"}
           </Button>
         </>
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="Name" hint="unique across this gateway">
-          <Input value={name} onChange={setName} placeholder="core-platform" ariaLabel="team name" />
+        <Field label="Name" hint="Each team needs its own name">
+          <Input size="lg" value={name} onChange={setName} placeholder="core-platform" ariaLabel="team name" />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Token budget" hint="empty = unlimited">
-            <Input type="number" value={tokens} onChange={setTokens} ariaLabel="team token budget" />
+          <Field label="Token budget" hint="Empty means no limit">
+            <Input size="lg" type="number" value={tokens} onChange={setTokens} ariaLabel="team token budget" />
           </Field>
-          <Field label="Spend budget (USD)" hint="empty = unlimited">
-            <Input value={budget} onChange={setBudget} ariaLabel="team spend budget" />
+          <Field label="Spend budget (USD)" hint="Empty means no limit">
+            <Input size="lg" value={budget} onChange={setBudget} ariaLabel="team spend budget" />
           </Field>
         </div>
-        <Field label="Window" hint="when the counters reset">
+        <Field label="Starts again">
           <Select
+              className="h-11"
             value={window}
             onChange={(v) => setWindow(v as BudgetWindow)}
             ariaLabel="team budget window"
           >
-            <option value="total">total (never)</option>
-            <option value="daily">daily</option>
-            <option value="weekly">weekly</option>
-            <option value="monthly">monthly</option>
+            <option value="total">Never</option>
+            <option value="daily">Every day</option>
+            <option value="weekly">Every week</option>
+            <option value="monthly">Every month</option>
           </Select>
         </Field>
         {problem ? (
@@ -907,7 +692,7 @@ function RenameTeamModal({ team, onClose }: { team: Team; onClose: () => void })
       footer={
         <>
           <Button onClick={onClose} disabled={update.isPending}>
-            cancel
+            Cancel
           </Button>
           <Button
             variant="primary"
@@ -920,8 +705,8 @@ function RenameTeamModal({ team, onClose }: { team: Team; onClose: () => void })
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="Name" hint="unique across this gateway">
-          <Input value={name} onChange={setName} ariaLabel="team name" />
+        <Field label="Name" hint="Each team needs its own name">
+          <Input size="lg" value={name} onChange={setName} ariaLabel="team name" />
         </Field>
         {update.isError ? <ErrorNote error={update.error} /> : null}
       </div>

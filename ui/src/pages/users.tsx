@@ -3,8 +3,6 @@ import { useState, type FormEvent } from "react";
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
   CopyChip,
   ConfirmDialog,
   ErrorNote,
@@ -14,7 +12,9 @@ import {
   PageHeader,
   Select,
 } from "../components/ui";
-import { DataTable, type Column } from "../components/table";
+import { Plus } from "@phosphor-icons/react";
+import { PeopleArt } from "../components/hero-art";
+import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../components/molecules/Tile";
 import type { AuthUser, Invitation, UserRole } from "../lib/auth";
 import {
   useAuthState,
@@ -33,6 +33,10 @@ const ROLES: Array<{ id: UserRole; label: string }> = [
   { id: "viewer", label: "Viewer" },
 ];
 
+function roleLabel(role: UserRole): string {
+  return ROLES.find((entry) => entry.id === role)?.label ?? role;
+}
+
 export default function Users() {
   const me = useAuthState();
   const users = useUsers(true);
@@ -45,6 +49,8 @@ export default function Users() {
   const [disabling, setDisabling] = useState<AuthUser | null>(null);
   const [revoking, setRevoking] = useState<Invitation | null>(null);
 
+  const people = users.data ?? [];
+  const myId = me.data?.user?.id;
   const patched = update.variables;
   const disableError =
     update.isError &&
@@ -55,137 +61,9 @@ export default function Users() {
       ? update.error
       : null;
 
-  const columns: Array<Column<AuthUser>> = [
-    {
-      key: "name",
-      title: "Name",
-      render: (u) => (
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="truncate font-medium">{u.name}</span>
-          {u.is_owner ? <Badge tone="accent">owner</Badge> : null}
-          {u.id === me.data?.user?.id ? <Badge tone="neutral">you</Badge> : null}
-        </span>
-      ),
-    },
-    { key: "email", title: "Email", render: (u) => <span className="text-muted">{u.email}</span> },
-    {
-      key: "role",
-      title: "Role",
-      render: (u) =>
-        u.is_owner ? (
-          <span className="text-muted">admin</span>
-        ) : (
-          <Select
-            value={u.role}
-            onChange={(role) => update.mutate({ id: u.id, patch: { role: role as UserRole } })}
-            ariaLabel={`role for ${u.email}`}
-            disabled={update.isPending}
-          >
-            {ROLES.map((role) => (
-              <option key={role.id} value={role.id}>
-                {role.label}
-              </option>
-            ))}
-          </Select>
-        ),
-    },
-    {
-      key: "status",
-      title: "Status",
-      render: (u) =>
-        u.disabled ? <Badge tone="warn">disabled</Badge> : <Badge tone="pos">active</Badge>,
-    },
-    {
-      key: "last",
-      title: "Last sign in",
-      render: (u) => (
-        <span className="text-muted tnum">{u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</span>
-      ),
-    },
-    {
-      key: "actions",
-      title: "",
-      align: "right",
-      render: (u) => (
-        <span className="flex items-center justify-end gap-1.5">
-          {u.disabled ? (
-            <Button
-              disabled={u.is_owner || update.isPending}
-              onClick={() => update.mutate({ id: u.id, patch: { disabled: false } })}
-              title={u.is_owner ? "the owner cannot be disabled" : undefined}
-            >
-              Enable
-            </Button>
-          ) : u.id === me.data?.user?.id ? (
-            <span className="text-caption text-faint" title="you cannot disable your own account">
-              you
-            </span>
-          ) : (
-            <Button
-              disabled={update.isPending}
-              title="ends their sessions"
-              onClick={() => {
-                update.reset();
-                setDisabling(u);
-              }}
-            >
-              Disable
-            </Button>
-          )}
-          <Button
-            variant="danger"
-            disabled={u.is_owner}
-            title={u.is_owner ? "the owner cannot be removed" : undefined}
-            onClick={() => {
-              remove.reset();
-              setRemoving(u);
-            }}
-          >
-            Remove
-          </Button>
-        </span>
-      ),
-    },
-  ];
-
-  const inviteColumns: Array<Column<Invitation>> = [
-    { key: "email", title: "Email", render: (i) => i.email },
-    { key: "role", title: "Role", render: (i) => <span className="capitalize">{i.role}</span> },
-    {
-      key: "expires",
-      title: "Expires",
-      render: (i) => <span className="text-muted tnum">{when(i.expires_at)}</span>,
-    },
-    {
-      key: "actions",
-      title: "",
-      align: "right",
-      render: (i) => (
-        <Button
-          variant="danger"
-          disabled={revoke.isPending}
-          onClick={() => {
-            revoke.reset();
-            setRevoking(i);
-          }}
-        >
-          Revoke
-        </Button>
-      ),
-    },
-  ];
-
   return (
     <>
-      <PageHeader
-        title="Users"
-        subtitle="Accounts that can sign in to this dashboard. Gateway API keys are separate, on the Keys page."
-        actions={
-          <Button variant="primary" onClick={() => setInviting(true)}>
-            Invite someone
-          </Button>
-        }
-      />
+      <PageHeader title="Users" />
 
       <ConfirmDialog
         open={removing !== null}
@@ -209,14 +87,14 @@ export default function Users() {
 
       <ConfirmDialog
         open={disabling !== null}
-        title="Disable account"
+        title="Turn off this account?"
         message={
           <>
-            Disable <span className="font-medium">{disabling?.email}</span>? Their sessions end
-            immediately, and they cannot sign in again until you enable the account.
+            Turn off <span className="font-medium">{disabling?.email}</span>? Their sessions end
+            immediately, and they cannot sign in until you turn it on again.
           </>
         }
-        confirmLabel="Disable account"
+        confirmLabel="Turn off account"
         busy={update.isPending}
         error={disableError}
         onConfirm={() => {
@@ -256,42 +134,122 @@ export default function Users() {
       />
 
       {update.isError && disableError === null ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote title="Could not update the account" error={update.error} />
         </div>
       ) : null}
 
       <QueryContent query={users} label="accounts">
-        <Card>
-          <CardHeader
-            title="Accounts"
-            action={<span className="text-caption text-faint tnum">{users.data?.length ?? 0} total</span>}
-          />
-          <DataTable
-            columns={columns}
-            rows={users.data}
-            rowKey={(u) => u.id}
-            empty="No accounts yet."
-          />
-        </Card>
+        <TileGrid>
+          <HeroTile
+            tone="blue"
+            title={people.length === 1 ? "1 person" : `${people.length} people`}
+            detail="They can sign in to this dashboard. API keys for your apps are separate."
+            art={<PeopleArt />}
+          >
+            <button type="button" className={HERO_PRIMARY} onClick={() => setInviting(true)}>
+              <Plus size={18} aria-hidden />
+              Invite someone
+            </button>
+          </HeroTile>
+          <Tile title="Invitations" span="col-span-12 min-[1180px]:col-span-4">
+            <QueryContent query={invites} label="invitations">
+              {invites.data?.length ? (
+                <ul className="grid gap-3">
+                  {invites.data.map((invite) => (
+                    <li key={invite.id} className="flex items-center gap-3">
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-body font-medium" title={invite.email}>{invite.email}</p>
+                        <p className="text-small text-muted tnum">{roleLabel(invite.role)}, expires {when(invite.expires_at)}</p>
+                      </div>
+                      <Button
+                        variant="secondary"
+                        disabled={revoke.isPending}
+                        onClick={() => {
+                          revoke.reset();
+                          setRevoking(invite);
+                        }}
+                      >
+                        Revoke
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-body text-muted">No one is waiting to join. An invitation link works once and lasts 7 days.</p>
+              )}
+            </QueryContent>
+          </Tile>
+          <Tile title="People">
+            <ul className="grid gap-5">
+              {people.map((user) => (
+                <li key={user.id} className="flex flex-wrap items-center gap-x-4 gap-y-3">
+                  <span aria-hidden className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-tile-blue text-body font-bold text-tile-ink">
+                    {user.name.charAt(0).toUpperCase()}
+                  </span>
+                  <div className="min-w-0 flex-1 basis-[180px]">
+                    <p className="flex items-center gap-2 text-body font-medium">
+                      <span className="truncate">{user.name}</span>
+                      {user.id === myId ? <Badge tone="neutral">You</Badge> : null}
+                      {user.disabled ? <Badge tone="warn">Turned off</Badge> : null}
+                    </p>
+                    <p className="truncate text-small text-muted" title={user.email}>{user.email}</p>
+                  </div>
+                  <p className="text-small text-muted tnum sm:w-[190px]">
+                    {user.last_sign_in_at ? `Signed in ${when(user.last_sign_in_at)}` : "Never signed in"}
+                  </p>
+                  {user.is_owner ? (
+                    <p className="text-body font-medium lg:w-[330px]">Owner</p>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-2 lg:w-[330px]">
+                      <div className="w-[130px]">
+                        <Select
+                          className="h-11"
+                          value={user.role}
+                          onChange={(role) => update.mutate({ id: user.id, patch: { role: role as UserRole } })}
+                          ariaLabel={`role for ${user.email}`}
+                          disabled={update.isPending}
+                        >
+                          {ROLES.map((role) => (
+                            <option key={role.id} value={role.id}>
+                              {role.label}
+                            </option>
+                          ))}
+                        </Select>
+                      </div>
+                      {user.disabled ? (
+                        <Button variant="secondary" disabled={update.isPending} onClick={() => update.mutate({ id: user.id, patch: { disabled: false } })}>
+                          Turn on
+                        </Button>
+                      ) : user.id !== myId ? (
+                        <Button
+                          variant="secondary"
+                          disabled={update.isPending}
+                          onClick={() => {
+                            update.reset();
+                            setDisabling(user);
+                          }}
+                        >
+                          Turn off
+                        </Button>
+                      ) : null}
+                      <Button
+                        variant="danger"
+                        onClick={() => {
+                          remove.reset();
+                          setRemoving(user);
+                        }}
+                      >
+                        Remove
+                      </Button>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </Tile>
+        </TileGrid>
       </QueryContent>
-
-      <div className="mt-4">
-        <QueryContent query={invites} label="invitations">
-          <Card>
-            <CardHeader
-              title="Invitations"
-              action={<span className="text-caption text-faint tnum">single use · expire in 7 days</span>}
-            />
-            <DataTable
-              columns={inviteColumns}
-              rows={invites.data}
-              rowKey={(i) => i.id}
-              empty="No pending invitations."
-            />
-          </Card>
-        </QueryContent>
-      </div>
 
       {inviting ? <InviteModal onClose={() => setInviting(false)} /> : null}
     </>
@@ -358,10 +316,11 @@ function InviteModal({ onClose }: { onClose: () => void }) {
     >
       <form id="invite-form" onSubmit={submit} className="flex flex-col gap-4">
         <Field label="Email" hint="Sign-up is invite-only; this address is fixed on the invitation.">
-          <Input value={email} onChange={setEmail} ariaLabel="invite email" disabled={created} />
+          <Input size="lg" value={email} onChange={setEmail} ariaLabel="invite email" disabled={created} />
         </Field>
         <Field label="Role" hint="Roles can be changed later from this page.">
           <Select
+            className="h-11"
             value={role}
             onChange={(v) => setRole(v as UserRole)}
             ariaLabel="invite role"
@@ -377,7 +336,7 @@ function InviteModal({ onClose }: { onClose: () => void }) {
         {link ? (
           <div className="flex flex-col gap-1.5">
             <span className="text-caption text-muted">
-              Send this to {email.trim()} — it signs them in once and is not shown again.
+              Send this to {email.trim()}. It signs them in once and is not shown again.
             </span>
             <CopyChip value={link} label="invite link" className="w-full" />
           </div>

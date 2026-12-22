@@ -162,3 +162,37 @@ export function LogArt({ on }: { on: boolean }) {
     </Scene>
   );
 }
+
+export function PeopleArt() {
+  return (
+    <Scene>
+      {[
+        { x: 148, y: 128, r: 27, tone: "fill-tile-plate" },
+        { x: 316, y: 128, r: 27, tone: "fill-tile-plate" },
+        { x: 232, y: 96, r: 38, tone: "fill-tile-ink" },
+      ].map(({ x, y, r, tone }) => (
+        <g key={x} className={tone}>
+          <circle cx={x} cy={y} r={r} />
+          <path d={`M${x - r * 1.7},240v-${20 + r * 0.4}a${r * 1.7},${r * 1.7} 0 0 1 ${r * 3.4},0v60Z`} />
+        </g>
+      ))}
+    </Scene>
+  );
+}
+
+export function TeamArt() {
+  return (
+    <Scene>
+      <path d="M150,116H236M236,58V174M236,58h30M236,116h30M236,174h30" className={INK} strokeWidth={5} strokeLinejoin="round" />
+      <rect x={94} y={84} width={68} height={64} rx={18} className="fill-tile-ink" />
+      <path d="M112,128V116M128,128V102M144,128V110" className="stroke-tile-plate" strokeWidth={7} strokeLinecap="round" />
+      {[58, 116, 174].map((y, index) => (
+        <g key={y}>
+          <rect x={262} y={y - 21} width={74} height={42} rx={13} className="fill-tile-plate" />
+          <circle cx={283} cy={y} r={8} className="fill-tile-ink" />
+          <path d={`M300,${y}h${[20, 12, 16][index]}`} className={INK} strokeWidth={6} strokeLinecap="round" opacity={0.35} />
+        </g>
+      ))}
+    </Scene>
+  );
+}
