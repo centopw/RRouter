@@ -128,7 +128,7 @@ export function CommandPalette({
               onKeyDown={onInputKeyDown}
               placeholder="Search models, providers, keys, or trace IDs..."
               aria-label="Search actions, pages, models, providers, keys, and trace IDs"
-              className="h-12 w-full bg-transparent pl-11 pr-4 text-base text-fg placeholder:text-faint focus:outline-none"
+              className="h-12 w-full bg-transparent pl-11 pr-4 text-body text-fg placeholder:text-faint focus:outline-none"
             />
           </div>
           <div
@@ -158,7 +158,7 @@ export function CommandPalette({
               </PaletteSection>
             ))}
             {results.all.length === 0 ? (
-              <div className="px-3 py-6 text-center text-sm text-muted">No matches</div>
+              <div className="px-3 py-6 text-center text-body text-muted">No matches</div>
             ) : null}
           </div>
           <div className="flex items-center justify-between border-t border-line bg-surface-2 px-3 py-1.5 text-caption text-faint">
@@ -174,7 +174,7 @@ export function CommandPalette({
 export function PaletteSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <div className="mb-1">
-      <div className="px-2 py-1 font-mono text-[10px] uppercase tracking-wider text-muted">{title}</div>
+      <div className="px-2 py-1 text-caption text-muted">{title}</div>
       {children}
     </div>
   );
@@ -206,7 +206,7 @@ export function PaletteResultItem({
       onMouseEnter={onHover}
       onClick={onSelect}
       className={cx(
-        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-sm transition-colors",
+        "flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-left text-body transition-colors",
         active ? "bg-[var(--color-selected)] font-semibold text-[var(--color-accent)]" : "text-muted hover:bg-surface-2 hover:text-fg",
       )}
     >

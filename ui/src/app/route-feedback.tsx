@@ -95,7 +95,7 @@ export function RouteLoading() {
           <div className="h-8 w-44 rounded-md bg-[var(--color-surface-3)]" />
           <div className="mt-3 h-4 w-80 max-w-full rounded bg-[var(--color-surface-3)]" />
         </div>
-        <div className="grid gap-px overflow-hidden rounded-[var(--radius-card)] border border-line bg-[var(--color-line)] sm:grid-cols-2 xl:grid-cols-4">
+        <div className="grid gap-px overflow-hidden rounded-[var(--radius-card)] border border-line bg-surface-3 sm:grid-cols-2 xl:grid-cols-4">
           {Array.from({ length: 4 }, (_, index) => (
             <div key={index} className="bg-surface px-4 py-4 sm:px-6 sm:py-5">
               <div className="h-3 w-20 rounded bg-[var(--color-surface-3)]" />

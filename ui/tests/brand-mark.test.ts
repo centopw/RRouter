@@ -122,10 +122,10 @@ test("reduced motion stops the scan in index.css", () => {
   assert.match(css, /@media \(prefers-reduced-motion: reduce\)\s*\{[^@]*\.pl-main-a[^}]*\{[^}]*animation: none !important;/s);
 });
 
-test("currentColor resolves to the warm ink in both themes", () => {
+test("currentColor resolves to the text colour in both themes", () => {
   assert.match(css, /--color-bgw-ink:\s*var\(--sem-fg\)/);
-  assert.match(css, /--sem-fg:\s*#1d1b18/);
-  assert.match(css, /--sem-fg:\s*#f5f2eb/);
+  assert.match(css, /--sem-fg:\s*#15191a/);
+  assert.match(css, /--sem-fg:\s*#f2f3f4/);
 });
 
 test("the old blue/purple gradient brand is gone", () => {

@@ -66,11 +66,11 @@ export default function SessionsSettings() {
         <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
             <div>
-              <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+              <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                 <Devices size={14} weight="bold" className="text-bgw-primary" />
                 Devices
               </h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 {sessions.length} active {sessions.length === 1 ? "session" : "sessions"}
               </p>
             </div>
@@ -101,7 +101,7 @@ export default function SessionsSettings() {
                       <span className="text-small font-semibold text-bgw-ink">
                         {currentSession.device_label ?? "Unknown device"}
                       </span>
-                      <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-[11px] font-semibold text-bgw-sage">
+                      <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-caption font-semibold text-bgw-sage">
                         This device
                       </span>
                     </div>
@@ -210,7 +210,7 @@ export default function SessionsSettings() {
         </section>
 
         <aside className="flex min-w-0 flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
-          <h2 className="text-sm font-bold text-bgw-ink">How revocation works</h2>
+          <h2 className="text-body font-bold text-bgw-ink">How revocation works</h2>
           <ul className="flex flex-col gap-2 text-caption leading-relaxed text-bgw-muted">
             <li className="border-b border-bgw-border pb-2">
               Revoking one device ends that browser only; everywhere else stays signed in.

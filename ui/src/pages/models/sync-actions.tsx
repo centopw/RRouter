@@ -110,7 +110,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
     <div className="flex flex-wrap items-center gap-1.5">
       {pill ? (
         <span
-          className="inline-flex items-center gap-1.5 rounded-full border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-[11px] tabular-nums text-bgw-muted"
+          className="inline-flex items-center gap-1.5 rounded-full border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-caption tabular-nums text-bgw-muted"
           title="Background refresh runs models.dev metadata and every listable provider's model list"
           aria-live="polite"
         >
@@ -169,7 +169,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                 setOpen(false);
                 fetchAll.mutate();
               }}
-              className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-60"
+              className="flex w-full items-center justify-between gap-3 px-3 py-2.5 text-left text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-60"
             >
               <span className="inline-flex items-center gap-2">
                 <CloudArrowDown size={14} aria-hidden />
@@ -181,7 +181,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                   className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
                 />
               ) : (
-                <span className="font-mono text-[11px] font-normal tabular-nums text-bgw-muted">
+                <span className="font-mono text-caption font-normal tabular-nums text-bgw-muted">
                   {targets.length}
                 </span>
               )}
@@ -189,12 +189,12 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
 
             <div className="border-t border-bgw-border" />
 
-            <p className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-wide text-bgw-muted">
+            <p className="px-3 pb-1 pt-2 text-caption font-semibold text-bgw-muted">
               Connected providers
             </p>
             <div className="max-h-72 overflow-auto pb-1">
               {targets.length === 0 ? (
-                <p className="px-3 pb-2 text-xs text-bgw-muted">
+                <p className="px-3 pb-2 text-caption text-bgw-muted">
                   No provider exposes a model list yet.
                 </p>
               ) : (
@@ -207,7 +207,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                       role="menuitem"
                       disabled={busy}
                       onClick={() => runOne(provider.id)}
-                      className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-60"
+                      className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-caption text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-60"
                     >
                       <span className="truncate">{provider.display}</span>
                       {running ? (
@@ -216,7 +216,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                           className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
                         />
                       ) : (
-                        <span className="shrink-0 font-mono text-[11px] tabular-nums text-bgw-muted">
+                        <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
                           fetch
                         </span>
                       )}

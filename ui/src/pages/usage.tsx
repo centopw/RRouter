@@ -1,9 +1,11 @@
-import { QueryContent } from "../components/query-content";
-import { LiveStamp } from "../components/live-stamp";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { CaretRight } from "@phosphor-icons/react";
+import { QueryContent } from "../components/query-content";
+import { StatTile, TileGrid } from "../components/molecules/Tile";
+import { BleedArea } from "../components/charts";
 import { Button, Card, ErrorNote, PageHeader, Segmented, cx } from "../components/ui";
-import { RANGES, rangeOf, type RangeId } from "../lib/activity";
+import { RANGES, bucketLabel, rangeOf, windowStarts, type RangeId } from "../lib/activity";
+import { pct, usdDisplay } from "../lib/format";
 import { useUrlFilterState } from "../lib/url-state";
 import {
   useAccountQuotas,
@@ -23,21 +25,11 @@ import {
   type ProviderNode,
 } from "./usage/aggregate";
 import { buildBoardAccounts, resolveProviderDisplay } from "./usage/board-model";
-import { UsageBreakdownCard, UsageTrendCard } from "./usage/overview-charts";
-import {
-  buildQuotaAlerts,
-  buildUsageBreakdown,
-  buildUsageTrend,
-  computeOverviewKpis,
-  trackedQuotaAccounts,
-} from "./usage/overview-model";
-import {
-  OverviewKpiRow,
-  QuotaAlertsCard,
-  TrackedProvidersTable,
-} from "./usage/overview-panels";
-import { ContextDoctorCard } from "./usage/context-doctor-card";
-import { ContextEfficiencyCard } from "./usage/context-efficiency-card";
+import { CapacityHero } from "./usage/capacity-hero";
+import { useCapacity } from "./usage/use-capacity";
+import { BusyHoursTile, FlowTile, NextToRunOutTile, SavedTokensTile, TokenHistoryTile } from "./usage/tiles";
+import { trackedQuotaAccounts } from "./usage/overview-model";
+import { TrackedProvidersTable } from "./usage/overview-panels";
 import { worstQuotaPercent } from "./usage/quota";
 import { useUsageSummaryWithUnrouted } from "./usage/summary-query";
 import { UsageTable, type AccountInfo } from "./usage/table";
@@ -47,10 +39,16 @@ import { buildUnroutedSummary } from "./usage/unrouted-model";
 
 const DEFAULT_RANGE: RangeId = "7d";
 
+const RANGE_LABELS: Record<RangeId, string> = {
+  "1h": "1 hour",
+  "24h": "24 hours",
+  "7d": "7 days",
+  "30d": "30 days",
+};
+
 export default function UsagePage() {
   const isAdmin = useIsAdmin();
   const {
-    params,
     values,
     setFilter,
     searchDraft,
@@ -81,6 +79,8 @@ export default function UsagePage() {
   const [expandedProviders, setExpandedProviders] = useState<Set<string>>(() => new Set());
   const [expandedAccounts, setExpandedAccounts] = useState<Set<string>>(() => new Set());
   const [breakdownOpen, setBreakdownOpen] = useState(false);
+  const [accountsOpen, setAccountsOpen] = useState(false);
+  const capacity = useCapacity();
 
   useEffect(() => {
     if (!providerFilter) return;
@@ -97,15 +97,6 @@ export default function UsagePage() {
     }
     return map;
   }, [modelProviders.data]);
-
-  const requestsHref = useMemo(() => {
-    const next = new URLSearchParams();
-    if (range.id !== DEFAULT_RANGE || params.has("range")) next.set("range", range.id);
-    if (providerFilter) next.set("provider", providerFilter);
-    if (appliedSearch.trim()) next.set("q", appliedSearch.trim());
-    const qs = next.toString();
-    return qs ? `/usage/overview?${qs}#requests` : "/usage/overview#requests";
-  }, [range.id, params, providerFilter, appliedSearch]);
 
   const providersWithQuota = useMemo(() => {
     const inactive = new Set(
@@ -187,39 +178,38 @@ export default function UsagePage() {
 
   const trackedAccounts = useMemo(() => trackedQuotaAccounts(boardAccounts), [boardAccounts]);
 
-  const kpis = useMemo(
-    () =>
-      computeOverviewKpis({
-        boardAccounts,
-        trackedAccounts,
-        totals,
-        isAdmin,
-        quotaLoaded,
-        now: snapshotNow,
-      }),
-    [boardAccounts, trackedAccounts, totals, isAdmin, quotaLoaded, snapshotNow],
-  );
-
-  const quotaAlerts = useMemo(
-    () => (isAdmin && quotaLoaded ? buildQuotaAlerts(trackedAccounts, snapshotNow) : []),
-    [isAdmin, quotaLoaded, trackedAccounts, snapshotNow],
-  );
-
-  const usageBreakdown = useMemo(
-    () => buildUsageBreakdown(providers, providerDisplayMap),
-    [providers, providerDisplayMap],
-  );
-
   const filteredTrendBuckets = useMemo(() => {
     const rows = trendQuery.data ?? [];
     if (!providerFilter) return rows;
     return rows.filter((row) => row.provider === providerFilter);
   }, [trendQuery.data, providerFilter]);
 
-  const usageTrend = useMemo(
-    () => buildUsageTrend(filteredTrendBuckets, range, snapshotNow, providerDisplayMap),
-    [filteredTrendBuckets, range, snapshotNow, providerDisplayMap],
+  const trend = useMemo(() => {
+    const now = Math.floor(snapshotNow / 1000);
+    return windowStarts(range, now).map((start) => {
+      const rows = filteredTrendBuckets.filter((row) => row.start === start);
+      return {
+        label: bucketLabel(start, range.seconds, now),
+        costMicros: rows.reduce((sum, row) => sum + row.cost_micros, 0),
+        errors: rows.reduce((sum, row) => sum + row.errors, 0),
+        requests: rows.reduce((sum, row) => sum + row.requests, 0),
+      };
+    });
+  }, [filteredTrendBuckets, range, snapshotNow]);
+
+  const flowRows = useMemo(
+    () => (summaryRows ?? []).filter((row) => !providerFilter || row.provider === providerFilter),
+    [summaryRows, providerFilter],
   );
+
+  const shownCapacity = providerFilter
+    ? capacity.providers.filter(({ provider }) => provider === providerFilter)
+    : capacity.providers;
+
+  const retryQuotas = () => {
+    void quotas.refetch();
+    void subscriptions.refetch();
+  };
 
   const unroutedSummary = useMemo(
     () =>
@@ -315,97 +305,98 @@ export default function UsagePage() {
     : "";
 
   const emptyText = providerFilter
-    ? `No usage for ${filteredProviderLabel} in the last ${range.id}.`
-    : `No requests in the last ${range.id}.`;
+    ? `No usage for ${filteredProviderLabel} in the last ${RANGE_LABELS[range.id]}.`
+    : `No requests in the last ${RANGE_LABELS[range.id]}.`;
 
   return (
-    <>
+    <div className="flex flex-col gap-2.5">
       <PageHeader
-        title="Usage Overview"
-        subtitle="Monitor your quota across tracked providers"
+        title="Usage"
         actions={
-          <>
-            <LiveStamp
-              at={Math.max(summary.dataUpdatedAt, trendQuery.dataUpdatedAt)}
-              error={summary.isError || trendQuery.isError}
-              errorLabel="Usage data unavailable"
-            />
-            <Segmented
-              options={RANGES.map((item) => ({ id: item.id, label: item.id }))}
-              value={range.id}
-              onChange={(id) => setFilter("range", id, { replace: true })}
-              ariaLabel="Usage range"
-            />
-          </>
+          <Segmented
+            options={RANGES.map((item) => ({ id: item.id, label: RANGE_LABELS[item.id] }))}
+            value={range.id}
+            onChange={(id) => setFilter("range", id, { replace: true })}
+            ariaLabel="Usage range"
+          />
         }
       />
 
       {providerFilter ? (
-        <div className="mb-3 flex flex-wrap items-center gap-2 text-small">
-          <span className="text-faint">Filtered to</span>
+        <div>
           <Button
             variant="quiet"
-            size="sm"
             onClick={() => setFilter("provider", null)}
             ariaLabel={`Clear the ${filteredProviderLabel} filter`}
           >
-            {filteredProviderLabel} <span aria-hidden>×</span>
+            Only {filteredProviderLabel} <span aria-hidden>×</span>
           </Button>
         </div>
       ) : null}
 
       <QueryContent query={summary} label="usage totals">
-        <OverviewKpiRow
-          kpis={kpis}
-          rangeLabel={range.id}
-          spendSeries={usageTrend.spendMicros}
-          isAdmin={isAdmin}
-          connectionsLoaded={connections.isSuccess}
-          quotaError={quotaError}
-        />
+        <TileGrid>
+          <CapacityHero
+            providers={shownCapacity}
+            knowledge={capacity.knowledge}
+            now={capacity.now}
+            onRetry={retryQuotas}
+          />
+          <StatTile value={usdDisplay(totals.costMicros)} label={`spent in ${RANGE_LABELS[range.id]}`}>
+            <BleedArea
+              color="var(--color-pos-fill)"
+              label="Spend over time"
+              points={trend.map(({ label, costMicros }) => ({ value: costMicros, tip: `${label}\n${usdDisplay(costMicros)}` }))}
+            />
+          </StatTile>
+          <StatTile
+            value={totals.requests > 0 ? pct((totals.errors / totals.requests) * 100) : "0%"}
+            label="of requests failed"
+          >
+            <BleedArea
+              color="var(--tile-coral)"
+              label="Failed requests over time"
+              points={trend.map(({ label, errors, requests }) => ({
+                value: errors,
+                tip: `${label}\n${errors.toLocaleString()} of ${requests.toLocaleString()} failed`,
+              }))}
+            />
+          </StatTile>
+          <FlowTile rows={flowRows} labels={providerDisplayMap} wide={trackedAccounts.length === 0} />
+          <NextToRunOutTile
+            providers={shownCapacity}
+            now={capacity.now}
+            open={accountsOpen}
+            onToggle={() => setAccountsOpen(!accountsOpen)}
+          />
+          {accountsOpen ? (
+            <div id="accounts" className="col-span-12 min-w-0 scroll-mt-4">
+              <TrackedProvidersTable
+                accounts={trackedAccounts}
+                rangeLabel={range.id}
+                isAdmin={isAdmin}
+                quotaLoaded={quotaLoaded}
+                quotaError={quotaError}
+                retryQuotas={retryQuotas}
+                expandedCharts={expandedCharts}
+                onToggleChart={handleToggleChart}
+                now={snapshotNow}
+              />
+            </div>
+          ) : null}
+          {providerFilter ? null : (
+            <>
+              <TokenHistoryTile />
+              <BusyHoursTile />
+              <SavedTokensTile hours={range.hours} rangeLabel={RANGE_LABELS[range.id]} />
+            </>
+          )}
+        </TileGrid>
       </QueryContent>
 
-      <div className="mb-4 grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <TrackedProvidersTable
-          accounts={trackedAccounts}
-          rangeLabel={range.id}
-          isAdmin={isAdmin}
-          quotaLoaded={quotaLoaded}
-          quotaError={quotaError}
-          retryQuotas={() => { void quotas.refetch(); void subscriptions.refetch(); }}
-          expandedCharts={expandedCharts}
-          onToggleChart={handleToggleChart}
-          now={snapshotNow}
-        />
-
-        <div className="flex min-w-0 flex-col gap-4">
-          <QuotaAlertsCard
-            quotaError={quotaError}
-            alerts={quotaAlerts}
-            isAdmin={isAdmin}
-            quotaLoaded={quotaLoaded}
-            hasTracked={trackedAccounts.length > 0}
-          />
-          {summary.isSuccess && <UsageBreakdownCard breakdown={usageBreakdown} rangeLabel={range.id} />}
-        </div>
-      </div>
-
-      <div className="mb-4">
-        {trendQuery.isError ? (
-          <ErrorNote title="Could not load usage trend" error={trendQuery.error} onRetry={() => void trendQuery.refetch()} />
-        ) : (
-          <UsageTrendCard
-            trend={usageTrend}
-            range={range}
-            now={snapshotNow}
-            loading={trendQuery.isLoading}
-            requestsHref={requestsHref}
-          />
-        )}
-      </div>
-
-      <ContextEfficiencyCard isAdmin={isAdmin} />
-      <ContextDoctorCard isAdmin={isAdmin} />
+      {trendQuery.isError ? (
+        <ErrorNote title="Could not load usage over time" error={trendQuery.error} onRetry={() => void trendQuery.refetch()} />
+      ) : null}
 
       <div id="requests" className="scroll-mt-4">
         <OverviewRequestLog
@@ -419,7 +410,7 @@ export default function UsagePage() {
         />
       </div>
 
-      {summary.isSuccess && <div className="flex flex-col gap-3">
+      {summary.isSuccess && <div className="flex flex-col gap-2.5">
         {!providerFilter ? (
           <UnroutedDisclosure summary={unroutedSummary} rangeLabel={range.id} />
         ) : null}
@@ -470,6 +461,6 @@ export default function UsagePage() {
           ) : null}
         </Card>
       </div>}
-    </>
+    </div>
   );
 }

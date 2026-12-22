@@ -65,7 +65,7 @@ function TruncationNotice({
   return (
     <div
       role="status"
-      className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-xs leading-relaxed text-[var(--color-warn-ink)]"
+      className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption leading-relaxed text-[var(--color-warn-ink)]"
     >
       <span className="font-semibold">Truncated capture:</span> showing first{" "}
       {bytesLabel(kept)} of {full === null ? "the request" : bytesLabel(full)}. The
@@ -77,15 +77,15 @@ function TruncationNotice({
 function NoBodies({ enabled }: { enabled: boolean }) {
   return (
     <section className="rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-4">
-      <p className="text-sm font-semibold text-bgw-ink">No bodies were captured for this request</p>
-      <p className="mt-1 max-w-[62ch] text-xs leading-relaxed text-bgw-muted">
+      <p className="text-body font-semibold text-bgw-ink">No bodies were captured for this request</p>
+      <p className="mt-1 max-w-[62ch] text-caption leading-relaxed text-bgw-muted">
         {enabled
           ? "Request capture was off when this request ran. It is on now, so requests made from now on are stored."
           : "Request capture is off. Turn it on to store request and response bodies on this gateway."}
       </p>
       <Link
         to="/settings/runtime"
-        className="mt-3 inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
+        className="mt-3 inline-flex items-center gap-1 text-caption font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
       >
         <span>Open Settings › Runtime</span>
         <CaretRight size={13} />
@@ -129,11 +129,11 @@ function SectionToggle({
         type="button"
         aria-expanded={open}
         onClick={onToggle}
-        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+        className="flex w-full items-center justify-between gap-3 px-3 py-2 text-left text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
       >
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="font-semibold">{title}</span>
-          {meta ? <span className="font-mono text-[11px] tabular-nums text-bgw-muted">{meta}</span> : null}
+          {meta ? <span className="font-mono text-caption tabular-nums text-bgw-muted">{meta}</span> : null}
         </span>
         {open ? <CaretDown size={13} className="shrink-0" /> : <CaretRight size={13} className="shrink-0" />}
       </button>
@@ -148,14 +148,14 @@ function LongText({ text, limit = 1600 }: { text: string; limit?: number }) {
   const clipped = open || text.length <= limit ? text : `${text.slice(0, limit)}…`;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-bgw-ink">
+      <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-bgw-ink">
         {clipped}
       </pre>
       {text.length > limit ? (
         <button
           type="button"
           onClick={() => setOpen((value) => !value)}
-          className="w-fit text-[11px] font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
+          className="w-fit text-caption font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
         >
           {open ? "Show less" : `Show more (${compact(text.length)} chars)`}
         </button>
@@ -193,7 +193,7 @@ function RoleTurn({ turn }: { turn: PayloadTurn }) {
       <div className="flex items-center gap-2">
         <span
           className={cx(
-            "rounded border px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tracking-wide",
+            "rounded border px-2 py-0.5 text-caption font-semibold",
             badge,
           )}
         >
@@ -202,7 +202,7 @@ function RoleTurn({ turn }: { turn: PayloadTurn }) {
       </div>
       <div className="flex flex-col gap-2 pl-1">
         {turn.parts.length === 0 ? (
-          <p className="text-[11px] italic text-bgw-muted">(empty)</p>
+          <p className="text-caption italic text-bgw-muted">(empty)</p>
         ) : (
           turn.parts.map((part, index) => <PartView key={index} part={part} />)
         )}
@@ -217,7 +217,7 @@ function PartView({ part }: { part: PayloadPart }) {
   }
   if (part.kind === "image" || part.kind === "file") {
     return (
-      <span className="inline-flex w-fit items-center gap-1 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted">
+      <span className="inline-flex w-fit items-center gap-1 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted">
         {part.kind}
         <span className="text-bgw-ink">{part.label.split("·").slice(1).join("·").trim() || part.label}</span>
       </span>
@@ -227,8 +227,8 @@ function PartView({ part }: { part: PayloadPart }) {
     return (
       <div className="rounded-lg border border-bgw-border bg-bgw-surface p-2.5">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-wide text-bgw-muted">call</span>
-          <span className="break-all font-mono text-xs font-semibold text-bgw-ink">{part.name}</span>
+          <span className=" text-caption text-bgw-muted">call</span>
+          <span className="break-all font-mono text-caption font-semibold text-bgw-ink">{part.name}</span>
         </div>
         {part.arguments ? (
           <div className="mt-1.5">
@@ -242,11 +242,11 @@ function PartView({ part }: { part: PayloadPart }) {
     return (
       <div className="rounded-lg border border-bgw-border bg-bgw-surface p-2.5">
         <div className="flex flex-wrap items-baseline gap-2">
-          <span className="font-mono text-[10px] uppercase tracking-wide text-bgw-muted">result</span>
-          <span className="break-all font-mono text-xs font-semibold text-bgw-ink">
+          <span className=" text-caption text-bgw-muted">result</span>
+          <span className="break-all font-mono text-caption font-semibold text-bgw-ink">
             {part.name ?? "unknown tool"}
           </span>
-          <span className="font-mono text-[10px] tabular-nums text-bgw-muted">
+          <span className="font-mono text-caption tabular-nums text-bgw-muted">
             {compact(partSize(part))} chars
           </span>
         </div>
@@ -257,7 +257,7 @@ function PartView({ part }: { part: PayloadPart }) {
     );
   }
   return (
-    <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-[11px] leading-relaxed text-bgw-muted">
+    <pre className="max-w-full overflow-x-auto whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-bgw-muted">
       {part.json}
     </pre>
   );
@@ -288,10 +288,10 @@ function ToolGroup({ group }: { group: PayloadToolGroup }) {
   return (
     <section className="flex flex-col gap-1.5 px-3 py-2.5" aria-label={`${group.name} tools`}>
       <div className="flex items-center justify-between gap-2">
-        <span className="font-mono text-xs font-semibold text-bgw-ink">
+        <span className="font-mono text-caption font-semibold text-bgw-ink">
           {group.name === "builtin" ? "Built-in" : group.name}
         </span>
-        <span className="font-mono text-[10px] tabular-nums text-bgw-muted">
+        <span className="font-mono text-caption tabular-nums text-bgw-muted">
           {group.tools.length} {group.tools.length === 1 ? "tool" : "tools"} · {bytesLabel(group.bytes)}
         </span>
       </div>
@@ -301,13 +301,13 @@ function ToolGroup({ group }: { group: PayloadToolGroup }) {
           return (
             <li key={tool.name} className="flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2">
-                <span className="min-w-0 break-all font-mono text-[11px] text-bgw-ink">{tool.name}</span>
-                <span className="shrink-0 font-mono text-[10px] tabular-nums text-bgw-muted">
+                <span className="min-w-0 break-all font-mono text-caption text-bgw-ink">{tool.name}</span>
+                <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
                   {bytesLabel(tool.bytes)}
                 </span>
               </div>
               {first ? (
-                <span className="truncate text-[11px] text-bgw-muted" title={tool.description}>
+                <span className="truncate text-caption text-bgw-muted" title={tool.description}>
                   {first}
                 </span>
               ) : null}
@@ -331,7 +331,7 @@ function SystemBlock({ text, bytes }: { text: string; bytes: number }) {
       open={open}
       onToggle={() => setOpen((value) => !value)}
       preview={
-        <pre className="max-h-24 overflow-hidden whitespace-pre-wrap break-words border-t border-bgw-border px-3 py-2 font-mono text-[11px] leading-relaxed text-bgw-muted">
+        <pre className="max-h-24 overflow-hidden whitespace-pre-wrap break-words border-t border-bgw-border px-3 py-2 font-mono text-caption leading-relaxed text-bgw-muted">
           {preview}
           {more}
         </pre>
@@ -347,7 +347,7 @@ function SystemBlock({ text, bytes }: { text: string; bytes: number }) {
 function HeaderLine({ fields }: { fields: Array<{ label: string; value: string }> }) {
   if (fields.length === 0) return null;
   return (
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 font-mono text-[11px]">
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 font-mono text-caption">
       {fields.map((field) => (
         <span key={field.label} className="flex items-baseline gap-1.5">
           <span className="text-bgw-muted">{field.label}</span>
@@ -380,13 +380,13 @@ function RawToggle({
   return (
     <div className="flex flex-col gap-3">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-[11px] text-bgw-muted">
+        <span className="text-caption text-bgw-muted">
           {rawMode ? "Raw capture" : "Parsed view"}
         </span>
         <div
           role="group"
           aria-label="Payload view"
-          className="inline-flex items-center gap-1 rounded-lg border border-bgw-border bg-bgw-subtle p-0.5 text-[11px] font-medium"
+          className="inline-flex items-center gap-1 rounded-lg border border-bgw-border bg-bgw-subtle p-0.5 text-caption font-medium"
         >
           <button
             type="button"
@@ -394,7 +394,7 @@ function RawToggle({
             onClick={() => setRawMode(false)}
             className={cx(
               "rounded-md px-2 py-0.5 transition-colors",
-              rawMode ? "text-bgw-muted hover:text-bgw-ink" : "bg-bgw-surface font-semibold text-bgw-ink shadow-sm",
+              rawMode ? "text-bgw-muted hover:text-bgw-ink" : "bg-bgw-surface font-semibold text-bgw-ink",
             )}
           >
             Structured
@@ -405,7 +405,7 @@ function RawToggle({
             onClick={() => setRawMode(true)}
             className={cx(
               "rounded-md px-2 py-0.5 transition-colors",
-              rawMode ? "bg-bgw-surface font-semibold text-bgw-ink shadow-sm" : "text-bgw-muted hover:text-bgw-ink",
+              rawMode ? "bg-bgw-surface font-semibold text-bgw-ink" : "text-bgw-muted hover:text-bgw-ink",
             )}
           >
             {label}
@@ -413,7 +413,7 @@ function RawToggle({
         </div>
       </div>
       {rawMode ? (
-        <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-xs leading-relaxed text-bgw-ink">
+        <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-caption leading-relaxed text-bgw-ink">
           {pretty}
         </pre>
       ) : (
@@ -437,13 +437,13 @@ export function ContextPanel({ model }: { model: ContextModel }) {
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <div className="flex flex-wrap items-baseline gap-2">
-          <h3 className="text-sm font-bold text-bgw-ink">Context</h3>
-          <span className="font-mono text-[11px] text-bgw-muted">
+          <h3 className="text-body font-bold text-bgw-ink">Context</h3>
+          <span className="font-mono text-caption text-bgw-muted">
             {tokensLabel(model.estimate)} estimated · {bytesLabel(model.totalBytes)} full request
           </span>
         </div>
         {model.window ? (
-          <span className="rounded border border-bgw-border bg-bgw-surface px-2 py-0.5 font-mono text-[10px] text-bgw-muted">
+          <span className="rounded border border-bgw-border bg-bgw-surface px-2 py-0.5 font-mono text-caption text-bgw-muted">
             {shareLabel(model.window.percent)} of {compact(model.window.tokens)} window
           </span>
         ) : null}
@@ -466,7 +466,7 @@ export function ContextPanel({ model }: { model: ContextModel }) {
         ))}
       </div>
 
-      <ul role="list" className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-[11px] sm:grid-cols-2">
+      <ul role="list" className="grid grid-cols-1 gap-x-4 gap-y-1.5 text-caption sm:grid-cols-2">
         {model.slices.map((slice) => (
           <li key={slice.key} className="flex items-center justify-between gap-2">
             <span className="flex min-w-0 items-center gap-2">
@@ -485,7 +485,7 @@ export function ContextPanel({ model }: { model: ContextModel }) {
         ))}
       </ul>
 
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-bgw-border pt-2.5 text-[11px]">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-bgw-border pt-2.5 text-caption">
         <span className="font-mono text-bgw-muted">
           estimate <span className="font-semibold text-bgw-ink">{tokensLabel(model.estimate)}</span>
         </span>
@@ -508,11 +508,11 @@ export function ContextPanel({ model }: { model: ContextModel }) {
       {model.toolGroups.length > 0 ? (
         <div className="flex flex-col gap-1.5 border-t border-bgw-border pt-3">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-[11px] font-semibold text-bgw-ink">Tool definitions</span>
-            <span className="font-mono text-[10px] text-bgw-muted">by estimated tokens</span>
+            <span className="text-caption font-semibold text-bgw-ink">Tool definitions</span>
+            <span className="font-mono text-caption text-bgw-muted">by estimated tokens</span>
           </div>
           <div className="overflow-hidden rounded-lg border border-bgw-border">
-            <table className="w-full border-collapse text-[11px]">
+            <table className="w-full border-collapse text-caption">
               <thead>
                 <tr className="bg-bgw-subtle text-left text-bgw-muted">
                   <th className="px-2 py-1.5 font-medium">Group</th>
@@ -589,10 +589,10 @@ function ToolGroupRow({
             <ul role="list" className="flex flex-col gap-0.5">
               {group.top.map((tool) => (
                 <li key={tool.name} className="flex items-baseline justify-between gap-2">
-                  <span className="min-w-0 break-all font-mono text-[10px] text-bgw-muted">
+                  <span className="min-w-0 break-all font-mono text-caption text-bgw-muted">
                     {tool.name}
                   </span>
-                  <span className="shrink-0 font-mono text-[10px] tabular-nums text-bgw-muted">
+                  <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
                     {tokensLabel(tool.tokens)}
                   </span>
                 </li>
@@ -615,7 +615,7 @@ function HeadersList({ headers }: { headers: Array<[string, string]> }) {
       open={open}
       onToggle={() => setOpen((value) => !value)}
     >
-      <dl className="grid gap-x-4 gap-y-1 px-3 py-2 font-mono text-[11px] sm:grid-cols-[minmax(0,14rem)_1fr]">
+      <dl className="grid gap-x-4 gap-y-1 px-3 py-2 font-mono text-caption sm:grid-cols-[minmax(0,14rem)_1fr]">
         {headers.map(([name, value]) => (
           <div key={name} className="contents">
             <dt className="min-w-0 truncate text-bgw-muted" title={name}>
@@ -633,7 +633,7 @@ function HeadersList({ headers }: { headers: Array<[string, string]> }) {
 
 function ContextUnavailable() {
   return (
-    <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-[11px] text-bgw-muted">
+    <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption text-bgw-muted">
       Context breakdown is unavailable for this capture: it predates context anatomy or the body
       could not be parsed. The structured body below is still shown.
     </p>
@@ -703,7 +703,7 @@ export function RequestPayloadPanel({
               {doc.tools.length > 0 ? <ToolList groups={doc.tools} /> : null}
               <div className="flex flex-col gap-4 rounded-xl border border-bgw-border bg-bgw-surface p-3">
                 {doc.turns.length === 0 ? (
-                  <p className="text-xs text-bgw-muted">No conversation turns could be parsed.</p>
+                  <p className="text-caption text-bgw-muted">No conversation turns could be parsed.</p>
                 ) : (
                   doc.turns.map((turn, index) => <RoleTurn key={index} turn={turn} />)
                 )}
@@ -711,10 +711,10 @@ export function RequestPayloadPanel({
             </>
           ) : (
             <div className="flex flex-col gap-2">
-              <p className="text-[11px] text-bgw-muted">
+              <p className="text-caption text-bgw-muted">
                 Body is not parseable as a known request dialect. Showing it verbatim.
               </p>
-              <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-xs leading-relaxed text-bgw-ink">
+              <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-caption leading-relaxed text-bgw-ink">
                 {body}
               </pre>
             </div>
@@ -732,7 +732,7 @@ function ResponseBody({ doc }: { doc: ResponseDoc }) {
     return (
       <div
         role="alert"
-        className="break-words rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-xs leading-relaxed text-[var(--color-neg-ink)]"
+        className="break-words rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-caption leading-relaxed text-[var(--color-neg-ink)]"
       >
         {doc.error}
       </div>
@@ -746,13 +746,13 @@ function ResponseBody({ doc }: { doc: ResponseDoc }) {
       <HeaderLine fields={meta} />
       <div className="flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-surface p-3">
         {doc.blocks.length === 0 ? (
-          <p className="text-xs text-bgw-muted">No assistant content could be parsed.</p>
+          <p className="text-caption text-bgw-muted">No assistant content could be parsed.</p>
         ) : (
           doc.blocks.map((part, index) => <PartView key={index} part={part} />)
         )}
       </div>
       {doc.usage.length > 0 ? (
-        <dl className="grid grid-cols-2 gap-2 text-[11px] sm:grid-cols-4">
+        <dl className="grid grid-cols-2 gap-2 text-caption sm:grid-cols-4">
           {doc.usage.map((field) => (
             <div
               key={field.label}
@@ -806,8 +806,8 @@ export function ResponsePayloadPanel({
   if (captured.response_body == null) {
     return (
       <div className="rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-3">
-        <p className="text-xs font-semibold text-bgw-ink">No response body was recorded</p>
-        <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+        <p className="text-caption font-semibold text-bgw-ink">No response body was recorded</p>
+        <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
           The client disconnected before it finished, or the request failed before a body was sent.
         </p>
       </div>
@@ -824,10 +824,10 @@ export function ResponsePayloadPanel({
           <ResponseBody doc={doc} />
         ) : (
           <div className="flex flex-col gap-2">
-            <p className="text-[11px] text-bgw-muted">
+            <p className="text-caption text-bgw-muted">
               Response is not parseable as a known dialect. Showing it verbatim.
             </p>
-            <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-xs leading-relaxed text-bgw-ink">
+            <pre className="max-h-[32rem] overflow-auto whitespace-pre-wrap break-words rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-caption leading-relaxed text-bgw-ink">
               {body}
             </pre>
           </div>

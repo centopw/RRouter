@@ -77,7 +77,7 @@ function WasteFindingRow({
             : "border-line bg-surface-2",
       )}
     >
-      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+      <div className="flex min-w-[min(100%,260px)] flex-1 items-start gap-2.5">
         <span
           aria-hidden
           className={cx(
@@ -181,7 +181,7 @@ export function ContextEfficiencyCard({
   };
 
   return (
-    <Card className="mb-4 min-w-0 overflow-hidden">
+    <Card className="mb-2.5 min-w-0 overflow-hidden">
       <CardHeader
         icon={<Gauge size={16} />}
         title="Context efficiency"
@@ -266,7 +266,7 @@ export function ContextEfficiencyCard({
 
             {activeFindings.length > 0 || dismissedFindings.length > 0 ? (
               <section aria-label="Context efficiency findings" className="border-t border-line pt-4">
-                <h3 className="mb-2.5 text-caption font-semibold uppercase tracking-wide text-faint">
+                <h3 className="mb-2.5 text-caption font-semibold text-faint">
                   Findings
                 </h3>
                 {activeFindings.length > 0 ? (
@@ -332,7 +332,7 @@ export function ContextEfficiencyCard({
             {sortedGroups.length > 0 ? (
               <section aria-label="Tool groups" className="border-t border-line pt-4">
                 <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                  <h3 className="text-caption font-semibold uppercase tracking-wide text-faint">
+                  <h3 className="text-caption font-semibold text-faint">
                     Tool groups
                   </h3>
                   <span className="text-caption text-faint tnum">
@@ -441,7 +441,7 @@ export function ContextEfficiencyCard({
 
             {clientRows.length > 0 ? (
               <section aria-label="Context efficiency by client" className="border-t border-line pt-4">
-                <h3 className="mb-2.5 text-caption font-semibold uppercase tracking-wide text-faint">
+                <h3 className="mb-2.5 text-caption font-semibold text-faint">
                   By client
                 </h3>
                 <div className="overflow-x-auto rounded-xl border border-line">

@@ -32,7 +32,7 @@ export function CardHeader({
             {icon}
           </span>
         ) : null}
-        <h2 className="truncate text-sm font-bold tracking-tight text-bgw-ink">{title}</h2>
+        <h2 className="truncate text-body font-bold tracking-tight text-bgw-ink">{title}</h2>
         {meta ? <span className="shrink-0 text-caption text-faint tnum">{meta}</span> : null}
       </div>
       {action}

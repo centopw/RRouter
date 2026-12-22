@@ -1,8 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createElement } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
-import { StarLink } from "../src/app/sidebar-footer.tsx";
 import {
   ACCESS_GROUP,
   isActivePath,
@@ -43,7 +40,7 @@ test("a section opens the same first accessible page from its index and its navi
   assert.equal(sectionHome("usage", true), "/usage/overview");
   assert.deepEqual(
     sectionTabs("usage", true).map((tab) => tab.to),
-    ["/usage/overview"],
+    ["/usage/overview", "/usage/context"],
   );
   assert.equal(sectionHome("settings", false), "/settings/profile");
   assert.equal(sectionHome("settings", true), "/settings/general");
@@ -242,6 +239,13 @@ test("moveSidebarItem removes a moved leaf from the source group and inserts it 
   assert.deepEqual(prefixes(resolvedIn.groups).sort(), prefixes(groups).sort());
 });
 
+test("a group saved under its former name keeps its order", () => {
+  assert.deepEqual(normalizeSidebarPrefs({ groups: { "Routing & Capabilities": ["/combos", "/quickstart"] }, hidden: [] }), {
+    groups: { [ROUTING_GROUP]: ["/combos", "/quickstart"] },
+    hidden: [],
+  });
+});
+
 test("hiding removes a leaf from the rail, lists it as hidden and restores on show", () => {
   const groups = navigationFor(true);
   const defaults = applySidebarPrefs(groups, emptySidebarPrefs());
@@ -255,7 +259,7 @@ test("hiding removes a leaf from the rail, lists it as hidden and restores on sh
   assert.ok(!prefixes(hidden.groups).includes("/usage"));
   assert.ok(!prefixes(hidden.groups).includes("/quickstart"));
   assert.deepEqual(hidden.hidden.map((leaf) => leaf.prefix), ["/usage", "/quickstart"]);
-  assert.deepEqual(hidden.hidden.map((leaf) => leaf.label), ["Usage & Activity", "Quick start"]);
+  assert.deepEqual(hidden.hidden.map((leaf) => leaf.label), ["Usage", "Quick start"]);
 
   const restored = applySidebarPrefs(groups, {
     groups: { ...prefs.groups, [SYSTEM_GROUP]: ["/usage"] },
@@ -369,15 +373,5 @@ test("Settings stays pinned outside customization and reachable from palette, RB
     assert.ok(prefixes(resolved.groups).includes(PINNED_PREFIX));
     assert.ok(!resolved.hidden.some((leaf) => leaf.prefix === PINNED_PREFIX));
     assert.ok(!prefixes(withoutPinned(resolved.groups)).includes(PINNED_PREFIX));
-  }
-});
-
-test("both sidebar rails link to the repository in a new tab", () => {
-  for (const collapsed of [true, false]) {
-    const html = renderToStaticMarkup(createElement(StarLink, { collapsed }));
-    assert.match(html, /aria-label="Star RRouter on GitHub"/);
-    assert.match(html, /href="https:\/\/github\.com\/centopw\/RRouter"/);
-    assert.match(html, /target="_blank"/);
-    assert.match(html, /rel="noopener noreferrer"/);
   }
 });

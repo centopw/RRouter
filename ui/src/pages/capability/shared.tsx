@@ -77,7 +77,7 @@ export function CapabilityPage({ capability, title, endpoint, eligibilityNote }:
             />
             <KpiTile
               label="Endpoint"
-              value={<span className="font-mono text-[15px]">{endpoint}</span>}
+              value={<span className="font-mono text-body">{endpoint}</span>}
               tone="neutral"
               detail="Wire format"
             />

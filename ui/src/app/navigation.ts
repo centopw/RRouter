@@ -8,7 +8,8 @@ type Destination = { to: string; label: string; adminOnly?: boolean };
 
 const SECTIONS = {
   usage: [
-    { to: "/usage/overview", label: "Usage & Activity" },
+    { to: "/usage/overview", label: "Overview" },
+    { to: "/usage/context", label: "Context" },
   ],
   playground: [
     { to: "/playground/chat", label: "Chat", adminOnly: true },
@@ -45,7 +46,7 @@ type NavLeaf = Destination & { icon: Icon; section?: Section };
 type NavGroup = { label: string; icon?: Icon; leaves: NavLeaf[] };
 
 export const WORKSPACE_GROUP = "Workspace";
-export const ROUTING_GROUP = "Routing & Capabilities";
+export const ROUTING_GROUP = "Routing";
 export const ACCESS_GROUP = "Access";
 export const SYSTEM_GROUP = "System";
 export const DOMAIN_GROUPS = [WORKSPACE_GROUP, ROUTING_GROUP, ACCESS_GROUP, SYSTEM_GROUP] as const;
@@ -56,7 +57,7 @@ const GROUPS: NavGroup[] = [
     leaves: [
       { to: "/providers", label: "Providers", icon: Plugs },
       { to: "/models", label: "Models", icon: SquaresFour },
-      { to: "/usage", label: "Usage & Activity", icon: ChartLineUp, section: "usage" },
+      { to: "/usage", label: "Usage", icon: ChartLineUp, section: "usage" },
       { to: "/access/keys", label: "API keys", icon: Key, adminOnly: true },
     ],
   },

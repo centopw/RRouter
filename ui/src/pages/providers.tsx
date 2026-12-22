@@ -279,6 +279,13 @@ export default function Providers() {
   useEffect(() => {
     const requested = params.get("add");
     if (!requested || requested === "custom") return;
+    if (requested === "new") {
+      if (isAdmin) setAdding(true);
+      const next = new URLSearchParams(params);
+      next.delete("add");
+      setParams(next, { replace: true });
+      return;
+    }
     if (!providers.data || !oauth.isSuccess) return;
     const found = providers.data.find((provider) => provider.id === requested);
     const signedIn =

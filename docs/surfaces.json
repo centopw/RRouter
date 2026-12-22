@@ -33,6 +33,7 @@
     "docs/decisions/0105-model-scoped-access-cooldowns.md",
     "docs/decisions/0107-gateway-module-layers.md",
     "docs/decisions/0108-context-mode-recovery.md",
+    "docs/decisions/0109-provider-site-icons.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -249,7 +250,7 @@
         "combos/new",
         "models",
         "routing/aliases",
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "DELETE",
@@ -263,7 +264,8 @@
         "crates/rrouter-gateway/src/routes/routing/compression.rs"
       ],
       "pages": [
-        "compression"
+        "compression",
+        "usage/overview"
       ],
       "verbs": [
         "GET"
@@ -342,7 +344,7 @@
         "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "GET"
@@ -354,7 +356,7 @@
         "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "PUT"
@@ -366,7 +368,7 @@
         "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "GET"
@@ -378,7 +380,7 @@
         "crates/rrouter-gateway/src/routes/operations/doctor.rs"
       ],
       "pages": [
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "POST"
@@ -757,6 +759,7 @@
         "routing/presets",
         "settings/runtime",
         "setup",
+        "usage/context",
         "usage/overview"
       ],
       "verbs": [
@@ -1025,7 +1028,7 @@
         "settings/general",
         "settings/runtime",
         "settings/security",
-        "usage/overview"
+        "usage/context"
       ],
       "verbs": [
         "GET",
@@ -1697,6 +1700,7 @@
   "pages": {
     "access/audit": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -1760,6 +1764,7 @@
       "route": "access/audit",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -1824,6 +1829,7 @@
     },
     "access/keys": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -1942,6 +1948,7 @@
         "docs/screenshots/keys.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2024,6 +2031,7 @@
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
         "ui/src/pages/free-mode/egress.test.ts",
+        "ui/tests/appearance.test.ts",
         "ui/tests/audit.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/onboarding.spec.ts",
@@ -2038,6 +2046,7 @@
     },
     "access/teams": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2147,6 +2156,7 @@
         "docs/screenshots/teams.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2229,6 +2239,7 @@
     },
     "access/users": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2314,6 +2325,7 @@
       "route": "access/users",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2376,6 +2388,7 @@
     },
     "capability/embeddings": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2461,6 +2474,7 @@
       "route": "capability/embeddings",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2548,6 +2562,7 @@
     },
     "capability/rerank": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2633,6 +2648,7 @@
       "route": "capability/rerank",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2720,6 +2736,7 @@
     },
     "capability/search": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2805,6 +2822,7 @@
       "route": "capability/search",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2886,7 +2904,6 @@
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",
-        "ui/tests/browser/readme-video.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
         "ui/tests/doctor-model.test.ts",
         "ui/tests/global-search.test.ts",
@@ -2899,6 +2916,7 @@
     },
     "combos": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2990,6 +3008,7 @@
       "route": "combos",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3060,6 +3079,7 @@
     },
     "combos/edit/:name": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3154,6 +3174,7 @@
       "route": "combos/edit/:name",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3231,6 +3252,7 @@
     },
     "combos/new": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3325,6 +3347,7 @@
       "route": "combos/new",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3402,6 +3425,7 @@
     },
     "compression": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3480,6 +3504,7 @@
       "route": "compression",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3555,6 +3580,7 @@
     },
     "forgot": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3613,6 +3639,7 @@
       "route": "forgot",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3667,6 +3694,7 @@
     },
     "invite/:token": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3731,6 +3759,7 @@
       "route": "invite/:token",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3791,6 +3820,7 @@
     },
     "models": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -4002,6 +4032,7 @@
         "docs/screenshots/models.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4133,11 +4164,13 @@
         "ui/tests/navigation.test.ts",
         "ui/tests/onboarding.test.ts",
         "ui/tests/provider-currency.test.ts",
-        "ui/tests/usage-board.test.ts"
+        "ui/tests/usage-board.test.ts",
+        "ui/tests/usage-tiles.test.ts"
       ]
     },
     "playground/chat": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4252,6 +4285,7 @@
       "route": "playground/chat",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4343,6 +4377,7 @@
     },
     "playground/evals": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4453,6 +4488,7 @@
         "docs/screenshots/evals.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4526,6 +4562,7 @@
     },
     "playground/templates": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4612,6 +4649,7 @@
       "route": "playground/templates",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4676,6 +4714,7 @@
     },
     "providers": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -4768,6 +4807,7 @@
         "docs/decisions/0001-no-prepaid-credits.md",
         "docs/decisions/0104-strip-claude-sampling.md",
         "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0109-provider-site-icons.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -4836,6 +4876,7 @@
         "docs/screenshots/providers.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4955,11 +4996,13 @@
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts",
         "ui/tests/provider-currency.test.ts",
-        "ui/tests/usage-board.test.ts"
+        "ui/tests/usage-board.test.ts",
+        "ui/tests/usage-tiles.test.ts"
       ]
     },
     "quickstart": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5050,6 +5093,7 @@
       "route": "quickstart",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5135,6 +5179,7 @@
     },
     "register": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5199,6 +5244,7 @@
       "route": "register",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5257,6 +5303,7 @@
     },
     "routing/aliases": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -5352,6 +5399,7 @@
       "route": "routing/aliases",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5431,6 +5479,7 @@
     },
     "routing/free-mode": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5479,7 +5528,7 @@
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/api.ts": 2,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 2,
         "ui/src/lib/free-mode.ts": 2,
@@ -5527,6 +5576,7 @@
       "route": "routing/free-mode",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5609,6 +5659,7 @@
     },
     "routing/presets": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -5723,6 +5774,7 @@
       "route": "routing/presets",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5807,6 +5859,7 @@
     },
     "routing/topology": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -5895,6 +5948,7 @@
       "route": "routing/topology",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5976,6 +6030,7 @@
     },
     "settings/appearance": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6019,7 +6074,8 @@
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/appearance.tsx": 1,
-        "ui/src/lib/cx.ts": 1
+        "ui/src/lib/cx.ts": 1,
+        "ui/src/lib/view-transition.ts": 2
       },
       "docs": [],
       "endpoints": [],
@@ -6029,6 +6085,7 @@
       "route": "settings/appearance",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6072,16 +6129,17 @@
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/appearance.tsx",
-        "ui/src/lib/cx.ts"
+        "ui/src/lib/cx.ts",
+        "ui/src/lib/view-transition.ts"
       ],
       "tests": [
-        "ui/tests/appearance.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
     "settings/general": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6143,6 +6201,7 @@
       "route": "settings/general",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6209,6 +6268,7 @@
     },
     "settings/profile": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6276,6 +6336,7 @@
       "route": "settings/profile",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6335,6 +6396,7 @@
     },
     "settings/runtime": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -6413,6 +6475,7 @@
       "route": "settings/runtime",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6494,6 +6557,7 @@
     },
     "settings/security": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6567,6 +6631,7 @@
       "route": "settings/security",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6638,6 +6703,7 @@
     },
     "settings/sessions": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6709,6 +6775,7 @@
       "route": "settings/sessions",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6771,6 +6838,7 @@
     },
     "setup": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6883,6 +6951,7 @@
       "route": "setup",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6978,6 +7047,7 @@
     },
     "setup/admin": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7045,6 +7115,7 @@
       "route": "setup/admin",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7104,6 +7175,7 @@
     },
     "sign-in": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7174,6 +7246,7 @@
       "route": "sign-in",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7236,6 +7309,7 @@
     },
     "sign-in/token": {
       "components": {
+        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -7298,6 +7372,7 @@
       "route": "sign-in/token",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7356,6 +7431,7 @@
     },
     "system/health": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7437,6 +7513,7 @@
       "route": "system/health",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7522,6 +7599,7 @@
     },
     "system/logs": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7586,6 +7664,7 @@
       "route": "system/logs",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7643,6 +7722,7 @@
     },
     "system/webhooks": {
       "components": {
+        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7736,6 +7816,7 @@
         "docs/screenshots/webhooks.png"
       ],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7800,16 +7881,17 @@
         "ui/tests/navigation.test.ts"
       ]
     },
-    "usage/overview": {
+    "usage/context": {
       "components": {
-        "ui/src/components/atoms/Badge.tsx": 4,
+        "ui/src/app/section-tabs.ts": 3,
+        "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
-        "ui/src/components/atoms/Checkbox.tsx": 4,
+        "ui/src/components/atoms/Checkbox.tsx": 2,
         "ui/src/components/atoms/CopyButton.tsx": 2,
         "ui/src/components/atoms/CopyChip.tsx": 2,
         "ui/src/components/atoms/CopyIconButton.tsx": 2,
         "ui/src/components/atoms/Divider.tsx": 2,
-        "ui/src/components/atoms/Dot.tsx": 4,
+        "ui/src/components/atoms/Dot.tsx": 2,
         "ui/src/components/atoms/FilterChip.tsx": 2,
         "ui/src/components/atoms/Grid.tsx": 2,
         "ui/src/components/atoms/Heading.tsx": 2,
@@ -7829,12 +7911,8 @@
         "ui/src/components/atoms/layout.ts": 2,
         "ui/src/components/atoms/typography.ts": 2,
         "ui/src/components/atoms/useCopy.ts": 2,
-        "ui/src/components/capture-viewer.tsx": 4,
-        "ui/src/components/hover-preview.tsx": 3,
-        "ui/src/components/live-stamp.tsx": 1,
-        "ui/src/components/model-select.tsx": 4,
         "ui/src/components/molecules/AlertBanner.tsx": 2,
-        "ui/src/components/molecules/Card.tsx": 3,
+        "ui/src/components/molecules/Card.tsx": 2,
         "ui/src/components/molecules/CardFooter.tsx": 2,
         "ui/src/components/molecules/CardHeader.tsx": 2,
         "ui/src/components/molecules/ConfirmDialog.tsx": 2,
@@ -7842,102 +7920,45 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
-        "ui/src/components/molecules/HealthBadge.tsx": 3,
-        "ui/src/components/molecules/KpiTile.tsx": 2,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
-        "ui/src/components/payload-inspector.tsx": 4,
-        "ui/src/components/provider-brands.ts": 4,
-        "ui/src/components/provider-icon.tsx": 3,
-        "ui/src/components/query-content.tsx": 1,
-        "ui/src/components/request-inspector-drawer.tsx": 3,
-        "ui/src/components/table.tsx": 3,
         "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
-        "ui/src/lib/activity.ts": 1,
-        "ui/src/lib/api.ts": 2,
+        "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
         "ui/src/lib/free-mode.ts": 2,
-        "ui/src/lib/http.ts": 3,
-        "ui/src/lib/model-ref.ts": 2,
+        "ui/src/lib/http.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/lib/refusal.ts": 3,
-        "ui/src/lib/url-state.ts": 1,
-        "ui/src/pages/activity/request-log.tsx": 2,
         "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/provider-labels.ts": 4,
-        "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/settings/gateway-settings.ts": 2,
-        "ui/src/pages/usage/aggregate.ts": 1,
-        "ui/src/pages/usage/board-model.ts": 1,
-        "ui/src/pages/usage/chart-geometry.ts": 4,
         "ui/src/pages/usage/context-doctor-card.tsx": 1,
         "ui/src/pages/usage/context-efficiency-card.tsx": 1,
         "ui/src/pages/usage/context-waste-model.ts": 2,
-        "ui/src/pages/usage/doctor-model.ts": 2,
-        "ui/src/pages/usage/limit-chart.tsx": 3,
-        "ui/src/pages/usage/limits.tsx": 2,
-        "ui/src/pages/usage/overview-charts.tsx": 1,
-        "ui/src/pages/usage/overview-model.ts": 1,
-        "ui/src/pages/usage/overview-panels.tsx": 1,
-        "ui/src/pages/usage/pace.ts": 3,
-        "ui/src/pages/usage/provider-badge.tsx": 2,
-        "ui/src/pages/usage/quota.tsx": 1,
-        "ui/src/pages/usage/request-log-card.tsx": 1,
-        "ui/src/pages/usage/summary-query.ts": 1,
-        "ui/src/pages/usage/table.tsx": 1,
-        "ui/src/pages/usage/unrouted-model.ts": 1,
-        "ui/src/pages/usage/unrouted.tsx": 1
+        "ui/src/pages/usage/doctor-model.ts": 2
       },
       "docs": [
-        "docs/API.md",
         "docs/COMBOS.md",
-        "docs/COMPRESSION.md",
-        "docs/DEPLOY.md",
-        "docs/FREE_MODE.md",
         "docs/MODEL_PRESETS.md",
         "docs/OBSERVABILITY.md",
-        "docs/ROADMAP.md",
-        "docs/ROUTING.md",
-        "docs/decisions/0100-request-anatomy.md",
-        "docs/decisions/0103-context-doctor.md",
-        "docs/redesign/DESIGN.md"
+        "docs/ROUTING.md"
       ],
       "endpoints": [
         "/api/combos",
-        "/api/connections",
         "/api/doctor",
         "/api/doctor/findings/*",
         "/api/doctor/preview",
         "/api/doctor/run",
-        "/api/keys",
-        "/api/models",
-        "/api/models/providers",
-        "/api/usage",
-        "/api/usage/*",
-        "/api/usage/*/capture",
-        "/api/usage/series"
+        "/api/models"
       ],
       "hooks": {
-        "useAccountQuotas": [
-          "ui/src/pages/usage.tsx"
-        ],
-        "useAccountSubscriptions": [
-          "ui/src/pages/usage.tsx"
-        ],
-        "useAccountUsageHistory": [
-          "ui/src/pages/usage/limits.tsx"
-        ],
         "useCombos": [
           "ui/src/pages/usage/context-doctor-card.tsx"
-        ],
-        "useConnections": [
-          "ui/src/pages/usage.tsx"
         ],
         "useContextWaste": [
           "ui/src/pages/usage/context-efficiency-card.tsx"
@@ -7952,44 +7973,21 @@
           "ui/src/pages/usage/context-doctor-card.tsx"
         ],
         "useIsAdmin": [
-          "ui/src/pages/usage.tsx"
-        ],
-        "useKeys": [
-          "ui/src/pages/usage/request-log-card.tsx"
-        ],
-        "useModelProviders": [
-          "ui/src/pages/usage.tsx"
+          "ui/src/pages/usage/context.tsx"
         ],
         "useModels": [
           "ui/src/pages/usage/context-doctor-card.tsx"
         ],
-        "useReducedMotion": [
-          "ui/src/components/model-select.tsx"
-        ],
-        "useRequestCapture": [
-          "ui/src/components/capture-viewer.tsx"
-        ],
         "useRunDoctor": [
           "ui/src/pages/usage/context-doctor-card.tsx"
-        ],
-        "useUrlFilterState": [
-          "ui/src/pages/usage.tsx"
-        ],
-        "useUsage": [
-          "ui/src/pages/usage/request-log-card.tsx"
-        ],
-        "useUsageByModel": [
-          "ui/src/pages/usage.tsx"
-        ],
-        "useUsageDetail": [
-          "ui/src/components/request-inspector-drawer.tsx"
         ]
       },
-      "nav": "Usage & Activity",
-      "page": "ui/src/pages/usage.tsx",
-      "route": "usage/overview",
+      "nav": "Context",
+      "page": "ui/src/pages/usage/context.tsx",
+      "route": "usage/context",
       "screenshots": [],
       "shared": [
+        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -8017,9 +8015,271 @@
         "ui/src/components/atoms/layout.ts",
         "ui/src/components/atoms/typography.ts",
         "ui/src/components/atoms/useCopy.ts",
+        "ui/src/components/molecules/AlertBanner.tsx",
+        "ui/src/components/molecules/Card.tsx",
+        "ui/src/components/molecules/CardFooter.tsx",
+        "ui/src/components/molecules/CardHeader.tsx",
+        "ui/src/components/molecules/ConfirmDialog.tsx",
+        "ui/src/components/molecules/Disclosure.tsx",
+        "ui/src/components/molecules/EmptyState.tsx",
+        "ui/src/components/molecules/ErrorNote.tsx",
+        "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/Modal.tsx",
+        "ui/src/components/molecules/PageHeader.tsx",
+        "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/toast.tsx",
+        "ui/src/components/ui.tsx",
+        "ui/src/components/use-dialog-focus.ts",
+        "ui/src/lib/api.ts",
+        "ui/src/lib/auth.ts",
+        "ui/src/lib/cx.ts",
+        "ui/src/lib/format.ts",
+        "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode.ts",
+        "ui/src/lib/http.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-doctor-card.tsx",
+        "ui/src/pages/usage/context-efficiency-card.tsx",
+        "ui/src/pages/usage/context-waste-model.ts",
+        "ui/src/pages/usage/doctor-model.ts"
+      ],
+      "tests": [
+        "crates/rrouter-gateway/tests/integration/auth/mod.rs",
+        "crates/rrouter-gateway/tests/integration/context/doctor.rs",
+        "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/listing.rs",
+        "crates/rrouter-gateway/tests/integration/models/mod.rs",
+        "crates/rrouter-gateway/tests/integration/models/names.rs",
+        "crates/rrouter-gateway/tests/integration/routing/combos.rs",
+        "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/proxy.rs",
+        "scripts/combo_smoke.py",
+        "scripts/model_presets_smoke.py",
+        "ui/src/pages/models/models.test.ts",
+        "ui/tests/anatomy-model.test.ts",
+        "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/readme-video.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
+        "ui/tests/compression.test.ts",
+        "ui/tests/context-waste-model.test.ts",
+        "ui/tests/doctor-model.test.ts",
+        "ui/tests/http.test.ts",
+        "ui/tests/model-probe.test.ts",
+        "ui/tests/model-ref.test.ts",
+        "ui/tests/navigation.test.ts"
+      ]
+    },
+    "usage/overview": {
+      "components": {
+        "ui/src/app/section-tabs.ts": 3,
+        "ui/src/components/atoms/Badge.tsx": 4,
+        "ui/src/components/atoms/Button.tsx": 2,
+        "ui/src/components/atoms/Checkbox.tsx": 4,
+        "ui/src/components/atoms/CopyButton.tsx": 2,
+        "ui/src/components/atoms/CopyChip.tsx": 2,
+        "ui/src/components/atoms/CopyIconButton.tsx": 2,
+        "ui/src/components/atoms/Divider.tsx": 2,
+        "ui/src/components/atoms/Dot.tsx": 4,
+        "ui/src/components/atoms/FilterChip.tsx": 2,
+        "ui/src/components/atoms/Grid.tsx": 2,
+        "ui/src/components/atoms/Heading.tsx": 2,
+        "ui/src/components/atoms/IconButton.tsx": 2,
+        "ui/src/components/atoms/Inline.tsx": 2,
+        "ui/src/components/atoms/Input.tsx": 2,
+        "ui/src/components/atoms/Meter.tsx": 2,
+        "ui/src/components/atoms/SectionLabel.tsx": 2,
+        "ui/src/components/atoms/Segmented.tsx": 2,
+        "ui/src/components/atoms/Select.tsx": 2,
+        "ui/src/components/atoms/Stack.tsx": 2,
+        "ui/src/components/atoms/StatusPill.tsx": 2,
+        "ui/src/components/atoms/TabStrip.tsx": 2,
+        "ui/src/components/atoms/Text.tsx": 2,
+        "ui/src/components/atoms/Textarea.tsx": 2,
+        "ui/src/components/atoms/Toggle.tsx": 2,
+        "ui/src/components/atoms/layout.ts": 2,
+        "ui/src/components/atoms/typography.ts": 2,
+        "ui/src/components/atoms/useCopy.ts": 2,
+        "ui/src/components/brand-mark.tsx": 2,
+        "ui/src/components/capture-viewer.tsx": 4,
+        "ui/src/components/charts.tsx": 1,
+        "ui/src/components/hover-preview.tsx": 3,
+        "ui/src/components/model-select.tsx": 4,
+        "ui/src/components/molecules/AlertBanner.tsx": 2,
+        "ui/src/components/molecules/Card.tsx": 2,
+        "ui/src/components/molecules/CardFooter.tsx": 2,
+        "ui/src/components/molecules/CardHeader.tsx": 2,
+        "ui/src/components/molecules/ConfirmDialog.tsx": 2,
+        "ui/src/components/molecules/Disclosure.tsx": 2,
+        "ui/src/components/molecules/EmptyState.tsx": 2,
+        "ui/src/components/molecules/ErrorNote.tsx": 2,
+        "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/HealthBadge.tsx": 3,
+        "ui/src/components/molecules/Modal.tsx": 2,
+        "ui/src/components/molecules/PageHeader.tsx": 2,
+        "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/molecules/Tile.tsx": 1,
+        "ui/src/components/payload-inspector.tsx": 4,
+        "ui/src/components/provider-brands.ts": 4,
+        "ui/src/components/provider-icon.tsx": 3,
+        "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/request-inspector-drawer.tsx": 3,
+        "ui/src/components/table.tsx": 3,
+        "ui/src/components/toast.tsx": 3,
+        "ui/src/components/ui.tsx": 1,
+        "ui/src/components/use-dialog-focus.ts": 3,
+        "ui/src/lib/activity.ts": 1,
+        "ui/src/lib/api.ts": 2,
+        "ui/src/lib/auth.ts": 2,
+        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/format.ts": 1,
+        "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode.ts": 2,
+        "ui/src/lib/http.ts": 3,
+        "ui/src/lib/model-ref.ts": 2,
+        "ui/src/lib/queries.ts": 1,
+        "ui/src/lib/refusal.ts": 3,
+        "ui/src/lib/url-state.ts": 1,
+        "ui/src/pages/activity/request-log.tsx": 2,
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
+        "ui/src/pages/providers/types.ts": 2,
+        "ui/src/pages/usage/aggregate.ts": 1,
+        "ui/src/pages/usage/board-model.ts": 1,
+        "ui/src/pages/usage/capacity-hero.tsx": 1,
+        "ui/src/pages/usage/capacity.ts": 2,
+        "ui/src/pages/usage/chart-geometry.ts": 4,
+        "ui/src/pages/usage/flow-model.ts": 2,
+        "ui/src/pages/usage/limit-chart.tsx": 3,
+        "ui/src/pages/usage/limits.tsx": 2,
+        "ui/src/pages/usage/overview-model.ts": 1,
+        "ui/src/pages/usage/overview-panels.tsx": 1,
+        "ui/src/pages/usage/pace.ts": 3,
+        "ui/src/pages/usage/provider-badge.tsx": 2,
+        "ui/src/pages/usage/quota.tsx": 1,
+        "ui/src/pages/usage/request-flow.tsx": 2,
+        "ui/src/pages/usage/request-log-card.tsx": 1,
+        "ui/src/pages/usage/summary-query.ts": 1,
+        "ui/src/pages/usage/table.tsx": 1,
+        "ui/src/pages/usage/tiles.tsx": 1,
+        "ui/src/pages/usage/unrouted-model.ts": 1,
+        "ui/src/pages/usage/unrouted.tsx": 1,
+        "ui/src/pages/usage/use-capacity.ts": 1
+      },
+      "docs": [
+        "docs/API.md",
+        "docs/COMPRESSION.md",
+        "docs/DEPLOY.md",
+        "docs/FREE_MODE.md",
+        "docs/MODEL_PRESETS.md",
+        "docs/OBSERVABILITY.md",
+        "docs/ROADMAP.md",
+        "docs/ROUTING.md",
+        "docs/decisions/0100-request-anatomy.md",
+        "docs/decisions/0102-context-analytics-without-capture.md",
+        "docs/decisions/0103-context-doctor.md",
+        "docs/redesign/DESIGN.md"
+      ],
+      "endpoints": [
+        "/api/compression/stats",
+        "/api/connections",
+        "/api/keys",
+        "/api/models",
+        "/api/models/providers",
+        "/api/usage",
+        "/api/usage/*",
+        "/api/usage/*/capture",
+        "/api/usage/series"
+      ],
+      "hooks": {
+        "useAccountQuotas": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useAccountSubscriptions": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useAccountUsageHistory": [
+          "ui/src/pages/usage/limits.tsx"
+        ],
+        "useCompressionStats": [
+          "ui/src/pages/usage/tiles.tsx"
+        ],
+        "useConnections": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useIsAdmin": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useKeys": [
+          "ui/src/pages/usage/request-log-card.tsx"
+        ],
+        "useModelProviders": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useModels": [
+          "ui/src/pages/usage/request-log-card.tsx"
+        ],
+        "useReducedMotion": [
+          "ui/src/components/model-select.tsx"
+        ],
+        "useRequestCapture": [
+          "ui/src/components/capture-viewer.tsx"
+        ],
+        "useUrlFilterState": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useUsage": [
+          "ui/src/pages/usage/request-log-card.tsx"
+        ],
+        "useUsageByModel": [
+          "ui/src/pages/usage.tsx"
+        ],
+        "useUsageDetail": [
+          "ui/src/components/request-inspector-drawer.tsx"
+        ],
+        "useUsageSeries": [
+          "ui/src/pages/usage/tiles.tsx"
+        ]
+      },
+      "nav": "Overview",
+      "page": "ui/src/pages/usage.tsx",
+      "route": "usage/overview",
+      "screenshots": [],
+      "shared": [
+        "ui/src/app/section-tabs.ts",
+        "ui/src/components/atoms/Badge.tsx",
+        "ui/src/components/atoms/Button.tsx",
+        "ui/src/components/atoms/Checkbox.tsx",
+        "ui/src/components/atoms/CopyButton.tsx",
+        "ui/src/components/atoms/CopyChip.tsx",
+        "ui/src/components/atoms/CopyIconButton.tsx",
+        "ui/src/components/atoms/Divider.tsx",
+        "ui/src/components/atoms/Dot.tsx",
+        "ui/src/components/atoms/FilterChip.tsx",
+        "ui/src/components/atoms/Grid.tsx",
+        "ui/src/components/atoms/Heading.tsx",
+        "ui/src/components/atoms/IconButton.tsx",
+        "ui/src/components/atoms/Inline.tsx",
+        "ui/src/components/atoms/Input.tsx",
+        "ui/src/components/atoms/Meter.tsx",
+        "ui/src/components/atoms/SectionLabel.tsx",
+        "ui/src/components/atoms/Segmented.tsx",
+        "ui/src/components/atoms/Select.tsx",
+        "ui/src/components/atoms/Stack.tsx",
+        "ui/src/components/atoms/StatusPill.tsx",
+        "ui/src/components/atoms/TabStrip.tsx",
+        "ui/src/components/atoms/Text.tsx",
+        "ui/src/components/atoms/Textarea.tsx",
+        "ui/src/components/atoms/Toggle.tsx",
+        "ui/src/components/atoms/layout.ts",
+        "ui/src/components/atoms/typography.ts",
+        "ui/src/components/atoms/useCopy.ts",
+        "ui/src/components/brand-mark.tsx",
         "ui/src/components/capture-viewer.tsx",
+        "ui/src/components/charts.tsx",
         "ui/src/components/hover-preview.tsx",
-        "ui/src/components/live-stamp.tsx",
         "ui/src/components/model-select.tsx",
         "ui/src/components/molecules/AlertBanner.tsx",
         "ui/src/components/molecules/Card.tsx",
@@ -8031,10 +8291,10 @@
         "ui/src/components/molecules/ErrorNote.tsx",
         "ui/src/components/molecules/Field.tsx",
         "ui/src/components/molecules/HealthBadge.tsx",
-        "ui/src/components/molecules/KpiTile.tsx",
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/molecules/Tile.tsx",
         "ui/src/components/payload-inspector.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
@@ -8061,35 +8321,35 @@
         "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/types.ts",
-        "ui/src/pages/settings/gateway-settings.ts",
         "ui/src/pages/usage/aggregate.ts",
         "ui/src/pages/usage/board-model.ts",
+        "ui/src/pages/usage/capacity-hero.tsx",
+        "ui/src/pages/usage/capacity.ts",
         "ui/src/pages/usage/chart-geometry.ts",
-        "ui/src/pages/usage/context-doctor-card.tsx",
-        "ui/src/pages/usage/context-efficiency-card.tsx",
-        "ui/src/pages/usage/context-waste-model.ts",
-        "ui/src/pages/usage/doctor-model.ts",
+        "ui/src/pages/usage/flow-model.ts",
         "ui/src/pages/usage/limit-chart.tsx",
         "ui/src/pages/usage/limits.tsx",
-        "ui/src/pages/usage/overview-charts.tsx",
         "ui/src/pages/usage/overview-model.ts",
         "ui/src/pages/usage/overview-panels.tsx",
         "ui/src/pages/usage/pace.ts",
         "ui/src/pages/usage/provider-badge.tsx",
         "ui/src/pages/usage/quota.tsx",
+        "ui/src/pages/usage/request-flow.tsx",
         "ui/src/pages/usage/request-log-card.tsx",
         "ui/src/pages/usage/summary-query.ts",
         "ui/src/pages/usage/table.tsx",
+        "ui/src/pages/usage/tiles.tsx",
         "ui/src/pages/usage/unrouted-model.ts",
-        "ui/src/pages/usage/unrouted.tsx"
+        "ui/src/pages/usage/unrouted.tsx",
+        "ui/src/pages/usage/use-capacity.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/keys.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
+        "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
         "crates/rrouter-gateway/tests/integration/egress/egress_proxy.rs",
-        "crates/rrouter-gateway/tests/integration/models/combos.rs",
         "crates/rrouter-gateway/tests/integration/models/connections.rs",
         "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/legacy.rs",
@@ -8108,7 +8368,6 @@
         "crates/rrouter-gateway/tests/proxy.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "scripts/backup_restore_smoke.py",
-        "scripts/combo_smoke.py",
         "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
@@ -8131,7 +8390,8 @@
         "ui/tests/pace.test.ts",
         "ui/tests/payload-model.test.ts",
         "ui/tests/replay.test.ts",
-        "ui/tests/usage-board.test.ts"
+        "ui/tests/usage-board.test.ts",
+        "ui/tests/usage-tiles.test.ts"
       ]
     }
   },
@@ -8462,7 +8722,8 @@
     "ui/tests/replay.test.ts",
     "ui/tests/request-inspector.test.ts",
     "ui/tests/system-logs.test.ts",
-    "ui/tests/usage-board.test.ts"
+    "ui/tests/usage-board.test.ts",
+    "ui/tests/usage-tiles.test.ts"
   ],
   "unused_endpoints": [
     "/api/accounts/quotas",

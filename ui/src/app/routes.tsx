@@ -27,6 +27,7 @@ const Models = page(() => import("../pages/models"));
 const Presets = page(() => import("../pages/presets"));
 const Playground = page(() => import("../pages/playground"));
 const Usage = page(() => import("../pages/usage"));
+const UsageContext = page(() => import("../pages/usage/context"));
 const SettingsGeneral = page(() => import("../pages/settings/general"));
 const SettingsAppearance = page(() => import("../pages/settings/appearance"));
 const SettingsRuntime = page(() => import("../pages/settings/runtime"));
@@ -106,6 +107,7 @@ export const router = createBrowserRouter(
               children: [
                 { index: true, element: <TabHome surface="usage" /> },
                 { path: "overview", element: <Usage /> },
+                { path: "context", element: <UsageContext /> },
                 { path: "requests", element: <Legacy to="/usage/overview" /> },
               ],
             },

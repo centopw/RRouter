@@ -203,7 +203,7 @@ export function TargetPicker({
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
         className={cx(
-          "flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-xs font-semibold transition-colors",
+          "flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-caption font-semibold transition-colors",
           open
             ? "border-bgw-primary bg-bgw-surface text-bgw-ink"
             : "border-bgw-border bg-bgw-surface text-bgw-ink hover:border-bgw-strong",
@@ -254,10 +254,10 @@ export function TargetPicker({
                     )}
                   />
                   <span className="min-w-0">
-                    <span className="block text-xs font-semibold text-bgw-ink">
+                    <span className="block text-caption font-semibold text-bgw-ink">
                       {entry.title}
                     </span>
-                    <span className="block text-[11px] leading-snug text-bgw-muted">
+                    <span className="block text-caption leading-snug text-bgw-muted">
                       {entry.subtitle}
                     </span>
                   </span>
@@ -279,13 +279,13 @@ export function TargetPicker({
               placeholder={`Filter ${CATEGORIES.find((c) => c.id === category)?.title.toLowerCase() ?? "targets"}…`}
               aria-label="Filter targets"
               disabled={disabled}
-              className="w-full rounded-lg border border-bgw-border bg-bgw-elevated/50 py-1.5 pl-8 pr-3 text-xs text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
+              className="w-full rounded-lg border border-bgw-border bg-bgw-elevated/50 py-1.5 pl-8 pr-3 text-caption text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
             />
           </div>
 
           <div className="max-h-48 overflow-y-auto rounded-lg border border-bgw-border bg-bgw-surface">
             {options.length === 0 ? (
-              <p className="px-3 py-5 text-center text-xs text-bgw-muted">
+              <p className="px-3 py-5 text-center text-caption text-bgw-muted">
                 No matching targets in this category.
               </p>
             ) : (
@@ -301,29 +301,29 @@ export function TargetPicker({
                         aria-pressed={picked}
                         onClick={() => onSelect(option.ref)}
                         className={cx(
-                          "flex w-full items-center gap-2 px-3 py-2 text-left text-xs transition-colors",
+                          "flex w-full items-center gap-2 px-3 py-2 text-left text-caption transition-colors",
                           picked ? "bg-bgw-primary-soft/50" : "hover:bg-bgw-elevated",
                         )}
                       >
                         {mode === "multi" && picked ? (
-                          <span className="shrink-0 rounded bg-bgw-primary px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-on-primary">
+                          <span className="shrink-0 rounded bg-bgw-primary px-1.5 py-0.5 font-mono text-caption font-semibold text-bgw-on-primary">
                             #{slot + 1}
                           </span>
                         ) : null}
                         <span className="min-w-0 flex-1">
                           <span
-                            className="block truncate font-mono text-xs text-bgw-ink"
+                            className="block truncate font-mono text-caption text-bgw-ink"
                             title={option.ref}
                           >
                             {option.ref}
                           </span>
-                          <span className="block truncate text-[11px] text-bgw-muted">
+                          <span className="block truncate text-caption text-bgw-muted">
                             {option.subtitle}
                           </span>
                         </span>
                         <span
                           className={cx(
-                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-caption",
                             option.badge === "free-tier"
                               ? "bg-bgw-sage-soft text-bgw-sage"
                               : "bg-bgw-subtle text-bgw-muted",

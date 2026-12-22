@@ -142,7 +142,7 @@ export function LimitChart({
             {ticks.map((tick) => (
               <g key={tick}>
                 {tick !== 100 ? (
-                  <line x1={PAD.left} x2={right} y1={y(tick)} y2={y(tick)} className="stroke-[var(--color-rule)]" />
+                  <line x1={PAD.left} x2={right} y1={y(tick)} y2={y(tick)} className="stroke-surface-3" />
                 ) : null}
                 <text
                   x={PAD.left - 6}

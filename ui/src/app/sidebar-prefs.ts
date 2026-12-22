@@ -9,6 +9,8 @@ import {
 
 export const SIDEBAR_PREFS_KEY = "rrouter:sidebar-prefs";
 
+const RENAMED_GROUPS: Record<string, string> = { "Routing & Capabilities": ROUTING_GROUP };
+
 export const PINNED_PREFIX = "/settings";
 
 export type SidebarPrefs = {
@@ -60,7 +62,7 @@ export function normalizeSidebarPrefs(value: unknown): SidebarPrefs {
     const groups: Record<string, string[]> = {};
     for (const [label, list] of Object.entries(record.groups as Record<string, unknown>)) {
       const cleaned = editable(prefixList(list));
-      if (cleaned.length > 0) groups[label] = cleaned;
+      if (cleaned.length > 0) groups[RENAMED_GROUPS[label] ?? label] = cleaned;
     }
     return { groups, hidden };
   }

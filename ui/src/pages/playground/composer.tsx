@@ -222,7 +222,7 @@ export function Composer({
                 <button
                   type="button"
                   aria-label="System prompt and request parameters"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1 text-xs font-medium text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1 text-caption font-medium text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
                 >
                   <SlidersHorizontal size={13} aria-hidden />
                   + System prompt
@@ -440,7 +440,7 @@ export function Composer({
                 onClick={onAbortStream}
                 aria-label="stop generating"
                 title="Stop"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3.5 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
+                className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3.5 py-1.5 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
               >
                 <Square size={11} weight="fill" aria-hidden />
                 Stop
@@ -452,7 +452,7 @@ export function Composer({
                 disabled={!canSend}
                 title={canSend ? "Send (⌘↵)" : (sendBlocker ?? undefined)}
                 aria-label="send message"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <PaperPlaneRight size={14} weight="fill" aria-hidden />
                 Run prompt

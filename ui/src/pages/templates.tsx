@@ -76,8 +76,8 @@ function StarterTemplates({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-bgw-ink">Starter templates</h2>
-          <p className="mt-0.5 text-xs text-bgw-muted">
+          <h2 className="text-body font-bold text-bgw-ink">Starter templates</h2>
+          <p className="mt-0.5 text-caption text-bgw-muted">
             Practical system prompts with {`{{variable}}`} slots. Add one as-is, edit a copy, or
             open it in the Playground.
           </p>
@@ -106,13 +106,13 @@ function StarterTemplates({
               </div>
 
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-bgw-ink">{starter.name}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                <h3 className="text-body font-bold text-bgw-ink">{starter.name}</h3>
+                <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
                   {starter.description}
                 </p>
               </div>
 
-              <pre className="max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-[11px] leading-relaxed text-bgw-muted">
+              <pre className="max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-caption leading-relaxed text-bgw-muted">
                 {starter.body}
               </pre>
 

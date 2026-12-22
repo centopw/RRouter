@@ -260,7 +260,7 @@ export function SpendProgressBar({
 }) {
   const pct = Math.min(100, Math.max(0, share));
   return (
-    <span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-[var(--color-rule)]">
+    <span className="mt-1.5 block h-1 w-full overflow-hidden rounded-full bg-surface-3">
       <span
         className="block h-full rounded-full"
         style={{

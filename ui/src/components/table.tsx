@@ -38,28 +38,12 @@ export type Pagination = {
 
 const DEFAULT_SIZES = [10, 25, 50, 100];
 const AUTO_PAGE_SIZE = 25;
-const ROW_HEIGHT = {
-  compact: "h-[var(--comp-table-row-height-compact)]",
-  comfortable: "h-[var(--comp-table-row-height-comfortable)]",
-} as const;
+const ROW_HEIGHT = "h-[var(--comp-table-row-height)]";
+const HEADER_CELL_PAD = "px-4 py-2.5 text-small";
+const BODY_CELL_PAD = "px-4 py-2.5 text-body";
 const SKELETON_ROWS = 5;
 const SKELETON_WIDTHS = ["w-32", "w-24", "w-40", "w-20", "w-28"];
 const STICKY_SHADOW = "shadow-[var(--shadow-sticky-col)]";
-
-function useDocumentDensity(): "compact" | "comfortable" {
-  const read = (): "compact" | "comfortable" =>
-    document.documentElement.dataset.density === "compact" ? "compact" : "comfortable";
-  const [density, setDensity] = useState<"compact" | "comfortable">(read);
-  useEffect(() => {
-    const observer = new MutationObserver(() => setDensity(read()));
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-density"],
-    });
-    return () => observer.disconnect();
-  }, []);
-  return density;
-}
 
 function compareSortValues(a: unknown, b: unknown): number {
   const aEmpty = a === null || a === undefined || a === "";
@@ -120,7 +104,6 @@ export function DataTable<T>({
   rowHeaderKey,
   stickyRight,
   tableLayout,
-  density,
   sort,
   onSort,
   sortValue,
@@ -144,7 +127,6 @@ export function DataTable<T>({
   rowHeaderKey?: string;
   stickyRight?: string;
   tableLayout?: "auto" | "fixed";
-  density?: "compact" | "comfortable";
   sort?: DataTableSort | null;
   onSort?: (next: DataTableSort | null) => void;
   sortValue?: (row: T, columnKey: string) => string | number | boolean | null | undefined;
@@ -155,11 +137,6 @@ export function DataTable<T>({
   bulkActions?: ReactNode | ((selectedKeys: string[], clear: () => void) => ReactNode);
   onRowClick?: (row: T) => void;
 }) {
-  const docDensity = useDocumentDensity();
-  const effectiveDensity = density ?? docDensity;
-  const rowHeight = ROW_HEIGHT[effectiveDensity];
-  const headerCellPad = effectiveDensity === "compact" ? "px-3 py-1.5 text-caption" : "px-4 py-2.5 text-small";
-  const bodyCellPad = effectiveDensity === "compact" ? "px-3 py-1.5 text-small" : "px-4 py-2.5 text-body";
 
   const sortControlled = sort !== undefined || onSort !== undefined;
   const [autoSort, setAutoSort] = useState<DataTableSort | null>(null);
@@ -257,7 +234,7 @@ export function DataTable<T>({
                     scope="col"
                     className={cx(
                       "w-10 border-b border-line bg-surface",
-                      headerCellPad,
+                      HEADER_CELL_PAD,
                       stickyHeader && "sticky top-0 z-20",
                     )}
                   >
@@ -270,8 +247,8 @@ export function DataTable<T>({
                     scope="col"
                     style={column.width ? { width: column.width } : undefined}
                     className={cx(
-                      "border-b border-line bg-surface font-semibold text-muted",
-                      headerCellPad,
+                      "border-b border-line bg-surface text-left font-medium text-muted",
+                      HEADER_CELL_PAD,
                       column.align === "right" && "text-right tnum",
                       stickyHeader && "sticky top-0 z-20",
                       column.key === stickyRight &&
@@ -290,9 +267,9 @@ export function DataTable<T>({
             </thead>
             <tbody>
               {Array.from({ length: SKELETON_ROWS }, (_, rowIdx) => (
-                <tr key={rowIdx} aria-hidden="true" className={rowHeight}>
+                <tr key={rowIdx} aria-hidden="true" className={ROW_HEIGHT}>
                   {selectable ? (
-                    <td className={cx("w-10 border-b border-[var(--color-rule)] align-middle", bodyCellPad)}>
+                    <td className={cx("w-10 border-b border-[var(--color-rule)] align-middle", BODY_CELL_PAD)}>
                       <div className="h-4 w-4 animate-pulse rounded-[3px] bg-surface-3" />
                     </td>
                   ) : null}
@@ -309,7 +286,7 @@ export function DataTable<T>({
                         style={column.width ? { width: column.width } : undefined}
                         className={cx(
                           "border-b border-[var(--color-rule)] align-middle",
-                          bodyCellPad,
+                          BODY_CELL_PAD,
                           column.align === "right" && "text-right tnum",
                           column.key === stickyRight &&
                             cx("sticky right-0 z-10 border-l border-line bg-surface", STICKY_SHADOW),
@@ -415,7 +392,7 @@ export function DataTable<T>({
                   scope="col"
                   className={cx(
                     "w-10 border-b border-line bg-surface",
-                    headerCellPad,
+                    HEADER_CELL_PAD,
                     stickyHeader && "sticky top-0 z-20",
                   )}
                 >
@@ -443,8 +420,8 @@ export function DataTable<T>({
                     aria-sort={ariaSort}
                     style={column.width ? { width: column.width } : undefined}
                     className={cx(
-                      "border-b border-line bg-surface font-semibold text-muted",
-                      headerCellPad,
+                      "border-b border-line bg-surface text-left font-medium text-muted",
+                      HEADER_CELL_PAD,
                       column.align === "right" && "text-right tnum",
                       stickyHeader && "sticky top-0 z-20",
                       column.key === stickyRight &&
@@ -511,13 +488,13 @@ export function DataTable<T>({
                         }
                       : undefined
                   }
-                  className={cx("group", rowHeight, onRowClick && "cursor-pointer")}
+                  className={cx("group", ROW_HEIGHT, onRowClick && "cursor-pointer")}
                 >
                   {selectable ? (
                     <td
                       className={cx(
                         "w-10 border-b border-[var(--color-rule)] align-middle",
-                        bodyCellPad,
+                        BODY_CELL_PAD,
                         isHighlighted
                           ? "bg-[var(--color-selected)]"
                           : "bg-surface group-hover:bg-[var(--color-row-hover)]",
@@ -545,7 +522,7 @@ export function DataTable<T>({
                         : "group-hover:bg-[var(--color-row-hover)]";
                     const shared = cx(
                       "border-b border-[var(--color-rule)] align-middle text-fg",
-                      bodyCellPad,
+                      BODY_CELL_PAD,
                       column.align === "right" && "text-right tnum",
                       column.key === stickyRight &&
                         cx("sticky right-0 z-10 border-l border-line", STICKY_SHADOW),

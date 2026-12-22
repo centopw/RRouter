@@ -35,25 +35,25 @@ export function RecentRequestsCard({
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
         <div className="flex items-center gap-2.5">
           <Lightning size={16} aria-hidden className="text-bgw-primary" />
-          <h2 className="text-sm font-bold text-bgw-ink">Recent Requests</h2>
-          <span className="text-xs text-bgw-muted">Latest {rows.length || 0} in range</span>
+          <h2 className="text-body font-bold text-bgw-ink">Recent Requests</h2>
+          <span className="text-caption text-bgw-muted">Latest {rows.length || 0} in range</span>
         </div>
-        <span className="rounded-lg bg-bgw-subtle px-2.5 py-1 font-mono text-xs tabular-nums text-bgw-ink">
+        <span className="rounded-lg bg-bgw-subtle px-2.5 py-1 font-mono text-caption tabular-nums text-bgw-ink">
           Failures {rows.filter((row) => row.status >= 400 || row.error !== null).length}
         </span>
       </div>
 
       {loading && rows.length === 0 ? (
-        <p className="px-5 py-8 text-center text-xs text-bgw-muted">Loading recent requests…</p>
+        <p className="px-5 py-8 text-center text-caption text-bgw-muted">Loading recent requests…</p>
       ) : rows.length === 0 ? (
-        <p className="px-5 py-8 text-center text-xs text-bgw-muted">
+        <p className="px-5 py-8 text-center text-caption text-bgw-muted">
           No requests in the last {rangeLabel}.
         </p>
       ) : (
         <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-left text-xs">
+          <table className="w-full border-collapse text-left text-caption">
             <thead>
-              <tr className="border-b border-bgw-border bg-bgw-elevated font-mono text-[11px] uppercase tracking-wider text-bgw-muted">
+              <tr className="border-b border-bgw-border bg-bgw-elevated text-caption text-bgw-muted">
                 {COLUMNS.map((label) => (
                   <th key={label} scope="col" className="px-4 py-2.5 font-medium first:pl-5 last:pr-5">
                     {label}

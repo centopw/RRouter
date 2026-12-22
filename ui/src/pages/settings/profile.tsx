@@ -50,11 +50,11 @@ export default function ProfileSettings() {
         <section className="rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
           <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
             <div>
-              <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+              <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                 <UserCircle size={14} weight="bold" className="text-bgw-primary" />
                 Identity
               </h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 Shown in the sidebar and next to everything you do.
               </p>
             </div>
@@ -66,12 +66,12 @@ export default function ProfileSettings() {
               <div className="flex items-center gap-3">
                 <span
                   aria-hidden="true"
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bgw-primary-soft text-base font-bold text-bgw-primary"
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-bgw-primary-soft text-body font-bold text-bgw-primary"
                 >
                   {user.name.trim().slice(0, 1).toUpperCase() || "?"}
                 </span>
                 <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-bgw-ink">{user.name}</p>
+                  <p className="truncate text-body font-semibold text-bgw-ink">{user.name}</p>
                   <p className="truncate text-caption text-bgw-muted">{user.email}</p>
                 </div>
               </div>
@@ -109,11 +109,11 @@ export default function ProfileSettings() {
 
         <section className="flex flex-col justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
           <div>
-            <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+            <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
               <Devices size={14} weight="bold" className="text-bgw-primary" />
               Signed-in devices
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+            <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
               {sessions.length === 0
                 ? "No active sessions reported yet."
                 : `${sessions.length} active ${sessions.length === 1 ? "session" : "sessions"}. Each stores the address and user agent that created it.`}
@@ -121,7 +121,7 @@ export default function ProfileSettings() {
           </div>
           <Link
             to="/settings/sessions"
-            className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-subtle"
+            className="inline-flex w-fit items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-caption font-semibold text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-subtle"
           >
             Review and revoke
             <ArrowRight size={13} weight="bold" />

@@ -81,8 +81,8 @@ export function RoutePreview({
       )}
     >
       <div>
-        <h3 className="text-sm font-semibold text-bgw-ink">Live route preview</h3>
-        <p className="mt-0.5 text-xs text-bgw-muted">
+        <h3 className="text-body font-semibold text-bgw-ink">Live route preview</h3>
+        <p className="mt-0.5 text-caption text-bgw-muted">
           Resolved multi-hop trace from Explain route
         </p>
       </div>
@@ -90,7 +90,7 @@ export function RoutePreview({
       <div className="flex items-center justify-between gap-3 rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2">
         <label
           htmlFor="route-preview-default-group"
-          className="shrink-0 text-xs font-medium text-bgw-muted"
+          className="shrink-0 text-caption font-medium text-bgw-muted"
         >
           Default group
         </label>
@@ -99,7 +99,7 @@ export function RoutePreview({
           aria-label="Default group"
           value={defaultGroup}
           onChange={(event) => setDefaultGroup(event.target.value)}
-          className="min-w-0 max-w-[65%] truncate bg-transparent text-right font-mono text-xs font-medium text-bgw-ink focus:outline-none"
+          className="min-w-0 max-w-[65%] truncate bg-transparent text-right font-mono text-caption font-medium text-bgw-ink focus:outline-none"
         >
           <option value="">None (direct)</option>
           {groups.map((group) => (
@@ -111,7 +111,7 @@ export function RoutePreview({
       </div>
 
       {cleanTargets.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-surface/60 px-4 py-8 text-center text-xs text-bgw-muted">
+        <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-surface/60 px-4 py-8 text-center text-caption text-bgw-muted">
           {emptyMessage}
         </div>
       ) : (
@@ -144,12 +144,12 @@ export function RoutePreview({
                 {!isLast ? (
                   <span
                     aria-hidden
-                    className="pointer-events-none absolute left-[11px] top-6 bottom-[-14px] w-px bg-bgw-border"
+                    className="pointer-events-none absolute left-[11px] top-6 bottom-[-14px] w-px bg-surface-3"
                   />
                 ) : null}
                 <span
                   className={cx(
-                    "relative z-10 mt-2.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-[11px] font-semibold",
+                    "relative z-10 mt-2.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full font-mono text-caption font-semibold",
                     isFree
                       ? "bg-bgw-sage-soft text-bgw-sage"
                       : index === 0
@@ -163,36 +163,36 @@ export function RoutePreview({
                 <div className="min-w-0 flex-1 rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 shadow-[0_1px_2px_rgba(0,0,0,0.03)]">
                   <div className="flex items-center justify-between gap-2">
                     <span
-                      className="min-w-0 truncate font-mono text-xs font-medium text-bgw-ink"
+                      className="min-w-0 truncate font-mono text-caption font-medium text-bgw-ink"
                       title={target}
                     >
                       {target}
                     </span>
                     {query?.isLoading ? (
-                      <span className="shrink-0 font-mono text-[10px] text-bgw-muted">
+                      <span className="shrink-0 font-mono text-caption text-bgw-muted">
                         Resolving…
                       </span>
                     ) : query?.isError ? (
-                      <span className="shrink-0 rounded bg-[var(--color-neg-tint)] px-1.5 py-0.5 font-mono text-[10px] font-semibold text-[var(--color-neg-ink)]">
+                      <span className="shrink-0 rounded bg-[var(--color-neg-tint)] px-1.5 py-0.5 font-mono text-caption font-semibold text-[var(--color-neg-ink)]">
                         error
                       </span>
                     ) : isFree ? (
-                      <span className="shrink-0 rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-sage">
+                      <span className="shrink-0 rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-sage">
                         free-tier
                       </span>
                     ) : expanded ? (
-                      <span className="shrink-0 text-[11px] font-medium text-bgw-muted">
+                      <span className="shrink-0 text-caption font-medium text-bgw-muted">
                         Expanded
                       </span>
                     ) : hopPriorities[0] !== null && hopPriorities[0] !== undefined ? (
-                      <span className="shrink-0 rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-bgw-muted">
+                      <span className="shrink-0 rounded bg-bgw-subtle px-2 py-0.5 font-mono text-caption font-medium text-bgw-muted">
                         Priority {hopPriorities[0]}
                       </span>
                     ) : null}
                   </div>
 
                   {query?.isError ? (
-                    <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-[var(--color-neg-tint)] px-2.5 py-1.5 text-[11px] text-[var(--color-neg-ink)]">
+                    <div className="mt-2 flex items-start gap-1.5 rounded-lg bg-[var(--color-neg-tint)] px-2.5 py-1.5 text-caption text-[var(--color-neg-ink)]">
                       <WarningCircle size={13} aria-hidden className="mt-0.5 shrink-0" />
                       <span className="min-w-0 break-words">{errorMessage(query.error)}</span>
                     </div>
@@ -205,7 +205,7 @@ export function RoutePreview({
                           {routeSteps.map((step, stepIndex) => (
                             <span
                               key={`${step.kind}-${stepIndex}`}
-                              className="rounded bg-bgw-elevated px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted"
+                              className="rounded bg-bgw-elevated px-1.5 py-0.5 font-mono text-caption text-bgw-muted"
                               title={step.summary}
                             >
                               {step.summary}
@@ -215,7 +215,7 @@ export function RoutePreview({
                       ) : null}
 
                       {candidates.length === 0 ? (
-                        <span className="text-[11px] text-bgw-muted">
+                        <span className="text-caption text-bgw-muted">
                           No active upstream candidates matched.
                         </span>
                       ) : (
@@ -229,17 +229,17 @@ export function RoutePreview({
                               className="flex items-center justify-between gap-2"
                             >
                               <span
-                                className="min-w-0 truncate font-mono text-[11px] text-bgw-ink"
+                                className="min-w-0 truncate font-mono text-caption text-bgw-ink"
                                 title={`${ref} (${candidate.connection_id})`}
                               >
                                 {ref}
                               </span>
                               {candidateFree ? (
-                                <span className="shrink-0 rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-sage">
+                                <span className="shrink-0 rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-sage">
                                   free-tier
                                 </span>
                               ) : (
-                                <span className="shrink-0 rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] font-medium text-bgw-muted">
+                                <span className="shrink-0 rounded bg-bgw-subtle px-2 py-0.5 font-mono text-caption font-medium text-bgw-muted">
                                   Priority {priority ?? candidateIndex + 1}
                                 </span>
                               )}

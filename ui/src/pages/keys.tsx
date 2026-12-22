@@ -25,8 +25,8 @@ function CopyPill({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
       <div className="min-w-0">
-        <div className="text-[11px] font-medium text-bgw-muted">{label}</div>
-        <div className="mt-0.5 truncate font-mono text-xs text-bgw-ink" title={value}>
+        <div className="text-caption font-medium text-bgw-muted">{label}</div>
+        <div className="mt-0.5 truncate font-mono text-caption text-bgw-ink" title={value}>
           {value}
         </div>
       </div>
@@ -38,7 +38,7 @@ function CopyPill({ label, value }: { label: string; value: string }) {
         className="shrink-0 rounded-lg p-1.5 text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
       >
         {done ? (
-          <span className="text-[11px] font-semibold text-bgw-sage">Copied</span>
+          <span className="text-caption font-semibold text-bgw-sage">Copied</span>
         ) : (
           <svg width="14" height="14" viewBox="0 0 256 256" aria-hidden="true" fill="currentColor">
             <path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z" />
@@ -56,7 +56,7 @@ function StatusPill({ row }: { row: KeyResult }) {
   const { label } = statusOf(row);
   if (label === "active") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-[11px] text-bgw-sage">
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption text-bgw-sage">
         <span className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
         active
       </span>
@@ -64,14 +64,14 @@ function StatusPill({ row }: { row: KeyResult }) {
   }
   if (label === "expired") {
     return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-[11px] text-bgw-amber">
+      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-caption text-bgw-amber">
         <span className="h-1.5 w-1.5 rounded-full bg-bgw-amber" />
         expired
       </span>
     );
   }
   return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-muted">
+    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted">
       <span className="h-1.5 w-1.5 rounded-full bg-bgw-strong" />
       disabled
     </span>
@@ -82,7 +82,7 @@ function Chip({ children, title }: { children: string; title?: string }) {
   return (
     <span
       title={title}
-      className="inline-flex min-w-0 max-w-full truncate rounded-md border border-bgw-border bg-bgw-elevated px-1.5 py-0.5 text-[10px] font-mono text-bgw-muted"
+      className="inline-flex min-w-0 max-w-full truncate rounded-md border border-bgw-border bg-bgw-elevated px-1.5 py-0.5 text-caption font-mono text-bgw-muted"
     >
       {children}
     </span>
@@ -161,7 +161,7 @@ export default function Keys() {
 
   const emptyState = (
     <div className="flex flex-col items-center gap-2 px-5 py-10 text-center">
-      <span className="text-xs text-bgw-muted">
+      <span className="text-caption text-bgw-muted">
         {query.trim()
           ? `No keys match “${query.trim()}”.`
           : statusFilter === "active"
@@ -210,7 +210,7 @@ export default function Keys() {
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-2xl font-bold tracking-tight text-bgw-ink">API keys</h1>
-            <p className="mt-0.5 text-xs text-bgw-muted">
+            <p className="mt-0.5 text-caption text-bgw-muted">
               Clients authenticate against <code className="font-mono">/v1</code>. Keys are stored
               as SHA-256 hashes; the plaintext is shown once.
             </p>
@@ -224,15 +224,15 @@ export default function Keys() {
         <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-bgw-ink">Connection details</h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h2 className="text-body font-bold text-bgw-ink">Connection details</h2>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 OpenAI-compatible clients use <code className="font-mono">/v1</code>; Anthropic
                 clients append <code className="font-mono">/v1/messages</code>.
               </p>
             </div>
             <Link
               to="/quickstart"
-              className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-bgw-primary hover:underline"
+              className="inline-flex shrink-0 items-center gap-1 text-caption font-semibold text-bgw-primary hover:underline"
             >
               Quick start
               <ArrowUpRightIcon size={12} aria-hidden />
@@ -250,12 +250,12 @@ export default function Keys() {
             <div className="flex flex-wrap items-start justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
               <div>
                 <div className="flex items-center gap-2">
-                  <h2 className="text-sm font-bold text-bgw-ink">Keys</h2>
-                  <span className="rounded-md bg-bgw-subtle px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-bgw-muted">
+                  <h2 className="text-body font-bold text-bgw-ink">Keys</h2>
+                  <span className="rounded-md bg-bgw-subtle px-1.5 py-0.5 font-mono text-caption tabular-nums text-bgw-muted">
                     {filtering ? `${visibleRows.length}/${allRows.length}` : allRows.length}
                   </span>
                 </div>
-                <div className="mt-0.5 text-[11px] text-bgw-muted">
+                <div className="mt-0.5 text-caption text-bgw-muted">
                   {activeCount} active · {configured} operator {configured === 1 ? "key" : "keys"}
                 </div>
               </div>
@@ -272,10 +272,10 @@ export default function Keys() {
                     onChange={(e) => setQuery(e.target.value)}
                     placeholder="Search keys…"
                     aria-label="Search keys"
-                    className="h-7 w-44 rounded-lg border border-bgw-border bg-bgw-elevated pl-7 pr-2.5 text-xs text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
+                    className="h-7 w-44 rounded-lg border border-bgw-border bg-bgw-elevated pl-7 pr-2.5 text-caption text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
                   />
                 </div>
-                <div className="inline-flex items-center gap-0.5 rounded-lg border border-bgw-border bg-bgw-subtle p-1 text-xs font-medium">
+                <div className="inline-flex items-center gap-0.5 rounded-lg border border-bgw-border bg-bgw-subtle p-1 text-caption font-medium">
                   {FILTERS.map((filter) => {
                     const on = statusFilter === filter.id;
                     return (
@@ -321,7 +321,7 @@ export default function Keys() {
                               setEditing(row);
                             }}
                             aria-label={`Open settings for ${label}`}
-                            className="min-w-0 truncate rounded-sm text-left text-sm font-bold text-bgw-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                            className="min-w-0 truncate rounded-sm text-left text-body font-bold text-bgw-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                           >
                             {row.name ?? (
                               <span className="font-normal text-bgw-muted">unnamed</span>
@@ -339,7 +339,7 @@ export default function Keys() {
                             </Chip>
                           ) : null}
                         </div>
-                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-[11px] text-bgw-muted">
+                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-caption text-bgw-muted">
                           <span title={`key id ${row.id}`}>{row.id.slice(0, 8)}••••</span>
                           <span aria-hidden>·</span>
                           <span className="tnum" title={`created ${when(row.created_at)}`}>
@@ -360,7 +360,7 @@ export default function Keys() {
                         <SpendCell row={row} />
                       </div>
 
-                      <div className="hidden w-[92px] shrink-0 text-right font-mono text-[11px] tabular-nums text-bgw-muted sm:block">
+                      <div className="hidden w-[92px] shrink-0 text-right font-mono text-caption tabular-nums text-bgw-muted sm:block">
                         {row.last_used_at ? when(row.last_used_at) : "never"}
                       </div>
 
@@ -398,7 +398,7 @@ export default function Keys() {
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-bgw-border px-5 py-3 text-[11px] text-bgw-muted">
+            <div className="flex flex-wrap items-center gap-2 border-t border-bgw-border px-5 py-3 text-caption text-bgw-muted">
               <span className="ml-auto flex flex-wrap items-center gap-1.5">
                 {system.isPending ? (
                   <span role="status">checking enforcement…</span>

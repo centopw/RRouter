@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { cx } from "../lib/cx";
 import { PROVIDER_BRANDS } from "./provider-brands";
 
 export const ENDPOINT_GLYPH_PATH =
@@ -16,9 +17,10 @@ export type ProviderIconProps = {
   provider: string;
   size?: number;
   className?: string;
+  mono?: boolean;
 };
 
-export function ProviderIcon({ provider, size = 18, className }: ProviderIconProps) {
+export function ProviderIcon({ provider, size = 18, className, mono = false }: ProviderIconProps) {
   const brand = PROVIDER_BRANDS[provider];
   const [failedProvider, setFailedProvider] = useState<string | null>(null);
 
@@ -44,11 +46,23 @@ export function ProviderIcon({ provider, size = 18, className }: ProviderIconPro
       width={size}
       height={size}
       viewBox="0 0 24 24"
-      fill={brand ? (brand.cssColor ?? brand.color) : "var(--color-muted)"}
+      fill={mono ? "currentColor" : brand ? (brand.cssColor ?? brand.color) : "var(--color-muted)"}
       fillRule={brand ? "evenodd" : undefined}
       style={{ flexShrink: 0, display: "block" }}
     >
       <path d={brand?.path ?? ENDPOINT_GLYPH_PATH} />
     </svg>
+  );
+}
+
+export function ProviderLogo({ provider, size = 38, className }: { provider: string; size?: number; className?: string }) {
+  const brand = PROVIDER_BRANDS[provider];
+  return (
+    <span
+      className={cx("grid shrink-0 place-items-center overflow-hidden rounded-xl text-tile-ink", !brand && "bg-surface-2", className)}
+      style={{ width: size, height: size, backgroundColor: brand ? `var(--tile-${brand.tile})` : undefined }}
+    >
+      <ProviderIcon provider={provider} size={Math.round(size * (brand ? 0.53 : 0.63))} mono={Boolean(brand)} className="rounded-md" />
+    </span>
   );
 }

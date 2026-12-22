@@ -454,7 +454,7 @@ export function AddProviderFlow({
                   >
                     {tab.label}
                     <span
-                      className={`rounded-full px-1.5 py-0.5 text-[10px] tnum ${
+                      className={`rounded-full px-1.5 py-0.5 text-caption tnum ${
                         active
                           ? "bg-bgw-primary text-bgw-on-primary"
                           : "bg-bgw-subtle text-bgw-muted"
@@ -792,7 +792,7 @@ function ProviderCard({
           )}
         </span>
         <span className="mt-1 flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 rounded-full border border-bgw-border px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-bgw-muted">
+          <span className="shrink-0 rounded-full border border-bgw-border px-1.5 py-0.5 text-caption font-medium text-bgw-muted">
             {auth}
           </span>
           <span className="truncate text-caption text-bgw-muted">{meta}</span>

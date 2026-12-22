@@ -78,7 +78,7 @@ function ToolLogo({ id, size = "md" }: { id: Recipe["id"]; size?: "md" | "lg" })
         </svg>
       ) : (
         <span
-          className={cx("font-black leading-none tracking-tight", size === "lg" ? "text-lg" : "text-sm")}
+          className={cx("font-black leading-none tracking-tight", size === "lg" ? "text-lg" : "text-body")}
           style={{ color: brand.color }}
         >
           {brand.letter}
@@ -95,7 +95,7 @@ function InlineCode({ text }: { text: string }) {
         part.startsWith("`") && part.endsWith("`") ? (
           <code
             key={index}
-            className="rounded-[var(--radius-xs)] bg-bgw-subtle px-1 py-0.5 font-mono text-[11px] text-bgw-ink"
+            className="rounded-[var(--radius-xs)] bg-bgw-subtle px-1 py-0.5 font-mono text-caption text-bgw-ink"
           >
             {part.slice(1, -1)}
           </code>
@@ -122,7 +122,7 @@ function CategoryPill({
       aria-pressed={on}
       onClick={onClick}
       className={cx(
-        "inline-flex h-8 items-center rounded-full border px-3 text-[11px] font-semibold transition-colors",
+        "inline-flex h-8 items-center rounded-full border px-3 text-caption font-semibold transition-colors",
         on
           ? "border-bgw-primary bg-bgw-primary text-bgw-on-primary"
           : "border-bgw-border bg-bgw-elevated text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
@@ -140,7 +140,7 @@ function CodeCopy({ value }: { value: string }) {
     <button
       type="button"
       onClick={() => copy(value)}
-      className="inline-flex h-7 shrink-0 items-center rounded-lg bg-bgw-primary px-2.5 text-[11px] font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+      className="inline-flex h-7 shrink-0 items-center rounded-lg bg-bgw-primary px-2.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
     >
       {done ? "Copied" : "Copy"}
       <span role="status" aria-live="polite" className="sr-only">
@@ -186,13 +186,13 @@ function ToolCard({
       <div className="min-w-0">
         <div
           className={cx(
-            "truncate text-[13px] font-bold",
+            "truncate text-caption font-bold",
             active ? "text-bgw-primary" : "text-bgw-ink",
           )}
         >
           {recipe.name}
         </div>
-        <div className="truncate text-[10px] text-bgw-muted" title={recipe.summary}>
+        <div className="truncate text-caption text-bgw-muted" title={recipe.summary}>
           {recipe.summary}
         </div>
       </div>
@@ -286,8 +286,8 @@ export default function QuickStart() {
       <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
         <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-4 xl:col-span-5">
           <div className="flex items-center justify-between gap-2">
-            <h2 className="text-sm font-bold text-bgw-ink">Choose your tool</h2>
-            <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+            <h2 className="text-body font-bold text-bgw-ink">Choose your tool</h2>
+            <span className="font-mono text-caption tabular-nums text-bgw-muted">
               {RECIPES.length} tools
             </span>
           </div>
@@ -357,7 +357,7 @@ export default function QuickStart() {
                     {guide.tested ? "Verified" : "unverified"}
                   </Badge>
                 </div>
-                <p id={wireHintId} className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                <p id={wireHintId} className="mt-1 text-caption leading-relaxed text-bgw-muted">
                   {guide.description}
                 </p>
               </div>
@@ -388,35 +388,35 @@ export default function QuickStart() {
 
           <div className="mt-4 grid grid-cols-1 items-end gap-3 border-y border-bgw-border bg-bgw-elevated px-5 py-4 sm:grid-cols-2">
             <div className="min-w-0">
-              <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted">
+              <span className="mb-1.5 block text-caption text-bgw-muted">
                 {baseLabel}
               </span>
               <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface pl-3 pr-1.5">
-                <span className="min-w-0 truncate font-mono text-xs text-bgw-ink" title={baseUrl}>
+                <span className="min-w-0 truncate font-mono text-caption text-bgw-ink" title={baseUrl}>
                   {baseUrl}
                 </span>
-                <CopyButton value={baseUrl} label="Copy" className="h-7 shrink-0 px-2 text-[11px]" />
+                <CopyButton value={baseUrl} label="Copy" className="h-7 shrink-0 px-2 text-caption" />
               </div>
             </div>
 
             <div className="min-w-0">
-              <span className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted">
+              <span className="mb-1.5 block text-caption text-bgw-muted">
                 Model
               </span>
               {models.isError ? (
                 <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface px-3">
-                  <span className="truncate text-xs text-bgw-muted">Models unavailable</span>
+                  <span className="truncate text-caption text-bgw-muted">Models unavailable</span>
                   <Button
                     variant="quiet"
                     size="sm"
                     onClick={() => void models.refetch()}
-                    className="h-7 shrink-0 px-2 text-[11px]"
+                    className="h-7 shrink-0 px-2 text-caption"
                   >
                     Retry
                   </Button>
                 </div>
               ) : models.isLoading ? (
-                <div className="flex h-10 items-center rounded-xl border border-bgw-border bg-bgw-surface px-3 text-xs text-bgw-muted">
+                <div className="flex h-10 items-center rounded-xl border border-bgw-border bg-bgw-surface px-3 text-caption text-bgw-muted">
                   Loading models…
                 </div>
               ) : availableModels.length ? (
@@ -438,13 +438,13 @@ export default function QuickStart() {
                 </Select>
               ) : (
                 <div className="flex h-10 min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-surface px-3">
-                  <span className="truncate text-xs text-bgw-muted">No enabled model</span>
+                  <span className="truncate text-caption text-bgw-muted">No enabled model</span>
                   {isAdmin ? (
-                    <Link to="/models" className="shrink-0 text-[11px] font-semibold text-bgw-primary underline">
+                    <Link to="/models" className="shrink-0 text-caption font-semibold text-bgw-primary underline">
                       Enable one
                     </Link>
                   ) : (
-                    <span className="shrink-0 text-[11px] text-bgw-muted">ask an admin</span>
+                    <span className="shrink-0 text-caption text-bgw-muted">ask an admin</span>
                   )}
                 </div>
               )}
@@ -453,7 +453,7 @@ export default function QuickStart() {
             <div className="min-w-0 sm:col-span-2">
               <label
                 htmlFor="quickstart-key"
-                className="mb-1.5 block font-mono text-[10px] uppercase tracking-wider text-bgw-muted"
+                className="mb-1.5 block text-caption text-bgw-muted"
               >
                 Gateway API key
               </label>
@@ -469,20 +469,20 @@ export default function QuickStart() {
                     setApiKey(event.target.value);
                     setMinted(null);
                   }}
-                  className="h-full min-w-0 flex-1 bg-transparent font-mono text-xs text-bgw-ink placeholder:text-bgw-strong focus:outline-none"
+                  className="h-full min-w-0 flex-1 bg-transparent font-mono text-caption text-bgw-ink placeholder:text-bgw-strong focus:outline-none"
                 />
                 {minted === apiKey && minted ? (
-                  <span className="shrink-0 text-[10px] font-semibold text-bgw-amber">shown once</span>
+                  <span className="shrink-0 text-caption font-semibold text-bgw-amber">shown once</span>
                 ) : null}
                 {apiKey.trim() ? (
-                  <CopyButton value={apiKey.trim()} label="Copy key" className="h-7 shrink-0 px-2 text-[11px]" />
+                  <CopyButton value={apiKey.trim()} label="Copy key" className="h-7 shrink-0 px-2 text-caption" />
                 ) : null}
                 {isAdmin ? (
                   <Button
                     variant="secondary"
                     size="sm"
                     onClick={() => setCreatingKey(true)}
-                    className="h-7 shrink-0 px-2 text-[11px]"
+                    className="h-7 shrink-0 px-2 text-caption"
                   >
                     + Mint key
                   </Button>
@@ -498,24 +498,24 @@ export default function QuickStart() {
                   {content.file ? (
                     <>
                       <code
-                        className="min-w-0 truncate rounded bg-white/10 px-1.5 py-0.5 font-mono text-[10px] text-[#E7E5E4]"
+                        className="min-w-0 truncate rounded bg-white/10 px-1.5 py-0.5 font-mono text-caption text-[#E7E5E4]"
                         title={path}
                       >
                         {path}
                       </code>
-                      <span className="shrink-0 font-mono text-[10px] uppercase tracking-wide text-[#A8A29E]">
+                      <span className="shrink-0 text-caption text-[#A8A29E]">
                         {content.lang}
                       </span>
                     </>
                   ) : (
-                    <span className="font-mono text-[10px] font-semibold uppercase tracking-wide text-[#A8A29E]">
+                    <span className=" text-caption font-semibold text-[#A8A29E]">
                       {content.lang}
                     </span>
                   )}
                 </div>
                 <CodeCopy value={code} />
               </div>
-              <pre className="overflow-x-auto bg-[#141210] px-3 py-3 font-mono text-[12px] leading-relaxed text-[#E7E5E4]">
+              <pre className="overflow-x-auto bg-[#141210] px-3 py-3 font-mono text-caption leading-relaxed text-[#E7E5E4]">
                 <code>{preview.code[protocol] ?? ""}</code>
               </pre>
             </div>
@@ -528,20 +528,20 @@ export default function QuickStart() {
 
             {env ? (
               <div className="flex min-w-0 items-center gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2">
-                <span className="shrink-0 font-mono text-[10px] font-semibold uppercase tracking-wide text-bgw-muted">
+                <span className="shrink-0 text-caption font-semibold text-bgw-muted">
                   {os === "windows" ? "powershell" : "shell"}
                 </span>
-                <code className="min-w-0 flex-1 truncate font-mono text-[11px] text-bgw-ink" title={env}>
+                <code className="min-w-0 flex-1 truncate font-mono text-caption text-bgw-ink" title={env}>
                   {preview.env?.[os] ?? ""}
                 </code>
-                <CopyButton value={env} label="Copy" className="h-6 shrink-0 px-2 text-[11px]" />
+                <CopyButton value={env} label="Copy" className="h-6 shrink-0 px-2 text-caption" />
               </div>
             ) : null}
 
             <ol className="space-y-1.5">
               {content.steps.map((step, index) => (
-                <li key={step} className="flex gap-2.5 text-xs leading-relaxed text-bgw-muted">
-                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-bgw-primary-soft text-[10px] font-bold text-bgw-primary tnum">
+                <li key={step} className="flex gap-2.5 text-caption leading-relaxed text-bgw-muted">
+                  <span className="flex size-5 shrink-0 items-center justify-center rounded-full bg-bgw-primary-soft text-caption font-bold text-bgw-primary tnum">
                     {index + 1}
                   </span>
                   <span className="min-w-0">
@@ -552,18 +552,18 @@ export default function QuickStart() {
             </ol>
 
             {content.note ? (
-              <p className="rounded-xl border border-bgw-border bg-bgw-primary-soft/40 px-3 py-2 text-[11px] leading-relaxed text-bgw-muted">
+              <p className="rounded-xl border border-bgw-border bg-bgw-primary-soft/40 px-3 py-2 text-caption leading-relaxed text-bgw-muted">
                 <InlineCode text={content.note} />
               </p>
             ) : null}
 
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3">
-              <span className="text-[11px] text-bgw-muted">
+              <span className="text-caption text-bgw-muted">
                 {apiKey.trim() ? "Snippets include your key." : "Snippets update as you type a key."}
               </span>
               <Link
                 to={`/playground/chat?model=${encodeURIComponent(modelRef)}`}
-                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-bgw-primary px-3 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+                className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-control)] bg-bgw-primary px-3 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
               >
                 Test in Playground →
               </Link>
@@ -573,16 +573,16 @@ export default function QuickStart() {
       </div>
 
       <details className="mt-4 rounded-2xl border border-bgw-border bg-bgw-surface px-5 py-4">
-        <summary className="cursor-pointer text-sm font-bold text-bgw-ink">
+        <summary className="cursor-pointer text-body font-bold text-bgw-ink">
           Gateway URLs and supported endpoints
         </summary>
         <div className="mt-4 grid gap-4 lg:grid-cols-2">
           <ConnectionCard showQuickStartLink={false} />
-          <dl className="divide-y divide-bgw-border text-xs">
+          <dl className="divide-y divide-bgw-border text-caption">
             {ENDPOINTS.map(([endpoint, name]) => (
               <div key={endpoint} className="flex flex-wrap items-center justify-between gap-2 py-2">
                 <dt className="font-mono text-bgw-ink">{endpoint}</dt>
-                <dd className="text-[11px] text-bgw-muted">{name}</dd>
+                <dd className="text-caption text-bgw-muted">{name}</dd>
               </div>
             ))}
           </dl>

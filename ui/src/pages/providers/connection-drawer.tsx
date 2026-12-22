@@ -363,12 +363,12 @@ export function ConnectionDrawer({
       <div className="flex flex-col gap-4">
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-ink">
+            <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-ink">
               {spec?.code ?? connection.provider}
             </span>
             <span
               className={cx(
-                "rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                "rounded px-2 py-0.5 font-mono text-caption font-semibold",
                 plan === "SUBSCRIPTION"
                   ? "bg-bgw-primary-soft text-bgw-primary"
                   : plan === "FREE"
@@ -402,7 +402,7 @@ export function ConnectionDrawer({
           ) : null}
         </div>
 
-        <p className="text-[11px] text-bgw-muted">{credentialShapeOf(connection)}</p>
+        <p className="text-caption text-bgw-muted">{credentialShapeOf(connection)}</p>
 
         {refusal ? (
           <AlertBanner tone={refusal.tone} title={refusal.title} className="mb-0">
@@ -424,8 +424,8 @@ export function ConnectionDrawer({
         <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-bgw-ink">Subscription Quota Windows</h3>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h3 className="text-body font-bold text-bgw-ink">Subscription Quota Windows</h3>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 {subscription?.plan
                   ? `${subscription.plan} · live meters from this account`
                   : "Live meters reported by the upstream account."}
@@ -434,7 +434,7 @@ export function ConnectionDrawer({
             <div className="flex flex-wrap items-center gap-2">
               <span
                 className={cx(
-                  "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  "rounded-full px-2 py-0.5 text-caption font-medium",
                   quotaWindows.length > 0
                     ? "bg-bgw-sage-soft text-bgw-sage"
                     : "bg-bgw-amber-soft text-bgw-amber",
@@ -465,8 +465,8 @@ export function ConnectionDrawer({
                     key={bar.id}
                     className="flex flex-col gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5"
                   >
-                    <div className="flex items-center justify-between gap-2 text-xs">
-                      <span className="min-w-0 truncate font-mono text-[11px] text-bgw-muted">
+                    <div className="flex items-center justify-between gap-2 text-caption">
+                      <span className="min-w-0 truncate font-mono text-caption text-bgw-muted">
                         {bar.label}
                       </span>
                       <span className="shrink-0 font-mono font-bold tabular-nums text-bgw-ink">
@@ -477,7 +477,7 @@ export function ConnectionDrawer({
                       percent={bar.percent}
                       label={`${bar.label}, ${Math.round(bar.percent)}% used`}
                     />
-                    <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+                    <span className="font-mono text-caption tabular-nums text-bgw-muted">
                       {reset || bar.detail}
                     </span>
                   </div>
@@ -485,7 +485,7 @@ export function ConnectionDrawer({
               })}
             </div>
           ) : (
-            <p className="text-xs text-bgw-muted">
+            <p className="text-caption text-bgw-muted">
               {subscription?.error
                 ? subscriptionUnavailableText(subscription.error)
                 : quotaLoaded
@@ -494,7 +494,7 @@ export function ConnectionDrawer({
             </p>
           )}
           {paceWarnings.length > 0 ? (
-            <ul className="flex flex-col gap-1 text-[11px] text-[var(--color-warn)] tnum">
+            <ul className="flex flex-col gap-1 text-caption text-[var(--color-warn)] tnum">
               {paceWarnings.map((entry) => {
                 const line = paceSentence(entry.pace, now);
                 if (!line) return null;
@@ -512,15 +512,15 @@ export function ConnectionDrawer({
           <>
             <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
               <div>
-                <h3 className="text-sm font-bold text-bgw-ink">Routing Configuration</h3>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h3 className="text-body font-bold text-bgw-ink">Routing Configuration</h3>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Priority, failover behavior, and egress for this account.
                 </p>
               </div>
           <section className="flex flex-col gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-4">
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <span className="block text-sm font-bold text-bgw-ink">Enabled</span>
+                <span className="block text-body font-bold text-bgw-ink">Enabled</span>
                 <p className="text-caption text-muted">
                   {connection.is_active
                     ? "Traffic can route to this account."
@@ -586,7 +586,7 @@ export function ConnectionDrawer({
             ) : null}
           </section>
             <section className="flex flex-col gap-4">
-              <h3 className="text-xs font-bold uppercase tracking-wider text-bgw-muted">
+              <h3 className="text-caption font-bold text-bgw-muted">
                 {showTeamField ? "Routing &amp; team" : "Routing"}
               </h3>
               <p className="text-small leading-relaxed text-muted">
@@ -653,7 +653,7 @@ export function ConnectionDrawer({
               open={egressOpenByDefault}
               className="rounded-xl border border-bgw-border bg-bgw-elevated"
             >
-              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-sm font-medium text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+              <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-body font-medium text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
                 <span>Egress &amp; free mode</span>
                 <span className="text-caption font-normal text-faint">
                   {connection.proxy ? "proxy set" : "proxy · free-mode cap"}
@@ -735,8 +735,8 @@ export function ConnectionDrawer({
             </section>
             <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
               <div>
-                <h3 className="text-sm font-bold text-bgw-ink">Endpoint &amp; pricing</h3>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h3 className="text-body font-bold text-bgw-ink">Endpoint &amp; pricing</h3>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Name, credentials, currency and the upstream origin this account routes to.
                 </p>
               </div>
@@ -897,7 +897,7 @@ export function ConnectionDrawer({
           </>
         ) : (
           <section className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <h3 className="text-sm font-bold text-bgw-ink">Routing</h3>
+            <h3 className="text-body font-bold text-bgw-ink">Routing</h3>
           <dl className="grid grid-cols-2 gap-3 text-small">
             <div>
               <dt className="text-caption text-faint">Account label</dt>
@@ -934,10 +934,10 @@ export function ConnectionDrawer({
         <section className="flex flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
             <div>
-              <h3 className="text-sm font-bold text-bgw-ink">
+              <h3 className="text-body font-bold text-bgw-ink">
                 Connected Accounts ({accounts.length})
               </h3>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 Add multiple sessions to rotate automatically before hitting provider caps.
               </p>
             </div>
@@ -971,30 +971,30 @@ export function ConnectionDrawer({
                       <HealthBadge status={rowStatus.health} label={rowStatus.label} />
                     </span>
                     <div className="min-w-0">
-                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs font-bold text-bgw-ink">
+                      <div className="flex min-w-0 flex-wrap items-center gap-2 text-caption font-bold text-bgw-ink">
                         <span className="min-w-0 truncate">
                           {account.name ??
                             derivedIdentifiers(account, display)[0]?.text ??
                             `${display} account`}
                         </span>
                         {account.id === connection.id ? (
-                          <span className="rounded bg-bgw-primary-soft px-1.5 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+                          <span className="rounded bg-bgw-primary-soft px-1.5 py-0.5 font-mono text-caption font-semibold text-bgw-primary">
                             editing
                           </span>
                         ) : null}
                         {!account.is_active ? (
-                          <span className="rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted">
+                          <span className="rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-caption text-bgw-muted">
                             off
                           </span>
                         ) : null}
                       </div>
-                      <div className="mt-0.5 min-w-0 truncate font-mono text-[11px] text-bgw-muted">
+                      <div className="mt-0.5 min-w-0 truncate font-mono text-caption text-bgw-muted">
                         {account.id.slice(0, 8)} · priority {account.priority} · weight{" "}
                         {account.weight} · {rowStatus.label}
                       </div>
                     </div>
                   </div>
-                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                  <div className="flex flex-wrap items-center gap-2 text-caption">
                     {isAdmin && account.id !== connection.id ? (
                       <Button
                         variant="secondary"
@@ -1032,26 +1032,26 @@ export function ConnectionDrawer({
 
         <section className="flex flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
-            <h3 className="text-sm font-bold text-bgw-ink">
+            <h3 className="text-body font-bold text-bgw-ink">
               Served Models
               {modelsLoaded ? ` (${servedModels.length})` : ""}
             </h3>
             <Link
               to={`/models?provider=${encodeURIComponent(connection.provider)}`}
               onClick={onClose}
-              className="font-mono text-[11px] text-bgw-muted underline-offset-2 hover:text-bgw-ink hover:underline"
+              className="font-mono text-caption text-bgw-muted underline-offset-2 hover:text-bgw-ink hover:underline"
             >
               Prefix: {spec?.code ?? connection.provider}/
             </Link>
           </div>
           {!modelsLoaded ? (
-            <p className="px-5 py-3 text-xs text-bgw-muted">Loading models…</p>
+            <p className="px-5 py-3 text-caption text-bgw-muted">Loading models…</p>
           ) : servedModels.length === 0 ? (
-            <p className="px-5 py-3 text-xs text-bgw-muted">
+            <p className="px-5 py-3 text-caption text-bgw-muted">
               No models are listed for this provider yet.
             </p>
           ) : (
-            <div className="flex flex-col divide-y divide-bgw-border text-xs font-mono tabular-nums">
+            <div className="flex flex-col divide-y divide-bgw-border text-caption font-mono tabular-nums">
               {servedModels.slice(0, 5).map((model) => (
                 <div
                   key={model.ref}
@@ -1071,7 +1071,7 @@ export function ConnectionDrawer({
             <Link
               to={`/models?provider=${encodeURIComponent(connection.provider)}`}
               onClick={onClose}
-              className="border-t border-bgw-border px-5 py-2.5 text-[11px] font-medium text-bgw-primary underline-offset-2 hover:underline"
+              className="border-t border-bgw-border px-5 py-2.5 text-caption font-medium text-bgw-primary underline-offset-2 hover:underline"
             >
               Show all {servedModels.length} models →
             </Link>

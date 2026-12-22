@@ -180,7 +180,7 @@ function DateInput({
 function StatusBadge({ active, expired }: { active: boolean; expired: boolean }) {
   if (active && !expired) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-[11px] text-bgw-sage">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption text-bgw-sage">
         <span className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
         active
       </span>
@@ -188,14 +188,14 @@ function StatusBadge({ active, expired }: { active: boolean; expired: boolean })
   }
   if (active && expired) {
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-[11px] text-bgw-amber">
+      <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-caption text-bgw-amber">
         <span className="h-1.5 w-1.5 rounded-full bg-bgw-amber" />
         expired
       </span>
     );
   }
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-muted">
+    <span className="inline-flex items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted">
       <span className="h-1.5 w-1.5 rounded-full bg-bgw-strong" />
       disabled
     </span>
@@ -593,12 +593,12 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   <h3 className="min-w-0 truncate text-lg font-bold text-bgw-ink">
                     {row.name ?? "Unnamed key"}
                   </h3>
-                  <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2 py-0.5 font-mono text-[11px] text-bgw-muted">
+                  <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2 py-0.5 font-mono text-caption text-bgw-muted">
                     {row.id.slice(0, 8)}••••••••
                   </span>
                   <StatusBadge active={active} expired={expired} />
                 </div>
-                <p className="mt-1 text-[11px] text-bgw-muted">
+                <p className="mt-1 text-caption text-bgw-muted">
                   {teamLabel} · {row.scope === "admin" ? "Admin" : "Inference"} · Created{" "}
                   {createdDay(row.created_at)}
                   {row.expires_at === null ? "" : ` · Expires ${when(row.expires_at)}`}
@@ -613,7 +613,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                     setRotateError(null);
                     setRotateConfirm(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:opacity-60"
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:opacity-60"
                 >
                   <ArrowsClockwiseIcon size={14} aria-hidden />
                   Rotate key
@@ -623,7 +623,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   onClick={() =>
                     limitsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
                 >
                   <PencilSimpleIcon size={14} aria-hidden />
                   Edit limits
@@ -633,7 +633,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
 
             <div className="mt-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
               <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <span className="text-[11px] text-bgw-muted">Spend this window</span>
+                <span className="text-caption text-bgw-muted">Spend this window</span>
                 <span
                   className={cx(
                     "font-mono text-lg font-bold tabular-nums",
@@ -642,28 +642,28 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 >
                   {usd(row.spent_micros)}
                 </span>
-                <span className="text-[10px] font-mono text-bgw-muted">{currentWindowLabel}</span>
+                <span className="text-caption font-mono text-bgw-muted">{currentWindowLabel}</span>
               </div>
               <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <span className="text-[11px] text-bgw-muted">Tokens</span>
+                <span className="text-caption text-bgw-muted">Tokens</span>
                 <span className="font-mono text-lg font-bold tabular-nums text-bgw-ink">
                   {compact(row.spent_tokens)}
                 </span>
-                <span className="text-[10px] font-mono text-bgw-muted">
+                <span className="text-caption font-mono text-bgw-muted">
                   {hasTokenBudget ? `of ${compact(row.budget_tokens)}` : "no cap"}
                 </span>
               </div>
               <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <span className="text-[11px] text-bgw-muted">Last used</span>
-                <span className="font-mono text-sm font-bold tabular-nums text-bgw-ink">
+                <span className="text-caption text-bgw-muted">Last used</span>
+                <span className="font-mono text-body font-bold tabular-nums text-bgw-ink">
                   {row.last_used_at ? when(row.last_used_at) : "never"}
                 </span>
-                <span className="truncate text-[10px] font-mono text-bgw-muted">
+                <span className="truncate text-caption font-mono text-bgw-muted">
                   {mappedCount === 0 ? "no rewrites" : `${mappedCount} rewrites`}
                 </span>
               </div>
               <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <span className="text-[11px] text-bgw-muted">Budget used</span>
+                <span className="text-caption text-bgw-muted">Budget used</span>
                 <span
                   className={cx(
                     "font-mono text-lg font-bold tabular-nums",
@@ -683,7 +683,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                     near={!currentReached && Math.max(usdShare, tokShare) >= 90}
                   />
                 ) : (
-                  <span className="text-[10px] font-mono text-bgw-muted">no cap</span>
+                  <span className="text-caption font-mono text-bgw-muted">no cap</span>
                 )}
               </div>
             </div>
@@ -695,41 +695,41 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
           >
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-bgw-ink">Access &amp; Guardrails</h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h2 className="text-body font-bold text-bgw-ink">Access &amp; Guardrails</h2>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Scope allowed models, spend caps and rate limits for this key.
                 </p>
               </div>
-              <span className="text-[11px] text-bgw-muted">
+              <span className="text-caption text-bgw-muted">
                 {allowedLabel} · {teamLabel}
               </span>
             </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 text-xs md:grid-cols-3">
+            <div className="mt-3 grid grid-cols-1 gap-3 text-caption md:grid-cols-3">
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <div className="font-mono text-[10px] text-bgw-muted">ALLOWED MODELS</div>
+                <div className="font-mono text-caption text-bgw-muted">ALLOWED MODELS</div>
                 <div className="mt-1 font-semibold text-bgw-ink">{allowedLabel}</div>
-                <div className="mt-0.5 text-[11px] text-bgw-muted">
+                <div className="mt-0.5 text-caption text-bgw-muted">
                   {mappedCount === 0 ? "No rewrites" : `${mappedCount} rewrite${mappedCount === 1 ? "" : "s"}`}
                   {" · "}
                   {teamLabel}
                 </div>
               </div>
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <div className="font-mono text-[10px] text-bgw-muted">SPEND CAP</div>
+                <div className="font-mono text-caption text-bgw-muted">SPEND CAP</div>
                 <div className="mt-1 font-semibold text-bgw-ink">
                   {hasUsdBudget ? `${usd(row.spent_micros)} of ${usd(row.budget_micros)}` : "No per-key limit"}
                 </div>
-                <div className="mt-0.5 text-[11px] text-bgw-muted">
+                <div className="mt-0.5 text-caption text-bgw-muted">
                   {hasUsdBudget ? `Resets ${currentWindowLabel}` : "Optional hard stop or alert"}
                 </div>
               </div>
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-                <div className="font-mono text-[10px] text-bgw-muted">RATE LIMIT</div>
+                <div className="font-mono text-caption text-bgw-muted">RATE LIMIT</div>
                 <div className="mt-1 font-mono font-semibold tabular-nums text-bgw-ink">
                   {rateLabel}
                 </div>
-                <div className="mt-0.5 text-[11px] text-bgw-muted">Gateway burst protection</div>
+                <div className="mt-0.5 text-caption text-bgw-muted">Gateway burst protection</div>
               </div>
             </div>
 
@@ -946,8 +946,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
           </section>
 
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <h2 className="text-sm font-bold text-bgw-ink">Identity &amp; access</h2>
-            <p className="mt-0.5 text-xs text-bgw-muted">
+            <h2 className="text-body font-bold text-bgw-ink">Identity &amp; access</h2>
+            <p className="mt-0.5 text-caption text-bgw-muted">
               How this key is named, scoped and assigned to a team.
             </p>
             <div className="mt-3 flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
@@ -1040,8 +1040,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex items-baseline justify-between gap-3">
               <div>
-                <h2 className="text-sm font-bold text-bgw-ink">Guardrails</h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h2 className="text-body font-bold text-bgw-ink">Guardrails</h2>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Case-insensitive substring match, no regex. A hit refuses the request.
                 </p>
               </div>
@@ -1162,8 +1162,8 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
           </section>
 
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <h2 className="text-sm font-bold text-bgw-ink">Key Lifecycle</h2>
-            <p className="mt-1 text-xs text-bgw-muted">
+            <h2 className="text-body font-bold text-bgw-ink">Key Lifecycle</h2>
+            <p className="mt-1 text-caption text-bgw-muted">
               Disable temporarily to pause traffic, or revoke permanently to invalidate the SHA-256
               hash.
             </p>
@@ -1172,7 +1172,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 type="button"
                 disabled={patchKey.isPending || busy}
                 onClick={toggleActive}
-                className="w-full rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:opacity-60"
+                className="w-full rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:opacity-60"
               >
                 {patchKey.isPending ? "Working…" : active ? "Disable key" : "Enable key"}
               </button>
@@ -1180,7 +1180,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 type="button"
                 disabled={busy}
                 onClick={() => setRevoking(true)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-neg-line)] bg-bgw-primary-soft px-3 py-2 text-xs font-semibold text-bgw-primary transition-colors hover:bg-bgw-primary hover:text-bgw-on-primary disabled:opacity-60"
+                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-neg-line)] bg-bgw-primary-soft px-3 py-2 text-caption font-semibold text-bgw-primary transition-colors hover:bg-bgw-primary hover:text-bgw-on-primary disabled:opacity-60"
               >
                 <TrashIcon size={14} aria-hidden />
                 Revoke key permanently
@@ -1191,40 +1191,40 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h2 className="text-sm font-bold text-bgw-ink">Recent activity</h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h2 className="text-body font-bold text-bgw-ink">Recent activity</h2>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   This gateway exposes spend counters per key, not per-key request rows.
                 </p>
               </div>
               <Link
                 to="/activity"
-                className="inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary hover:underline"
+                className="inline-flex items-center gap-1 text-caption font-semibold text-bgw-primary hover:underline"
               >
                 Activity
                 <ArrowSquareOutIcon size={12} aria-hidden />
               </Link>
             </div>
-            <dl className="mt-3 grid grid-cols-2 gap-3 text-xs">
+            <dl className="mt-3 grid grid-cols-2 gap-3 text-caption">
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-                <dt className="font-mono text-[10px] text-bgw-muted">TOKENS THIS WINDOW</dt>
+                <dt className="font-mono text-caption text-bgw-muted">TOKENS THIS WINDOW</dt>
                 <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
                   {compact(row.spent_tokens)}
                 </dd>
               </div>
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-                <dt className="font-mono text-[10px] text-bgw-muted">SPEND THIS WINDOW</dt>
+                <dt className="font-mono text-caption text-bgw-muted">SPEND THIS WINDOW</dt>
                 <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
                   {usd(row.spent_micros)}
                 </dd>
               </div>
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-                <dt className="font-mono text-[10px] text-bgw-muted">LAST USED</dt>
+                <dt className="font-mono text-caption text-bgw-muted">LAST USED</dt>
                 <dd className="mt-1 font-mono tabular-nums text-bgw-ink">
                   {row.last_used_at ? when(row.last_used_at) : "never"}
                 </dd>
               </div>
               <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-                <dt className="font-mono text-[10px] text-bgw-muted">STATUS</dt>
+                <dt className="font-mono text-caption text-bgw-muted">STATUS</dt>
                 <dd className="mt-1 font-mono text-bgw-ink">{statusOf(row).label}</dd>
               </div>
             </dl>

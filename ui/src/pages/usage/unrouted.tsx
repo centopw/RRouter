@@ -54,7 +54,7 @@ function ReasonRow({ reason }: { reason: UnroutedReasonView }) {
         <span
           role="img"
           aria-label={`${share}% of rejected requests`}
-          className="block h-1 w-full overflow-hidden rounded-full bg-rule"
+          className="block h-1 w-full overflow-hidden rounded-full bg-surface-3"
         >
           <span
             className="block h-full rounded-full bg-muted"

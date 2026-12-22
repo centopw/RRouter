@@ -160,7 +160,7 @@ export function ProvidersKpiRow({
               filter === stat.id ? "border-bgw-primary" : "border-bgw-border hover:border-bgw-strong",
             )}
           >
-            <span className="text-xs text-bgw-muted">{stat.label}</span>
+            <span className="text-caption text-bgw-muted">{stat.label}</span>
             <span className="block">
               <span
                 className={cx(
@@ -172,7 +172,7 @@ export function ProvidersKpiRow({
               </span>
               <span
                 className={cx(
-                  "mt-0.5 block truncate text-[11px]",
+                  "mt-0.5 block truncate text-caption",
                   stat.id === "healthy" && summary.attention === 0 && summary.expected > 0
                     ? "font-medium text-bgw-sage"
                     : "text-bgw-muted",
@@ -187,25 +187,25 @@ export function ProvidersKpiRow({
       </div>
       <div className="flex flex-col justify-between gap-2.5 rounded-2xl border border-bgw-border bg-bgw-surface p-4 lg:col-span-5">
         <div className="flex items-center justify-between gap-2">
-          <h2 className="text-xs font-bold uppercase tracking-wider text-bgw-muted">
+          <h2 className="text-caption font-bold text-bgw-muted">
             Quick connect
           </h2>
           {trafficFailed ? (
             <button
               type="button"
               onClick={onRetryTraffic}
-              className="text-[11px] text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-bgw-ink"
+              className="text-caption text-[var(--color-neg-ink)] underline underline-offset-2 hover:text-bgw-ink"
             >
               Usage unavailable — retry
             </button>
           ) : !trafficLoaded ? (
-            <span className="text-[11px] text-bgw-muted">Loading usage…</span>
+            <span className="text-caption text-bgw-muted">Loading usage…</span>
           ) : summary.traffic24h.errors > 0 ? (
-            <span className="font-mono text-[11px] tabular-nums text-bgw-amber">
+            <span className="font-mono text-caption tabular-nums text-bgw-amber">
               {compact(summary.traffic24h.errors)} errors (24h)
             </span>
           ) : (
-            <span className="font-mono text-[11px] tabular-nums text-bgw-sage">
+            <span className="font-mono text-caption tabular-nums text-bgw-sage">
               0 errors (24h)
             </span>
           )}
@@ -216,16 +216,16 @@ export function ProvidersKpiRow({
             onClick={onAddProvider}
             className="rounded-xl border border-bgw-border bg-bgw-elevated p-2.5 text-left transition-colors hover:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
-            <div className="text-xs font-bold text-bgw-ink">OAuth Account</div>
-            <div className="text-[11px] text-bgw-muted">Claude, Gemini, Codex</div>
+            <div className="text-caption font-bold text-bgw-ink">OAuth Account</div>
+            <div className="text-caption text-bgw-muted">Claude, Gemini, Codex</div>
           </button>
           <button
             type="button"
             onClick={onQuickApiKey}
             className="rounded-xl border border-bgw-border bg-bgw-elevated p-2.5 text-left transition-colors hover:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
-            <div className="text-xs font-bold text-bgw-ink">API Key Endpoint</div>
-            <div className="text-[11px] text-bgw-muted">OpenAI / Anthropic compat</div>
+            <div className="text-caption font-bold text-bgw-ink">API Key Endpoint</div>
+            <div className="text-caption text-bgw-muted">OpenAI / Anthropic compat</div>
           </button>
         </div>
       </div>
@@ -807,14 +807,14 @@ function ProviderCard({
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Link
                   to={`/models?provider=${encodeURIComponent(providerId)}`}
-                  className="min-w-0 truncate text-sm font-bold text-bgw-ink underline-offset-2 hover:text-bgw-primary hover:underline focus-visible:text-bgw-primary focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                  className="min-w-0 truncate text-body font-bold text-bgw-ink underline-offset-2 hover:text-bgw-primary hover:underline focus-visible:text-bgw-primary focus-visible:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                   title="Models this provider serves"
                 >
                   {group.label}
                 </Link>
                 {group.code ? (
                   <span
-                    className="shrink-0 rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    className="shrink-0 rounded bg-bgw-subtle px-1.5 py-0.5 font-mono text-caption text-bgw-muted"
                     title="Shorthand used in model references"
                   >
                     {group.code}
@@ -841,7 +841,7 @@ function ProviderCard({
                 onClick={onToggleExpanded}
                 title={expanded ? "Hide accounts" : "Show accounts"}
                 className={cx(
-                  "mt-0.5 flex min-w-0 items-center gap-1.5 text-left text-xs font-medium transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+                  "mt-0.5 flex min-w-0 items-center gap-1.5 text-left text-caption font-medium transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
                   SENTENCE_TEXT[sentence.tone],
                 )}
               >
@@ -857,7 +857,7 @@ function ProviderCard({
                 />
               </button>
               {group.custom && providerRow?.dialect ? (
-                <span className="mt-0.5 block text-[11px] text-bgw-muted">
+                <span className="mt-0.5 block text-caption text-bgw-muted">
                   {protocolLabel(providerRow.dialect)}
                 </span>
               ) : null}
@@ -865,7 +865,7 @@ function ProviderCard({
           </div>
           <span
             className={cx(
-              "shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+              "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
               planClass,
             )}
           >
@@ -876,7 +876,7 @@ function ProviderCard({
         <div className="rounded-xl border border-bgw-border bg-bgw-elevated p-3">
           {tightest ? (
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between gap-2 font-mono text-xs tabular-nums">
+              <div className="flex items-center justify-between gap-2 font-mono text-caption tabular-nums">
                 <span className="min-w-0 truncate text-bgw-muted">{tightest.label}</span>
                 <span className="shrink-0 font-semibold text-bgw-ink">
                   {Math.round(tightest.percent)}% used
@@ -887,25 +887,25 @@ function ProviderCard({
                 label={`${tightest.label}, ${Math.round(tightest.percent)}% used`}
               />
               {resetText ? (
-                <span className="text-[11px] text-bgw-muted">{resetText}</span>
+                <span className="text-caption text-bgw-muted">{resetText}</span>
               ) : null}
             </div>
           ) : (
-            <div className="grid grid-cols-2 gap-2 font-mono text-xs tabular-nums">
+            <div className="grid grid-cols-2 gap-2 font-mono text-caption tabular-nums">
               <div className="min-w-0">
-                <div className="text-[10px] uppercase text-bgw-muted">24h requests</div>
+                <div className="text-caption text-bgw-muted">24h requests</div>
                 <div className="mt-0.5 truncate font-bold text-bgw-ink">
                   {trafficLoaded ? compact(requests) : "—"}
                 </div>
               </div>
               {plan === "SUBSCRIPTION" ? (
                 <div className="min-w-0">
-                  <div className="text-[10px] uppercase text-bgw-muted">Accounts</div>
+                  <div className="text-caption text-bgw-muted">Accounts</div>
                   <div className="mt-0.5 font-bold text-bgw-ink">{accounts}</div>
                 </div>
               ) : (
                 <div className="min-w-0">
-                  <div className="text-[10px] uppercase text-bgw-muted">Rate</div>
+                  <div className="text-caption text-bgw-muted">Rate</div>
                   <div className="mt-0.5 truncate font-bold text-bgw-ink" title={rateText}>
                     {rateText}
                   </div>
@@ -915,7 +915,7 @@ function ProviderCard({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3 text-xs">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3 text-caption">
           <span className="flex items-center gap-2">
             {isAdmin && primary ? (
               <Button variant="secondary" size="sm" onClick={() => onConfigure(primary)}>
@@ -1139,10 +1139,10 @@ export function ProviderInventory({
   return (
     <div id="providers-connected" className="flex flex-col gap-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <h2 className="text-sm font-semibold text-bgw-ink">
+        <h2 className="text-body font-semibold text-bgw-ink">
           Providers
           {!loading ? (
-            <span className="ml-2 font-mono text-[11px] font-normal text-bgw-muted tnum">
+            <span className="ml-2 font-mono text-caption font-normal text-bgw-muted tnum">
               {groups.length} shown
             </span>
           ) : null}
@@ -1151,7 +1151,7 @@ export function ProviderInventory({
           <button
             type="button"
             onClick={() => onFilterChange("connected")}
-            className="text-[11px] font-medium text-bgw-primary underline-offset-2 hover:underline"
+            className="text-caption font-medium text-bgw-primary underline-offset-2 hover:underline"
           >
             Showing {filter} — clear filter
           </button>

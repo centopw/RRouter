@@ -57,12 +57,12 @@ export function RoutingPolicyCard({
     <section className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-4 sm:p-5 lg:col-span-5">
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-bgw-ink">Default Routing Policy</h2>
-          <p className="mt-0.5 text-xs text-bgw-muted">
+          <h2 className="text-body font-bold text-bgw-ink">Default Routing Policy</h2>
+          <p className="mt-0.5 text-caption text-bgw-muted">
             Applies when multiple providers serve the same model.
           </p>
         </div>
-        <span className="shrink-0 rounded-full bg-bgw-sage-soft px-2 py-0.5 text-[11px] font-medium text-bgw-sage">
+        <span className="shrink-0 rounded-full bg-bgw-sage-soft px-2 py-0.5 text-caption font-medium text-bgw-sage">
           Auto-failover on
         </span>
       </div>
@@ -103,13 +103,13 @@ export function RoutingPolicyCard({
               <span className="block min-w-0">
                 <span
                   className={cx(
-                    "block truncate text-xs font-bold",
+                    "block truncate text-caption font-bold",
                     active ? "text-bgw-primary" : "text-bgw-ink",
                   )}
                 >
                   {option.title}
                 </span>
-                <span className="mt-0.5 block text-[11px] leading-snug text-bgw-muted">
+                <span className="mt-0.5 block text-caption leading-snug text-bgw-muted">
                   {option.hint}
                 </span>
               </span>
@@ -118,7 +118,7 @@ export function RoutingPolicyCard({
         })}
       </div>
 
-      <div className="flex items-center justify-between gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 font-mono text-[11px] tabular-nums text-bgw-muted">
+      <div className="flex items-center justify-between gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 font-mono text-caption tabular-nums text-bgw-muted">
         <span className="shrink-0 font-semibold text-bgw-ink">
           {routes.toLocaleString()} routed
         </span>
@@ -188,12 +188,12 @@ export function ActiveProvidersCard({
   return (
     <section className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-4 sm:p-5 lg:col-span-7">
       <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold text-bgw-ink">
+        <h2 className="text-body font-bold text-bgw-ink">
           Active Providers ({healthy}/{providers.length} Healthy)
         </h2>
         <Link
           to="/providers"
-          className="text-xs font-semibold text-bgw-primary hover:underline"
+          className="text-caption font-semibold text-bgw-primary hover:underline"
         >
           Manage all →
         </Link>
@@ -219,25 +219,25 @@ export function ActiveProvidersCard({
                       provider.has_connection ? "bg-bgw-sage" : "bg-bgw-amber",
                     )}
                   />
-                  <span className="truncate text-xs font-bold text-bgw-ink">
+                  <span className="truncate text-caption font-bold text-bgw-ink">
                     {provider.display}
                   </span>
                   <span
                     className={cx(
-                      "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                      "shrink-0 rounded px-1.5 py-0.5 font-mono text-caption",
                       badge.tone,
                     )}
                   >
                     {badge.label}
                   </span>
                 </div>
-                <div className="mt-1 font-mono text-[11px] tabular-nums text-bgw-muted">
+                <div className="mt-1 font-mono text-caption tabular-nums text-bgw-muted">
                   {providerModels.length.toLocaleString()} models · {free} free
                 </div>
               </div>
               <span
                 className={cx(
-                  "shrink-0 font-mono text-xs font-semibold tabular-nums",
+                  "shrink-0 font-mono text-caption font-semibold tabular-nums",
                   cheapest === 0 ? "text-bgw-sage" : "text-bgw-ink",
                 )}
               >
@@ -254,7 +254,7 @@ export function ActiveProvidersCard({
       {rest > 0 ? (
         <Link
           to="/providers"
-          className="font-mono text-[11px] tabular-nums text-bgw-muted hover:text-bgw-ink"
+          className="font-mono text-caption tabular-nums text-bgw-muted hover:text-bgw-ink"
         >
           +{rest.toLocaleString()} unconfigured · Manage all →
         </Link>
@@ -290,8 +290,8 @@ export function DirectoryHeader({
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
       <div className="flex items-center gap-2.5">
-        <h2 className="text-base font-bold text-bgw-ink">Model Directory</h2>
-        <span className="rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-xs tabular-nums text-bgw-muted">
+        <h2 className="text-body font-bold text-bgw-ink">Model Directory</h2>
+        <span className="rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-caption tabular-nums text-bgw-muted">
           {total.toLocaleString()} available
         </span>
       </div>
@@ -305,7 +305,7 @@ export function DirectoryHeader({
               aria-pressed={active}
               onClick={() => onQuick(option.id)}
               className={cx(
-                "rounded-full px-3 py-1 text-xs font-medium transition-colors",
+                "rounded-full px-3 py-1 text-caption font-medium transition-colors",
                 active
                   ? "bg-bgw-ink text-bgw-on-primary"
                   : "bg-bgw-elevated text-bgw-muted hover:text-bgw-ink",
@@ -315,10 +315,10 @@ export function DirectoryHeader({
             </button>
           );
         })}
-        <span className="mx-1 h-4 w-px bg-bgw-border" aria-hidden />
+        <span className="mx-1 h-4 w-px bg-surface-3" aria-hidden />
         <span
           className={cx(
-            "inline-flex items-center gap-1 rounded-full px-2 py-1 font-mono text-[11px] tabular-nums",
+            "inline-flex items-center gap-1 rounded-full px-2 py-1 font-mono text-caption tabular-nums",
             onAdvancedActive
               ? "bg-bgw-primary-soft text-bgw-primary"
               : "text-bgw-muted",
@@ -382,7 +382,7 @@ function pricePair(model: Model): ReactNode {
   if (isFree(model.cost)) {
     return (
       <span className="font-semibold text-bgw-sage">
-        $0 / $0 <span className="text-[10px]">free</span>
+        $0 / $0 <span className="text-caption">free</span>
       </span>
     );
   }
@@ -390,7 +390,7 @@ function pricePair(model: Model): ReactNode {
     <span className="font-semibold text-bgw-ink">
       {dollars(model.cost.input).replace(/0+(?=$|\.)/, "")} /{" "}
       {dollars(model.cost.output).replace(/0+(?=$|\.)/, "")}{" "}
-      <span className="text-[10px] text-bgw-muted">/1M</span>
+      <span className="text-caption text-bgw-muted">/1M</span>
     </span>
   );
 }
@@ -419,16 +419,16 @@ function ModelBentoCard({
     return (
       <div className="flex flex-col justify-between gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-4">
         <div className="min-w-0">
-          <div className="truncate text-sm font-bold text-bgw-ink">{name}</div>
-          <div className="truncate font-mono text-[11px] text-bgw-muted">{row.ref}</div>
+          <div className="truncate text-body font-bold text-bgw-ink">{name}</div>
+          <div className="truncate font-mono text-caption text-bgw-muted">{row.ref}</div>
         </div>
-        <div className="flex items-center justify-between border-t border-bgw-border pt-2 text-xs">
-          <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-ink">
+        <div className="flex items-center justify-between border-t border-bgw-border pt-2 text-caption">
+          <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-caption font-semibold text-bgw-ink">
             {row.kind === "combo" ? "COMBO" : "ALIAS"}
           </span>
           <Link
             to={`/playground/chat?model=${encodeURIComponent(name)}`}
-            className="inline-flex items-center gap-1 font-mono text-[11px] text-bgw-primary hover:underline"
+            className="inline-flex items-center gap-1 font-mono text-caption text-bgw-primary hover:underline"
           >
             <Play size={11} aria-hidden />
             Test
@@ -446,17 +446,17 @@ function ModelBentoCard({
           <button
             type="button"
             onClick={onOpen}
-            className="block max-w-full truncate text-left text-sm font-bold text-bgw-ink after:absolute after:inset-0 after:content-['']"
+            className="block max-w-full truncate text-left text-body font-bold text-bgw-ink after:absolute after:inset-0 after:content-['']"
           >
             {model.display ?? model.id}
           </button>
-          <div className="truncate font-mono text-[11px] text-bgw-muted">{model.id}</div>
+          <div className="truncate font-mono text-caption text-bgw-muted">{model.id}</div>
         </div>
-        <span className="shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+        <span className="shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-primary">
           {providerLabel}
         </span>
       </div>
-      <div className="flex items-center justify-between gap-2 border-t border-bgw-border pt-2 font-mono text-xs tabular-nums">
+      <div className="flex items-center justify-between gap-2 border-t border-bgw-border pt-2 font-mono text-caption tabular-nums">
         <span className="truncate text-bgw-muted">
           {model.context ? `${compact(model.context)} ctx` : "ctx —"}
           {latency !== null ? ` · ${ms(latency)}` : ""}
@@ -531,7 +531,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     <button
       type="button"
       onClick={copy}
-      className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+      className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
     >
       {copied ? <Check size={15} aria-hidden /> : <Copy size={15} aria-hidden />}
       <span>{copied ? "Copied" : label}</span>
@@ -605,7 +605,7 @@ export function ModelDetailDrawer({
           <button
             type="button"
             onClick={onClose}
-            className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-bgw-muted hover:text-bgw-ink"
+            className="inline-flex w-fit items-center gap-1.5 text-caption font-medium text-bgw-muted hover:text-bgw-ink"
           >
             <ArrowRight size={16} className="rotate-180" aria-hidden />
             <span>Back to Models</span>
@@ -615,7 +615,7 @@ export function ModelDetailDrawer({
               <h2 className="text-2xl font-bold tracking-tight text-bgw-ink">
                 {model.display ?? model.id}
               </h2>
-              <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-[11px] font-semibold text-bgw-sage">
+              <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-caption font-semibold text-bgw-sage">
                 {healthy > 0 ? `Healthy · ${healthy} route${healthy === 1 ? "" : "s"}` : "No healthy route"}
               </span>
               <button
@@ -631,7 +631,7 @@ export function ModelDetailDrawer({
               <CopyButton text={model.ref} label={model.ref} />
               <Link
                 to={`/playground/chat?model=${encodeURIComponent(model.ref)}`}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-2 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-2 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
               >
                 <Play size={14} aria-hidden />
                 Test in Playground
@@ -675,11 +675,11 @@ export function ModelDetailDrawer({
               key={tile.label}
               className="flex flex-col justify-between gap-1.5 rounded-2xl border border-bgw-border bg-bgw-surface p-4"
             >
-              <span className="text-xs text-bgw-muted">{tile.label}</span>
+              <span className="text-caption text-bgw-muted">{tile.label}</span>
               <span className="font-mono text-xl font-bold tabular-nums text-bgw-ink">
                 {tile.value}
               </span>
-              <span className={cx("font-mono text-[11px] tabular-nums", tile.tone)}>
+              <span className={cx("font-mono text-caption tabular-nums", tile.tone)}>
                 {tile.hint}
               </span>
             </div>
@@ -690,12 +690,12 @@ export function ModelDetailDrawer({
           <section className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex items-center justify-between gap-2">
               <div>
-                <h3 className="text-sm font-bold text-bgw-ink">Upstream Provider Routes</h3>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h3 className="text-body font-bold text-bgw-ink">Upstream Provider Routes</h3>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Failover order follows the active routing policy.
                 </p>
               </div>
-              <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-[11px] text-bgw-ink">
+              <span className="rounded bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-ink">
                 Auto-failover on
               </span>
             </div>
@@ -715,7 +715,7 @@ export function ModelDetailDrawer({
                     <div className="flex min-w-0 items-center gap-3">
                       <span
                         className={cx(
-                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-bold",
+                          "flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-caption font-bold",
                           index === 0
                             ? "bg-bgw-primary text-bgw-on-primary"
                             : "bg-bgw-subtle text-bgw-ink",
@@ -725,12 +725,12 @@ export function ModelDetailDrawer({
                       </span>
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
-                          <span className="truncate text-xs font-bold text-bgw-ink">
+                          <span className="truncate text-caption font-bold text-bgw-ink">
                             {labelOf(route.provider)}
                           </span>
                           <span
                             className={cx(
-                              "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                              "shrink-0 rounded px-1.5 py-0.5 font-mono text-caption font-semibold",
                               route.available && route.enabled
                                 ? "bg-bgw-sage-soft text-bgw-sage"
                                 : "bg-bgw-amber-soft text-bgw-amber",
@@ -739,21 +739,21 @@ export function ModelDetailDrawer({
                             {route.available && route.enabled ? "READY" : "UNAVAILABLE"}
                           </span>
                         </div>
-                        <div className="mt-0.5 font-mono text-[11px] tabular-nums text-bgw-muted">
+                        <div className="mt-0.5 font-mono text-caption tabular-nums text-bgw-muted">
                           {routeLatency === null ? "latency —" : `${ms(routeLatency)} avg`} ·{" "}
                           {route.context ? `${compact(route.context)} ctx` : "ctx —"}
                         </div>
                       </div>
                     </div>
                     <div className="shrink-0 text-right font-mono tabular-nums">
-                      <div className="text-xs font-bold text-bgw-ink">
+                      <div className="text-caption font-bold text-bgw-ink">
                         {route.cost
                           ? isFree(route.cost)
                             ? "$0.00"
                             : `${dollars(route.cost.input)} / ${dollars(route.cost.output)}`
                           : "—"}
                       </div>
-                      <div className="text-[10px] text-bgw-muted">
+                      <div className="text-caption text-bgw-muted">
                         {index === 0 ? "Primary route" : `Fallback #${index}`}
                       </div>
                     </div>
@@ -765,8 +765,8 @@ export function ModelDetailDrawer({
 
           <section className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div>
-              <h3 className="text-sm font-bold text-bgw-ink">Capabilities &amp; Parameters</h3>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h3 className="text-body font-bold text-bgw-ink">Capabilities &amp; Parameters</h3>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 Supported modalities and gateway defaults.
               </p>
             </div>
@@ -775,7 +775,7 @@ export function ModelDetailDrawer({
                 <span
                   key={chip.label}
                   className={cx(
-                    "rounded-lg px-2.5 py-1 text-xs font-medium",
+                    "rounded-lg px-2.5 py-1 text-caption font-medium",
                     chip.strong
                       ? "bg-bgw-sage-soft text-bgw-sage"
                       : "bg-bgw-subtle text-bgw-ink",
@@ -785,15 +785,15 @@ export function ModelDetailDrawer({
                 </span>
               ))}
             </div>
-            <div className="grid grid-cols-2 gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-xs tabular-nums">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-caption tabular-nums">
               <div>
-                <div className="text-[10px] text-bgw-muted">ORG / PROVIDER</div>
+                <div className="text-caption text-bgw-muted">ORG / PROVIDER</div>
                 <div className="mt-0.5 truncate font-semibold text-bgw-ink">
                   {labelOf(model.provider)}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] text-bgw-muted">SOURCE</div>
+                <div className="text-caption text-bgw-muted">SOURCE</div>
                 <div className="mt-0.5 font-semibold text-bgw-sage">{model.source}</div>
               </div>
             </div>
@@ -803,19 +803,19 @@ export function ModelDetailDrawer({
         <section className="flex flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
-              <h3 className="text-sm font-bold text-bgw-ink">Quick Request Snippet</h3>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h3 className="text-body font-bold text-bgw-ink">Quick Request Snippet</h3>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 Send OpenAI-compatible requests through this gateway.
               </p>
             </div>
             <CopyButton text={snippet} label="Copy cURL" />
           </div>
-          <pre className="overflow-x-auto rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-xs leading-relaxed text-bgw-ink">
+          <pre className="overflow-x-auto rounded-xl border border-bgw-border bg-bgw-elevated p-4 font-mono text-caption leading-relaxed text-bgw-ink">
             {snippet}
           </pre>
           <Link
             to={`/playground/chat?model=${encodeURIComponent(model.ref)}`}
-            className="inline-flex w-fit items-center gap-1.5 text-xs font-semibold text-bgw-primary hover:underline"
+            className="inline-flex w-fit items-center gap-1.5 text-caption font-semibold text-bgw-primary hover:underline"
           >
             <Lightning size={13} aria-hidden />
             Open this model in Playground

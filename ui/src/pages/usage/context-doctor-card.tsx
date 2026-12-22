@@ -84,7 +84,7 @@ function DoctorFindingRow({
       <div className="flex min-w-0 flex-1 items-start gap-2.5">
         <span
           aria-label={`Priority ${finding.priority}`}
-          className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-line bg-surface px-1.5 font-mono text-[11px] font-semibold text-muted tnum"
+          className="mt-0.5 inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full border border-line bg-surface px-1.5 font-mono text-caption font-semibold text-muted tnum"
         >
           #{finding.priority}
         </span>
@@ -281,7 +281,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
 
   return (
     <>
-      <Card className="mb-4 min-w-0 overflow-hidden">
+      <Card className="mb-2.5 min-w-0 overflow-hidden">
         <CardHeader
           icon={<Stethoscope size={16} />}
           title="Context Doctor"
@@ -518,7 +518,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
 
                   <section aria-label="Context Doctor findings" className="border-t border-line pt-4">
                     <div className="mb-2.5 flex items-baseline justify-between gap-2">
-                      <h3 className="text-caption font-semibold uppercase tracking-wide text-faint">
+                      <h3 className="text-caption font-semibold text-faint">
                         Prioritized findings
                       </h3>
                       <span className="text-caption text-faint tnum">
@@ -627,7 +627,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <h3 className="text-caption font-semibold uppercase tracking-wide text-faint">
+                <h3 className="text-caption font-semibold text-faint">
                   System prompt
                 </h3>
                 <CopyButton value={preview.data.system_prompt} label="Copy prompt" />
@@ -639,7 +639,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
 
             <div>
               <div className="mb-1.5 flex items-center justify-between gap-2">
-                <h3 className="text-caption font-semibold uppercase tracking-wide text-faint">
+                <h3 className="text-caption font-semibold text-faint">
                   Input JSON
                 </h3>
                 <CopyButton value={previewJson} label="Copy JSON" />

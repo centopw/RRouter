@@ -65,7 +65,7 @@ function SectionTabs({
             title={item.hint}
             onClick={() => onChange(item.id)}
             className={cx(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
+              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-caption font-semibold transition-colors",
               active
                 ? "border-bgw-primary bg-bgw-primary-soft/60 text-bgw-primary"
                 : "border-transparent text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
@@ -419,12 +419,12 @@ export default function RuntimeSettings() {
             <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
-                  <h2 className="text-sm font-bold text-bgw-ink">Process facts</h2>
-                  <p className="mt-0.5 text-xs text-bgw-muted">
+                  <h2 className="text-body font-bold text-bgw-ink">Process facts</h2>
+                  <p className="mt-0.5 text-caption text-bgw-muted">
                     Read-only: what this process is, and what it is serving.
                   </p>
                 </div>
-                <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-[11px] font-medium text-bgw-muted">
+                <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-caption font-medium text-bgw-muted">
                   read-only
                 </span>
               </div>
@@ -459,8 +459,8 @@ export default function RuntimeSettings() {
               <div className="flex items-start gap-2">
                 <Info size={16} weight="bold" className="mt-0.5 shrink-0 text-bgw-primary" />
                 <div>
-                  <h2 className="text-sm font-bold text-bgw-ink">Model metadata moved</h2>
-                  <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                  <h2 className="text-body font-bold text-bgw-ink">Model metadata moved</h2>
+                  <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
                     Sync and fetch now live with the registry they change, so routing edits stay
                     in one place.
                   </p>
@@ -468,7 +468,7 @@ export default function RuntimeSettings() {
               </div>
               <Link
                 to="/models"
-                className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+                className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
               >
                 <SquaresFour size={14} weight="bold" />
                 Open Models
@@ -497,17 +497,17 @@ export default function RuntimeSettings() {
           <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                   <Eye size={14} weight="bold" className="text-bgw-primary" />
                   Request capture
                 </h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Debug one request without keeping every conversation.
                 </p>
               </div>
               <span
                 className={cx(
-                  "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  "rounded-full px-2 py-0.5 text-caption font-medium",
                   captureOn ? "bg-bgw-amber-soft text-bgw-amber" : "bg-bgw-sage-soft text-bgw-sage",
                 )}
               >
@@ -650,15 +650,15 @@ export default function RuntimeSettings() {
           <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                   <ClockCounterClockwise size={14} weight="bold" className="text-bgw-primary" />
                   Stored history
                 </h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   One lifetime per store; swept daily.
                 </p>
               </div>
-              <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-[11px] font-medium text-bgw-muted">
+              <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-caption font-medium text-bgw-muted">
                 swept daily · 0 keeps until deleted
               </span>
             </div>

@@ -184,23 +184,23 @@ export default function Aliases() {
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Aliases</span>
+          <span className="text-caption text-bgw-muted">Aliases</span>
           <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{aliasList.length}</span>
-          <span className="text-[11px] text-bgw-muted">Stable client-facing ids</span>
+          <span className="text-caption text-bgw-muted">Stable client-facing ids</span>
         </section>
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Providers</span>
+          <span className="text-caption text-bgw-muted">Providers</span>
           <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
             {aliasStats.providers}
           </span>
-          <span className="text-[11px] text-bgw-muted">Reached through aliases</span>
+          <span className="text-caption text-bgw-muted">Reached through aliases</span>
         </section>
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Shared targets</span>
+          <span className="text-caption text-bgw-muted">Shared targets</span>
           <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">
             {aliasStats.shared}
           </span>
-          <span className="text-[11px] text-bgw-muted">
+          <span className="text-caption text-bgw-muted">
             {aliasStats.shared > 0 ? "Several aliases point here" : "Every alias is distinct"}
           </span>
         </section>
@@ -288,7 +288,7 @@ export default function Aliases() {
                 {targetInfo ? (
                   <span
                     className={cx(
-                      "shrink-0 rounded-md px-2 py-1 font-mono text-[10px] font-medium",
+                      "shrink-0 rounded-md px-2 py-1 font-mono text-caption font-medium",
                       targetInfo.kind === "free"
                         ? "bg-bgw-sage-soft text-bgw-sage"
                         : "border border-bgw-border bg-bgw-elevated text-bgw-muted",
@@ -328,8 +328,8 @@ export default function Aliases() {
       <QueryContent query={aliases} label="aliases">
         <div className="overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-4">
-            <h2 className="text-sm font-bold text-bgw-ink">Saved aliases</h2>
-            <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+            <h2 className="text-body font-bold text-bgw-ink">Saved aliases</h2>
+            <span className="font-mono text-caption tabular-nums text-bgw-muted">
               {aliasList.length} total
             </span>
           </div>

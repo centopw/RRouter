@@ -31,11 +31,7 @@ import {
 } from "../src/pages/usage/unrouted-model.ts";
 import {
   bucketAccountWindows,
-  buildQuotaAlerts,
-  buildUsageBreakdown,
-  buildUsageTrend,
   classifyWindowColumn,
-  computeOverviewKpis,
   trackedQuotaAccounts,
 } from "../src/pages/usage/overview-model.ts";
 
@@ -682,120 +678,14 @@ test("trackedQuotaAccounts excludes untracked/failing no-quota providers while t
   assert.equal(claudeBuckets.daily, null);
   assert.equal(claudeBuckets.weekly, null);
   assert.equal(claudeBuckets.monthly, null);
-
-  const kpis = computeOverviewKpis({
-    boardAccounts: board,
-    trackedAccounts: tracked,
-    totals: { requests: 106, errors: 6, tokens: 10_000, costMicros: 1_500_000 },
-    isAdmin: true,
-    quotaLoaded: true,
-    now: NOW,
-  });
-  assert.equal(kpis.peakUsage?.percent, 80);
-  assert.equal(kpis.peakUsage?.providerLabel, "Claude");
-  assert.equal(kpis.providers.active, 3);
-  assert.equal(kpis.providers.total, 4);
-  assert.equal(kpis.providers.tracked, 2);
-  assert.equal(kpis.estimatedDaysLeft.kind, "countdown");
-  assert.equal(kpis.estimatedDaysLeft.title, "Estimated Time Left");
-  assert.equal(kpis.spend.costMicros, 1_500_000);
-
-  const multiDayBoard = buildBoardAccounts({
-    connections: [makeConnection({ id: "c-m", provider: "opencode-go", name: "ocg" })],
-    subscriptions: [
-      makeSub("c-m", "opencode-go", [
-        { id: "monthly", label: "Monthly", used_percent: 60, window_seconds: 30 * DAY, resets_at: NOW_S + 20 * DAY },
-      ]),
-    ],
-    quotas: [],
-    summaryRows: [],
-    isAdmin: true,
-    quotaLoaded: true,
-    now: NOW,
-  });
-  const multiDayKpis = computeOverviewKpis({
-    boardAccounts: multiDayBoard,
-    trackedAccounts: trackedQuotaAccounts(multiDayBoard),
-    totals: emptyTotals(),
-    isAdmin: true,
-    quotaLoaded: true,
-    now: NOW,
-  });
-  assert.equal(multiDayKpis.estimatedDaysLeft.kind, "countdown");
-  assert.equal(multiDayKpis.estimatedDaysLeft.title, "Estimated Days Left");
-  assert.match(multiDayKpis.estimatedDaysLeft.label, /days?$/);
-
-  const alerts = buildQuotaAlerts(tracked, NOW);
-  assert.ok(alerts.length >= 1);
-  assert.equal(alerts[0]!.severity, "warn");
-  assert.match(alerts[0]!.title, /Claude/);
-  assert.equal(alerts[0]!.cue, `in ${kpis.estimatedDaysLeft.label}`);
-  assert.equal(alerts.some((a) => /OpenRouter/i.test(a.title)), false);
 });
 
-test("classifyWindowColumn, buildUsageBreakdown, and buildUsageTrend handle all shapes honestly", () => {
+test("classifyWindowColumn reads the length first and the label second", () => {
   assert.equal(classifyWindowColumn({ id: "5h", label: "5 hour", window_seconds: 5 * HOUR }), "5h");
   assert.equal(classifyWindowColumn({ id: "d", label: "Daily", window_seconds: DAY }), "daily");
   assert.equal(classifyWindowColumn({ id: "w", label: "Weekly", window_seconds: 7 * DAY }), "weekly");
   assert.equal(classifyWindowColumn({ id: "m", label: "Monthly", window_seconds: 30 * DAY }), "monthly");
   assert.equal(classifyWindowColumn({ id: "session", label: "Short", window_seconds: null }), "5h");
-
-  const breakdown = buildUsageBreakdown([
-    { provider: "", totals: { requests: 10, errors: 10, tokens: 0, costMicros: 0 }, models: [] },
-    { provider: "opencode-go", totals: { requests: 50, errors: 0, tokens: 500, costMicros: 0 }, models: [] },
-    { provider: "claude", totals: { requests: 20, errors: 0, tokens: 200, costMicros: 0 }, models: [] },
-    { provider: "openai", totals: { requests: 10, errors: 0, tokens: 100, costMicros: 0 }, models: [] },
-    { provider: "gemini", totals: { requests: 10, errors: 0, tokens: 100, costMicros: 0 }, models: [] },
-    { provider: "openrouter", totals: { requests: 5, errors: 0, tokens: 60, costMicros: 0 }, models: [] },
-    { provider: "groq", totals: { requests: 5, errors: 0, tokens: 40, costMicros: 0 }, models: [] },
-  ]);
-  assert.equal(breakdown.metric, "tokens");
-  assert.equal(breakdown.total, 1000);
-  assert.deepEqual(breakdown.slices.map((s) => [s.label, Math.round(s.share)]), [
-    ["OpenCode Go", 50],
-    ["Claude", 20],
-    ["Gemini", 10],
-    ["OpenAI", 10],
-    ["Others", 10],
-  ]);
-
-  const bucketEnd = Math.floor(NOW_S / DAY) * DAY;
-  const trend = buildUsageTrend(
-    [
-      {
-        start: bucketEnd - DAY,
-        provider: "opencode-go",
-        model: "m1",
-        requests: 4,
-        errors: 0,
-        input_tokens: 100,
-        output_tokens: 50,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        cost_micros: 200_000,
-        avg_latency_ms: 10,
-      },
-      {
-        start: bucketEnd,
-        provider: "claude",
-        model: "m2",
-        requests: 2,
-        errors: 0,
-        input_tokens: 300,
-        output_tokens: 100,
-        cache_read_tokens: 0,
-        cache_write_tokens: 0,
-        cost_micros: 500_000,
-        avg_latency_ms: 10,
-      },
-    ],
-    { seconds: DAY, cells: 3 },
-    NOW,
-  );
-  assert.equal(trend.metric, "tokens");
-  assert.deepEqual(trend.total, [0, 150, 400]);
-  assert.deepEqual(trend.spendMicros, [0, 200_000, 500_000]);
-  assert.deepEqual(trend.providers.map((p) => p.label), ["Claude", "OpenCode Go"]);
 });
 
 test("duration and uptime floor remainders and never print 60m or 24h", () => {

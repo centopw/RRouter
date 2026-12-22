@@ -38,7 +38,7 @@ export function Meter({
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(width)}
-      className={cx("relative block h-1.5 w-full overflow-hidden rounded-full bg-rule", className)}
+      className={cx("relative block h-1.5 w-full overflow-hidden rounded-full bg-surface-3", className)}
     >
       <span
         className={cx("block h-full rounded-full", barFill(percent))}

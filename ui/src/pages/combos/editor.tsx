@@ -80,13 +80,13 @@ function ComboEditorBody({
   if (editing && !existing) {
     return (
       <>
-        <Link to="/combos" className="mb-3 inline-flex items-center gap-1 text-xs font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+        <Link to="/combos" className="mb-3 inline-flex items-center gap-1 text-caption font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
           <CaretLeft size={12} aria-hidden />
           All combos
         </Link>
         <PageHeader title="Combo not found" subtitle={`No combo is named “${paramName ?? ""}”.`} />
         <div className="flex flex-col items-start gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-6">
-          <p className="text-xs text-bgw-muted">
+          <p className="text-caption text-bgw-muted">
             It may have been deleted. Pick an existing combo from the list or create a new one.
           </p>
           <Link to="/combos" className={QUIET_LINK}>
@@ -237,7 +237,7 @@ function ComboForm({
     <>
       <Link
         to="/combos"
-        className="mb-3 inline-flex items-center gap-1 rounded text-xs font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+        className="mb-3 inline-flex items-center gap-1 rounded text-caption font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
       >
         <CaretLeft size={12} aria-hidden />
         All combos
@@ -251,7 +251,7 @@ function ComboForm({
         }
         actions={
           <>
-            {dirty ? <span className="text-[11px] text-bgw-muted">Unsaved changes</span> : null}
+            {dirty ? <span className="text-caption text-bgw-muted">Unsaved changes</span> : null}
             <Button
               variant="quiet"
               onClick={() => navigate("/combos")}
@@ -276,7 +276,7 @@ function ComboForm({
       {showProblem ? (
         <p
           role="alert"
-          className="mb-4 rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-xs text-[var(--color-warn-ink)]"
+          className="mb-4 rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption text-[var(--color-warn-ink)]"
         >
           {problem}
         </p>
@@ -294,8 +294,8 @@ function ComboForm({
         >
           <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div>
-              <h2 className="text-sm font-semibold text-bgw-ink">Identity</h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h2 className="text-body font-semibold text-bgw-ink">Identity</h2>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 What clients send and how the chain is labelled across the dashboard.
               </p>
             </div>
@@ -342,8 +342,8 @@ function ComboForm({
 
           <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div>
-              <h2 className="text-sm font-semibold text-bgw-ink">Strategy</h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h2 className="text-body font-semibold text-bgw-ink">Strategy</h2>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 How the first candidate is chosen. The remaining order is always the fallback.
               </p>
             </div>
@@ -368,13 +368,13 @@ function ComboForm({
                     >
                       <span
                         className={cx(
-                          "text-xs font-semibold",
+                          "text-caption font-semibold",
                           active ? "text-bgw-primary" : "text-bgw-ink",
                         )}
                       >
                         {entry.label}
                       </span>
-                      <span className="text-[11px] leading-relaxed text-bgw-muted">
+                      <span className="text-caption leading-relaxed text-bgw-muted">
                         {entry.body}
                       </span>
                     </button>
@@ -400,7 +400,7 @@ function ComboForm({
                     ))}
                   </Select>
                 </Field>
-                <p className="text-[11px] leading-relaxed text-bgw-amber">
+                <p className="text-caption leading-relaxed text-bgw-amber">
                   Costs one extra model call per request (latency plus tokens). If the router
                   fails or returns nothing usable, the first candidate in the chain is used.
                 </p>
@@ -411,17 +411,17 @@ function ComboForm({
           <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div className="flex flex-wrap items-end justify-between gap-2">
               <div>
-                <h2 className="text-sm font-semibold text-bgw-ink">Ordered chain</h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <h2 className="text-body font-semibold text-bgw-ink">Ordered chain</h2>
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   The first target is tried first. Drag rows or use the arrows to change priority.
                 </p>
               </div>
-              <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+              <span className="font-mono text-caption tabular-nums text-bgw-muted">
                 {chain.length} candidate{chain.length === 1 ? "" : "s"}
               </span>
             </div>
             {chain.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated/50 px-3 py-5 text-center text-xs text-bgw-muted">
+              <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated/50 px-3 py-5 text-center text-caption text-bgw-muted">
                 Add provider models, nested combos, aliases, or free pool targets below.
               </div>
             ) : (
@@ -467,8 +467,8 @@ function ComboForm({
           {editing && existing ? (
             <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-neg-line)] bg-bgw-surface p-5">
               <div className="min-w-0">
-                <h2 className="text-sm font-semibold text-bgw-ink">Delete this combo</h2>
-                <p className="mt-0.5 max-w-lg text-xs text-bgw-muted">
+                <h2 className="text-body font-semibold text-bgw-ink">Delete this combo</h2>
+                <p className="mt-0.5 max-w-lg text-caption text-bgw-muted">
                   The name stops resolving. Requests still sending it fail until clients switch
                   to another model.
                 </p>
@@ -487,23 +487,23 @@ function ComboForm({
         <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:col-span-5">
           <section className="flex min-w-0 flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
             <div>
-              <h2 className="text-sm font-semibold text-bgw-ink">Call this combo</h2>
-              <p className="mt-0.5 text-xs text-bgw-muted">
+              <h2 className="text-body font-semibold text-bgw-ink">Call this combo</h2>
+              <p className="mt-0.5 text-caption text-bgw-muted">
                 Send this as the model name. The bare name works too when no model uses it.
               </p>
             </div>
             <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2">
-              <code className="min-w-0 truncate font-mono text-xs text-bgw-ink" title={callValue}>
+              <code className="min-w-0 truncate font-mono text-caption text-bgw-ink" title={callValue}>
                 {callValue}
               </code>
               <CopyButton
                 value={callValue}
                 label="Copy"
                 disabled={savedAs === ""}
-                className="h-6 px-2 text-[11px]"
+                className="h-6 px-2 text-caption"
               />
             </div>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-[11px]">
+            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-caption">
               <div className="min-w-0">
                 <dt className="text-bgw-muted">Strategy</dt>
                 <dd className="mt-0.5 truncate text-bgw-ink">{strategyMeta.label}</dd>

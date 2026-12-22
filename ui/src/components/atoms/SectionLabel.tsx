@@ -16,7 +16,7 @@ export function SectionLabel({
     <Tag
       id={id}
       className={cx(
-        "font-mono text-[10px] font-semibold uppercase tracking-[0.12em] text-bgw-muted",
+        " text-caption font-semibold text-bgw-muted",
         className,
       )}
     >

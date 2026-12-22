@@ -62,7 +62,7 @@ function PaneSwitcher({
             title={item.hint}
             onClick={() => onChange(item.id)}
             className={cx(
-              "inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-xs font-semibold transition-colors",
+              "inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-caption font-semibold transition-colors",
               active
                 ? "border-bgw-primary bg-bgw-primary-soft/60 text-bgw-primary"
                 : "border-transparent text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
@@ -194,11 +194,11 @@ export default function SecuritySettings() {
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                   <Password size={14} weight="bold" className="text-bgw-primary" />
                   Password
                 </h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   Changing it signs out every other session.
                 </p>
               </div>
@@ -237,13 +237,13 @@ export default function SecuritySettings() {
           {isAdmin ? (
             <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-5">
               <div className="flex flex-wrap items-start justify-between gap-2">
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                   <Key size={14} weight="bold" className="text-bgw-primary" />
                   Admin token
                 </h2>
                 <span
                   className={cx(
-                    "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                    "rounded-full px-2 py-0.5 text-caption font-medium",
                     hasAdminToken
                       ? "bg-bgw-sage-soft text-bgw-sage"
                       : "bg-bgw-subtle text-bgw-muted",
@@ -299,17 +299,17 @@ export default function SecuritySettings() {
           <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-8">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h2 className="flex items-center gap-1.5 text-sm font-bold text-bgw-ink">
+                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
                   <ShieldCheck size={14} weight="bold" className="text-bgw-primary" />
                   Guardrail callout
                 </h2>
-                <p className="mt-0.5 text-xs text-bgw-muted">
+                <p className="mt-0.5 text-caption text-bgw-muted">
                   One hook evaluated before dispatch and, outside streaming, after completion.
                 </p>
               </div>
               <span
                 className={cx(
-                  "rounded-full px-2 py-0.5 text-[11px] font-medium",
+                  "rounded-full px-2 py-0.5 text-caption font-medium",
                   stored?.guardrail_url
                     ? "bg-bgw-sage-soft text-bgw-sage"
                     : "bg-bgw-subtle text-bgw-muted",
@@ -420,8 +420,8 @@ export default function SecuritySettings() {
           </section>
 
           <aside className="rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
-            <h2 className="text-sm font-bold text-bgw-ink">Where this applies</h2>
-            <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+            <h2 className="text-body font-bold text-bgw-ink">Where this applies</h2>
+            <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
               Gateway-wide: every request from every team, key and session on this deployment —
               not just yours. Account security lives in Account &amp; Token.
             </p>

@@ -15,7 +15,7 @@ const TONES: Record<BadgeTone, string> = {
 };
 
 const SIZES: Record<BadgeSize, string> = {
-  sm: "px-1.5 py-0.5 font-mono text-[10px] font-semibold leading-4",
+  sm: "px-1.5 py-0.5 text-caption font-semibold leading-4",
   md: "px-2 py-0.5 text-label-md",
 };
 

@@ -274,7 +274,7 @@ export function PasswordField({
                   key={index}
                   className={cx(
                     "h-1 flex-1 rounded-full",
-                    index < meter.filled ? "bg-accent" : "bg-rule",
+                    index < meter.filled ? "bg-accent" : "bg-surface-3",
                   )}
                 />
               ))}

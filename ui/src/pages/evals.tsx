@@ -1187,8 +1187,8 @@ function StarterSuites({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
-          <h2 className="text-sm font-bold text-bgw-ink">Starter suites</h2>
-          <p className="mt-0.5 text-xs text-bgw-muted">
+          <h2 className="text-body font-bold text-bgw-ink">Starter suites</h2>
+          <p className="mt-0.5 text-caption text-bgw-muted">
             Four ready-to-run suites, each with three cases and its own system prompt. Install one
             and it is selected for a run immediately.
           </p>
@@ -1217,13 +1217,13 @@ function StarterSuites({
               </div>
 
               <div className="min-w-0">
-                <h3 className="text-sm font-bold text-bgw-ink">{starter.name}</h3>
-                <p className="mt-1 text-xs leading-relaxed text-bgw-muted">
+                <h3 className="text-body font-bold text-bgw-ink">{starter.name}</h3>
+                <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
                   {starter.description}
                 </p>
               </div>
 
-              <pre className="max-h-24 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-[11px] leading-relaxed text-bgw-muted">
+              <pre className="max-h-24 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-caption leading-relaxed text-bgw-muted">
                 {starter.system_prompt}
               </pre>
 
@@ -1233,10 +1233,10 @@ function StarterSuites({
                     key={testCase.name}
                     className="rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1.5"
                   >
-                    <p className="truncate text-[11px] font-medium text-bgw-ink" title={testCase.input}>
+                    <p className="truncate text-caption font-medium text-bgw-ink" title={testCase.input}>
                       {testCase.name}
                     </p>
-                    <p className="mt-0.5 truncate font-mono text-[10px] text-bgw-muted" title={testCase.expected}>
+                    <p className="mt-0.5 truncate font-mono text-caption text-bgw-muted" title={testCase.expected}>
                       expects {testCase.expected}
                     </p>
                   </li>
@@ -1264,7 +1264,7 @@ function StarterSuites({
                     </Button>
                   )
                 ) : (
-                  <span className="text-[11px] text-bgw-muted">
+                  <span className="text-caption text-bgw-muted">
                     An admin can install this suite.
                   </span>
                 )}

@@ -766,7 +766,7 @@ function LiveRoutingCanvas({
                   <DotsSixVertical size={14} aria-hidden className="shrink-0 text-faint/70" />
                 </div>
                 <div aria-hidden className="flex items-center px-2.5 pb-2 pt-2">
-                  <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-[var(--color-rule)]">
+                  <span className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-surface-3">
                     <span
                       className="block h-full rounded-full"
                       style={{

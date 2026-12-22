@@ -5,8 +5,8 @@ import { seed, swarmShots } from "./readme-fixtures";
 import type { UpdateStatus } from "../../src/lib/api";
 
 const pages = [
-  ["activity", "Usage Overview"], ["quickstart", "Quick start"], ["usage", "Usage Overview"],
-  ["usage/overview", "Usage Overview"], ["usage/requests", "Usage Overview"],
+  ["activity", "Usage"], ["quickstart", "Quick start"], ["usage", "Usage"],
+  ["usage/overview", "Usage"], ["usage/context", "Usage"], ["usage/requests", "Usage"],
   ["providers", "Providers"], ["models", "Models"], ["free-mode", "Free mode"],
   ["compression", "Compression"], ["capability/search", "Search"],
   ["capability/rerank", "Rerank"], ["capability/embeddings", "Embeddings"],
@@ -99,9 +99,9 @@ test("a reader opens the mobile menu and reaches their own settings", async ({ o
     expect(signup.status()).toBe(201);
     const page = await reader.newPage();
     await page.goto("/app/activity");
-    await page.getByRole("button", { name: "Open navigation" }).click();
-    const navigation = page.getByRole("dialog", { name: "Navigation" });
-    await expect(navigation.getByRole("link", { name: "API keys" })).toHaveCount(0);
+    await page.getByRole("button", { name: "More" }).click();
+    const navigation = page.getByRole("dialog", { name: "More" });
+    await expect(page.getByRole("link", { name: "API keys" })).toHaveCount(0);
     await navigation.getByRole("link", { name: "Settings" }).click();
     await expect(page.getByRole("heading", { name: "Profile", exact: true })).toBeVisible();
     await expect(page.getByRole("dialog")).toHaveCount(0);
@@ -127,13 +127,11 @@ test("Escape cancels a destructive confirmation and returns focus to the action"
   await expect(remove).toBeFocused();
 });
 
-test("appearance preferences survive a page reload", async ({ operator }) => {
+test("the chosen theme survives a page reload", async ({ operator }) => {
   await operator.goto("/app/settings/appearance");
   await operator.getByRole("radio", { name: "Dark", exact: true }).click();
-  await operator.getByRole("radio", { name: "Compact", exact: true }).click();
   await operator.reload();
   await expect(operator.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(operator.locator("html")).toHaveAttribute("data-density", "compact");
 });
 
 test("Runtime fits phone width after a long deployment command loads", async ({ operator }) => {
@@ -320,7 +318,7 @@ test("the request inspector renders a structured payload with a context breakdow
   }
 });
 
-test("the request inspector keeps the phone header and navigation toggle visible", async ({ operator }) => {
+test("the request inspector keeps the phone header visible", async ({ operator }) => {
   const done = await seed(operator);
   try {
     await operator.setViewportSize({ width: 390, height: 844 });
@@ -331,7 +329,7 @@ test("the request inspector keeps the phone header and navigation toggle visible
     const box = await dialog.boundingBox();
     expect(box?.width).toBe(390);
     expect(box?.y).toBe(56);
-    await expect(operator.getByRole("button", { name: "Open navigation" })).toBeVisible();
+    await expect(operator.getByRole("link", { name: "RRouter" })).toBeVisible();
   } finally {
     await done();
   }

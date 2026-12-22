@@ -122,29 +122,29 @@ export default function Combos() {
         }
       />
 
-      <section className="mb-4 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-bgw-border bg-bgw-border sm:grid-cols-3">
+      <section className="mb-4 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-bgw-border bg-surface-3 sm:grid-cols-3">
         <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-xs text-bgw-muted">Combos</span>
+          <span className="text-caption text-bgw-muted">Combos</span>
           <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-ink">
             {comboList.length}
           </span>
-          <span className="text-[11px] text-bgw-muted">
+          <span className="text-caption text-bgw-muted">
             {comboList.length === 1 ? "chain" : "chains"}
           </span>
         </div>
         <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-xs text-bgw-muted">Candidate slots</span>
+          <span className="text-caption text-bgw-muted">Candidate slots</span>
           <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-ink">
             {stats.candidates.toLocaleString()}
           </span>
-          <span className="text-[11px] text-bgw-muted">across every chain</span>
+          <span className="text-caption text-bgw-muted">across every chain</span>
         </div>
         <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-xs text-bgw-muted">Tiered chains</span>
+          <span className="text-caption text-bgw-muted">Tiered chains</span>
           <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-sage">
             {stats.tiered}
           </span>
-          <span className="text-[11px] text-bgw-sage">labelled subscription, paid or free</span>
+          <span className="text-caption text-bgw-sage">labelled subscription, paid or free</span>
         </div>
       </section>
 
@@ -159,14 +159,14 @@ export default function Combos() {
                 aria-pressed={active}
                 onClick={() => setStrategyFilter(entry.id)}
                 className={cx(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-xs font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-caption font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
                   active
                     ? "border-bgw-primary bg-bgw-primary-soft text-bgw-primary"
                     : "border-bgw-border bg-bgw-surface text-bgw-muted hover:border-bgw-strong hover:text-bgw-ink",
                 )}
               >
                 {entry.label}
-                <span className="font-mono text-[11px] tabular-nums opacity-80">{entry.count}</span>
+                <span className="font-mono text-caption tabular-nums opacity-80">{entry.count}</span>
               </button>
             );
           })}
@@ -218,8 +218,8 @@ export default function Combos() {
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl bg-bgw-elevated text-bgw-muted">
               <TreeStructure size={22} aria-hidden />
             </span>
-            <h2 className="mt-1 text-sm font-semibold text-bgw-ink">No combos yet</h2>
-            <p className="max-w-md text-xs text-bgw-muted">
+            <h2 className="mt-1 text-body font-semibold text-bgw-ink">No combos yet</h2>
+            <p className="max-w-md text-caption text-bgw-muted">
               A combo is a model name your clients can call to try several targets in order —
               failover, round robin, or a router model picking the first candidate.
             </p>
@@ -230,8 +230,8 @@ export default function Combos() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface px-6 py-10 text-center">
-            <p className="text-sm font-medium text-bgw-ink">No combos match</p>
-            <p className="text-xs text-bgw-muted">Clear the search or switch the strategy filter.</p>
+            <p className="text-body font-medium text-bgw-ink">No combos match</p>
+            <p className="text-caption text-bgw-muted">Clear the search or switch the strategy filter.</p>
             <Button
               variant="quiet"
               size="sm"
@@ -264,13 +264,13 @@ export default function Combos() {
                           <div className="flex flex-wrap items-center gap-2">
                             <Link
                               to={editHref}
-                              className="min-w-0 truncate font-mono text-sm font-bold text-bgw-ink underline-offset-2 hover:text-bgw-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                              className="min-w-0 truncate font-mono text-body font-bold text-bgw-ink underline-offset-2 hover:text-bgw-primary hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                             >
                               {combo.name}
                             </Link>
                             <span
                               className={cx(
-                                "shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                                "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
                                 kind === "fallback"
                                   ? "bg-bgw-primary-soft text-bgw-primary"
                                   : kind === "smart"
@@ -283,7 +283,7 @@ export default function Combos() {
                             {tier ? (
                               <span
                                 className={cx(
-                                  "shrink-0 rounded px-2 py-0.5 font-mono text-[10px] font-semibold",
+                                  "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
                                   tier.tone === "pos"
                                     ? "bg-bgw-sage-soft text-bgw-sage"
                                     : tier.tone === "accent"
@@ -296,7 +296,7 @@ export default function Combos() {
                               </span>
                             ) : null}
                           </div>
-                          <p className="mt-1 text-[11px] leading-relaxed text-bgw-muted">
+                          <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
                             {entry.body}
                           </p>
                         </div>
@@ -310,14 +310,14 @@ export default function Combos() {
                       </header>
 
                       <div className="min-w-0 rounded-xl border border-bgw-border bg-bgw-elevated">
-                        <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wide text-bgw-muted">
+                        <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5 text-caption font-semibold text-bgw-muted">
                           <span>{kind === "smart" ? "Router first, then order" : "Order"}</span>
                           <span className="font-mono font-medium tabular-nums">
                             {combo.models.length} candidate{combo.models.length === 1 ? "" : "s"}
                           </span>
                         </div>
                         {kind === "smart" ? (
-                          <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5 text-[11px]">
+                          <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5 text-caption">
                             <span className="shrink-0 text-bgw-muted">Router</span>
                             <span
                               className="min-w-0 truncate font-mono text-bgw-ink"
@@ -328,7 +328,7 @@ export default function Combos() {
                           </div>
                         ) : null}
                         {shown.length === 0 ? (
-                          <p className="px-3 py-2 font-mono text-xs text-bgw-muted">no candidates</p>
+                          <p className="px-3 py-2 font-mono text-caption text-bgw-muted">no candidates</p>
                         ) : (
                           <ol className="flex flex-col">
                             {shown.map((candidate, index) => {
@@ -342,15 +342,15 @@ export default function Combos() {
                                   )}
                                   title={candidate}
                                 >
-                                  <span className="w-4 shrink-0 text-right font-mono text-[10px] tabular-nums text-bgw-muted">
+                                  <span className="w-4 shrink-0 text-right font-mono text-caption tabular-nums text-bgw-muted">
                                     {index + 1}
                                   </span>
-                                  <span className="min-w-0 flex-1 truncate font-mono text-xs text-bgw-ink">
+                                  <span className="min-w-0 flex-1 truncate font-mono text-caption text-bgw-ink">
                                     {candidate}
                                   </span>
                                   <span
                                     className={cx(
-                                      "shrink-0 rounded px-1.5 py-0.5 font-mono text-[10px]",
+                                      "shrink-0 rounded px-1.5 py-0.5 font-mono text-caption",
                                       info.kind === "free"
                                         ? "bg-bgw-sage-soft text-bgw-sage"
                                         : info.kind === "combo" || info.kind === "alias"
@@ -366,7 +366,7 @@ export default function Combos() {
                           </ol>
                         )}
                         {rest > 0 ? (
-                          <div className="flex items-center justify-between gap-2 border-t border-bgw-border px-3 py-1.5 text-[11px] text-bgw-muted">
+                          <div className="flex items-center justify-between gap-2 border-t border-bgw-border px-3 py-1.5 text-caption text-bgw-muted">
                             <span>+{rest} more candidate{rest === 1 ? "" : "s"}</span>
                             <Link
                               to={editHref}

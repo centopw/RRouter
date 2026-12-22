@@ -271,7 +271,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       )}
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-[11px] font-semibold text-bgw-ink">
+        <span className="min-w-0 truncate font-mono text-caption font-semibold text-bgw-ink">
           {turn.model ?? "assistant"}
         </span>
 
@@ -312,7 +312,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
         {stats.length > 0 ? (
           <span
             className={cx(
-              "ml-auto rounded px-2 py-0.5 font-mono text-[11px] tabular-nums",
+              "ml-auto rounded px-2 py-0.5 font-mono text-caption tabular-nums",
               failedTurn ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]" : "bg-bgw-sage-soft text-bgw-sage",
             )}
           >
@@ -350,7 +350,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
                   {served ? <span className="text-faint">served</span> : null}
                 </div>
                 {maxAttemptLatency > 0 ? (
-                  <div aria-hidden className="h-1 overflow-hidden rounded-full bg-[var(--color-rule)]">
+                  <div aria-hidden className="h-1 overflow-hidden rounded-full bg-surface-3">
                     <div
                       className={cx(
                         "h-full rounded-full",
@@ -512,7 +512,7 @@ export function EmptyPlayground({
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-3.5 py-3 text-center">
       <div>
-        <Heading level={2} className="text-base font-semibold tracking-[-0.01em] text-bgw-ink">
+        <Heading level={2} className="text-body font-semibold tracking-[-0.01em] text-bgw-ink">
           What do you want to test?
         </Heading>
         <p className="mx-auto mt-1 max-w-[48ch] text-small leading-relaxed text-bgw-muted">

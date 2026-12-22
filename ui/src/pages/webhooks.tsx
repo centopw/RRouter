@@ -443,7 +443,7 @@ function Figure({
 }) {
   return (
     <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-      <div className="text-caption uppercase tracking-[0.08em] text-faint">{label}</div>
+      <div className="text-caption text-faint">{label}</div>
       <div
         className={cx(
           "mt-0.5 text-subtitle font-semibold tnum",
@@ -606,7 +606,7 @@ function WebhookModal({
 
         <section className="flex min-w-0 flex-col gap-2">
           <div className="flex items-baseline justify-between gap-3">
-            <span className="text-caption font-medium uppercase tracking-[0.08em] text-faint">
+            <span className="text-caption font-medium text-faint">
               event types
             </span>
             <span className="text-caption text-faint tnum">

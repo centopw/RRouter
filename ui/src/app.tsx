@@ -6,15 +6,16 @@ import {
   AdminRequiredNotice,
   isAdminRequiredState,
 } from "./app/admin-gate";
-import { DesktopSidebar, type NavCounts } from "./app/desktop-sidebar";
-import { MobileNavigation } from "./app/mobile-navigation";
+import { DesktopSidebar } from "./app/desktop-sidebar";
+import { MobileHeader, MobileTabs } from "./app/mobile-navigation";
 import { isActivePath, navigationFor } from "./app/navigation";
 import { RouteLoading } from "./app/route-feedback";
-import { TopBar } from "./app/top-bar";
 import { CommandPalette } from "./components/command-palette";
 import { ADMIN_REQUIRED_EVENT, api } from "./lib/api";
-import { useAppearance } from "./lib/appearance";
-import { useHealth, useIsAdmin, useModelsCount, useSystem } from "./lib/queries";
+import { ChartTip } from "./components/charts";
+import { swapView } from "./lib/view-transition";
+import { useHealth, useIsAdmin, useSystem } from "./lib/queries";
+import { useCapacity } from "./pages/usage/use-capacity";
 import { GATEWAY_SETTINGS_KEY, type Brand } from "./pages/settings/gateway-settings";
 
 const SIDEBAR_COLLAPSED = "rrouter:sidebar-collapsed";
@@ -77,10 +78,9 @@ function findActiveSearchInput(root: HTMLElement | null): HTMLInputElement | nul
 
 export function Shell() {
   const isAdmin = useIsAdmin();
-  const { palette } = useAppearance();
   const health = useHealth();
   const system = useSystem(isAdmin);
-  const modelCount = useModelsCount(true);
+  const { attention } = useCapacity();
   const settings = useQuery({
     queryKey: GATEWAY_SETTINGS_KEY,
     queryFn: () => api.get<Brand>("/api/settings"),
@@ -107,19 +107,12 @@ export function Shell() {
   const page = current?.tabs.find((tab) => isActivePath(pathname, tab.to))?.label ?? current?.label;
   const status = health.isError ? "Offline" : health.isSuccess ? "Online" : "Connecting";
   const notice = isAdminRequiredState(location.state) || bounced;
-  const counts = useMemo<NavCounts>(() => ({
-    models: modelCount.data?.count,
-    apiKeys: system.data?.counts.api_keys,
-    up: system.data?.counts.active_connections,
-    total: system.data?.counts.connections,
-  }), [modelCount.data, system.data]);
 
   useEffect(() => {
     document.title = page ? page + " · " + name : name;
   }, [name, page]);
 
   useEffect(() => {
-    if (palette !== "alabaster") return;
     if (!color || !BRAND_ACCENT.test(color) || color.toLowerCase() === DEFAULT_ACCENT) return;
     const style = document.documentElement.style;
     style.setProperty("--sem-accent", color);
@@ -128,7 +121,7 @@ export function Shell() {
       style.removeProperty("--sem-accent");
       style.removeProperty("--sem-accent-text");
     };
-  }, [color, palette]);
+  }, [color]);
 
   useEffect(() => {
     const requireToken = () => {
@@ -172,12 +165,6 @@ export function Shell() {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         if (!paletteOpen && document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
         e.preventDefault();
-        const topbar = document.querySelector<HTMLInputElement>("input[data-topbar-search]");
-        if (topbar && topbar.getClientRects().length > 0) {
-          topbar.focus();
-          topbar.select();
-          return;
-        }
         setPaletteOpen((v) => !v);
         return;
       }
@@ -217,7 +204,7 @@ export function Shell() {
       localStorage.setItem(SIDEBAR_COLLAPSED, collapsed ? "0" : "1");
     } catch {
     }
-    setCollapsed(!collapsed);
+    swapView(() => setCollapsed(!collapsed));
   }
 
   if (adminRequired) {
@@ -238,25 +225,25 @@ export function Shell() {
   return (
     <div className="fixed inset-0 flex flex-col overflow-hidden min-[1024px]:flex-row">
       <a href="#main-content"
-        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-full focus:bg-bgw-primary focus:px-4 focus:py-2 focus:text-body focus:font-semibold focus:text-bgw-on-primary">
+        className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-xl focus:bg-bgw-primary focus:px-4 focus:py-2 focus:text-body focus:font-semibold focus:text-bgw-on-primary">
         Skip to content
       </a>
       <DesktopSidebar name={name} logo={logo} note={brand?.footer_text} version={health.data?.version}
-        status={status} groups={groups} counts={counts} isAdmin={isAdmin} collapsed={collapsed} onCollapse={toggleRail} />
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <MobileNavigation name={name} logo={logo} page={page} status={status} groups={groups} onSearch={() => setPaletteOpen(true)} />
-        <TopBar isAdmin={isAdmin} groups={groups} />
-        <main ref={mainRef} id="main-content" tabIndex={-1}
-          style={{ "--app-sidebar-width": collapsed ? "68px" : "256px" } as CSSProperties}
-          className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-6 focus:outline-none lg:p-8">
-          <div className="mx-auto flex w-full max-w-[1440px] flex-col gap-6">
-            {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}
-            <div key={pathname} className="page-enter">
-              <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
-            </div>
+        status={status} groups={groups} attention={attention} collapsed={collapsed} onCollapse={toggleRail}
+        onSearch={() => setPaletteOpen(true)} />
+      <MobileHeader name={name} logo={logo} status={status} onSearch={() => setPaletteOpen(true)} />
+      <main ref={mainRef} id="main-content" tabIndex={-1}
+        style={{ "--app-sidebar-width": collapsed ? "82px" : "238px" } as CSSProperties}
+        className="main-scroll min-h-0 min-w-0 flex-1 overflow-y-auto p-2.5 focus:outline-none">
+        <div className="mx-auto flex w-full max-w-[1680px] flex-col gap-2.5">
+          {notice ? <AdminRequiredNotice onDismiss={dismissNotice} /> : null}
+          <div key={pathname} className="page-enter">
+            <Suspense fallback={<RouteLoading />}><Outlet /></Suspense>
           </div>
-        </main>
-      </div>
+        </div>
+      </main>
+      <MobileTabs groups={groups} attention={attention} />
+      <ChartTip />
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} groups={groups} isAdmin={isAdmin} />
     </div>
   );

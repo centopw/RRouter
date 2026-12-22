@@ -66,7 +66,7 @@ export function AdminGate({
           tab only.
         </p>
         <label className="mt-5 flex flex-col gap-1.5">
-          <span className="text-caption font-medium uppercase tracking-[0.08em] text-faint">Token</span>
+          <span className="text-caption font-medium text-faint">Token</span>
           <input
             type="password"
             value={token}

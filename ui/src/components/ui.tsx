@@ -39,4 +39,4 @@ export { ErrorNote } from "./molecules/ErrorNote";
 export { Field } from "./molecules/Field";
 export { Modal, type ModalWidth } from "./molecules/Modal";
 export { PageHeader } from "./molecules/PageHeader";
-export { PageLayout, type PageDensity, type PageLayoutVariant } from "./molecules/PageLayout";
+export { PageLayout, type PageLayoutVariant } from "./molecules/PageLayout";

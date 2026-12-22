@@ -229,14 +229,14 @@ function RequestInspectorBody({
             <button
               type="button"
               onClick={onClose}
-              className="inline-flex w-fit items-center gap-1.5 text-xs font-medium text-bgw-muted transition-colors hover:text-bgw-ink"
+              className="inline-flex w-fit items-center gap-1.5 text-caption font-medium text-bgw-muted transition-colors hover:text-bgw-ink"
             >
               <ArrowLeft size={16} />
               <span>Back to Usage &amp; Activity</span>
             </button>
             <div className="flex flex-wrap items-center gap-2">
               {positionLabel ? (
-                <span className="font-mono text-xs tabular-nums text-bgw-muted">
+                <span className="font-mono text-caption tabular-nums text-bgw-muted">
                   {positionLabel}
                 </span>
               ) : null}
@@ -246,7 +246,7 @@ function RequestInspectorBody({
                   onClick={() => onPrev?.()}
                   disabled={!onPrev}
                   aria-label="Previous request"
-                  className="inline-flex items-center gap-1 border-r border-bgw-border px-2.5 py-1 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex items-center gap-1 border-r border-bgw-border px-2.5 py-1 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <CaretLeft size={13} />
                   <span>Prev</span>
@@ -256,7 +256,7 @@ function RequestInspectorBody({
                   onClick={() => onNext?.()}
                   disabled={!onNext}
                   aria-label="Next request"
-                  className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex items-center gap-1 px-2.5 py-1 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   <span>Next</span>
                   <CaretRight size={13} />
@@ -283,7 +283,7 @@ function RequestInspectorBody({
               </h1>
               <span
                 className={cx(
-                  "shrink-0 rounded px-2 py-0.5 font-mono text-xs font-semibold",
+                  "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
                   failed
                     ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
                     : "bg-bgw-sage-soft text-bgw-sage",
@@ -291,16 +291,16 @@ function RequestInspectorBody({
               >
                 {row.status === 0 ? "no response" : `${row.status} ${statusText(row.status)}`}
               </span>
-              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-xs text-bgw-ink">
+              <span className="inline-flex shrink-0 items-center gap-1 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-ink">
                 <Broadcast size={12} />
                 <span>{row.streamed ? "streamed" : "buffered"}</span>
               </span>
               {row.protocol ? (
-                <span className="shrink-0 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-xs text-bgw-ink">
+                <span className="shrink-0 rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-ink">
                   {row.protocol}
                 </span>
               ) : null}
-              <span className="font-mono text-xs tabular-nums text-bgw-muted">{when(row.ts)}</span>
+              <span className="font-mono text-caption tabular-nums text-bgw-muted">{when(row.ts)}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -308,7 +308,7 @@ function RequestInspectorBody({
                 <CopyAction
                   value={row.request_id}
                   title="Copy full request UUID"
-                  className="font-mono text-xs text-bgw-muted hover:text-bgw-ink"
+                  className="font-mono text-caption text-bgw-muted hover:text-bgw-ink"
                 >
                   <span className="max-w-[10rem] truncate">{row.request_id.slice(0, 18)}</span>
                   <Copy size={14} />
@@ -321,7 +321,7 @@ function RequestInspectorBody({
               {replayTo ? (
                 <Link
                   to={replayTo}
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
                 >
                   <ArrowsClockwise size={15} />
                   <span>Replay in Playground</span>
@@ -329,7 +329,7 @@ function RequestInspectorBody({
               ) : (
                 <span
                   aria-disabled="true"
-                  className="inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg bg-bgw-subtle px-3.5 py-1.5 text-xs font-semibold text-bgw-muted"
+                  className="inline-flex shrink-0 cursor-not-allowed items-center gap-1.5 rounded-lg bg-bgw-subtle px-3.5 py-1.5 text-caption font-semibold text-bgw-muted"
                 >
                   <ArrowsClockwise size={15} />
                   <span>Replay in Playground</span>
@@ -388,8 +388,8 @@ function RequestInspectorBody({
           <section aria-label="Latency breakdown" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
-                <h2 className="text-sm font-bold text-bgw-ink">Latency Breakdown</h2>
-                <p className="mt-0.5 font-mono text-xs tabular-nums text-bgw-muted">
+                <h2 className="text-body font-bold text-bgw-ink">Latency Breakdown</h2>
+                <p className="mt-0.5 font-mono text-caption tabular-nums text-bgw-muted">
                   {failed
                     ? "Request failed before a first token"
                     : measured
@@ -397,7 +397,7 @@ function RequestInspectorBody({
                       : "First-token timing was not recorded"}
                 </p>
               </div>
-              <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-xs font-semibold tabular-nums text-bgw-ink">
+              <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-caption font-semibold tabular-nums text-bgw-ink">
                 {ms(row.latency_ms)} · {row.streamed ? "streamed" : "buffered"}
               </span>
             </div>
@@ -416,11 +416,11 @@ function RequestInspectorBody({
 
           <section aria-label="Request context" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="text-sm font-bold text-bgw-ink">Request Context</h2>
+              <h2 className="text-body font-bold text-bgw-ink">Request Context</h2>
               {inspectConnectionId ? (
                 <Link
                   to={`/providers?inspect=${encodeURIComponent(inspectConnectionId)}`}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
+                  className="inline-flex items-center gap-1 text-caption font-semibold text-bgw-primary transition-colors hover:text-bgw-primary-hover"
                 >
                   <span>Inspect provider</span>
                   <ArrowRight size={14} />
@@ -428,7 +428,7 @@ function RequestInspectorBody({
               ) : null}
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs">
+            <div className="grid grid-cols-2 gap-3 text-caption">
               <ContextCell label="Provider" value={providerName ?? row.provider} />
               <ContextCell label="API key" value={keyName} mono />
               <ContextCell
@@ -440,25 +440,25 @@ function RequestInspectorBody({
               />
               <div className="col-span-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
                 <div className="min-w-0">
-                  <div className="text-[11px] text-bgw-muted">Protocol</div>
-                  <div className="mt-0.5 break-all font-mono text-xs font-semibold text-bgw-ink">
+                  <div className="text-caption text-bgw-muted">Protocol</div>
+                  <div className="mt-0.5 break-all font-mono text-caption font-semibold text-bgw-ink">
                     {row.protocol ?? "—"}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted">
+                  <span className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted">
                     cache {row.cache_read_tokens.toLocaleString()} read
                     {" · "}
                     {row.cache_write_tokens.toLocaleString()} write
                   </span>
                   <span
-                    className="max-w-[9rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    className="max-w-[9rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted"
                     title={row.connection_id ?? "no connection"}
                   >
                     conn {row.connection_id ?? "—"}
                   </span>
                   <span
-                    className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[10px] text-bgw-muted"
+                    className="rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted"
                     title={row.request_id || "no request id"}
                   >
                     req {row.request_id ? row.request_id.slice(0, 8) : "—"}
@@ -468,7 +468,7 @@ function RequestInspectorBody({
               {failed ? (
                 <div
                   role="alert"
-                  className="col-span-2 break-words rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-xs leading-relaxed text-[var(--color-neg-ink)]"
+                  className="col-span-2 break-words rounded-xl border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-caption leading-relaxed text-[var(--color-neg-ink)]"
                 >
                   {row.error ?? `upstream answered ${row.status} ${statusText(row.status)}`}
                 </div>
@@ -480,10 +480,10 @@ function RequestInspectorBody({
         <section aria-label="Routing and combo resolution" className="flex flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-sm font-bold text-bgw-ink">Routing &amp; Combo Resolution</h2>
+              <h2 className="text-body font-bold text-bgw-ink">Routing &amp; Combo Resolution</h2>
               <span
                 className={cx(
-                  "rounded px-2 py-0.5 font-mono text-[11px] font-semibold",
+                  "rounded px-2 py-0.5 font-mono text-caption font-semibold",
                   route.length > 0
                     ? "bg-bgw-amber-soft text-bgw-amber"
                     : "bg-bgw-subtle text-bgw-muted",
@@ -492,30 +492,30 @@ function RequestInspectorBody({
                 {route.length > 0 ? `combo · ${route.length} hops` : "direct route"}
               </span>
             </div>
-            <span className="font-mono text-xs text-bgw-muted">
+            <span className="font-mono text-caption text-bgw-muted">
               {row.method} {endpoint}
             </span>
           </div>
 
-          <div className="grid grid-cols-1 gap-3 text-xs lg:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 text-caption lg:grid-cols-3">
             <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-              <div className="font-mono text-[10px] text-bgw-muted">1. REQUESTED MODEL</div>
+              <div className="font-mono text-caption text-bgw-muted">1. REQUESTED MODEL</div>
               <div className="break-all font-mono font-semibold text-bgw-ink">
                 {requestedRef || row.model}
               </div>
-              <div className="mt-0.5 break-all font-mono text-[11px] text-bgw-muted">
+              <div className="mt-0.5 break-all font-mono text-caption text-bgw-muted">
                 {sameAs ? `same as ${sameAs}` : `key ${keyName}`}
               </div>
             </div>
 
             <div className="flex min-w-0 flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-              <div className="font-mono text-[10px] text-bgw-muted">
+              <div className="font-mono text-caption text-bgw-muted">
                 {route.length > 0
                   ? `2. RESOLVED THROUGH (${route.length} ${route.length === 1 ? "CANDIDATE" : "CANDIDATES"})`
                   : "2. RESOLVED THROUGH"}
               </div>
               {route.length > 0 ? (
-                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto font-mono text-[11px]">
+                <div className="flex max-h-40 flex-col gap-1 overflow-y-auto font-mono text-caption">
                   {route.map((step, index) => {
                     const selected = step === resolvedRef || step === routedTo;
                     return (
@@ -530,20 +530,20 @@ function RequestInspectorBody({
                         )}
                       >
                         <span className="truncate">{step}</span>
-                        {selected ? <span className="shrink-0 text-[10px]">Selected</span> : null}
+                        {selected ? <span className="shrink-0 text-caption">Selected</span> : null}
                       </div>
                     );
                   })}
                 </div>
               ) : (
-                <div className="break-all font-mono text-[11px] leading-relaxed text-bgw-muted">
+                <div className="break-all font-mono text-caption leading-relaxed text-bgw-muted">
                   No combo candidates — the request was dispatched straight to its target.
                 </div>
               )}
             </div>
 
             <div className="flex min-w-0 flex-col gap-1 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5">
-              <div className="font-mono text-[10px] text-bgw-muted">3. ROUTED &amp; DISPATCHED</div>
+              <div className="font-mono text-caption text-bgw-muted">3. ROUTED &amp; DISPATCHED</div>
               <div
                 className={cx(
                   "break-all font-mono font-semibold",
@@ -552,12 +552,12 @@ function RequestInspectorBody({
               >
                 {routedTo || resolvedRef || row.model}
               </div>
-              <div className="mt-0.5 break-all font-mono text-[11px] text-bgw-muted">
+              <div className="mt-0.5 break-all font-mono text-caption text-bgw-muted">
                 {resolvedRef && resolvedRef !== routedTo
                   ? `dispatched as ${resolvedRef}`
                   : `served by ${providerName ?? row.provider}`}
               </div>
-              <div className="mt-0.5 truncate font-mono text-[11px] text-bgw-muted">
+              <div className="mt-0.5 truncate font-mono text-caption text-bgw-muted">
                 {row.connection_id ?? "no connection"}
               </div>
             </div>
@@ -569,7 +569,7 @@ function RequestInspectorBody({
             <div
               role="tablist"
               aria-label="Request trace"
-              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-xs font-medium"
+              className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-caption font-medium"
             >
               {TRACE_TABS.map((entry) => (
                 <button
@@ -581,7 +581,7 @@ function RequestInspectorBody({
                   className={cx(
                     "rounded-lg px-3 py-1 transition-colors",
                     tab === entry.id
-                      ? "bg-bgw-surface font-semibold text-bgw-ink shadow-sm"
+                      ? "bg-bgw-surface font-semibold text-bgw-ink"
                       : "text-bgw-muted hover:text-bgw-ink",
                   )}
                 >
@@ -632,7 +632,7 @@ function RequestInspectorBody({
 
             {tab === "metadata" ? (
               <div className="flex flex-col gap-4">
-                <dl className="grid grid-cols-1 gap-3 text-xs sm:grid-cols-2 lg:grid-cols-3">
+                <dl className="grid grid-cols-1 gap-3 text-caption sm:grid-cols-2 lg:grid-cols-3">
                   {[
                     ["Request ID", row.request_id || "—"],
                     ["Recorded", when(row.ts)],
@@ -657,8 +657,8 @@ function RequestInspectorBody({
                       key={label}
                       className="flex min-w-0 flex-col gap-0.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2"
                     >
-                      <dt className="text-[11px] text-bgw-muted">{label}</dt>
-                      <dd className="break-all font-mono text-xs font-semibold text-bgw-ink">
+                      <dt className="text-caption text-bgw-muted">{label}</dt>
+                      <dd className="break-all font-mono text-caption font-semibold text-bgw-ink">
                         {value}
                       </dd>
                     </div>
@@ -706,7 +706,7 @@ function MetricCard({
 }) {
   return (
     <div className="flex min-w-0 flex-col justify-between gap-1.5 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-      <span className="text-xs text-bgw-muted">{label}</span>
+      <span className="text-caption text-bgw-muted">{label}</span>
       <span
         className={cx(
           "break-all font-mono text-lg font-bold tabular-nums sm:text-xl lg:text-2xl",
@@ -718,7 +718,7 @@ function MetricCard({
       >
         {value}
       </span>
-      <span className="break-words font-mono text-[11px] tabular-nums text-bgw-muted">
+      <span className="break-words font-mono text-caption tabular-nums text-bgw-muted">
         {detail}
       </span>
     </div>
@@ -747,10 +747,10 @@ function ContextCell({
         span && "col-span-2",
       )}
     >
-      <div className="text-[11px] text-bgw-muted">{label}</div>
+      <div className="text-caption text-bgw-muted">{label}</div>
       <div
         className={cx(
-          "mt-1 font-mono text-xs font-semibold text-bgw-ink",
+          "mt-1 font-mono text-caption font-semibold text-bgw-ink",
           mono && "tabular-nums",
           wrap ? "break-all" : "truncate",
         )}
@@ -758,7 +758,7 @@ function ContextCell({
       >
         {value}
       </div>
-      {note ? <div className="mt-0.5 truncate font-mono text-[11px] text-bgw-muted">{note}</div> : null}
+      {note ? <div className="mt-0.5 truncate font-mono text-caption text-bgw-muted">{note}</div> : null}
     </div>
   );
 }
@@ -786,7 +786,7 @@ function CopyAction({
       disabled={disabled}
       onClick={() => copy(value)}
       className={cx(
-        "inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1.5 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-50",
+        "inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1.5 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:cursor-not-allowed disabled:opacity-50",
         className,
       )}
     >
@@ -799,8 +799,8 @@ function CopyAction({
 function TraceCallout({ title, body }: { title: string; body: string }) {
   return (
     <div className="rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-4">
-      <p className="text-sm font-semibold text-bgw-ink">{title}</p>
-      <p className="mt-1 max-w-[62ch] text-xs leading-relaxed text-bgw-muted">{body}</p>
+      <p className="text-body font-semibold text-bgw-ink">{title}</p>
+      <p className="mt-1 max-w-[62ch] text-caption leading-relaxed text-bgw-muted">{body}</p>
     </div>
   );
 }
@@ -825,9 +825,9 @@ function AttemptsBlock({
   return (
     <section aria-label="Attempts" className="flex flex-col gap-2">
       <div className="flex items-baseline justify-between gap-2">
-        <h3 className="text-sm font-bold text-bgw-ink">Attempts</h3>
+        <h3 className="text-body font-bold text-bgw-ink">Attempts</h3>
         {attempts.length > 1 ? (
-          <span className="font-mono text-xs text-bgw-muted">
+          <span className="font-mono text-caption text-bgw-muted">
             {attempts.length} in dispatch order
           </span>
         ) : null}
@@ -840,7 +840,7 @@ function AttemptsBlock({
           className="h-14 animate-pulse rounded-xl border border-bgw-border bg-bgw-elevated"
         />
       ) : attempts.length === 0 ? (
-        <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs text-bgw-muted">
+        <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption text-bgw-muted">
           No dispatch attempts were recorded for this request.
         </p>
       ) : (
@@ -860,7 +860,7 @@ function AttemptsBlock({
                 key={attempt.attempt}
                 className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2"
               >
-                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-caption">
                   <span className="font-mono tabular-nums text-bgw-muted">#{attempt.attempt}</span>
                   <span className="min-w-0 flex-1 truncate font-mono text-bgw-ink">
                     <span className="text-bgw-muted">{provider ?? attempt.provider}/</span>
@@ -868,7 +868,7 @@ function AttemptsBlock({
                   </span>
                   <span
                     className={cx(
-                      "rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold tabular-nums",
+                      "rounded px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums",
                       attemptFailed
                         ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
                         : "bg-bgw-sage-soft text-bgw-sage",
@@ -884,7 +884,7 @@ function AttemptsBlock({
                   <span className="font-mono tabular-nums text-bgw-muted">
                     {ms(attempt.latency_ms)}
                   </span>
-                  {served ? <span className="text-[11px] text-bgw-muted">served</span> : null}
+                  {served ? <span className="text-caption text-bgw-muted">served</span> : null}
                 </div>
                 {maxLatency > 0 ? (
                   <div
@@ -901,12 +901,12 @@ function AttemptsBlock({
                   </div>
                 ) : null}
                 {attemptFailed && attempt.error ? (
-                  <p className="break-words text-xs leading-relaxed text-[var(--color-neg-ink)]">
+                  <p className="break-words text-caption leading-relaxed text-[var(--color-neg-ink)]">
                     {attempt.error}
                   </p>
                 ) : null}
                 {attemptFailed && nextAttempt ? (
-                  <p className="font-mono text-[11px] text-bgw-muted">
+                  <p className="font-mono text-caption text-bgw-muted">
                     fell back to {attemptTargetName(nextAttempt)}
                   </p>
                 ) : null}
@@ -942,14 +942,14 @@ function ReplayPanel({
   const result = replay.data;
   return (
     <div className="flex flex-col gap-3">
-      <p className="max-w-[70ch] text-xs leading-relaxed text-bgw-muted">
+      <p className="max-w-[70ch] text-caption leading-relaxed text-bgw-muted">
         Sends the captured request again through this gateway against another model. The replay is
         recorded as its own request, tagged{" "}
         <span className="font-mono text-bgw-ink">replay_of={requestId.slice(0, 8)}</span>.
       </p>
       <div className="flex flex-wrap items-end gap-2">
         <label className="block min-w-[12rem] flex-1">
-          <span className="mb-1 block text-[11px] text-bgw-muted">Target model</span>
+          <span className="mb-1 block text-caption text-bgw-muted">Target model</span>
           <ModelSelect
             value={model}
             onChange={setModel}
@@ -963,7 +963,7 @@ function ReplayPanel({
           onClick={() => {
             if (model) replay.mutate(model);
           }}
-          className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-xs font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
+          className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-50"
         >
           <ArrowsClockwise size={14} />
           <span>{replay.isPending ? "Replaying…" : "Replay"}</span>
@@ -978,10 +978,10 @@ function ReplayPanel({
       ) : null}
       {result ? (
         <div className="flex flex-col gap-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-bgw-muted">
+          <div className="flex flex-wrap items-center gap-2 text-caption text-bgw-muted">
             <span
               className={cx(
-                "rounded px-1.5 py-0.5 font-mono text-[11px] font-semibold",
+                "rounded px-1.5 py-0.5 font-mono text-caption font-semibold",
                 result.status >= 400
                   ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
                   : "bg-bgw-sage-soft text-bgw-sage",
@@ -999,14 +999,14 @@ function ReplayPanel({
               <>
                 <span
                   title={result.request_id}
-                  className="max-w-[14rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-[11px]"
+                  className="max-w-[14rem] truncate rounded border border-bgw-border bg-bgw-subtle px-2 py-0.5 font-mono text-caption"
                 >
                   new request {result.request_id.slice(0, 8)}
                 </span>
                 <Link
                   to="/activity"
                   title="Replays are newest first in the request log"
-                  className="inline-flex items-center gap-1 rounded border border-bgw-border px-2 py-0.5 text-[11px] text-bgw-muted transition-colors hover:text-bgw-ink"
+                  className="inline-flex items-center gap-1 rounded border border-bgw-border px-2 py-0.5 text-caption text-bgw-muted transition-colors hover:text-bgw-ink"
                 >
                   <span>Open in request log</span>
                   <ArrowRight size={12} />
@@ -1031,14 +1031,14 @@ function ReplayBody({ label, text }: { label: string; text: string }) {
   return (
     <div className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-bgw-border bg-bgw-elevated">
       <div className="flex items-center justify-between gap-2 border-b border-bgw-border px-3 py-1.5">
-        <span className="min-w-0 truncate text-xs font-semibold text-bgw-ink">{label}</span>
+        <span className="min-w-0 truncate text-caption font-semibold text-bgw-ink">{label}</span>
       </div>
       {text ? (
-        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-[11px] leading-relaxed text-bgw-muted">
+        <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words px-3 py-2 font-mono text-caption leading-relaxed text-bgw-muted">
           {text}
         </pre>
       ) : (
-        <p className="px-3 py-2 text-xs text-bgw-muted">(no body)</p>
+        <p className="px-3 py-2 text-caption text-bgw-muted">(no body)</p>
       )}
     </div>
   );
@@ -1065,7 +1065,7 @@ function LatencyBreakdown({
 }): ReactNode {
   if (!measured || latencyMs <= 0) {
     return (
-      <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated px-4 py-6 text-xs leading-relaxed text-bgw-muted">
+      <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated px-4 py-6 text-caption leading-relaxed text-bgw-muted">
         This request has no usable first-token timing, so the connect, model and generation phases
         cannot be separated. Failed and unrouted requests stop before generation begins.
       </div>
@@ -1096,7 +1096,7 @@ function LatencyBreakdown({
         ))}
       </div>
 
-      <div className="flex flex-col gap-2 text-xs">
+      <div className="flex flex-col gap-2 text-caption">
         {segments.map((segment) => {
           const share = latencyMs > 0 ? (segment.value / latencyMs) * 100 : 0;
           const segmentRate =

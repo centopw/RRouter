@@ -436,7 +436,7 @@ export default function Playground() {
           <Heading level={1} className="text-title font-bold tracking-tight text-bgw-ink">
             Playground
           </Heading>
-          <p className="mt-0.5 text-xs text-bgw-muted">
+          <p className="mt-0.5 text-caption text-bgw-muted">
             Test models, presets, and routing policies live against your connected providers.
           </p>
         </div>
@@ -444,7 +444,7 @@ export default function Playground() {
           <div
             role="group"
             aria-label="Playground mode"
-            className="inline-flex items-center rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-xs font-medium"
+            className="inline-flex items-center rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-caption font-medium"
           >
             <span className="rounded-lg bg-bgw-surface px-2.5 py-1 font-semibold text-bgw-ink">
               Single
@@ -478,7 +478,7 @@ export default function Playground() {
       {key.isError ? (
         <ErrorNote error={key.error} onRetry={() => void key.refetch()} />
       ) : keyMissing && !key.isLoading ? (
-        <div className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-xs text-[var(--color-warn-ink)]">
+        <div className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption text-[var(--color-warn-ink)]">
           This gateway requires a key and the playground's own key was not issued.
         </div>
       ) : null}
@@ -487,7 +487,7 @@ export default function Playground() {
         <section className="flex h-[calc(100dvh-18rem)] min-h-[380px] min-w-0 flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8 lg:h-auto lg:min-h-0">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border bg-bgw-elevated px-4 py-3">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="shrink-0 text-xs font-medium text-bgw-muted">Target:</span>
+              <span className="shrink-0 text-caption font-medium text-bgw-muted">Target:</span>
               <div className="min-w-0 max-w-[280px] flex-1">
                 <ModelSelect
                   value={model}
@@ -504,11 +504,11 @@ export default function Playground() {
                   }
                 />
               </div>
-              <span className="hidden shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary sm:inline">
+              <span className="hidden shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-primary sm:inline">
                 {ENDPOINTS[dialect]}
               </span>
             </div>
-            <span className="text-xs font-mono text-bgw-muted">
+            <span className="text-caption font-mono text-bgw-muted">
               Key: <span className="font-semibold text-bgw-ink">Playground</span>
             </span>
           </div>
@@ -530,7 +530,7 @@ export default function Playground() {
                 <button
                   type="button"
                   onClick={jumpToBottom}
-                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-xs font-medium text-bgw-ink shadow-[var(--shadow-popover)] transition-colors hover:bg-bgw-subtle"
+                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-caption font-medium text-bgw-ink shadow-[var(--shadow-popover)] transition-colors hover:bg-bgw-subtle"
                 >
                   <span aria-hidden>↓</span>
                   Jump to bottom
@@ -570,8 +570,8 @@ export default function Playground() {
         <aside className="flex min-w-0 flex-col gap-3 self-start rounded-2xl border border-bgw-border bg-bgw-surface p-4 lg:col-span-4 lg:max-h-full lg:overflow-y-auto">
           <div className="flex items-center justify-between gap-2">
             <div>
-              <h2 className="text-sm font-bold text-bgw-ink">Parameters</h2>
-              <p className="text-[11px] text-bgw-muted">
+              <h2 className="text-body font-bold text-bgw-ink">Parameters</h2>
+              <p className="text-caption text-bgw-muted">
                 Sampling is omitted from the request and cURL until enabled.
               </p>
             </div>
@@ -585,14 +585,14 @@ export default function Playground() {
                 setTopPOn(false);
                 setStream(true);
               }}
-              className="text-xs font-medium text-bgw-primary hover:underline"
+              className="text-caption font-medium text-bgw-primary hover:underline"
             >
               Reset
             </button>
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-medium text-bgw-muted">Endpoint</span>
+            <span className="text-caption font-medium text-bgw-muted">Endpoint</span>
             <Segmented
               options={DIALECTS}
               value={dialect}
@@ -634,7 +634,7 @@ export default function Playground() {
           />
 
           <label className="flex flex-col gap-1">
-            <span className="flex items-center justify-between text-xs">
+            <span className="flex items-center justify-between text-caption">
               <span className="font-medium text-bgw-muted">Max Output Tokens</span>
               <span className="font-mono font-semibold tabular-nums text-bgw-ink">
                 {maxTokens.toLocaleString()}
@@ -650,15 +650,15 @@ export default function Playground() {
               aria-label="max output tokens"
               className="w-full accent-[var(--color-accent)]"
             />
-            <span className="text-[11px] text-bgw-muted">
+            <span className="text-caption text-bgw-muted">
               Capped at {MAX_OUTPUT_TOKENS.toLocaleString()} for the playground.
             </span>
           </label>
 
           <div className="flex items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-1.5">
             <div>
-              <div className="text-xs font-semibold text-bgw-ink">Stream</div>
-              <div className="text-[11px] text-bgw-muted">SSE frames, live tokens</div>
+              <div className="text-caption font-semibold text-bgw-ink">Stream</div>
+              <div className="text-caption text-bgw-muted">SSE frames, live tokens</div>
             </div>
             <Toggle checked={stream} onChange={setStream} label="stream responses" size="sm" />
           </div>
@@ -666,7 +666,7 @@ export default function Playground() {
           <button
             type="button"
             onClick={() => copyCurl(curlCommand)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-xs font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
             <Code size={14} aria-hidden />
             {copiedCurl !== null ? "Copied cURL" : "Export as cURL"}
@@ -706,7 +706,7 @@ function SamplingControl({
 }) {
   return (
     <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2 text-xs">
+      <div className="flex items-center justify-between gap-2 text-caption">
         <span className="flex items-center gap-2 font-medium text-bgw-muted">
           {label}
           <Toggle
@@ -739,7 +739,7 @@ function SamplingControl({
         className="w-full accent-[var(--color-accent)] disabled:opacity-40"
       />
       {enabled ? (
-        <span className="text-[11px] leading-snug text-bgw-muted">{hint}</span>
+        <span className="text-caption leading-snug text-bgw-muted">{hint}</span>
       ) : null}
     </div>
   );

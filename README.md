@@ -161,10 +161,10 @@ zero-priced pool once Free mode is enabled.
   and PII redaction.
 - **Ops:** `/health`, `/ready`, Prometheus `/metrics`, request/attempt traces, audit and
   signed webhooks.
-- **Dashboard:** domain-grouped sidebar — Workspace (Providers, Models, Usage & Activity,
-  API keys), Routing & Capabilities (Quick start, Playground, Free mode, Presets & combos,
+- **Dashboard:** domain-grouped sidebar — Workspace (Providers, Models, Usage, API keys),
+  Routing (Quick start, Playground, Free mode, Presets & combos,
   Compression, Search, Rerank, Embeddings), Access (Teams, Users, Audit), System (Health,
-  Logs, Webhooks, Settings) — with unified usage tabs and global search (`⌘K`) over pages,
+  Logs, Webhooks, Settings) — in dark and light, with global search (`⌘K`) over pages,
   models, providers, keys and trace IDs.
 
 ## Tests

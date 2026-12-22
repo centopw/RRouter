@@ -82,7 +82,7 @@ export function CapabilityChips({
                   </li>
                 ))}
               </ul>
-              <Popover.Arrow className="fill-[var(--color-line)]" width={10} height={5} />
+              <Popover.Arrow className="fill-surface-3" width={10} height={5} />
             </Popover.Content>
           </Popover.Portal>
         </Popover.Root>

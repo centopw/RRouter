@@ -17,10 +17,10 @@ import {
 } from "./models/preset-header";
 
 const quietLink =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-xs font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-7 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 const primaryLink =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-accent px-3.5 text-xs font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-accent px-3.5 text-caption font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 type GroupRow = {
   id: string;
@@ -151,25 +151,25 @@ export default function Presets() {
 
       <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Model presets</span>
+          <span className="text-caption text-bgw-muted">Model presets</span>
           <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{rows.length}</span>
-          <span className="text-[11px] text-bgw-muted">
+          <span className="text-caption text-bgw-muted">
             {presetStats.entries.toLocaleString()} stored entries
           </span>
         </section>
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Visible models</span>
+          <span className="text-caption text-bgw-muted">Visible models</span>
           <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
             {presetStats.visible.toLocaleString()}
           </span>
-          <span className="text-[11px] text-bgw-muted">Listed by /v1/models</span>
+          <span className="text-caption text-bgw-muted">Listed by /v1/models</span>
         </section>
         <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-xs text-bgw-muted">Default preset</span>
+          <span className="text-caption text-bgw-muted">Default preset</span>
           <span className="truncate text-lg font-bold text-bgw-ink" title={presetStats.defaultName ?? undefined}>
             {presetStats.defaultName ?? "None"}
           </span>
-          <span className="text-[11px] text-bgw-muted">Applied to new requests</span>
+          <span className="text-caption text-bgw-muted">Applied to new requests</span>
         </section>
       </div>
 
@@ -182,7 +182,7 @@ export default function Presets() {
       <QueryContent query={presets} label="presets">
         {rows.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-10 text-center">
-            <p className="text-sm text-bgw-muted">No presets yet. Create one to start a routing plan.</p>
+            <p className="text-body text-bgw-muted">No presets yet. Create one to start a routing plan.</p>
             <Button variant="primary" arrow={false} onClick={() => crud.openForm({ kind: "create" })}>
               <Plus size={15} aria-hidden />
               New preset
@@ -201,7 +201,7 @@ export default function Presets() {
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
                       <div className="flex flex-wrap items-center gap-2">
-                        <h2 className="min-w-0 truncate text-sm font-bold text-bgw-ink">
+                        <h2 className="min-w-0 truncate text-body font-bold text-bgw-ink">
                           <button
                             type="button"
                             onClick={() => setSelectedId(preset.id)}
@@ -212,49 +212,49 @@ export default function Presets() {
                           </button>
                         </h2>
                         {preset.is_default ? (
-                          <span className="rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-sage">
+                          <span className="rounded bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-sage">
                             DEFAULT
                           </span>
                         ) : null}
                         {active ? (
-                          <span className="rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-[10px] font-semibold text-bgw-primary">
+                          <span className="rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-primary">
                             ACTIVE
                           </span>
                         ) : null}
                       </div>
                       <p
-                        className="mt-0.5 max-w-full truncate font-mono text-[11px] text-bgw-muted"
+                        className="mt-0.5 max-w-full truncate font-mono text-caption text-bgw-muted"
                         title={preset.description ?? undefined}
                       >
                         {preset.description ?? `scope ${preset.scope} · revision ${preset.revision}`}
                       </p>
                     </div>
-                    <span className="shrink-0 font-mono text-xs tabular-nums text-bgw-muted">
+                    <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
                       {preset.visible_count}/{preset.entry_count} models
                     </span>
                   </div>
 
-                  <div className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-xs">
+                  <div className="flex flex-col gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated p-3 font-mono text-caption">
                     <div className="flex items-center justify-between gap-2">
                       <span className="truncate font-semibold text-bgw-ink">
                         1. {preset.visible_count} visible model{preset.visible_count === 1 ? "" : "s"}
                       </span>
-                      <span className="shrink-0 text-[11px] text-bgw-sage">/v1/models</span>
+                      <span className="shrink-0 text-caption text-bgw-sage">/v1/models</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-bgw-muted">
                       <span className="truncate">
                         2. {preset.entry_count} stored entr{preset.entry_count === 1 ? "y" : "ies"}
                       </span>
-                      <span className="shrink-0 text-[11px]">{hidden} hidden</span>
+                      <span className="shrink-0 text-caption">{hidden} hidden</span>
                     </div>
                     <div className="flex items-center justify-between gap-2 text-bgw-muted">
                       <span className="truncate">3. revision {preset.revision}</span>
-                      <span className="shrink-0 text-[11px]">{preset.scope}</span>
+                      <span className="shrink-0 text-caption">{preset.scope}</span>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-2">
-                    <span className="font-mono text-[11px] tabular-nums text-bgw-muted">
+                    <span className="font-mono text-caption tabular-nums text-bgw-muted">
                       updated {when(preset.updated_at)}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -355,22 +355,22 @@ export default function Presets() {
               <>
                 <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-small sm:grid-cols-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">revision</dt>
+                    <dt className="text-caption text-faint">revision</dt>
                     <dd className="tnum text-fg">{selected.revision}</dd>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">updated</dt>
+                    <dt className="text-caption text-faint">updated</dt>
                     <dd className="tnum text-fg">{when(selected.updated_at)}</dd>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">models</dt>
+                    <dt className="text-caption text-faint">models</dt>
                     <dd className="tnum text-fg">
                       {visibleItems}
                       <span className="text-faint"> / {totalItems}</span>
                     </dd>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">new models</dt>
+                    <dt className="text-caption text-faint">new models</dt>
                     <dd>
                       {document.auto_include_new ? (
                         <Badge tone="pos" title="Registry models the plan does not name are merged in">
@@ -384,11 +384,11 @@ export default function Presets() {
                     </dd>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">layout</dt>
+                    <dt className="text-caption text-faint">layout</dt>
                     <dd className="tnum text-fg">v{document.schema_version}</dd>
                   </div>
                   <div className="flex min-w-0 flex-col gap-0.5">
-                    <dt className="text-caption uppercase tracking-[0.08em] text-faint">scope</dt>
+                    <dt className="text-caption text-faint">scope</dt>
                     <dd className="text-fg">{selected.scope}</dd>
                   </div>
                 </dl>

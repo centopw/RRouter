@@ -30,7 +30,7 @@ test("record a dashboard walkthrough for the README preview", async ({ browser, 
     }
     await page.goto("/app/usage/overview");
     await page.waitForTimeout(600);
-    await page.locator("[data-topbar-search]").click();
+    await page.getByRole("button", { name: "Search", exact: true }).click();
     await page.keyboard.type("gpt", { delay: 140 });
     await page.waitForTimeout(2600);
     const video = page.video();

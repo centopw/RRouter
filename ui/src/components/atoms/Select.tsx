@@ -174,7 +174,7 @@ export function Select({
           }}
           className={cx(
             plain
-              ? "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-left text-label-md text-ink-soft transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] hover:bg-surface-container focus-visible:border-[var(--color-focus-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/20"
+              ? "flex h-8 w-full min-w-0 items-center justify-between gap-2 rounded-[var(--radius-control)] border border-transparent bg-transparent px-2 text-left text-label-md text-ink-soft transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] hover:bg-surface-2 focus-visible:border-[var(--color-focus-ring)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/20"
               : cx(control, "flex items-center justify-between gap-2 text-left"),
             !plain && open && "border-[var(--color-focus-ring)] ring-2 ring-[var(--color-focus-ring)]/25",
             !plain && invalid && controlInvalid,

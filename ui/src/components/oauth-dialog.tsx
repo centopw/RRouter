@@ -100,7 +100,7 @@ function StepCard({
       <header className="flex items-center gap-2.5">
         <span
           aria-hidden
-          className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-bgw-primary text-[11px] font-semibold leading-none text-bgw-on-primary"
+          className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-bgw-primary text-caption font-semibold leading-none text-bgw-on-primary"
         >
           {step}
         </span>
