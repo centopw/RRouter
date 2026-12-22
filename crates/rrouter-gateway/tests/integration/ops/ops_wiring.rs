@@ -1,5 +1,6 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
+use crate::support;
 use crate::support::chaos::{Chaos, Fault};
 use crate::support::gateway::Gateway;
 use axum::body::Body;
@@ -62,19 +63,6 @@ async fn get(gateway: &Gateway, uri: &str) -> (StatusCode, Value) {
     )
 }
 
-async fn benched_past_cooldown(gateway: &Gateway, connection: Uuid) -> Instant {
-    let breaker = gateway.state.dispatcher.breaker();
-    let past = Instant::now() - Duration::from_secs(40);
-    for _ in 0..5 {
-        breaker.record_failure_for_at(connection, MODEL, 500, None, past);
-    }
-    assert!(
-        breaker.check_candidate(connection, MODEL).is_none(),
-        "the cooldown has elapsed, so the candidate is claimable"
-    );
-    Instant::now()
-}
-
 async fn outbox_events(gateway: &Gateway) -> Vec<Value> {
     gateway
         .state
@@ -102,7 +90,8 @@ async fn a_liveness_probe_closes_the_bench_through_the_epoch_ticket() {
     let chaos = Chaos::repeating(Fault::json(200, chat_ok())).await;
     let gateway = Gateway::new();
     let connection = gateway.connect("openai", &chaos).await;
-    let now = benched_past_cooldown(&gateway, connection).await;
+    let now =
+        support::past_breaker_cooldown(gateway.state.dispatcher.breaker(), connection, MODEL).await;
     let breaker = gateway.state.dispatcher.breaker();
 
     let mut watch = LivenessWatch::default();
@@ -131,7 +120,8 @@ async fn a_failed_liveness_probe_re_benches_and_emits_provider_down() {
     let chaos = Chaos::repeating(Fault::json(503, json!({"error": {"message": "down"}}))).await;
     let gateway = Gateway::new();
     let connection = gateway.connect("openai", &chaos).await;
-    let now = benched_past_cooldown(&gateway, connection).await;
+    let now =
+        support::past_breaker_cooldown(gateway.state.dispatcher.breaker(), connection, MODEL).await;
     let breaker = gateway.state.dispatcher.breaker();
 
     let mut watch = LivenessWatch::default();
@@ -178,7 +168,8 @@ async fn provider_up_follows_healthy_samples() {
     let chaos = Chaos::repeating(Fault::json(503, json!({"error": {"message": "down"}}))).await;
     let gateway = Gateway::new();
     let connection = gateway.connect("openai", &chaos).await;
-    let now = benched_past_cooldown(&gateway, connection).await;
+    let now =
+        support::past_breaker_cooldown(gateway.state.dispatcher.breaker(), connection, MODEL).await;
     let breaker = gateway.state.dispatcher.breaker();
     let mut watch = LivenessWatch::default();
     liveness_round(&gateway.state, &mut watch, now).await;
@@ -201,7 +192,7 @@ async fn the_liveness_job_idles_while_the_interval_is_zero() {
     let chaos = Chaos::repeating(Fault::json(200, chat_ok())).await;
     let gateway = Gateway::new();
     let connection = gateway.connect("openai", &chaos).await;
-    benched_past_cooldown(&gateway, connection).await;
+    support::past_breaker_cooldown(gateway.state.dispatcher.breaker(), connection, MODEL).await;
 
     let handle = spawn_liveness_probe(&gateway.state, |_| Duration::ZERO)
         .expect("the job is scheduled even when the interval is zero");
@@ -221,11 +212,11 @@ async fn the_liveness_job_probes_the_paid_path_when_scheduled() {
     let chaos = Chaos::repeating(Fault::json(200, chat_ok())).await;
     let gateway = Gateway::new();
     let connection = gateway.connect("openai", &chaos).await;
-    benched_past_cooldown(&gateway, connection).await;
+    support::past_breaker_cooldown(gateway.state.dispatcher.breaker(), connection, MODEL).await;
 
     let handle = spawn_liveness_probe(&gateway.state, |_| Duration::from_millis(25))
         .expect("a positive interval spawns the job");
-    crate::support::settle(
+    support::settle(
         "the scheduled liveness job to probe",
         || async { chaos.hits() },
         |hits| *hits >= 1,

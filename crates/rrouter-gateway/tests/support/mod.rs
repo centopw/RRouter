@@ -45,6 +45,31 @@ where
     panic!("{what} never happened");
 }
 
+const BENCH_FAILURES: usize = 5;
+
+const COOLDOWN_MARGIN: std::time::Duration = std::time::Duration::from_secs(1);
+
+pub async fn past_breaker_cooldown(
+    breaker: &rrouter_router::Breaker,
+    connection: uuid::Uuid,
+    model: &str,
+) -> std::time::Instant {
+    for _ in 0..BENCH_FAILURES {
+        breaker.record_failure_for(connection, model, 500, None);
+    }
+    let wait = breaker
+        .check_candidate(connection, model)
+        .expect("the failures bench the candidate before the clock moves");
+    tokio::time::pause();
+    tokio::time::advance(wait + COOLDOWN_MARGIN).await;
+    tokio::time::resume();
+    assert!(
+        breaker.check_candidate(connection, model).is_none(),
+        "the cooldown elapsed, so the candidate is claimable again"
+    );
+    tokio::time::Instant::now().into_std()
+}
+
 pub async fn await_startup_sweeps(store: &rrouter_store::Store) {
     const SWEEPS: u64 = 3;
     for _ in 0..SPINS {

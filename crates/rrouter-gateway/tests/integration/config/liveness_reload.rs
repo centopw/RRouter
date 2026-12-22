@@ -68,15 +68,6 @@ async fn connect(state: &Arc<AppState>, chaos: &Chaos) -> uuid::Uuid {
         .id
 }
 
-fn bench(state: &Arc<AppState>, connection: uuid::Uuid) {
-    let breaker = state.dispatcher.breaker();
-    let past = Instant::now() - Duration::from_secs(40);
-    for _ in 0..5 {
-        breaker.record_failure_for_at(connection, MODEL, 500, None, past);
-    }
-    assert!(breaker.check_candidate(connection, MODEL).is_none());
-}
-
 async fn hits_reach(chaos: &Chaos, wanted: usize) -> usize {
     crate::support::settle(
         &format!("{wanted} probe hits on the provider"),
@@ -111,7 +102,7 @@ async fn a_reloaded_interval_starts_and_pauses_the_liveness_probe() {
 
     let chaos = Chaos::repeating(Fault::json(503, json!({"error": {"message": "down"}}))).await;
     let connection = connect(&state, &chaos).await;
-    bench(&state, connection);
+    support::past_breaker_cooldown(state.dispatcher.breaker(), connection, MODEL).await;
 
     let probe = spawn_liveness_probe(&state, |state| {
         state.health_probe_interval().unwrap_or_default()

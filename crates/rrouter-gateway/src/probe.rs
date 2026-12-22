@@ -1216,7 +1216,7 @@ async fn probe_candidate(
         return PingOutcome::Unsupported;
     };
     let outcome = send_ping(state, spec, &conn, &model).await;
-    let finished = Instant::now();
+    let finished = tokio::time::Instant::now().into_std();
     let settled = match outcome {
         PingOutcome::Ok => rrouter_router::ProbeOutcome::Ok,
         PingOutcome::Failed {
@@ -1465,7 +1465,8 @@ pub fn spawn_liveness_probe(
                 continue;
             }
             let started = Instant::now();
-            let report = liveness_round(&state, &mut watch, Instant::now()).await;
+            let report =
+                liveness_round(&state, &mut watch, tokio::time::Instant::now().into_std()).await;
             if report.sent > 0 {
                 tracing::debug!(
                     candidates = report.candidates,
