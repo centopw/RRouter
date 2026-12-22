@@ -23,13 +23,13 @@ struct H {
     _data_dir: support::TempDir,
 }
 
-fn config() -> Config {
+fn config_with(require_api_key: bool) -> Config {
     Config {
         host: "127.0.0.1".parse().expect("ip"),
         port: 0,
         data_dir: support::temp_path("compression"),
         master_key: None,
-        require_api_key: false,
+        require_api_key,
         request_timeout_secs: 30,
         stream_first_byte_timeout_secs: 60,
         stream_idle_timeout_secs: 120,
@@ -67,7 +67,11 @@ fn config() -> Config {
 }
 
 fn harness() -> H {
-    let config = config();
+    harness_with(false)
+}
+
+fn harness_with(require_api_key: bool) -> H {
+    let config = config_with(require_api_key);
     let data_dir = support::TempDir::adopt(config.data_dir.clone());
     let state = Arc::new(AppState {
         dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
@@ -102,6 +106,27 @@ impl H {
         (
             status,
             serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+        )
+    }
+
+    async fn get_with(
+        &self,
+        uri: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, axum::http::HeaderMap, String) {
+        let mut builder = Request::builder().method("GET").uri(uri);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
+        }
+        let request = builder.body(Body::empty()).expect("request");
+        let res = self.router.clone().oneshot(request).await.expect("oneshot");
+        let status = res.status();
+        let headers = res.headers().clone();
+        let bytes = res.into_body().collect().await.expect("body").to_bytes();
+        (
+            status,
+            headers,
+            String::from_utf8_lossy(&bytes).into_owned(),
         )
     }
 
@@ -656,6 +681,153 @@ async fn context_mode_cuts_large_tool_results_honours_header_and_records_stats()
             >= ctx_saved0 + expected_first_saved * 2,
         "{metrics_after}"
     );
+
+    h.reset_compression_defaults().await;
+}
+
+fn hint_of(body: &str) -> Option<(String, bool)> {
+    let line = body.lines().last()?;
+    let hint = line.strip_prefix("[lines ")?.strip_suffix(']')?;
+    let (_, next) = hint.split_once("; next: ")?;
+    match next.split_once("&col=") {
+        Some((offset, col)) => Some((format!("{offset}&col={col}"), true)),
+        None => Some((next.to_string(), false)),
+    }
+}
+
+fn page_body<'a>(body: &'a str, hint: Option<&(String, bool)>) -> &'a str {
+    let Some((_, mid_line)) = hint else {
+        return body;
+    };
+    let line = body.lines().last().expect("hint line");
+    let mut end = body.len() - line.len() - 1;
+    if *mid_line && body.as_bytes().get(end - 1) == Some(&b'\n') {
+        end -= 1;
+    }
+    &body[..end]
+}
+
+#[tokio::test]
+async fn context_mode_recovery_pages_the_cut_text_and_hides_it_from_other_keys() {
+    let _settings = support::lock_settings().await;
+    let mock = MockUpstream::start().await;
+    let h = harness_with(true);
+    h.connect_openai(&mock).await;
+    h.reset_compression_defaults().await;
+    let (secret, _) = h
+        .state
+        .store
+        .create_api_key(Some("ctx-owner"))
+        .await
+        .expect("owner key");
+    let (other, _) = h
+        .state
+        .store
+        .create_api_key(Some("ctx-other"))
+        .await
+        .expect("other key");
+    let owner = format!("Bearer {secret}");
+    let stranger = format!("Bearer {other}");
+
+    let payload = large_tool_result();
+    let (status, body) = h
+        .post_with(
+            "/v1/chat/completions",
+            large_tool_chat_body("recover", &payload),
+            &[("authorization", &owner), ("x-rrouter-context-mode", "on")],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    let sent = mock.seen();
+    let marker = sent[0]["messages"][2]["content"]
+        .as_str()
+        .expect("cut tool result");
+    let id = marker
+        .split("/v1/context/")
+        .nth(1)
+        .and_then(|rest| rest.get(..32))
+        .expect("content id in the marker");
+    assert!(
+        marker.contains(&format!(
+            "GET /v1/context/{id}?q=<words> or ?offset=<line> on this API with the same key"
+        )),
+        "{marker}"
+    );
+
+    let total: usize = marker
+        .split(" of ")
+        .nth(1)
+        .and_then(|rest| rest.split(" bytes").next())
+        .and_then(|n| n.parse().ok())
+        .expect("total bytes in the marker");
+    assert_eq!(total, payload.len());
+
+    let mut query = "offset=1".to_string();
+    let mut walked = String::new();
+    let mut pages = 0;
+    loop {
+        let (status, headers, body) = h
+            .get_with(
+                &format!("/v1/context/{id}?{query}"),
+                &[("authorization", &owner)],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(
+            headers.get("content-type").and_then(|v| v.to_str().ok()),
+            Some("text/plain; charset=utf-8")
+        );
+        assert_eq!(
+            headers.get("cache-control").and_then(|v| v.to_str().ok()),
+            Some("no-store")
+        );
+        assert!(body.len() <= 3500, "{} bytes", body.len());
+        pages += 1;
+        assert!(pages <= 10, "{pages}");
+        let hint = hint_of(&body);
+        walked.push_str(page_body(&body, hint.as_ref()));
+        match hint {
+            Some((next, _)) => query = next,
+            None => break,
+        }
+    }
+    assert!(pages >= 2, "{pages}");
+    assert_eq!(walked, payload);
+
+    let (status, _, hits) = h
+        .get_with(
+            &format!("/v1/context/{id}?q=needle_target"),
+            &[("authorization", &owner)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(hits.contains("07 needle_target"), "{hits}");
+
+    let (status, _, missing) = h
+        .get_with(
+            &format!("/v1/context/{id}"),
+            &[("authorization", &stranger)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+    assert!(missing.contains("re-run the tool"), "{missing}");
+
+    let (status, _, _) = h.get_with(&format!("/v1/context/{id}"), &[]).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let (status, _, _) = h
+        .get_with("/v1/context/NOT-HEX", &[("authorization", &owner)])
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+
+    let (status, _, _) = h
+        .get_with(
+            "/v1/context/0123456789abcdef0123456789abcdef",
+            &[("authorization", &owner)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 
     h.reset_compression_defaults().await;
 }

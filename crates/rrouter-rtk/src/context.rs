@@ -170,6 +170,30 @@ fn rank(chunks: &[&str], terms: &HashSet<String>) -> Vec<(usize, f64)> {
     ranked
 }
 
+fn short_hex(bytes: [u8; 32]) -> String {
+    let mut out = String::with_capacity(32);
+    for byte in &bytes[..16] {
+        write!(out, "{byte:02x}").unwrap();
+    }
+    out
+}
+
+pub(super) fn ranked_spans(text: &str, query: &str) -> Vec<(usize, usize)> {
+    let mut terms = HashSet::new();
+    add_terms(&mut terms, query);
+    let chunks = chunks(text);
+    let mut starts = Vec::with_capacity(chunks.len());
+    let mut at = 0;
+    for chunk in &chunks {
+        starts.push(at);
+        at += chunk.len();
+    }
+    rank(&chunks, &terms)
+        .into_iter()
+        .map(|(i, _)| (starts[i], starts[i] + chunks[i].len()))
+        .collect()
+}
+
 fn gap_cost(
     chunks: &[&str],
     starts: &[usize],
@@ -266,7 +290,11 @@ fn select(chunks: &[&str], terms: &HashSet<String>, budget: usize) -> (Vec<bool>
     (selected, kept)
 }
 
-pub(super) fn cut(text: &str, level: ContextLevel, call: Option<&Value>) -> Option<String> {
+pub(super) fn cut(
+    text: &str,
+    level: ContextLevel,
+    call: Option<&Value>,
+) -> Option<(String, String)> {
     if text.len() <= level.trigger_bytes() {
         return None;
     }
@@ -313,15 +341,29 @@ pub(super) fn cut(text: &str, level: ContextLevel, call: Option<&Value>) -> Opti
     }
     let total = text.len();
     let preview = preview(name.unwrap_or("this tool call"), args);
-    write!(out, "[context-mode: kept {kept} of {total} bytes, the parts most relevant to \"{preview}\". Re-run the tool with a narrower filter or range to see the rest.]").unwrap();
-    (out.len() < total).then_some(out)
+    let id = short_hex(crate::sha256_bytes(text));
+    write!(out, "[context-mode: kept {kept} of {total} bytes, the parts most relevant to \"{preview}\". Full text for about an hour: GET /v1/context/{id}?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]").unwrap();
+    (out.len() < total).then_some((out, id))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{compress_source, compress_source_with_policy, Policy, PolicySegment};
+    use crate::{compress_source, compress_source_with_policy, Cut, Policy, PolicySegment};
     use serde_json::json;
+    use sha2::{Digest, Sha256};
+
+    fn content_id(text: &str) -> String {
+        let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+        digest[..16]
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect()
+    }
+
+    fn marker(id: &str, kept: usize, total: usize, preview: &str) -> String {
+        format!("[context-mode: kept {kept} of {total} bytes, the parts most relevant to \"{preview}\". Full text for about an hour: GET /v1/context/{id}?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]")
+    }
 
     const CONTEXT_ONLY: Policy = Policy {
         rtk: false,
@@ -407,17 +449,106 @@ mod tests {
             assert!(out.contains("11 nested_term"));
             assert!(out.contains("19 TAIL"));
             assert!(!out.contains("unrelated"));
-            assert!(out.ends_with("\n[context-mode: kept 2500 of 10000 bytes, the parts most relevant to \"search: NEEDLE_ONE\". Re-run the tool with a narrower filter or range to see the rest.]"));
+            let id = content_id(&text);
+            assert!(out.ends_with(&format!(
+                "\n{}",
+                marker(&id, 2500, 10000, "search: NEEDLE_ONE")
+            )));
             assert_eq!((stats.before, stats.after, stats.hits), (0, 0, 0));
             assert_eq!(stats.context_hits, 1);
             assert_eq!(stats.context_before, text.len());
             assert_eq!(stats.context_after, out.len());
-            compress_source_with_policy(&mut again, dialect, &[], CONTEXT_ONLY).unwrap();
+            assert_eq!(
+                stats.cuts,
+                [Cut {
+                    id: id.clone(),
+                    text: text.clone()
+                }]
+            );
+            let again_stats =
+                compress_source_with_policy(&mut again, dialect, &[], CONTEXT_ONLY).unwrap();
+            assert_eq!(again_stats.cuts, stats.cuts);
             assert_eq!(
                 serde_json::to_vec(&body).unwrap(),
                 serde_json::to_vec(&again).unwrap()
             );
         }
+    }
+
+    #[test]
+    fn marker_names_the_content_id_of_the_text_it_cut() {
+        let text = payload();
+        let call =
+            json!({"id":"a","function":{"name":"search","arguments":"{\"query\":\"needle_one\"}"}});
+        let body = json!({"messages": [
+            {"role":"assistant","content":null,"tool_calls":[call.clone()]},
+            {"role":"tool","tool_call_id":"a","content":text}
+        ]});
+        let mut body = body;
+        let stats = compress_source_with_policy(&mut body, Dialect::OpenAiChat, &[], CONTEXT_ONLY)
+            .expect("context mode cuts");
+        let out = body["messages"][1]["content"].as_str().expect("excerpt");
+        let id = content_id(&text);
+        assert_eq!(id.len(), 32);
+        assert!(
+            id.chars()
+                .all(|c| c.is_ascii_digit() || c.is_ascii_lowercase()),
+            "{id}"
+        );
+        assert!(
+            out.contains(&format!("GET /v1/context/{id}?q=<words> or ?offset=<line>")),
+            "{out}"
+        );
+        assert!(
+            out.contains("on this API with the same key. Otherwise re-run the tool"),
+            "{out}"
+        );
+        assert!(
+            out.len() < text.len(),
+            "the marker must leave the cut smaller"
+        );
+        assert_eq!(stats.cuts.len(), 1);
+        let cut = &stats.cuts[0];
+        assert_eq!(cut.id, id);
+        assert_eq!(cut.text, text);
+    }
+
+    #[test]
+    fn different_texts_get_different_ids_and_no_cut_means_no_id() {
+        let first = payload();
+        let second = first.replace("needle_one", "needle_two");
+        assert_ne!(content_id(&first), content_id(&second));
+        let mut body = json!({"messages": [
+            {"role":"assistant","content":null,"tool_calls":[{"id":"a","function":{"name":"search","arguments":"{}"}}]},
+            {"role":"tool","tool_call_id":"a","content":second}
+        ]});
+        let stats = compress_source_with_policy(&mut body, Dialect::OpenAiChat, &[], CONTEXT_ONLY)
+            .expect("context mode cuts");
+        assert_eq!(stats.cuts.len(), 1);
+        assert_eq!(stats.cuts[0].id, content_id(&stats.cuts[0].text));
+        assert_ne!(stats.cuts[0].id, content_id(&first));
+
+        let mut small = json!({"messages": [
+            {"role":"assistant","content":null,"tool_calls":[{"id":"a","function":{"name":"read","arguments":"{\"path\":\"big.log\"}"}}]},
+            {"role":"tool","tool_call_id":"a","content":"x".repeat(8192)}
+        ]});
+        assert!(
+            compress_source_with_policy(&mut small, Dialect::OpenAiChat, &[], CONTEXT_ONLY)
+                .is_none()
+        );
+        assert_eq!(small["messages"][1]["content"], "x".repeat(8192));
+    }
+
+    #[test]
+    fn ranked_spans_are_document_offsets_of_matching_chunks() {
+        let text = payload();
+        let spans = ranked_spans(&text, "needle_one");
+        assert!(!spans.is_empty());
+        for (start, end) in &spans {
+            assert!(start < end && *end <= text.len());
+            assert!(text[*start..*end].contains("needle_one"), "{start}..{end}");
+        }
+        assert!(ranked_spans(&text, "absentterm").is_empty());
     }
 
     #[test]
@@ -542,7 +673,7 @@ mod tests {
         let text: String = (0..20)
             .map(|i| format!("{i:02}{}\n", "界".repeat(165)))
             .collect();
-        let out = cut(&text, ContextLevel::Balanced, None).unwrap();
+        let out = cut(&text, ContextLevel::Balanced, None).unwrap().0;
         assert!(out.contains("[... 12 lines omitted ...]\n16界"));
         assert!(out.contains("03界"));
         assert!(
@@ -613,11 +744,12 @@ mod tests {
         let text: String = (0..500)
             .map(|_| format!("{}\nerr\n", "a".repeat(512)))
             .collect();
-        let out = cut(&text, ContextLevel::Balanced, None).unwrap();
+        let out = cut(&text, ContextLevel::Balanced, None).unwrap().0;
+        let footer = out.lines().last().expect("footer");
         assert!(
-            out.len() <= ContextLevel::Balanced.budget_bytes() + 256,
-            "{} bytes",
-            out.len()
+            out.len() - footer.len() <= ContextLevel::Balanced.budget_bytes() + 1,
+            "{} bytes before the footer",
+            out.len() - footer.len()
         );
         assert!(out.starts_with(&"a".repeat(512)));
         assert!(out.contains("lines omitted ...]"));
@@ -628,11 +760,18 @@ mod tests {
         let args = json!({"command": "cd /repo\n   cargo\ttest"});
         assert_eq!(preview("bash", &args), "bash: cd /repo cargo test");
         let call = json!({"name": "bash", "arguments": args.to_string()});
-        let out = cut(&payload(), ContextLevel::Balanced, Some(&call)).unwrap();
+        let (out, id) = cut(&payload(), ContextLevel::Balanced, Some(&call)).unwrap();
         let marker = out.lines().last().unwrap();
         assert!(marker.starts_with("[context-mode: kept "), "{marker}");
         assert!(marker.contains("\"bash: cd /repo cargo test\""), "{marker}");
-        assert!(marker.ends_with("see the rest.]"), "{marker}");
+        assert!(
+            marker.contains(&format!("GET /v1/context/{id}?q=<words> or ?offset=<line>")),
+            "{marker}"
+        );
+        assert!(
+            marker.ends_with("re-run the tool with a narrower filter or range.]"),
+            "{marker}"
+        );
     }
 
     #[test]

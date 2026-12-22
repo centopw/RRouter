@@ -15,6 +15,7 @@ use rrouter_translate::search::{self, SearchResponse, SearchUsage};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use super::with_request_id;
 use crate::state::{check_prompt, Slot};
 use crate::{error, metrics, overloaded_response, AppState};
 
@@ -45,13 +46,13 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, req: Request) -> 
     let started = Instant::now();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(overloaded_response(inbound), request_id),
     };
     let (parts, body) = req.into_parts();
     let raw = match axum::body::to_bytes(body, MAX_BODY_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
-            return respond(
+            return with_request_id(
                 error::error_response(
                     inbound,
                     &Error::BadRequest(format!("request body could not be read: {e}")),
@@ -61,19 +62,9 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, req: Request) -> 
         }
     };
     match run(&state, &parts.headers, &raw, request_id, started).await {
-        Ok(response) => respond(response, request_id),
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
+        Ok(response) => with_request_id(response, request_id),
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
     }
-}
-
-fn respond(mut response: Response, request_id: Uuid) -> Response {
-    if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
-        response
-            .headers_mut()
-            .entry("x-request-id")
-            .or_insert(value);
-    }
-    response
 }
 
 async fn run(

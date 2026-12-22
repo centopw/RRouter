@@ -14,6 +14,7 @@ use uuid::Uuid;
 use crate::config::{
     config_file::EnvLookup, Config, ConfigSnapshot, ReloadOutcome, RoutingSettings,
 };
+use crate::cut_text::CutTexts;
 use crate::limits::{Cap, WindowSnapshot, MINUTE};
 use crate::provider_catalog::ProviderCatalog;
 
@@ -198,6 +199,31 @@ impl RtkWatermarks {
     }
 }
 
+#[derive(Default)]
+pub struct CompressionState {
+    watermarks: RtkWatermarks,
+    cuts: CutTexts,
+}
+
+impl CompressionState {
+    pub fn resolve_policy(
+        &self,
+        affinity: u64,
+        body: &serde_json::Value,
+        current: rrouter_rtk::Policy,
+    ) -> (Vec<rrouter_rtk::PolicySegment>, rrouter_rtk::Policy) {
+        self.watermarks.resolve_and_update(affinity, body, current)
+    }
+
+    pub fn hold_cuts(&self, key: Option<Uuid>, cuts: Vec<rrouter_rtk::Cut>) {
+        self.cuts.hold(key, cuts);
+    }
+
+    pub fn cut_text(&self, key: Option<Uuid>, id: &str) -> Option<Arc<String>> {
+        self.cuts.held(key, id)
+    }
+}
+
 impl ProxyClients {
     fn get(&self, url: &str) -> Option<reqwest::Client> {
         let clients = self
@@ -233,7 +259,7 @@ pub struct AppState {
     pub dispatcher: Arc<rrouter_router::Dispatcher>,
     pub http: reqwest::Client,
     pub proxy_clients: ProxyClients,
-    pub rtk_watermarks: RtkWatermarks,
+    pub rtk_watermarks: CompressionState,
     pub config: ConfigSnapshot,
     pub started: Instant,
     pub oauth: rrouter_auth::OAuthFlows,
@@ -298,7 +324,7 @@ impl AppState {
             planner: Arc::new(rrouter_router::Planner::new()),
             dispatcher: Arc::new(dispatcher_with(&loaded, &routing)),
             proxy_clients: ProxyClients::default(),
-            rtk_watermarks: RtkWatermarks::default(),
+            rtk_watermarks: CompressionState::default(),
             config,
             started: Instant::now(),
             oauth: rrouter_auth::OAuthFlows::new(),

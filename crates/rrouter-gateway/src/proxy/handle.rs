@@ -312,17 +312,22 @@ async fn handle(
     let (prefix_segments, tail_policy) =
         state
             .rtk_watermarks
-            .resolve_and_update(affinity, &body, current_policy);
+            .resolve_policy(affinity, &body, current_policy);
     let rtk_active =
         tail_policy.is_active() || prefix_segments.iter().any(|seg| seg.policy.is_active());
     if rtk_active {
-        if let Some(stats) = rrouter_rtk::compress_source_with_policy(
+        if let Some(mut stats) = rrouter_rtk::compress_source_with_policy(
             &mut body,
             inbound,
             &prefix_segments,
             tail_policy,
         ) {
             record_rtk(&stats);
+            if !stats.cuts.is_empty() {
+                state
+                    .rtk_watermarks
+                    .hold_cuts(key_id, std::mem::take(&mut stats.cuts));
+            }
             canonical = rrouter_translate::parse_request(inbound, &body)?;
             rtk_stats = Some(stats);
         }

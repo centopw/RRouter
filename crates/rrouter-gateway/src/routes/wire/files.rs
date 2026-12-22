@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, HeaderValue, Method};
+use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use rrouter_core::{Dialect, Error};
 use uuid::Uuid;
 
 use super::native::{self, Capability, Target};
+use super::with_request_id;
 use crate::state::{dialect_of, Slot};
 use crate::{error, AppState};
 
@@ -22,7 +23,7 @@ pub(super) async fn upload(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     let (parts, body) = req.into_parts();
     let Some(content_type) = parts
@@ -31,7 +32,7 @@ pub(super) async fn upload(
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned)
     else {
-        return respond(
+        return with_request_id(
             error::error_response(
                 inbound,
                 &Error::BadRequest("content-type must be multipart/form-data".into()),
@@ -43,7 +44,7 @@ pub(super) async fn upload(
         .to_ascii_lowercase()
         .starts_with("multipart/form-data")
     {
-        return respond(
+        return with_request_id(
             error::error_response(
                 inbound,
                 &Error::BadRequest(format!(
@@ -56,7 +57,7 @@ pub(super) async fn upload(
     let bytes = match axum::body::to_bytes(body, MAX_UPLOAD_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
-            return respond(
+            return with_request_id(
                 error::error_response(
                     inbound,
                     &Error::BadRequest(format!(
@@ -69,8 +70,8 @@ pub(super) async fn upload(
     };
     let query = parts.uri.query().map(str::to_owned);
     match eligible(&state, &headers, query.as_deref()).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Files.unsupported()),
             request_id,
         ),
@@ -101,12 +102,12 @@ pub(super) async fn list(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     let query = req.uri().query().map(str::to_owned);
     match eligible(&state, &headers, query.as_deref()).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Files.unsupported()),
             request_id,
         ),
@@ -157,15 +158,15 @@ async fn one(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     if let Err(err) = native::resource_id("file", id) {
-        return respond(error::error_response(inbound, &err), request_id);
+        return with_request_id(error::error_response(inbound, &err), request_id);
     }
     let query = req.uri().query().map(str::to_owned);
     match eligible(state, headers, query.as_deref()).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Files.unsupported()),
             request_id,
         ),
@@ -213,17 +214,7 @@ fn respond_or_fail(
     request_id: Uuid,
 ) -> Response {
     match result {
-        Ok(response) => respond(response, request_id),
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
+        Ok(response) => with_request_id(response, request_id),
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
     }
-}
-
-fn respond(mut response: Response, request_id: Uuid) -> Response {
-    if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
-        response
-            .headers_mut()
-            .entry("x-request-id")
-            .or_insert(value);
-    }
-    response
 }

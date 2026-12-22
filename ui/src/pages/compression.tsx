@@ -274,9 +274,13 @@ export default function Compression() {
                 Runs after RTK on tool results still over the level's threshold. Keeps the first
                 and last lines plus the lines most related to what the tool was asked for — its
                 command, file path or search pattern, and errors or warnings — up to the level's
-                budget, and adds a note so the model knows how to re-run narrower. Nothing is
-                stored, and the cut depends only on the tool result and its call, so the same
-                history always gives the same bytes and prompt caches stay valid.
+                budget, and adds a one-line note telling the agent how to fetch the full text.
+              </p>
+              <p className="text-small leading-relaxed text-muted">
+                The full text is kept in the gateway's memory for about an hour so the agent can
+                fetch it with the same API key. It is never written to disk or a database, and a
+                restart clears it. The same input always gives the same cut, so prompt caches stay
+                valid.
               </p>
               <p className="text-small leading-relaxed text-muted">
                 Never cuts error results, ranged reads (offset, limit, or view_range),
@@ -354,7 +358,7 @@ export default function Compression() {
               <span className="text-faint">{"[... 212 lines omitted ...]\n"}</span>
               <span className="text-fg">{"test filters::tests::dedup_keeps_first ... FAILED\n"}</span>
               <span className="text-faint">
-                {'[context-mode: kept 3912 of 48213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Re-run the tool with a narrower filter or range to see the rest.]'}
+                {'[context-mode: kept 3912 of 48213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Full text for about an hour: GET /v1/context/3f9c1ad07e4b52c8a6d1f0b39e7c2458?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]'}
               </span>
             </pre>
           </div>

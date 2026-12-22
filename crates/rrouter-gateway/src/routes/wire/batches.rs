@@ -2,12 +2,13 @@ use std::sync::Arc;
 
 use axum::extract::{Path, Request, State};
 use axum::http::header::CONTENT_TYPE;
-use axum::http::{HeaderMap, HeaderValue, Method};
+use axum::http::{HeaderMap, Method};
 use axum::response::Response;
 use rrouter_core::{Dialect, Error};
 use uuid::Uuid;
 
 use super::native::{self, Capability, Target};
+use super::with_request_id;
 use crate::state::{dialect_of, Slot};
 use crate::{error, AppState};
 
@@ -22,7 +23,7 @@ pub(super) async fn create(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     let content_type = req
         .headers()
@@ -31,7 +32,7 @@ pub(super) async fn create(
         .unwrap_or("")
         .to_ascii_lowercase();
     if !content_type.starts_with("application/json") {
-        return respond(
+        return with_request_id(
             error::error_response(
                 inbound,
                 &Error::BadRequest("content-type must be application/json".into()),
@@ -44,7 +45,7 @@ pub(super) async fn create(
     let bytes = match axum::body::to_bytes(body, MAX_BATCH_BYTES).await {
         Ok(bytes) => bytes,
         Err(e) => {
-            return respond(
+            return with_request_id(
                 error::error_response(
                     inbound,
                     &Error::BadRequest(format!(
@@ -56,8 +57,8 @@ pub(super) async fn create(
         }
     };
     match eligible(&state, &headers, query.as_deref()).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Batches.unsupported()),
             request_id,
         ),
@@ -88,12 +89,12 @@ pub(super) async fn list(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     let query = req.uri().query().map(str::to_owned);
     match eligible(&state, &headers, query.as_deref()).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Batches.unsupported()),
             request_id,
         ),
@@ -142,14 +143,14 @@ async fn post_or_get(
     let request_id = Uuid::new_v4();
     let _permit = match state.try_slot() {
         Slot::Granted(permit) => permit,
-        Slot::Full => return respond(crate::overloaded_response(inbound), request_id),
+        Slot::Full => return with_request_id(crate::overloaded_response(inbound), request_id),
     };
     if let Err(err) = native::resource_id("batch", id) {
-        return respond(error::error_response(inbound, &err), request_id);
+        return with_request_id(error::error_response(inbound, &err), request_id);
     }
     match eligible(state, headers, None).await {
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
-        Ok(None) => respond(
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
+        Ok(None) => with_request_id(
             error::not_implemented(inbound, Capability::Batches.unsupported()),
             request_id,
         ),
@@ -179,17 +180,7 @@ fn respond_or_fail(
     request_id: Uuid,
 ) -> Response {
     match result {
-        Ok(response) => respond(response, request_id),
-        Err(err) => respond(error::error_response(inbound, &err), request_id),
+        Ok(response) => with_request_id(response, request_id),
+        Err(err) => with_request_id(error::error_response(inbound, &err), request_id),
     }
-}
-
-fn respond(mut response: Response, request_id: Uuid) -> Response {
-    if let Ok(value) = HeaderValue::from_str(&request_id.to_string()) {
-        response
-            .headers_mut()
-            .entry("x-request-id")
-            .or_insert(value);
-    }
-    response
 }

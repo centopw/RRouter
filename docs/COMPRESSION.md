@@ -184,15 +184,19 @@ When a tool result exceeds the trigger, Context Mode splits it on line boundarie
    term, it alternates inward from the head and tail instead.
 
 Gaps between kept chunks are marked in place, and a footer tells the model how much was
-kept:
+kept and where the full text is:
 
 ```text
 [... N lines omitted ...]
 ```
 
 ```text
-[context-mode: kept K of T bytes, the parts most relevant to "<preview>". Re-run the tool with a narrower filter or range to see the rest.]
+[context-mode: kept K of T bytes, the parts most relevant to "<preview>". Full text for about an hour: GET /v1/context/<id>?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]
 ```
+
+`<id>` is the first 32 lowercase hex characters of the SHA-256 of the exact text that
+was cut, so the same input always produces the same marker and the rewritten body stays
+deterministic. A cut whose marker would not leave the result smaller is not made.
 
 Context Mode never cuts:
 
@@ -203,9 +207,51 @@ Context Mode never cuts:
 - Results at or under the level's trigger size (or where adding the markers would not
   shrink the text).
 
-Context Mode is deterministic and stores nothing: the same input always produces the same
-excerpts so upstream prompt caches stay valid, and no tool output is persisted or indexed
-for later retrieval ([ADR 0101](decisions/0101-context-mode-excerpt-only.md)).
+Context Mode excerpts are deterministic, so upstream prompt caches stay valid. The text it
+cut is held in memory for about an hour and served back through the retrieval endpoint
+below; nothing is written to disk, the database, Redis, logs, metrics labels or captures
+([ADR 0108](decisions/0108-context-mode-recovery.md)).
+
+## Retrieval endpoint
+
+`GET /v1/context/{id}` returns the full text of one cut result, authenticated exactly like
+the rest of `/v1` with the key that made the cut. An ID that is not 32 lowercase hex
+characters is a `400`; an unknown, expired or other key's ID is a `404` whose message says
+to re-run the tool. The endpoint takes no request budget, calls no provider and writes no
+usage row. Responses are `text/plain; charset=utf-8` with `Cache-Control: no-store`, and
+at most 3500 bytes — under the smallest Context Mode trigger (4096, `aggressive`), so a
+recovered page that comes back as a tool result is never cut again.
+
+```sh
+curl -s -H "Authorization: Bearer $RROUTER_API_KEY" \
+  "https://rrouter.example.com/v1/context/<id>?offset=1"
+```
+
+| Query | Effect |
+| --- | --- |
+| `?offset=N` (or `?offset=N&col=M`) | whole lines from 1-based line `N`; `col` is a byte position inside that line, for a line longer than a page |
+| `?q=words` | the chunks that best match `words` (BM25, the same scoring Context Mode uses), each preceded by its line range, in document order; no match answers `200` with a note suggesting `offset`. Capped at 256 characters |
+
+When more lines remain, the page's last line is `[lines A-B of L; next: offset=C]`, or
+`[lines A-B of L; next: offset=C&col=D]` when a single line had to be split. Following the
+hints from `offset=1` reproduces the text exactly; a page that was split inside a line
+ends with one newline before the hint, which is the page's framing rather than text.
+`q` wins when both `q` and `offset` are given.
+
+Held text lives in the process that cut it, in memory only:
+
+| Limit | Value |
+| --- | --- |
+| total | 64 MiB |
+| per API key | 16 MiB |
+| per text | 2 MiB (a larger text is not held) |
+| lifetime | 60 minutes, refreshed when the same text is sent again |
+
+A key at its limit evicts only its own oldest entries; the total limit evicts expired
+entries first, then the oldest entry across keys. There is no background sweep: limits are
+applied when a text is held. A restart loses the entries and replicas do not share them,
+so the agent gets a `404` and re-runs the tool. Installations that run without required
+keys share one anonymous scope.
 
 ## Effectiveness
 

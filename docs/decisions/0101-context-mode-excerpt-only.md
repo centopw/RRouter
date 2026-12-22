@@ -1,6 +1,8 @@
 # 0101 — Context Mode cuts excerpts only
 
-- **Status:** Accepted
+- **Status:** Accepted — the "stores no payload" part is superseded by
+  [ADR 0108](0108-context-mode-recovery.md), which holds cut text in memory so the
+  agent can fetch it back
 - **Date:** 2026-12-16
 - **Deciders:** maintainers
 

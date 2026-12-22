@@ -12,6 +12,21 @@ pub const RAW_CAP: usize = 10 * 1024 * 1024;
 pub const CROSS_TURN_DEDUP_FILTER: &str = "cross-turn-dedup";
 const DETECT_WINDOW: usize = 1024;
 
+#[derive(Clone, PartialEq, Eq)]
+pub struct Cut {
+    pub id: String,
+    pub text: String,
+}
+
+impl std::fmt::Debug for Cut {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Cut")
+            .field("id", &self.id)
+            .field("bytes", &self.text.len())
+            .finish()
+    }
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Stats {
     pub before: usize,
@@ -22,6 +37,7 @@ pub struct Stats {
     pub context_after: usize,
     pub context_hits: u32,
     pub filters: Vec<&'static str>,
+    pub cuts: Vec<Cut>,
 }
 
 impl Stats {
@@ -141,6 +157,10 @@ fn sha256_bytes(text: &str) -> [u8; 32] {
     hasher.finalize().into()
 }
 
+pub fn ranked_spans(text: &str, query: &str) -> Vec<(usize, usize)> {
+    context::ranked_spans(text, query)
+}
+
 fn has_cache_control(value: &Value) -> bool {
     value.get("cache_control").is_some_and(|v| !v.is_null())
 }
@@ -249,9 +269,14 @@ fn compress_output_value(
         }
         if let Some(level) = policy.context.filter(|_| !pinned) {
             stats.context_before += text.len();
-            if let Some(cut) = context::cut(text, level, calls.get(tool_id).copied()) {
-                *text = cut;
-                stats.context_hits += 1;
+            let original = std::mem::take(text);
+            match context::cut(&original, level, calls.get(tool_id).copied()) {
+                Some((excerpt, id)) => {
+                    stats.context_hits += 1;
+                    stats.cuts.push(Cut { id, text: original });
+                    *text = excerpt;
+                }
+                None => *text = original,
             }
             stats.context_after += text.len();
         }
@@ -966,6 +991,26 @@ mod tests {
 
         let mut request = request_with(&source, false);
         assert!(compress_request(&mut request).is_none());
+    }
+
+    #[test]
+    fn cut_debug_names_the_id_and_length_never_the_text() {
+        let cut = Cut {
+            id: "0123456789abcdef0123456789abcdef".to_string(),
+            text: "secret tool output".to_string(),
+        };
+        let shown = format!("{cut:?}");
+        assert!(
+            shown.contains("0123456789abcdef0123456789abcdef"),
+            "{shown}"
+        );
+        assert!(shown.contains("bytes: 18"), "{shown}");
+        assert!(!shown.contains("secret"), "{shown}");
+        let stats = Stats {
+            cuts: vec![cut],
+            ..Default::default()
+        };
+        assert!(!format!("{stats:?}").contains("secret"));
     }
 
     #[test]

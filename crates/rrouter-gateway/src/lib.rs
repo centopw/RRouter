@@ -4,6 +4,7 @@ pub mod claude_code;
 pub mod combo_meta;
 pub mod config;
 pub mod context_analytics;
+pub mod cut_text;
 pub mod doctor;
 pub mod edge;
 pub mod egress;

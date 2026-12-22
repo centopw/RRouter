@@ -24,6 +24,7 @@ the model decides where it routes.
 | `GET /v1/models/search` | connected providers with a native search surface |
 | `/v1/files*` | provider file API forwarded; 501 when unsupported |
 | `/v1/batches*` | provider batch API forwarded; 501 when unsupported |
+| `GET /v1/context/{id}` | full text of a Context Mode cut, same key, `?q=` or `?offset=`; `text/plain`, at most 3500 bytes ([COMPRESSION.md](COMPRESSION.md#retrieval-endpoint)) |
 
 `/v1/messages/count_tokens` and `/v1/responses/compact` are provider-native shapes the
 canonical request cannot represent. A provider without the endpoint answers `501` in its

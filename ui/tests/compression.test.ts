@@ -122,6 +122,16 @@ test("Compression page renders Context Mode card, pipeline order, controls, and 
   assert.match(htmlOff, /What the model sees/);
   assert.match(htmlOff, /\[\.\.\. 212 lines omitted \.\.\.\]/);
   assert.match(htmlOff, /kept 3912 of 48213 bytes/);
+  assert.match(
+    htmlOff,
+    /Full text for about an hour: GET \/v1\/context\/[0-9a-f]{32}\?q=&lt;words&gt; or \?offset=&lt;line&gt; on this API with the same key\./,
+  );
+  assert.match(htmlOff, /Otherwise re-run the tool with a narrower filter or range\./);
+  assert.match(htmlOff, /for about an hour so the agent can fetch it with the same API key/);
+  assert.match(htmlOff, /never written to disk or a database/);
+  assert.match(htmlOff, /a restart clears it/);
+  assert.match(htmlOff, /The same input always gives the same cut, so prompt caches stay valid/);
+  assert.doesNotMatch(htmlOff, /Nothing is stored/);
   assert.match(htmlOff, /tool results over 16 KB keep the best 8 KB/);
   assert.match(htmlOff, /over 8 KB keep the best 4 KB/);
   assert.match(htmlOff, /over 4 KB keep the best 1 KB/);
