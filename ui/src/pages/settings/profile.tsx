@@ -77,10 +77,10 @@ export default function ProfileSettings() {
               </div>
 
               <div className="grid gap-4 sm:grid-cols-2">
-                <Field label="name" hint="Shown in the sidebar and the audit trail.">
+                <Field label="Name" hint="Shown in the sidebar and the audit trail.">
                   <Input value={name} onChange={setName} ariaLabel="display name" />
                 </Field>
-                <Field label="email" hint="Your sign-in identity; ask an admin to change it.">
+                <Field label="Email" hint="Your sign-in identity; ask an admin to change it.">
                   <Input value={user.email} onChange={() => {}} disabled ariaLabel="email" />
                 </Field>
               </div>

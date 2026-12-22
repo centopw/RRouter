@@ -43,7 +43,7 @@ export function DefaultEditor({ capability, stored, suggestions }: {
   return (
     <Card className="p-4 sm:p-5">
       <form onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <div className="grid gap-x-8 gap-y-3 md:grid-cols-[minmax(12rem,1fr)_minmax(14rem,2fr)]">
+        <div className="grid gap-x-8 gap-y-3 ">
           <div>
             <h2 className="text-lead font-semibold">Default route</h2>
             <p className="mt-1 max-w-[42ch] text-small text-muted">

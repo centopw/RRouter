@@ -1,3 +1,4 @@
+import { BrandMark } from "../../components/brand-mark";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
@@ -48,13 +49,7 @@ import {
 export function EmptyProviders({ onAdd }: { onAdd: (() => void) | null }) {
   return (
     <Card className="px-6 py-14 text-center">
-      <img
-        src={`${import.meta.env.BASE_URL}logo-mark.png`}
-        alt=""
-        width={56}
-        height={56}
-        className="mx-auto h-14 w-14 opacity-90"
-      />
+      <span className="mx-auto block size-14"><BrandMark decorative /></span>
       <Heading level={2} className="mt-4 text-heading font-medium">
         Connect your first provider
       </Heading>

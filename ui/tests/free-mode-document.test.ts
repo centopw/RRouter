@@ -315,7 +315,7 @@ test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, an
 
   const click1: FreeModeState = { ...click0, enabled: true };
   const h1 = statusHeadline(click1, false);
-  assert.equal(h1.title, "Free models are on. 1 of 3 answer right now.");
+  assert.equal(h1.title, "Free models are on. 1 of 3 answered the last check.");
   assert.match(h1.detail, /When paid quota runs out: off/);
   const f1 = fallbackPreview(click1);
   assert.match(f1.summary, /big-pickle first/);

@@ -1,14 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { MagnifyingGlass, Play, Plus, Trash, TreeStructure } from "@phosphor-icons/react";
+import { Play, Plus, Trash, TreeStructure } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { KpiTile } from "../../components/molecules/KpiTile";
+import { ProviderLogo } from "../../components/provider-icon";
 import { QueryContent } from "../../components/query-content";
 import {
   Button,
   ConfirmDialog,
+  Badge,
   IconButton,
-  Input,
   PageHeader,
+  SearchField,
+  Segmented,
   cx,
 } from "../../components/ui";
 import { classifyTarget } from "../../components/target-picker";
@@ -88,13 +92,9 @@ export default function Combos() {
   }, [comboList, query, strategyFilter]);
 
   const columns = splitColumns(filtered, wide && filtered.length > 1 ? 2 : 1);
-  const filters: Array<{ id: ComboStrategy | "all"; label: string; count: number }> = [
-    { id: "all", label: "All", count: comboList.length },
-    ...STRATEGIES.map((entry) => ({
-      id: entry.id,
-      label: entry.label,
-      count: stats.byStrategy[entry.id],
-    })),
+  const filters = [
+    { id: "all" as const, label: "All" },
+    ...STRATEGIES.filter((entry) => stats.byStrategy[entry.id] > 0).map(({ id, label }) => ({ id, label })),
   ];
 
   const remove = useMutation({
@@ -122,70 +122,19 @@ export default function Combos() {
         }
       />
 
-      <section className="mb-4 grid grid-cols-1 gap-px overflow-hidden rounded-2xl border border-bgw-border bg-surface-3 sm:grid-cols-3">
-        <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-caption text-bgw-muted">Combos</span>
-          <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-ink">
-            {comboList.length}
-          </span>
-          <span className="text-caption text-bgw-muted">
-            {comboList.length === 1 ? "chain" : "chains"}
-          </span>
-        </div>
-        <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-caption text-bgw-muted">Candidate slots</span>
-          <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-ink">
-            {stats.candidates.toLocaleString()}
-          </span>
-          <span className="text-caption text-bgw-muted">across every chain</span>
-        </div>
-        <div className="bg-bgw-surface px-4 py-3">
-          <span className="text-caption text-bgw-muted">Tiered chains</span>
-          <span className="mt-0.5 block font-mono text-xl font-bold tabular-nums text-bgw-sage">
-            {stats.tiered}
-          </span>
-          <span className="text-caption text-bgw-sage">labelled subscription, paid or free</span>
-        </div>
-      </section>
-
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Filter by strategy">
-          {filters.map((entry) => {
-            const active = strategyFilter === entry.id;
-            return (
-              <button
-                key={entry.id}
-                type="button"
-                aria-pressed={active}
-                onClick={() => setStrategyFilter(entry.id)}
-                className={cx(
-                  "inline-flex h-8 items-center gap-1.5 rounded-full border px-3 text-caption font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
-                  active
-                    ? "border-bgw-primary bg-bgw-primary-soft text-bgw-primary"
-                    : "border-bgw-border bg-bgw-surface text-bgw-muted hover:border-bgw-strong hover:text-bgw-ink",
-                )}
-              >
-                {entry.label}
-                <span className="font-mono text-caption tabular-nums opacity-80">{entry.count}</span>
-              </button>
-            );
-          })}
-        </div>
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
-          <MagnifyingGlass
-            size={14}
-            aria-hidden
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-bgw-muted"
-          />
-          <Input
-            value={query}
-            onChange={setQuery}
-            placeholder="Search combos or targets…"
-            ariaLabel="Search combos"
-            className="pl-8"
-          />
-        </div>
-      </div>
+      {comboList.length > 0 ? (
+        <>
+          <div className="mb-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+            <KpiTile value={comboList.length} label={comboList.length === 1 ? "Combo" : "Combos"} detail="Names your clients can call" />
+            <KpiTile value={stats.candidates.toLocaleString()} label="Candidates" detail="Across every combo" />
+            <KpiTile value={stats.tiered} label="Tiered combos" detail="Labelled subscription, paid or free" />
+          </div>
+          <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2.5">
+            <Segmented options={filters} value={strategyFilter} onChange={setStrategyFilter} ariaLabel="Filter by strategy" />
+            <SearchField value={query} onChange={setQuery} label="Search combos" placeholder="Find a combo or model" className="w-full bg-surface sm:w-[260px]" />
+          </div>
+        </>
+      ) : null}
 
       <ConfirmDialog
         open={pending !== null}
@@ -230,7 +179,7 @@ export default function Combos() {
           </div>
         ) : filtered.length === 0 ? (
           <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface px-6 py-10 text-center">
-            <p className="text-body font-medium text-bgw-ink">No combos match</p>
+            <p className="text-body font-medium text-bgw-ink">No combo matches</p>
             <p className="text-caption text-bgw-muted">Clear the search or switch the strategy filter.</p>
             <Button
               variant="quiet"
@@ -244,9 +193,9 @@ export default function Combos() {
             </Button>
           </div>
         ) : (
-          <div role="group" aria-label="Combo chains" className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
+          <div role="group" aria-label="Combo chains" className="grid grid-cols-1 items-start gap-2.5 lg:grid-cols-2">
             {columns.map((column, columnIndex) => (
-              <ul key={columnIndex} className="flex min-w-0 flex-col gap-4">
+              <ul key={columnIndex} className="flex min-w-0 flex-col gap-2.5">
                 {column.map((combo) => {
                   const kind = strategyOf(combo);
                   const entry = strategyEntry(kind);
@@ -268,35 +217,10 @@ export default function Combos() {
                             >
                               {combo.name}
                             </Link>
-                            <span
-                              className={cx(
-                                "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
-                                kind === "fallback"
-                                  ? "bg-bgw-primary-soft text-bgw-primary"
-                                  : kind === "smart"
-                                    ? "bg-bgw-amber-soft text-bgw-amber"
-                                    : "bg-bgw-subtle text-bgw-ink",
-                              )}
-                            >
-                              {entry.label.toUpperCase()}
-                            </span>
-                            {tier ? (
-                              <span
-                                className={cx(
-                                  "shrink-0 rounded px-2 py-0.5 font-mono text-caption font-semibold",
-                                  tier.tone === "pos"
-                                    ? "bg-bgw-sage-soft text-bgw-sage"
-                                    : tier.tone === "accent"
-                                      ? "bg-bgw-primary-soft text-bgw-primary"
-                                      : "bg-bgw-subtle text-bgw-muted",
-                                )}
-                                title={tier.body}
-                              >
-                                {tier.label.toUpperCase()}
-                              </span>
-                            ) : null}
+                            <Badge>{entry.label}</Badge>
+                            {tier ? <Badge tone={tier.tone} title={tier.body}><span className="capitalize">{tier.label}</span></Badge> : null}
                           </div>
-                          <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
+                          <p className="mt-1 text-small leading-relaxed text-muted">
                             {entry.body}
                           </p>
                         </div>
@@ -337,15 +261,15 @@ export default function Combos() {
                                 <li
                                   key={`${candidate}-${index}`}
                                   className={cx(
-                                    "flex items-center gap-2 px-3 py-1.5",
-                                    index > 0 && "border-t border-bgw-border",
+                                    "flex items-center gap-2.5 px-3 py-1.5",
                                   )}
                                   title={candidate}
                                 >
-                                  <span className="w-4 shrink-0 text-right font-mono text-caption tabular-nums text-bgw-muted">
+                                  <span className="w-4 shrink-0 text-right text-caption tabular-nums text-bgw-muted">
                                     {index + 1}
                                   </span>
-                                  <span className="min-w-0 flex-1 truncate font-mono text-caption text-bgw-ink">
+                                  {info.kind === "provider" ? <ProviderLogo provider={targetKindLabel(candidate, info)} size={24} className="rounded-lg" /> : null}
+                                  <span className="min-w-0 flex-1 truncate font-mono text-small text-bgw-ink">
                                     {candidate}
                                   </span>
                                   <span
@@ -378,7 +302,7 @@ export default function Combos() {
                         ) : null}
                       </div>
 
-                      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-bgw-border pt-3">
+                      <footer className="flex flex-wrap items-center justify-between gap-2 ">
                         <Link
                           to={`/playground/chat?model=${encodeURIComponent(combo.name)}`}
                           title={`Test combo ${combo.name} in Playground`}

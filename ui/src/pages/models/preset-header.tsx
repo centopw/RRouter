@@ -1108,11 +1108,11 @@ export function AliasCreateDialog({
           submit();
         }}
       >
-        <Field label="alias name" hint="the name clients send">
+        <Field label="Alias name" hint="the name clients send">
           <Input value={alias} onChange={setAlias} placeholder="fast" ariaLabel="alias name" autoFocus />
           <NamePreviewHint name={alias} />
         </Field>
-        <Field label="target model" hint="the model this alias resolves to">
+        <Field label="Target model" hint="the model this alias resolves to">
           <ModelSelect
             ariaLabel="target model"
             value={target}
@@ -1121,7 +1121,7 @@ export function AliasCreateDialog({
           />
         </Field>
         <Field
-          label="preset group"
+          label="Preset group"
           hint={
             editable
               ? "The alias is added to this group in the active preset."
@@ -1249,13 +1249,13 @@ export function ComboCreateDialog({
           submit();
         }}
       >
-        <Field label="combo name" hint="the name clients send">
+        <Field label="Combo name" hint="the name clients send">
           <Input value={name} onChange={setName} placeholder="research" ariaLabel="combo name" />
           <NamePreviewHint name={name} />
         </Field>
 
         <Field
-          label="preset group"
+          label="Preset group"
           hint={
             editable
               ? "The combo is added to this group in the active preset."
@@ -1272,7 +1272,7 @@ export function ComboCreateDialog({
           </Select>
         </Field>
 
-        <Field label="strategy">
+        <Field label="Strategy">
           <Select
             ariaLabel="strategy"
             value={strategy}
@@ -1287,7 +1287,7 @@ export function ComboCreateDialog({
         </Field>
 
         {strategy === "smart" ? (
-          <Field label="router model" hint="the model that picks the first candidate">
+          <Field label="Router model" hint="the model that picks the first candidate">
             <Select ariaLabel="router model" value={routerModel} onChange={setRouterModel}>
               <option value="" disabled>
                 choose a model…
@@ -1301,7 +1301,7 @@ export function ComboCreateDialog({
           </Field>
         ) : null}
 
-        <Field label="candidates" hint="stored top to bottom; the strategy decides who starts">
+        <Field label="Candidates" hint="stored top to bottom; the strategy decides who starts">
           <ModelChain models={chain} onChange={setChain} />
         </Field>
 

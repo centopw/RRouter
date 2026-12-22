@@ -357,8 +357,8 @@ export function SystemLogs() {
     {
       key: "ts",
       title: "Time",
-      width: "104px",
-      className: "font-mono tnum",
+      width: "88px",
+      className: "tnum",
       render: (entry) => clock(entry.ts),
     },
     {
@@ -396,6 +396,7 @@ export function SystemLogs() {
       srOnlyTitle: true,
       align: "right",
       width: "112px",
+      className: "max-[600px]:hidden",
       render: (entry) => {
         const what = `log entry ${clock(entry.ts)} ${entry.level}`;
         return (

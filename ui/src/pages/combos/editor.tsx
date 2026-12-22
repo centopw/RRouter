@@ -416,7 +416,7 @@ function ComboForm({
                   The first target is tried first. Drag rows or use the arrows to change priority.
                 </p>
               </div>
-              <span className="font-mono text-caption tabular-nums text-bgw-muted">
+              <span className="text-caption tabular-nums text-bgw-muted">
                 {chain.length} candidate{chain.length === 1 ? "" : "s"}
               </span>
             </div>

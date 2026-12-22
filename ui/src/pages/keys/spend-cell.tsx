@@ -113,6 +113,9 @@ export function KeyCell({
             playground
           </Badge>
         ) : null}
+        {row.kind === "doctor" ? (
+          <Badge title="issued by the gateway for its own checks">gateway</Badge>
+        ) : null}
         {row.scope === "admin" ? (
           <Badge title="manages the gateway; cannot call /v1 or spend tokens">admin</Badge>
         ) : null}

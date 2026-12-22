@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowRight } from "@phosphor-icons/react";
-import { ProviderIcon } from "../../components/provider-icon";
+import { ProviderLogo } from "../../components/provider-icon";
 import { QueryContent } from "../../components/query-content";
 import { Badge, Card, EmptyState, Modal, PageHeader } from "../../components/ui";
 import { KpiTile } from "../../components/molecules/KpiTile";
@@ -54,35 +54,31 @@ export function CapabilityPage({ capability, title, endpoint, eligibilityNote }:
     <>
       <PageHeader title={title} subtitle={endpoint} />
       <QueryContent query={catalog} label={`${title.toLowerCase()} providers`}>
-        <div className="flex flex-col gap-4">
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
             <KpiTile
               label="Providers"
               value={providers?.length ?? 0}
               suffix="eligible"
-              tone="info"
               detail={`Serving ${title.toLowerCase()}`}
             />
             <KpiTile
               label="Connected"
               value={providers?.filter((row) => row.connected).length ?? 0}
-              tone={(providers?.some((row) => row.connected) ?? false) ? "pos" : "neutral"}
               detail="With an active account"
             />
             <KpiTile
               label="Default route"
               value={stored ?? "None"}
-              tone={stored ? "accent" : "neutral"}
               detail={stored ? "Used when the model is omitted" : "Model required per request"}
             />
             <KpiTile
               label="Endpoint"
               value={<span className="font-mono text-body">{endpoint}</span>}
-              tone="neutral"
               detail="Wire format"
             />
           </div>
-          <div className="grid grid-cols-1 gap-4 xl:grid-cols-12">
+          <div className="grid grid-cols-1 items-start gap-2.5 xl:grid-cols-12">
           <div className="xl:col-span-5">
             <DefaultEditor capability={capability} stored={stored} suggestions={suggestions} />
           </div>
@@ -92,10 +88,10 @@ export function CapabilityPage({ capability, title, endpoint, eligibilityNote }:
               {eligibilityNote && <p className="mt-1 text-small text-muted">{eligibilityNote}</p>}
             </div>
             {providers?.length ? (
-              <ul className="divide-y divide-rule border-t border-rule">
+              <ul className="pb-2">
                 {[...providers].sort((a, b) => Number(b.connected) - Number(a.connected)).map((row) => (
                   <li key={row.provider} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-                    <ProviderIcon provider={row.provider} size={24} />
+                    <ProviderLogo provider={row.provider} />
                     <div className="min-w-0 flex-1">
                       <button type="button" onClick={() => inspect(row.provider)} className="block max-w-full break-words text-left text-body font-semibold hover:underline">
                         {row.display}

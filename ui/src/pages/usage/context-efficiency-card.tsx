@@ -410,7 +410,7 @@ export function ContextEfficiencyCard({
                           </td>
                           <td
                             className={cx(
-                              "px-3 py-2 text-right font-mono text-caption tnum",
+                              "px-3 py-2 text-right text-caption tnum",
                               group.calls > 0 ? "text-fg" : "text-faint",
                             )}
                           >
@@ -418,7 +418,7 @@ export function ContextEfficiencyCard({
                           </td>
                           <td
                             className={cx(
-                              "px-3 py-2 text-right font-mono text-caption tnum",
+                              "px-3 py-2 text-right text-caption tnum",
                               group.called_sessions > 0 ? "text-fg" : "text-faint",
                             )}
                           >

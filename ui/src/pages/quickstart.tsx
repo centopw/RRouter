@@ -69,8 +69,7 @@ function ToolLogo({ id, size = "md" }: { id: Recipe["id"]; size?: "md" | "lg" })
   return (
     <span
       aria-hidden
-      className={cx("flex shrink-0 items-center justify-center rounded-xl", box)}
-      style={{ backgroundColor: `${brand.color}1F` }}
+      className={cx("flex shrink-0 items-center justify-center rounded-xl bg-tile-plate", box)}
     >
       {brand.path ? (
         <svg viewBox="0 0 24 24" className={glyph} fill={brand.color}>
@@ -122,10 +121,10 @@ function CategoryPill({
       aria-pressed={on}
       onClick={onClick}
       className={cx(
-        "inline-flex h-8 items-center rounded-full border px-3 text-caption font-semibold transition-colors",
+        "inline-flex h-9 items-center rounded-xl px-3.5 text-small font-medium transition-colors",
         on
-          ? "border-bgw-primary bg-bgw-primary text-bgw-on-primary"
-          : "border-bgw-border bg-bgw-elevated text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
+          ? "bg-surface-3 text-fg"
+          : "text-muted hover:text-fg",
       )}
     >
       {children}
@@ -167,8 +166,8 @@ function ToolCard({
       className={cx(
         "flex min-w-0 flex-col gap-2 rounded-xl p-2.5 text-left transition-colors",
         active
-          ? "border-2 border-bgw-primary bg-bgw-primary-soft/60"
-          : "border border-bgw-border bg-bgw-elevated hover:border-bgw-strong hover:bg-bgw-surface",
+          ? "bg-tile-cyan text-tile-ink"
+          : "bg-surface-2 hover:bg-surface-3",
       )}
     >
       <div className="flex items-start justify-between gap-1.5">
@@ -187,12 +186,11 @@ function ToolCard({
         <div
           className={cx(
             "truncate text-caption font-bold",
-            active ? "text-bgw-primary" : "text-bgw-ink",
           )}
         >
           {recipe.name}
         </div>
-        <div className="truncate text-caption text-bgw-muted" title={recipe.summary}>
+        <div className={cx("truncate text-caption", !active && "text-muted")} title={recipe.summary}>
           {recipe.summary}
         </div>
       </div>
@@ -287,7 +285,7 @@ export default function QuickStart() {
         <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-4 xl:col-span-5">
           <div className="flex items-center justify-between gap-2">
             <h2 className="text-body font-bold text-bgw-ink">Choose your tool</h2>
-            <span className="font-mono text-caption tabular-nums text-bgw-muted">
+            <span className="text-caption tabular-nums text-bgw-muted">
               {RECIPES.length} tools
             </span>
           </div>

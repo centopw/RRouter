@@ -82,26 +82,21 @@ export default function FreeMode() {
               label="Free models"
               value={state.summary.total.toLocaleString()}
               suffix={state.summary.total === 1 ? "model" : "models"}
-              tone="info"
               detail={`${state.summary.enabled.toLocaleString()} enabled`}
             />
             <KpiTile
               label="Usable"
               value={state.summary.usable.toLocaleString()}
-              suffix="probed ok"
-              tone={state.summary.usable > 0 ? "pos" : "neutral"}
-              detail={`${state.summary.working.toLocaleString()} working now`}
+              detail={`${state.summary.working.toLocaleString()} answered the last check`}
             />
             <KpiTile
               label="Unusable"
               value={state.summary.unusable.toLocaleString()}
-              tone={state.summary.unusable > 0 ? "warn" : "neutral"}
               detail="Missing key or probe failed"
             />
             <KpiTile
               label="Pool"
               value={state.enabled ? "On" : "Off"}
-              tone={state.enabled ? "pos" : "neutral"}
               detail={`${state.catalogs.length} catalogs · ${state.ref}`}
             />
           </div>

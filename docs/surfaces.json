@@ -1056,6 +1056,7 @@
       "pages": [
         "access/keys",
         "playground/chat",
+        "settings/general",
         "settings/runtime",
         "system/health"
       ],
@@ -2983,9 +2984,12 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/KpiTile.tsx": 1,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/provider-brands.ts": 2,
+        "ui/src/components/provider-icon.tsx": 1,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
@@ -3076,9 +3080,12 @@
         "ui/src/components/molecules/EmptyState.tsx",
         "ui/src/components/molecules/ErrorNote.tsx",
         "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/KpiTile.tsx",
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/provider-brands.ts",
+        "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
@@ -5426,6 +5433,7 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/KpiTile.tsx": 1,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
@@ -5523,6 +5531,7 @@
         "ui/src/components/molecules/EmptyState.tsx",
         "ui/src/components/molecules/ErrorNote.tsx",
         "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/KpiTile.tsx",
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
@@ -5777,6 +5786,7 @@
         "ui/src/components/atoms/layout.ts": 2,
         "ui/src/components/atoms/typography.ts": 2,
         "ui/src/components/atoms/useCopy.ts": 2,
+        "ui/src/components/charts.tsx": 1,
         "ui/src/components/model-select.tsx": 2,
         "ui/src/components/molecules/AlertBanner.tsx": 2,
         "ui/src/components/molecules/Card.tsx": 2,
@@ -5787,6 +5797,7 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/KpiTile.tsx": 1,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
@@ -5893,6 +5904,7 @@
         "ui/src/components/atoms/layout.ts",
         "ui/src/components/atoms/typography.ts",
         "ui/src/components/atoms/useCopy.ts",
+        "ui/src/components/charts.tsx",
         "ui/src/components/model-select.tsx",
         "ui/src/components/molecules/AlertBanner.tsx",
         "ui/src/components/molecules/Card.tsx",
@@ -5903,6 +5915,7 @@
         "ui/src/components/molecules/EmptyState.tsx",
         "ui/src/components/molecules/ErrorNote.tsx",
         "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/KpiTile.tsx",
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
@@ -6279,8 +6292,14 @@
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/api.ts": 1,
+        "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 1,
+        "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/free-mode/model.ts": 3,
+        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -6288,9 +6307,14 @@
         "docs/COMPRESSION.md"
       ],
       "endpoints": [
-        "/api/settings"
+        "/api/settings",
+        "/api/system"
       ],
-      "hooks": {},
+      "hooks": {
+        "useSystem": [
+          "ui/src/pages/settings/general.tsx"
+        ]
+      },
       "nav": "General",
       "page": "ui/src/pages/settings/general.tsx",
       "route": "settings/general",
@@ -6342,16 +6366,24 @@
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
+        "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/free-mode/model.ts",
+        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/integration/auth/keys.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
+        "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
@@ -6359,6 +6391,7 @@
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },

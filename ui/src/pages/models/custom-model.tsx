@@ -82,7 +82,7 @@ export function CustomModelModal({
     >
       <div className="space-y-3">
         <div className="grid grid-cols-2 gap-3">
-          <Field label="provider">
+          <Field label="Provider">
             <Select
               ariaLabel="custom model provider"
               value={form.provider}
@@ -99,7 +99,7 @@ export function CustomModelModal({
               ) : null}
             </Select>
           </Field>
-          <Field label="model id" hint="the only free-text model field">
+          <Field label="Model ID" hint="the only free-text model field">
             <Input
               value={form.id}
               onChange={(v) => setForm((f) => ({ ...f, id: v }))}
@@ -110,7 +110,7 @@ export function CustomModelModal({
             {initial ? null : <ModelIdPreview id={form.id} />}
           </Field>
         </div>
-        <Field label="display">
+        <Field label="Display">
           <Input
             value={form.display}
             onChange={(v) => setForm((f) => ({ ...f, display: v }))}
@@ -119,7 +119,7 @@ export function CustomModelModal({
           />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="context" hint="tokens">
+          <Field label="Context" hint="tokens">
             <Input
               type="number"
               value={form.context}
@@ -128,7 +128,7 @@ export function CustomModelModal({
               ariaLabel="custom model context window"
             />
           </Field>
-          <Field label="max out" hint="tokens">
+          <Field label="Max out" hint="tokens">
             <Input
               type="number"
               value={form.maxOutput}
@@ -139,7 +139,7 @@ export function CustomModelModal({
           </Field>
         </div>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="price in /1M" hint="USD per million tokens; empty = unpublished">
+          <Field label="Price in /1M" hint="USD per million tokens; empty = unpublished">
             <Input
               type="number"
               value={form.priceIn}
@@ -148,7 +148,7 @@ export function CustomModelModal({
               ariaLabel="custom model input price"
             />
           </Field>
-          <Field label="price out /1M" hint="USD per million tokens">
+          <Field label="Price out /1M" hint="USD per million tokens">
             <Input
               type="number"
               value={form.priceOut}

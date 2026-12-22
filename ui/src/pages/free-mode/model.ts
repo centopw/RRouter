@@ -591,7 +591,7 @@ export function statusHeadline(
           : `${usable.length} free model${usable.length === 1 ? "" : "s"} found.`;
     return {
       title: "Free models are off.",
-      detail: `${foundLine} Turn on to route ${state.ref} and test which ones answer right now.`,
+      detail: `${foundLine} Turn on to route ${state.ref} and test which ones answered the last check.`,
       tone: "muted",
     };
   }
@@ -613,7 +613,7 @@ export function statusHeadline(
 
   if (workingCount > 0) {
     return {
-      title: `Free models are on. ${workingCount} of ${enabledCount} answer right now.`,
+      title: `Free models are on. ${workingCount} of ${enabledCount} answered the last check.`,
       detail: `Requests to ${state.ref} use them. ${fallbackSentence}`,
       tone: "pos",
     };

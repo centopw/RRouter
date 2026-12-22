@@ -477,7 +477,7 @@ export function ConnectionDrawer({
                       percent={bar.percent}
                       label={`${bar.label}, ${Math.round(bar.percent)}% used`}
                     />
-                    <span className="font-mono text-caption tabular-nums text-bgw-muted">
+                    <span className="text-caption tabular-nums text-bgw-muted">
                       {reset || bar.detail}
                     </span>
                   </div>

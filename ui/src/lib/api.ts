@@ -228,7 +228,7 @@ export type UpdateKey = Partial<{
   team_id: string | null;
 }>;
 
-export type KeyKind = "user" | "playground";
+export type KeyKind = "user" | "playground" | "doctor";
 
 export type PlaygroundKey = { key: string; id: string; created: boolean };
 

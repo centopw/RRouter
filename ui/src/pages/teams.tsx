@@ -530,7 +530,7 @@ function TeamDetail({
           }
         />
         <div className="grid gap-3 px-6 pb-5 sm:grid-cols-3">
-          <Field label="token budget" hint="0 = unlimited">
+          <Field label="Token budget" hint="0 = unlimited">
             <Input
               type="number"
               value={tokens}
@@ -539,7 +539,7 @@ function TeamDetail({
               disabled={!isAdmin}
             />
           </Field>
-          <Field label="spend budget (USD)" hint="0 = unlimited">
+          <Field label="Spend budget (USD)" hint="0 = unlimited">
             <Input
               value={budget}
               onChange={setBudget}
@@ -547,7 +547,7 @@ function TeamDetail({
               disabled={!isAdmin}
             />
           </Field>
-          <Field label="window">
+          <Field label="Window">
             <Select
               value={window}
               onChange={(v) => setWindow(v as BudgetWindow)}
@@ -597,7 +597,7 @@ function TeamDetail({
         />
         <div className="px-6 pb-5">
           <Field
-            label="models"
+            label="Models"
             hint="One ref per line: provider/model is exact, provider/* is a whole provider, a bare id matches that id on any provider. Empty means no team restriction."
           >
             <Textarea
@@ -748,7 +748,7 @@ function TeamDetail({
         {canManageMembers ? (
           <div className="flex flex-wrap items-end gap-3 border-t border-line px-6 py-4">
             <div className="min-w-[220px] flex-1">
-              <Field label="email" hint="they must already have a dashboard account">
+              <Field label="Email" hint="they must already have a dashboard account">
                 <Input
                   value={email}
                   onChange={setEmail}
@@ -758,7 +758,7 @@ function TeamDetail({
               </Field>
             </div>
             <div className="w-[148px]">
-              <Field label="role">
+              <Field label="Role">
                 <Select value={role} onChange={setRole} ariaLabel="member role">
                   {ROLES.map((option) => (
                     <option key={option.id} value={option.id}>
@@ -857,18 +857,18 @@ function CreateTeamModal({ onClose }: { onClose: () => void }) {
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="name" hint="unique across this gateway">
+        <Field label="Name" hint="unique across this gateway">
           <Input value={name} onChange={setName} placeholder="core-platform" ariaLabel="team name" />
         </Field>
         <div className="grid grid-cols-2 gap-3">
-          <Field label="token budget" hint="empty = unlimited">
+          <Field label="Token budget" hint="empty = unlimited">
             <Input type="number" value={tokens} onChange={setTokens} ariaLabel="team token budget" />
           </Field>
-          <Field label="spend budget (USD)" hint="empty = unlimited">
+          <Field label="Spend budget (USD)" hint="empty = unlimited">
             <Input value={budget} onChange={setBudget} ariaLabel="team spend budget" />
           </Field>
         </div>
-        <Field label="window" hint="when the counters reset">
+        <Field label="Window" hint="when the counters reset">
           <Select
             value={window}
             onChange={(v) => setWindow(v as BudgetWindow)}
@@ -920,7 +920,7 @@ function RenameTeamModal({ team, onClose }: { team: Team; onClose: () => void })
       }
     >
       <div className="flex flex-col gap-4">
-        <Field label="name" hint="unique across this gateway">
+        <Field label="Name" hint="unique across this gateway">
           <Input value={name} onChange={setName} ariaLabel="team name" />
         </Field>
         {update.isError ? <ErrorNote error={update.error} /> : null}

@@ -204,7 +204,7 @@ export default function SecuritySettings() {
               </div>
             </div>
             <div className="mt-4 flex max-w-[420px] flex-col gap-4">
-              <Field label="current password">
+              <Field label="Current password">
                 <Input
                   type="password"
                   value={current}
@@ -213,7 +213,7 @@ export default function SecuritySettings() {
                   autoComplete="current-password"
                 />
               </Field>
-              <Field label="new password" hint="At least 12 characters. Other sessions end.">
+              <Field label="New password" hint="At least 12 characters. Other sessions end.">
                 <Input
                   type="password"
                   value={next}
@@ -329,7 +329,7 @@ export default function SecuritySettings() {
                 . Leave the URL empty to turn the callout off. Streaming requests only get the
                 pre-hook.
               </p>
-              <Field label="hook URL" hint="http or https. Empty turns the callout off.">
+              <Field label="Hook URL" hint="http or https. Empty turns the callout off.">
                 <Input
                   type="url"
                   value={guardrailUrl}
@@ -341,7 +341,7 @@ export default function SecuritySettings() {
               </Field>
               <div className="flex flex-wrap gap-4">
                 <div className="min-w-[180px] flex-1">
-                  <Field label="stage">
+                  <Field label="Stage">
                     <Select
                       ariaLabel="guardrail stage"
                       value={mode}
@@ -355,7 +355,7 @@ export default function SecuritySettings() {
                 </div>
                 <div className="min-w-[180px] flex-1">
                   <Field
-                    label="timeout (ms)"
+                    label="Timeout (ms)"
                     hint={`${MIN_TIMEOUT_MS}–${MAX_TIMEOUT_MS}`}
                     error={timeoutValid ? undefined : "whole milliseconds in range"}
                   >
@@ -370,7 +370,7 @@ export default function SecuritySettings() {
                 </div>
               </div>
               <Field
-                label="shared secret"
+                label="Shared secret"
                 hint={
                   stored?.guardrail_secret_set
                     ? "A secret is stored. Type a new one to replace it, or clear it below."

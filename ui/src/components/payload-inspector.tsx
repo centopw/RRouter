@@ -133,7 +133,7 @@ function SectionToggle({
       >
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="font-semibold">{title}</span>
-          {meta ? <span className="font-mono text-caption tabular-nums text-bgw-muted">{meta}</span> : null}
+          {meta ? <span className="text-caption tabular-nums text-bgw-muted">{meta}</span> : null}
         </span>
         {open ? <CaretDown size={13} className="shrink-0" /> : <CaretRight size={13} className="shrink-0" />}
       </button>
@@ -246,7 +246,7 @@ function PartView({ part }: { part: PayloadPart }) {
           <span className="break-all font-mono text-caption font-semibold text-bgw-ink">
             {part.name ?? "unknown tool"}
           </span>
-          <span className="font-mono text-caption tabular-nums text-bgw-muted">
+          <span className="text-caption tabular-nums text-bgw-muted">
             {compact(partSize(part))} chars
           </span>
         </div>
@@ -291,7 +291,7 @@ function ToolGroup({ group }: { group: PayloadToolGroup }) {
         <span className="font-mono text-caption font-semibold text-bgw-ink">
           {group.name === "builtin" ? "Built-in" : group.name}
         </span>
-        <span className="font-mono text-caption tabular-nums text-bgw-muted">
+        <span className="text-caption tabular-nums text-bgw-muted">
           {group.tools.length} {group.tools.length === 1 ? "tool" : "tools"} · {bytesLabel(group.bytes)}
         </span>
       </div>
@@ -302,7 +302,7 @@ function ToolGroup({ group }: { group: PayloadToolGroup }) {
             <li key={tool.name} className="flex flex-col gap-0.5">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="min-w-0 break-all font-mono text-caption text-bgw-ink">{tool.name}</span>
-                <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
+                <span className="shrink-0 text-caption tabular-nums text-bgw-muted">
                   {bytesLabel(tool.bytes)}
                 </span>
               </div>
@@ -592,7 +592,7 @@ function ToolGroupRow({
                   <span className="min-w-0 break-all font-mono text-caption text-bgw-muted">
                     {tool.name}
                   </span>
-                  <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
+                  <span className="shrink-0 text-caption tabular-nums text-bgw-muted">
                     {tokensLabel(tool.tokens)}
                   </span>
                 </li>

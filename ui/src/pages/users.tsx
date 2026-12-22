@@ -58,7 +58,7 @@ export default function Users() {
   const columns: Array<Column<AuthUser>> = [
     {
       key: "name",
-      title: "name",
+      title: "Name",
       render: (u) => (
         <span className="flex min-w-0 items-center gap-2">
           <span className="truncate font-medium">{u.name}</span>
@@ -67,10 +67,10 @@ export default function Users() {
         </span>
       ),
     },
-    { key: "email", title: "email", render: (u) => <span className="text-muted">{u.email}</span> },
+    { key: "email", title: "Email", render: (u) => <span className="text-muted">{u.email}</span> },
     {
       key: "role",
-      title: "role",
+      title: "Role",
       render: (u) =>
         u.is_owner ? (
           <span className="text-muted">admin</span>
@@ -91,13 +91,13 @@ export default function Users() {
     },
     {
       key: "status",
-      title: "status",
+      title: "Status",
       render: (u) =>
         u.disabled ? <Badge tone="warn">disabled</Badge> : <Badge tone="pos">active</Badge>,
     },
     {
       key: "last",
-      title: "last sign in",
+      title: "Last sign in",
       render: (u) => (
         <span className="text-muted tnum">{u.last_sign_in_at ? when(u.last_sign_in_at) : "never"}</span>
       ),
@@ -149,11 +149,11 @@ export default function Users() {
   ];
 
   const inviteColumns: Array<Column<Invitation>> = [
-    { key: "email", title: "email", render: (i) => i.email },
-    { key: "role", title: "role", render: (i) => <span className="capitalize">{i.role}</span> },
+    { key: "email", title: "Email", render: (i) => i.email },
+    { key: "role", title: "Role", render: (i) => <span className="capitalize">{i.role}</span> },
     {
       key: "expires",
-      title: "expires",
+      title: "Expires",
       render: (i) => <span className="text-muted tnum">{when(i.expires_at)}</span>,
     },
     {
@@ -357,10 +357,10 @@ function InviteModal({ onClose }: { onClose: () => void }) {
       }
     >
       <form id="invite-form" onSubmit={submit} className="flex flex-col gap-4">
-        <Field label="email" hint="Sign-up is invite-only; this address is fixed on the invitation.">
+        <Field label="Email" hint="Sign-up is invite-only; this address is fixed on the invitation.">
           <Input value={email} onChange={setEmail} ariaLabel="invite email" disabled={created} />
         </Field>
-        <Field label="role" hint="Roles can be changed later from this page.">
+        <Field label="Role" hint="Roles can be changed later from this page.">
           <Select
             value={role}
             onChange={(v) => setRole(v as UserRole)}

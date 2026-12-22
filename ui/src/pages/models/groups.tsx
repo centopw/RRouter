@@ -357,7 +357,7 @@ export function GroupManager({
         }}
       >
         <div className="min-w-0 flex-1">
-          <Field label="new group">
+          <Field label="New group">
             <Input
               value={name}
               placeholder="Fast models"

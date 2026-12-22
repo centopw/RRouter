@@ -351,7 +351,7 @@ export default function Templates() {
   const columns: Array<Column<Template>> = [
     {
       key: "name",
-      title: "name",
+      title: "Name",
       render: (row) => {
         const line = row.body.replace(/\s+/g, " ").trim();
         return (
@@ -368,7 +368,7 @@ export default function Templates() {
     },
     {
       key: "version",
-      title: "version",
+      title: "Version",
       width: "90px",
       render: (row) => (
         <Badge tone="neutral">
@@ -378,7 +378,7 @@ export default function Templates() {
     },
     {
       key: "updated",
-      title: "updated",
+      title: "Updated",
       width: "150px",
       render: (row) => (
         <span className="text-small text-muted tnum" title={when(row.updated_at)}>
@@ -549,7 +549,7 @@ export default function Templates() {
         >
           <div className="space-y-3">
             <Field
-              label="name"
+              label="Name"
               hint="unique; the Playground picker shows this"
               error={attempted && nameProblem ? nameProblem : undefined}
             >
@@ -562,7 +562,7 @@ export default function Templates() {
             </Field>
 
             <Field
-              label="body"
+              label="Body"
               hint="the system prompt itself; saving a changed body creates a new version"
               error={attempted && bodyProblem ? bodyProblem : undefined}
             >

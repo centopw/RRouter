@@ -197,14 +197,14 @@ export default function Audit() {
   const columns: Array<Column<AuditEvent>> = [
     {
       key: "ts",
-      title: "when",
+      title: "When",
       width: "12rem",
       cellTitle: (event) => fullWhen(event.ts),
       render: (event) => <span className="font-mono text-small text-muted tnum">{when(event.ts)}</span>,
     },
     {
       key: "kind",
-      title: "event",
+      title: "Event",
       cellTitle: (event) => event.kind.replaceAll("_", " "),
       render: (event) => (
         <Badge tone={event.kind.includes("failed") ? "neg" : event.kind === "sign_in" ? "pos" : "neutral"}>
@@ -214,20 +214,20 @@ export default function Audit() {
     },
     {
       key: "actor",
-      title: "actor",
+      title: "Actor",
       cellTitle: (event) => event.actor,
       render: (event) => event.actor ?? "—",
     },
     {
       key: "ip",
-      title: "source",
+      title: "Source",
       width: "10rem",
       cellTitle: (event) => event.ip,
       render: (event) => <span className="font-mono text-caption text-muted tnum">{event.ip ?? "—"}</span>,
     },
     {
       key: "detail",
-      title: "detail",
+      title: "Detail",
       cellTitle: (event) => event.detail,
       render: (event) => <span className="text-muted">{event.detail ?? "—"}</span>,
     },

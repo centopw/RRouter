@@ -14,6 +14,7 @@ import {
   cx,
 } from "../components/ui";
 import { IconButton } from "../components/atoms";
+import { KpiTile } from "../components/molecules/KpiTile";
 import { DataTable, type Column } from "../components/table";
 import { RoutePreview } from "../components/route-preview";
 import { TargetPicker, classifyTarget } from "../components/target-picker";
@@ -182,29 +183,17 @@ export default function Aliases() {
         }
       />
 
-      <div className="mb-6 grid grid-cols-1 gap-4 sm:grid-cols-3">
-        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-caption text-bgw-muted">Aliases</span>
-          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">{aliasList.length}</span>
-          <span className="text-caption text-bgw-muted">Stable client-facing ids</span>
-        </section>
-        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-caption text-bgw-muted">Providers</span>
-          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-sage">
-            {aliasStats.providers}
-          </span>
-          <span className="text-caption text-bgw-muted">Reached through aliases</span>
-        </section>
-        <section className="flex flex-col justify-between gap-1 rounded-2xl border border-bgw-border bg-bgw-surface p-4">
-          <span className="text-caption text-bgw-muted">Shared targets</span>
-          <span className="font-mono text-2xl font-bold tabular-nums text-bgw-ink">
-            {aliasStats.shared}
-          </span>
-          <span className="text-caption text-bgw-muted">
-            {aliasStats.shared > 0 ? "Several aliases point here" : "Every alias is distinct"}
-          </span>
-        </section>
-      </div>
+      {aliasList.length > 0 ? (
+        <div className="mb-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+          <KpiTile value={aliasList.length} label={aliasList.length === 1 ? "Alias" : "Aliases"} detail="Names your clients can call" />
+          <KpiTile value={aliasStats.providers} label="Providers" detail="Reached through aliases" />
+          <KpiTile
+            value={aliasStats.shared}
+            label="Shared targets"
+            detail={aliasStats.shared > 0 ? "Several aliases point here" : "Every alias has its own target"}
+          />
+        </div>
+      ) : null}
 
       <Modal
         open={drawerOpen}
@@ -226,7 +215,7 @@ export default function Aliases() {
               onClick={() => formRef.current?.requestSubmit()}
               disabled={blocked}
             >
-              {save.isPending ? "Saving…" : editing ? "Save alias" : "Save alias"}
+              {save.isPending ? "Saving…" : "Save alias"}
             </Button>
           </>
         )}
@@ -329,9 +318,6 @@ export default function Aliases() {
         <div className="overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-4">
             <h2 className="text-body font-bold text-bgw-ink">Saved aliases</h2>
-            <span className="font-mono text-caption tabular-nums text-bgw-muted">
-              {aliasList.length} total
-            </span>
           </div>
           <ConfirmDialog
             open={pending !== null}

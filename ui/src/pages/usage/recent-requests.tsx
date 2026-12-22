@@ -38,7 +38,7 @@ export function RecentRequestsCard({
           <h2 className="text-body font-bold text-bgw-ink">Recent Requests</h2>
           <span className="text-caption text-bgw-muted">Latest {rows.length || 0} in range</span>
         </div>
-        <span className="rounded-lg bg-bgw-subtle px-2.5 py-1 font-mono text-caption tabular-nums text-bgw-ink">
+        <span className="rounded-lg bg-bgw-subtle px-2.5 py-1 text-caption tabular-nums text-bgw-ink">
           Failures {rows.filter((row) => row.status >= 400 || row.error !== null).length}
         </span>
       </div>

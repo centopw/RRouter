@@ -493,7 +493,7 @@ export function Composer({
           }
         >
           <div className="space-y-3">
-            <Field label="name" hint="unique; shown in the Templates page and the picker">
+            <Field label="Name" hint="unique; shown in the Templates page and the picker">
               <Input
                 value={saveTemplateName}
                 onChange={setSaveTemplateName}

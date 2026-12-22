@@ -6,6 +6,7 @@ import { api } from "../../lib/api";
 import { cx } from "../../lib/cx";
 import { Badge, Button, ConfirmDialog, ErrorNote, Field, Input, PageHeader } from "../../components/ui";
 import { BrandMark } from "../../components/brand-mark";
+import { useSystem } from "../../lib/queries";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
 
 const BRAND_KEYS = ["brand_name", "brand_color", "logo_url", "footer_text"] as const;
@@ -32,6 +33,7 @@ function brandKey(value: Brand | undefined): string | null {
 export default function GeneralSettings() {
   const client = useQueryClient();
   const settings = useGatewaySettings();
+  const system = useSystem();
 
   const [draft, setDraft] = useState<Brand>({});
   const [baseline, setBaseline] = useState<Brand | null>(null);
@@ -303,7 +305,7 @@ export default function GeneralSettings() {
                 {previewName}
               </span>
               <span className="ml-auto shrink-0 rounded bg-bgw-sage-soft px-1.5 py-0.5 font-mono text-caption font-semibold text-bgw-sage">
-                v0.0.0
+                v{system.data?.version ?? "—"}
               </span>
             </div>
 

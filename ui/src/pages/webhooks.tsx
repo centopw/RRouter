@@ -300,19 +300,19 @@ export default function Webhooks() {
         />
         <QueryContent query={status} label="delivery queue">
             <div className="grid grid-cols-2 gap-2 px-4 pb-4 sm:grid-cols-5 sm:px-5">
-              <Figure label="pending" value={status.data?.outbox.pending ?? 0} tone="neutral" />
+              <Figure label="Pending" value={status.data?.outbox.pending ?? 0} tone="neutral" />
               <Figure
                 label="In progress"
                 value={status.data?.outbox.delivering ?? 0}
                 tone="warn"
               />
-              <Figure label="delivered" value={status.data?.outbox.delivered ?? 0} tone="pos" />
+              <Figure label="Delivered" value={status.data?.outbox.delivered ?? 0} tone="pos" />
               <Figure
-                label="unmatched"
+                label="Unmatched"
                 value={status.data?.outbox.unmatched ?? 0}
                 tone="neutral"
               />
-              <Figure label="dead" value={status.data?.outbox.dead ?? 0} tone="neg" />
+              <Figure label="Dead" value={status.data?.outbox.dead ?? 0} tone="neg" />
             </div>
             <DataTable
               columns={attemptColumns}
@@ -567,7 +567,7 @@ function WebhookModal({
       )}
     >
       <div className="flex flex-col gap-4">
-        <Field label="url" hint="https:// is required; http:// only for a loopback receiver">
+        <Field label="URL" hint="https:// is required; http:// only for a loopback receiver">
           <Input
             value={url}
             onChange={setUrl}
@@ -583,7 +583,7 @@ function WebhookModal({
         ) : null}
 
         <Field
-          label="signing secret variable"
+          label="Signing secret variable"
           hint={
             webhook?.secret_env
               ? `the name of the environment variable; currently ${webhook.secret_env}. Leave blank to keep it.`

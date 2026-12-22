@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { BrandMark } from "../components/brand-mark";
 import { ApiError, setAdminToken, verifyAdminToken } from "../lib/api";
 
 export function AdminGate({
@@ -51,13 +52,7 @@ export function AdminGate({
         }}
       >
         <div className="flex items-center gap-2.5">
-          <img
-            src={`${import.meta.env.BASE_URL}logo-light.png`}
-            alt=""
-            width={26}
-            height={26}
-            className="h-[26px] w-[26px]"
-          />
+          <span className="size-7"><BrandMark decorative /></span>
           <span className="text-lead font-semibold">Admin token required</span>
         </div>
         <p className="mt-2 text-body text-muted">

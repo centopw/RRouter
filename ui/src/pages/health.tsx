@@ -118,7 +118,7 @@ export function Health() {
   const configuration: Array<[string, string]> = [
     ["API keys required", yesNo(system.data?.require_api_key, "yes", "no")],
     ["Remote admin", yesNo(system.data?.allow_remote_admin, "allowed", "blocked")],
-    ["Static assets", yesNo(system.data?.static_assets, "served from disk", "served by your proxy")],
+    ["Static assets", yesNo(system.data?.static_assets, "served from disk", "built in")],
     ["Master key", keySource(system.data?.master_key_source)],
     ["Custom CORS", yesNo(system.data?.custom_cors, "listed origins allowed", "same origin only")],
     ["Disabled models", (counts?.disabled_models ?? 0).toLocaleString()],
@@ -230,14 +230,12 @@ export function Health() {
             <KpiTile
               label="Version"
               value={`v${system.data?.version ?? "—"}`}
-              tone="info"
               detail={`uptime ${system.data ? uptime(system.data.uptime_secs) : "—"}`}
             />
             <KpiTile
               label="Connections"
               value={counts?.active_connections ?? "—"}
               suffix={`/ ${counts?.connections ?? 0} active`}
-              tone={degraded.length > 0 ? "warn" : "pos"}
               detail={
                 connections.data ? `${degraded.length} in backoff` : "Backoff status unavailable"
               }
@@ -245,20 +243,18 @@ export function Health() {
             <KpiTile
               label="API keys"
               value={counts?.api_keys ?? 0}
-              tone="accent"
               detail={system.data?.require_api_key ? "enforced" : "not enforced"}
             />
             <KpiTile
               label="Aliases / combos"
               value={`${counts?.aliases ?? 0} / ${counts?.combos ?? 0}`}
-              tone="neutral"
               detail={`${(counts?.disabled_models ?? 0).toLocaleString()} disabled models`}
             />
           </div>
           <Card className="flex flex-col justify-between gap-3 rounded-[var(--radius-overlay)] p-4 xl:col-span-5">
             <div className="flex items-center justify-between gap-2">
               <SectionLabel>Readiness</SectionLabel>
-              <span className="font-mono text-caption tabular-nums text-faint">every 5 s</span>
+              <span className="text-caption tabular-nums text-faint">every 5 s</span>
             </div>
             <div className="flex items-center gap-2">
               <Dot tone={readiness.tone === "neutral" ? "muted" : readiness.tone} />

@@ -380,6 +380,7 @@ export default function Evals() {
                 rowKey={(suite) => suite.id}
                 selectedKey={current?.id}
                 scrollLabel="Eval suites"
+                stickyRight="actions"
               />
             </Card>
           </>
@@ -720,7 +721,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
           <Card>
             <CardHeader title="Run settings" />
             <div className="flex flex-col gap-4 px-5 pb-5">
-              <Field label="model under test" hint="a connected model this gateway can route">
+              <Field label="Model under test" hint="a connected model this gateway can route">
                 <Select value={model} onChange={setModel} ariaLabel="eval model">
                   {orderedModels.length === 0 ? <option value="">no models available</option> : null}
                   {orderedModels.map((entry) => (
@@ -732,7 +733,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                 </Select>
               </Field>
               <Field
-                label="judge model (optional)"
+                label="Judge model (optional)"
                 hint="With a judge, each expected criterion is evaluated semantically. Without one, the answer must contain it literally."
               >
                 <Select value={judge} onChange={setJudge} ariaLabel="eval judge model">
@@ -747,7 +748,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
               </Field>
               {isAdmin ? (
                 <Field
-                  label="gateway key (optional)"
+                  label="Gateway key (optional)"
                   hint="Only for a gateway that requires API keys; used for this run, never stored."
                 >
                   <Input
@@ -824,7 +825,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
             {isAdmin ? (
               <div className="flex flex-col gap-3 border-t border-line px-5 py-4">
                 <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-end">
-                  <Field label="input" hint="the prompt sent after the suite context">
+                  <Field label="Input" hint="the prompt sent after the suite context">
                     <Input
                       value={input}
                       onChange={setInput}
@@ -833,7 +834,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                     />
                   </Field>
                   <Field
-                    label="expected (optional)"
+                    label="Expected (optional)"
                     hint="a criterion, or literal text when no judge is used"
                   >
                     <Input
@@ -1124,10 +1125,10 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
       )}
     >
       <div className="flex flex-col gap-4">
-        <Field label="name" hint="unique across this gateway">
+        <Field label="Name" hint="unique across this gateway">
           <Input value={name} onChange={setName} placeholder="support smoke" ariaLabel="suite name" />
         </Field>
-        <Field label="description" hint="optional">
+        <Field label="Description" hint="optional">
           <Input
             value={description}
             onChange={setDescription}
@@ -1136,7 +1137,7 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
           />
         </Field>
         <Field
-          label="system prompt / context"
+          label="System prompt / context"
           hint="Prepended to every case. Empty means no system message."
         >
           <textarea

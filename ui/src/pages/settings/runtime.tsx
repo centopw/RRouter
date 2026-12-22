@@ -439,7 +439,7 @@ export default function RuntimeSettings() {
                 <Row k="Master key" v={system.data?.master_key_source ?? "—"} />
                 <Row
                   k="Static assets"
-                  v={system.data?.static_assets ? "served from disk" : "embedded"}
+                  v={system.data?.static_assets ? "served from disk" : "built in"}
                 />
                 <Row
                   k="Connections"

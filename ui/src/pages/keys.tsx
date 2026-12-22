@@ -134,7 +134,7 @@ export default function Keys() {
   }, [allRows, appliedSearch, statusFilter, teamName]);
 
   const now = Date.now() / 1000;
-  const ownKeys = allRows.filter((row) => row.kind !== "playground");
+  const ownKeys = allRows.filter((row) => row.kind === "user");
   const usedThisWeek = (row: KeyResult) => (row.last_used_at ?? 0) > now - WEEK_S;
   const busy = ownKeys.filter(usedThisWeek).length;
   const unused = ownKeys.filter((row) => !row.last_used_at).length;

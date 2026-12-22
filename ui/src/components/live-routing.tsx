@@ -12,7 +12,7 @@ import { Link } from "react-router-dom";
 import { ArrowCounterClockwise, DotsSixVertical } from "@phosphor-icons/react";
 import { Button, Card, ErrorNote, PageHeader, cx } from "./ui";
 import { BrandMark, type BrandMarkState } from "./brand-mark";
-import { ProviderIcon, providerBrand } from "./provider-icon";
+import { ProviderLogo, providerBrand } from "./provider-icon";
 import { ago } from "../lib/format";
 import { useReducedMotion } from "../lib/media";
 import { usePageVisible } from "../lib/use-page-visible";
@@ -383,6 +383,7 @@ function LiveRoutingCanvas({
   const connectionsDown = failed && !usageDown;
   const staleMap = usageDown && nodes.length > 0;
   const saturated = sampleLimit != null && events.length >= sampleLimit;
+  const more = saturated && totalRequests > 0 ? "+" : "";
   const sampleLabel =
     sampleLimit != null && saturated
       ? `the newest ${events.length}+ events`
@@ -545,7 +546,7 @@ function LiveRoutingCanvas({
           >
             <span className="font-mono text-fg tnum">
               {totalRequests}
-              {saturated ? "+" : ""}
+              {more}
             </span>
             <span>requests</span>
             <span aria-hidden className="text-faint">
@@ -681,7 +682,7 @@ function LiveRoutingCanvas({
               <span className="mt-1 text-body font-semibold text-fg">RRouter</span>
               <span className="text-caption text-faint tnum">
                 {totalRequests}
-                {saturated ? "+" : ""} in sample
+                {more} in sample
               </span>
             </div>
           </div>
@@ -738,23 +739,7 @@ function LiveRoutingCanvas({
                 }
               >
                 <div className="flex items-center gap-2 px-2.5 pt-2">
-                  <span
-                    className={cx(
-                      "grid h-7 w-7 shrink-0 place-items-center rounded-lg border",
-                      flowing ? "border-transparent" : "border-line bg-surface-2",
-                    )}
-                    style={
-                      flowing
-                        ? {
-                            background: `color-mix(in srgb, ${brand.color} 12%, var(--color-surface-2))`,
-                            borderColor: `color-mix(in srgb, ${brand.color} 45%, transparent)`,
-                            boxShadow: `0 0 0 3px color-mix(in srgb, ${brand.color} 10%, transparent)`,
-                          }
-                        : undefined
-                    }
-                  >
-                    <ProviderIcon provider={node.provider} size={15} />
-                  </span>
+                  <ProviderLogo provider={node.provider} size={30} />
                   <div className="min-w-0 flex-1">
                     <div className="truncate text-small font-semibold text-fg">{name}</div>
                     <div className="truncate text-caption text-faint tnum">

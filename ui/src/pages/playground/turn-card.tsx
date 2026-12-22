@@ -312,7 +312,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
         {stats.length > 0 ? (
           <span
             className={cx(
-              "ml-auto rounded px-2 py-0.5 font-mono text-caption tabular-nums",
+              "ml-auto rounded px-2 py-0.5 text-caption tabular-nums",
               failedTurn ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]" : "bg-bgw-sage-soft text-bgw-sage",
             )}
           >

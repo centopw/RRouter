@@ -53,10 +53,10 @@ export const TIERS: Array<{
 ];
 
 export const PRIMARY_LINK =
-  "inline-flex h-8 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-[var(--comp-button-radius)] border border-transparent bg-[var(--comp-button-primary-bg)] px-3 text-label-lg font-medium text-[var(--comp-button-primary-fg)] transition-[color,background-color,border-color] duration-[var(--duration-state)] ease-[var(--ease-state)] hover:bg-[var(--comp-button-primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  "inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-[var(--comp-button-primary-bg)] px-4 text-body font-semibold text-[var(--comp-button-primary-fg)] transition-[color,background-color,border-color] duration-[var(--duration-state)] ease-[var(--ease-state)] hover:bg-[var(--comp-button-primary-hover)] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 export const QUIET_LINK =
-  "inline-flex h-7 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-9 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-surface-2 px-3.5 text-small font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 export function tierOf(combo: Combo): ComboTier | null {
   return combo.tier ?? null;
@@ -164,7 +164,7 @@ export function ChainRow({
       >
         <DotsSixVertical size={14} aria-hidden />
       </button>
-      <span className="w-4 shrink-0 text-right font-mono text-caption tabular-nums text-bgw-muted">
+      <span className="w-4 shrink-0 text-right text-caption tabular-nums text-bgw-muted">
         {index + 1}
       </span>
       <span className="min-w-0 flex-1 truncate font-mono text-caption text-bgw-ink" title={modelRef}>

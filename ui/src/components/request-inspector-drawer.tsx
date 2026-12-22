@@ -236,7 +236,7 @@ function RequestInspectorBody({
             </button>
             <div className="flex flex-wrap items-center gap-2">
               {positionLabel ? (
-                <span className="font-mono text-caption tabular-nums text-bgw-muted">
+                <span className="text-caption tabular-nums text-bgw-muted">
                   {positionLabel}
                 </span>
               ) : null}
@@ -300,7 +300,7 @@ function RequestInspectorBody({
                   {row.protocol}
                 </span>
               ) : null}
-              <span className="font-mono text-caption tabular-nums text-bgw-muted">{when(row.ts)}</span>
+              <span className="text-caption tabular-nums text-bgw-muted">{when(row.ts)}</span>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -389,7 +389,7 @@ function RequestInspectorBody({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="min-w-0">
                 <h2 className="text-body font-bold text-bgw-ink">Latency Breakdown</h2>
-                <p className="mt-0.5 font-mono text-caption tabular-nums text-bgw-muted">
+                <p className="mt-0.5 text-caption tabular-nums text-bgw-muted">
                   {failed
                     ? "Request failed before a first token"
                     : measured
@@ -397,7 +397,7 @@ function RequestInspectorBody({
                       : "First-token timing was not recorded"}
                 </p>
               </div>
-              <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-caption font-semibold tabular-nums text-bgw-ink">
+              <span className="rounded-lg border border-bgw-border bg-bgw-elevated px-2.5 py-1 text-caption font-semibold tabular-nums text-bgw-ink">
                 {ms(row.latency_ms)} · {row.streamed ? "streamed" : "buffered"}
               </span>
             </div>
@@ -718,7 +718,7 @@ function MetricCard({
       >
         {value}
       </span>
-      <span className="break-words font-mono text-caption tabular-nums text-bgw-muted">
+      <span className="break-words text-caption tabular-nums text-bgw-muted">
         {detail}
       </span>
     </div>
@@ -868,7 +868,7 @@ function AttemptsBlock({
                   </span>
                   <span
                     className={cx(
-                      "rounded px-1.5 py-0.5 font-mono text-caption font-semibold tabular-nums",
+                      "rounded px-1.5 py-0.5 text-caption font-semibold tabular-nums",
                       attemptFailed
                         ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
                         : "bg-bgw-sage-soft text-bgw-sage",
