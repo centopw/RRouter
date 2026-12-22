@@ -273,7 +273,7 @@ export default function Combos() {
                                   </span>
                                   <span
                                     className={cx(
-                                      "shrink-0 rounded px-1.5 py-0.5 text-small",
+                                      "shrink-0 rounded-lg px-1.5 py-0.5 text-small",
                                       info.kind === "free"
                                         ? "bg-bgw-sage-soft text-bgw-sage"
                                         : info.kind === "combo" || info.kind === "alias"

@@ -184,7 +184,7 @@ export function ContextDoctorCard({ isAdmin = true }: { isAdmin?: boolean }) {
 
   return (
     <>
-      <h2 className="mb-2.5 mt-7 px-1 text-heading font-semibold">Context Doctor</h2>
+      <h2 className="mb-2.5 mt-7 px-2 text-heading font-semibold">Context Doctor</h2>
       {query.isError ? (
         <ErrorNote
           title="Could not load Context Doctor"

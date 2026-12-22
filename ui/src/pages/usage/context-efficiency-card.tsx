@@ -118,7 +118,7 @@ export function ContextEfficiencyCard({
 
   return (
     <>
-      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3 px-1">
+      <div className="mb-2.5 flex flex-wrap items-center justify-between gap-3 px-2">
         <h2 className="text-heading font-semibold">What fills the context</h2>
         <Segmented
           options={CONTEXT_RANGES.map((option) => ({ id: option.id, label: option.label }))}

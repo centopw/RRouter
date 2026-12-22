@@ -158,7 +158,7 @@ function ToolCard({
         {recipe.tested ? (
           <span
             title="Tested with RRouter"
-            className="mt-0.5 flex size-4 items-center justify-center rounded-full bg-bgw-sage-soft text-bgw-sage"
+            className="flex size-4 items-center justify-center rounded-full bg-bgw-sage-soft text-bgw-sage"
           >
             <Check size={9} weight="bold" aria-hidden />
             <span className="sr-only">Tested</span>
