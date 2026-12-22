@@ -2,6 +2,9 @@
 
 ## Build
 
+Needs Rust 1.100.1 — `rust-toolchain` pins it and rustup installs it — with a C linker.
+Node 22 is needed only to build the dashboard.
+
 ```sh
 cargo build --release
 ./target/release/rrouter

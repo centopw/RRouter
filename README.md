@@ -57,8 +57,9 @@ Postgres + Redis backend.
 
 ## Install
 
-One line, Linux or macOS. The installer resolves the latest release for your
-OS/architecture, verifies its SHA-256 and installs to `/usr/local/bin` (or `~/.local/bin`):
+One line, Linux or macOS. Needs `curl`, `tar` and a POSIX shell. The installer resolves the
+latest release for your OS/architecture, verifies its SHA-256 and installs to
+`/usr/local/bin` (or `~/.local/bin`):
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | sh
@@ -71,22 +72,69 @@ RROUTER_VERSION=v0.49.0 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`v0.49.0` is the newest published release. From source:
+`v0.49.0` is the newest published release.
+
+From source: Rust through rustup — the `rust-toolchain` file pins 1.100.1, which rustup
+installs on the first build — plus a C linker (`xcode-select --install` on macOS,
+`build-essential` on Debian/Ubuntu). Node is not needed: the committed `ui/dist` is
+embedded by `cargo build`.
 
 ```sh
 git clone https://github.com/centopw/RRouter && cd RRouter
 cargo build --release
 ./target/release/rrouter
-# http://127.0.0.1:20128
 ```
 
-On first launch, enter the setup code from the terminal or container logs, create the
-owner account, and save the ten recovery codes. Each code can reset your password once.
+## First start
 
-The setup wizard lets you connect a provider, create a client key and send your first
-request. **Send test request** uses the new key against a live model. You can also copy
-the example into your own client and leave the wizard open to see the result. After a
-successful request, **Configure a client** opens Quick start with that model selected.
+`rrouter` listens on http://127.0.0.1:20128. On the first start it prints
+`Setup code: XXXX-XXXX` to the terminal or container log and writes it to
+`<data_dir>/setup-code.txt`. If the log is gone, print it again:
+
+```sh
+rrouter admin show-setup-code   # same data dir; exits once an owner exists
+```
+
+State lives in `./data` relative to the working directory — the SQLite database,
+`master.key` and `jwt.key` — so start `rrouter` from the directory that should own it, or
+set `RROUTER_DATA_DIR`. Back that directory up, `master.key` first.
+
+Open http://127.0.0.1:20128, enter the setup code, create the owner account, and save the
+ten recovery codes. Each code can reset your password once.
+
+The setup wizard connects a provider, creates a client key and sends a first request; it
+ends on Quick start with that model selected.
+
+## Quick start
+
+<p align="center"><img src="docs/assets/readme/quickstart.png" alt="Install, then point any client at RRouter"></p>
+
+The setup wizard creates a client key; later ones come from **API keys → Create key** in the
+dashboard sidebar. The key is shown once, as `sk-rr-...` — copy it then.
+
+List the models this gateway can serve, with that key:
+
+```sh
+curl -s http://127.0.0.1:20128/v1/models \
+  -H "Authorization: Bearer sk-rr-..."
+```
+
+Any `id` in the response is a valid `model`. A `codex/...` id needs a connected Codex
+account, so start with an id from a provider you connected. Send a request:
+
+```sh
+export ANTHROPIC_BASE_URL=http://127.0.0.1:20128
+export ANTHROPIC_AUTH_TOKEN=sk-rr-...
+
+curl -s http://127.0.0.1:20128/v1/chat/completions \
+  -H "Authorization: Bearer sk-rr-..." \
+  -H "Content-Type: application/json" \
+  -d '{"model":"<id from /v1/models>","messages":[{"role":"user","content":"ping"}]}'
+```
+
+The same traffic works on `/v1/messages` and `/v1/responses`; the model string decides
+where it goes, not the protocol. A request for `free` (or `free/<model>`) routes across the
+zero-priced pool once Free mode is enabled.
 
 ## Deploy
 
@@ -105,24 +153,6 @@ scaling, set `RROUTER_STORE_BACKEND=postgres`, `RROUTER_DATABASE_URL`, a shared
 with a `PodDisruptionBudget`. Choose a method and read
 [Deployment overview](docs/deploy/README.md), then [Operations](docs/DEPLOY.md) for
 exposure, TLS, backups, restore drills and upgrades.
-
-## Quick start
-
-<p align="center"><img src="docs/assets/readme/quickstart.png" alt="Install, then point any client at RRouter"></p>
-
-```sh
-export ANTHROPIC_BASE_URL=http://127.0.0.1:20128
-export ANTHROPIC_AUTH_TOKEN=sk-rr-...
-
-curl -s localhost:20128/v1/chat/completions \
-  -H "Authorization: Bearer sk-rr-..." \
-  -H "Content-Type: application/json" \
-  -d '{"model":"codex/gpt-5.6-luna","messages":[{"role":"user","content":"ping"}]}'
-```
-
-The same traffic works on `/v1/messages` and `/v1/responses`; the model string decides
-where it goes, not the protocol. A request for `free` (or `free/<model>`) routes across the
-zero-priced pool once Free mode is enabled.
 
 ## Documentation
 
@@ -155,17 +185,15 @@ zero-priced pool once Free mode is enabled.
   editable, unique shorthand, and operator-defined providers get their own id and code.
   Aliases, `combo:<name>` and the reserved `free` ref also resolve; bare ids expand across
   connected providers.
-- **Strategies:** priority, weighted, least-latency and cheapest; canary, hedging and
-  provider policy are request-scoped.
+- **Strategies:** priority, weighted, least-latency, least-busy, usage-based and cheapest;
+  canary, hedging and provider policy are request-scoped.
 - **Limits:** rpm, tpm, token/USD budgets, allowed models, expiry, team budgets, guardrails
   and PII redaction.
 - **Ops:** `/health`, `/ready`, Prometheus `/metrics`, request/attempt traces, audit and
   signed webhooks.
-- **Dashboard:** domain-grouped sidebar — Workspace (Providers, Models, Usage, API keys),
-  Routing (Quick start, Playground, Free mode, Presets & combos,
-  Compression, Search, Rerank, Embeddings), Access (Teams, Users, Audit), System (Health,
-  Logs, Webhooks, Settings) — in dark and light, with global search (`⌘K`) over pages,
-  models, providers, keys and trace IDs.
+- **Dashboard:** a domain-grouped sidebar — Workspace (Providers, Models, Usage, API keys),
+  Routing (Quick start, Combos, Playground, Presets, Compression, Search, Rerank,
+  Embeddings), Access (Teams, Users, Audit), System (Health, Logs, Webhooks, Settings).
 
 ## Tests
 

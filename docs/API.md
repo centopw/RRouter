@@ -73,10 +73,10 @@ granted, and a `<group>/...` ref answers `403` for an ungranted caller.
 
 ```sh
 # Open the group to everyone, or restrict it to identities:
-curl -X PUT localhost:20128/api/model-groups/g-main/access \
+curl -X PUT http://127.0.0.1:20128/api/model-groups/g-main/access \
   -H "Content-Type: application/json" \
   -d '{"keys":["<key-uuid>"],"teams":[],"users":[]}'
-curl -X PUT localhost:20128/api/model-groups/g-main/access \
+curl -X PUT http://127.0.0.1:20128/api/model-groups/g-main/access \
   -H "Content-Type: application/json" -d '{"all":true}'
 ```
 
@@ -143,7 +143,7 @@ key limits and usage accounting as chat: a provider id expands to its default se
 | `domain_filter` | no | At most 10 domains. Anthropic and Responses providers get their native domain filter; Gemini receives the same restriction in the prompt. |
 
 ```sh
-curl -s localhost:20128/v1/search \
+curl -s http://127.0.0.1:20128/v1/search \
   -H "Authorization: Bearer sk-rr-..." \
   -H "Content-Type: application/json" \
   -d '{"model":"claude","query":"What changed in Rust 1.90?","max_results":3}'
@@ -223,7 +223,7 @@ A stored value must be a non-empty, already-trimmed string of at most 200 charac
 keeps the other two, and a number, empty, padded or over-long value answers `400`.
 
 ```sh
-curl -s localhost:20128/api/capabilities -H "x-api-key: <admin token>"
+curl -s http://127.0.0.1:20128/api/capabilities -H "x-admin-token: <admin token>"
 ```
 
 ```json

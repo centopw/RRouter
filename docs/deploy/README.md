@@ -18,8 +18,8 @@ sidecar. The hard constraint is the same for every method:
 
 ## What every deployment needs
 
-- A persistent directory for `rrouter.db`, `master.key` and `/ext` assets. Back it up;
-  losing `master.key` makes provider credentials unrecoverable.
+- A persistent directory for the databases (`rrouter.db`, `settings.db`), `master.key` and
+  `jwt.key`. Back it up; losing `master.key` makes provider credentials unrecoverable.
 - A port for `/v1` and `/app`. Default `20128`; bind `127.0.0.1` behind a proxy when the
   gateway is not container-local.
 - TLS and authentication for `/api/*` and `/metrics`. The admin API trusts loopback only;

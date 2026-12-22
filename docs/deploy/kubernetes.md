@@ -18,7 +18,8 @@ Expose the Service through an Ingress. Do not publish the pod port directly.
 
 ### Single-node (default: SQLite)
 
-- The PVC is `ReadWriteOnce` and holds `rrouter.db`, `master.key` and `/ext` assets.
+- The PVC is `ReadWriteOnce` and holds `rrouter.db`, `settings.db`, `master.key` and
+  `jwt.key`.
 - `replicas: 1` and `strategy: Recreate` are deliberate. SQLite is single-writer; scaling up
   will corrupt or lock the database.
 - Back up the volume with the gateway running using `scripts/backup.sh` or `VACUUM INTO`.

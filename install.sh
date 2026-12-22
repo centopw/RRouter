@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | sh
 #
 # Environment overrides:
-#   RROUTER_VERSION      tag to install (default: latest)
+#   RROUTER_VERSION      tag to install: latest, 1.2.3 or v1.2.3 (default: latest)
 #   RROUTER_INSTALL_DIR  destination directory (default: /usr/local/bin, else ~/.local/bin)
 #   RROUTER_REPO         owner/repo to download from (default: centopw/RRouter)
 #   RROUTER_BASE_URL     release base URL (default: https://github.com/<repo>/releases)
@@ -23,6 +23,9 @@ BASE_URL="${RROUTER_BASE_URL:-https://github.com/$REPO/releases}"
 say() { printf '%s\n' "$*"; }
 warn() { printf 'rrouter: %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
+
+tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rrouter)
+trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 for tool in curl tar uname; do
   command -v "$tool" >/dev/null 2>&1 || die "required command not found: $tool"
@@ -45,11 +48,25 @@ esac
 asset="rrouter-$os-$arch.tar.gz"
 
 if [ "$VERSION" = latest ]; then
-  tag=$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" 2>/dev/null \
-    | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1) || true
-  [ -n "${tag:-}" ] || die "no published release for $REPO yet"
+  api="https://api.github.com/repos/$REPO/releases/latest"
+  status=$(curl -sS -o "$tmp/latest.json" -w '%{http_code}' "$api") \
+    || die "cannot reach $api: check the network, or set RROUTER_VERSION=vX.Y.Z to skip the lookup"
+  case "$status" in
+    2??) ;;
+    403 | 429)
+      die "GitHub API rate limit at $api ($status): set RROUTER_VERSION=vX.Y.Z to skip the lookup, or retry later"
+      ;;
+    404) die "no published release for $REPO: $api answered 404" ;;
+    *) die "GitHub API answered $status for $api" ;;
+  esac
+  tag=$(sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' "$tmp/latest.json" | head -n 1)
+  [ -n "$tag" ] || die "no published release for $REPO yet: the latest release has no tag_name"
 else
-  tag="$VERSION"
+  case "$VERSION" in
+    v*) tag="$VERSION" ;;
+    [0-9]*) tag="v$VERSION" ;;
+    *) die "RROUTER_VERSION '$VERSION' is not a version: use latest, 1.2.3 or v1.2.3" ;;
+  esac
 fi
 
 url="$BASE_URL/download/$tag/$asset"
@@ -62,11 +79,19 @@ if [ "$DRY_RUN" = "1" ]; then
   exit 0
 fi
 
-tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rrouter)
-trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+fetch() {
+  if code=$(curl -fsSL "$1" -o "$2" -w '%{http_code}'); then
+    return 0
+  fi
+  case "${code:-000}" in
+    000) die "cannot reach $1: check the network" ;;
+    404) die "not found: $1 - check that release $tag publishes $asset" ;;
+    *) die "download failed ($code): $1" ;;
+  esac
+}
 
-curl -fsSL "$url" -o "$tmp/$asset" || die "download failed: $url"
-curl -fsSL "$url.sha256" -o "$tmp/$asset.sha256" || die "checksum download failed: $url.sha256"
+fetch "$url" "$tmp/$asset"
+fetch "$url.sha256" "$tmp/$asset.sha256"
 
 # The checksum file names the release asset, so verification works from $tmp.
 if command -v sha256sum >/dev/null 2>&1; then
@@ -91,13 +116,15 @@ else
   dir="$HOME/.local/bin"
 fi
 
-mkdir -p "$dir" || die "cannot create $dir"
+mkdir -p "$dir" 2>/dev/null \
+  || die "cannot create $dir: pick a writable directory with RROUTER_INSTALL_DIR"
+[ -w "$dir" ] || die "cannot write to $dir: pick a writable directory with RROUTER_INSTALL_DIR"
 dest="$dir/rrouter"
 
 if command -v install >/dev/null 2>&1; then
-  install -m 0755 "$bin" "$dest"
+  install -m 0755 "$bin" "$dest" || die "cannot write $dest: $dir is not writable"
 else
-  cp "$bin" "$dest" && chmod 0755 "$dest"
+  { cp "$bin" "$dest" && chmod 0755 "$dest"; } || die "cannot write $dest: $dir is not writable"
 fi
 
 say "installed $dest"
@@ -116,4 +143,6 @@ case ":$PATH:" in
 esac
 
 say ""
-say "next: RROUTER_PORT=20128 $dest   # dashboard at http://127.0.0.1:20128"
+say "next: $dest"
+say "  first start prints \"Setup code: XXXX-XXXX\"; open http://127.0.0.1:20128 and enter it"
+say "  lost the code? $dest admin show-setup-code"

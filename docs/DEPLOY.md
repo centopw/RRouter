@@ -39,7 +39,7 @@ configuration with secrets redacted. The ones that matter in production:
 | --- | --- |
 | `RROUTER_HOST` | Keep `127.0.0.1` and proxy through Caddy/nginx/Traefik. Binding a public address requires `RROUTER_ALLOW_REMOTE_ADMIN=true` **and** `RROUTER_ADMIN_TOKEN`; the flag alone is refused at startup. |
 | `RROUTER_PORT` | Default `20128`. |
-| `RROUTER_DATA_DIR` | SQLite database, `master.key`, `/ext` assets. Back this up. |
+| `RROUTER_DATA_DIR` | `rrouter.db`, `settings.db`, `master.key`, `jwt.key`, `setup-code.txt`, `egress.json`, `updates/` staging. Back this up; losing `master.key` makes provider credentials unrecoverable. |
 | `RROUTER_MASTER_KEY` | 64 hex chars. If unset, a key file is generated in the data dir. Prefer the key file for local installs and the variable when the platform stores secrets. |
 | `RROUTER_REQUIRE_API_KEY` | `true` for anything beyond a trusted network. |
 | `RROUTER_CORS_ORIGINS` | Only needed if browsers call the gateway from another origin; `*` is rejected at startup. |
