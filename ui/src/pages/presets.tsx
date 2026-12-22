@@ -142,7 +142,6 @@ export default function Presets() {
     <>
       <PageHeader
         title="Presets"
-        subtitle="A preset is a routing plan: which models appear, in what order, and in which groups. Models is the editor; this page owns the lifecycle."
         actions={
           <Button variant="primary" arrow={false} onClick={() => crud.openForm({ kind: "create" })}>
             <Plus size={15} aria-hidden />
@@ -151,7 +150,7 @@ export default function Presets() {
         }
       />
 
-      <div className="mb-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+      <div className="mb-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
         <KpiTile value={rows.length} label={rows.length === 1 ? "Preset" : "Presets"} detail={`${presetStats.entries.toLocaleString()} models stored`} />
         <KpiTile value={presetStats.visible.toLocaleString()} label="Visible models" detail="Listed by /v1/models" />
         <KpiTile value={presetStats.defaultName ?? "None"} label="Default preset" detail="Used for new requests" />
@@ -165,7 +164,7 @@ export default function Presets() {
 
       <QueryContent query={presets} label="presets">
         {rows.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-10 text-center">
+          <div className="flex flex-col items-center gap-3 rounded-2xl bg-surface p-10 text-center">
             <p className="text-body text-bgw-muted">No presets yet. Create one to start a routing plan.</p>
             <Button variant="primary" arrow={false} onClick={() => crud.openForm({ kind: "create" })}>
               <Plus size={15} aria-hidden />
@@ -180,7 +179,7 @@ export default function Presets() {
               return (
                 <article
                   key={preset.id}
-                  className="flex flex-col justify-between gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5"
+                  className="flex flex-col justify-between gap-4 rounded-2xl bg-surface p-5"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div className="min-w-0">
@@ -362,17 +361,17 @@ export default function Presets() {
                     </span>
                   </div>
                   {groups.length === 0 ? (
-                    <p className="rounded-[var(--radius-input)] border border-line bg-surface-2 px-3 py-2 text-small text-faint">
+                    <p className="rounded-xl bg-surface-2 px-3 py-2 text-small text-faint">
                       {totalItems === 0
                         ? "This plan stores no items; a document with no stored rows merges the live catalog."
                         : "No groups in this plan."}
                     </p>
                   ) : (
-                    <ul className="overflow-hidden rounded-[var(--radius-input)] border border-line">
+                    <ul className="overflow-hidden rounded-xl bg-surface-2">
                       {groups.map((group) => (
                         <li
                           key={group.id}
-                          className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-line bg-surface px-3 py-2 text-small first:border-t-0"
+                          className="flex flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 text-small"
                         >
                           <span className="min-w-0 flex-1 truncate font-medium text-fg" title={group.id}>
                             {group.name}

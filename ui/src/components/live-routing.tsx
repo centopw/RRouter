@@ -210,12 +210,11 @@ function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
     <>
       <PageHeader
         title="Topology"
-        subtitle="Live upstream routing map across active providers. Counts cover the newest 200 events of the last 15 minutes."
         actions={
           isAdmin ? (
             <Link
               to="/providers"
-              className="inline-flex h-8 shrink-0 items-center justify-center rounded-full border border-line bg-surface px-3.5 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+              className="inline-flex h-8 shrink-0 items-center justify-center rounded-xl bg-surface px-3.5 text-body text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
             >
               Manage providers →
             </Link>
@@ -499,7 +498,7 @@ function LiveRoutingCanvas({
 
   return (
     <Card>
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-line px-5 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-5 pt-5">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="text-lead font-semibold">Live routing</h2>
@@ -534,9 +533,7 @@ function LiveRoutingCanvas({
             </span>
           </div>
           <p className="mt-0.5 max-w-[60ch] text-small text-muted">
-            Drag a provider to arrange the canvas. Card and header counts come from the
-            events the usage API returned for the last 15 minutes — a sample, not a full
-            window total. Refreshes every 5 seconds.
+            Requests in the last 15 minutes. Drag a provider to move it.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-small text-muted">

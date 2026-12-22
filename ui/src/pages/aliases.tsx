@@ -151,9 +151,9 @@ export default function Aliases() {
         <span className="flex items-center justify-end gap-1">
           <Link
             to={`/playground/chat?model=${encodeURIComponent(r.alias)}`}
-            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-full border border-line bg-surface px-2.5 text-caption font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl bg-surface-2 px-3 text-small font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
-            Test in Playground →
+            Test
           </Link>
           <IconButton label={`Edit alias ${r.alias}`} onClick={() => openEdit(r)}>
             <PencilSimple size={15} aria-hidden />
@@ -174,7 +174,6 @@ export default function Aliases() {
     <>
       <PageHeader
         title="Aliases"
-        subtitle="A stable name clients can call. Point it at any model this gateway serves."
         actions={
           <Button variant="primary" onClick={openCreate}>
             <Plus size={15} aria-hidden />
@@ -184,7 +183,7 @@ export default function Aliases() {
       />
 
       {aliasList.length > 0 ? (
-        <div className="mb-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+        <div className="mb-2.5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 [&>*:last-child]:col-span-2 sm:[&>*:last-child]:col-span-1">
           <KpiTile value={aliasList.length} label={aliasList.length === 1 ? "Alias" : "Aliases"} detail="Names your clients can call" />
           <KpiTile value={aliasStats.providers} label="Providers" detail="Reached through aliases" />
           <KpiTile
@@ -315,9 +314,9 @@ export default function Aliases() {
       </Modal>
 
       <QueryContent query={aliases} label="aliases">
-        <div className="overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border px-5 py-4">
-            <h2 className="text-body font-bold text-bgw-ink">Saved aliases</h2>
+        <div className="overflow-hidden rounded-2xl bg-surface">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-5">
+            <h2 className="text-heading font-semibold">Saved aliases</h2>
           </div>
           <ConfirmDialog
             open={pending !== null}
