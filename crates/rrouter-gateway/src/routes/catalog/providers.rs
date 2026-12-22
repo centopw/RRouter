@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::{Path, State};
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::http::{header, HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
 use rrouter_core::Error;
 use rrouter_store::ProviderProfile;
 use serde_json::{json, Value};
@@ -208,6 +208,40 @@ pub(super) async fn delete(
     )
     .await;
     ok_json(json!({ "deleted": true }))
+}
+
+const ICON_CSP: &str = "default-src 'none'; style-src 'unsafe-inline'; sandbox";
+
+pub(super) async fn icon(
+    State(state): State<Arc<AppState>>,
+    Path(provider): Path<String>,
+) -> Response {
+    let base_url = state
+        .providers
+        .read()
+        .ok()
+        .and_then(|catalog| catalog.profile(&provider)?.base_url.clone());
+    let icon = match base_url {
+        Some(base_url) => state.provider_icons.get(&base_url).await,
+        None => None,
+    };
+    match icon {
+        Some(icon) => (
+            [
+                (header::CONTENT_TYPE, icon.media_type),
+                (header::CACHE_CONTROL, "private, max-age=86400"),
+                (header::CONTENT_SECURITY_POLICY, ICON_CSP),
+                (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+            ],
+            icon.body,
+        )
+            .into_response(),
+        None => (
+            StatusCode::NOT_FOUND,
+            [(header::CACHE_CONTROL, "private, max-age=3600")],
+        )
+            .into_response(),
+    }
 }
 
 fn provider_json(state: &AppState, provider: &str) -> Value {

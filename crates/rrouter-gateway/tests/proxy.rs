@@ -384,6 +384,7 @@ fn build_state(config: Config) -> AppState {
         oauth: rrouter_auth::OAuthFlows::new(),
         counters: Default::default(),
         envelope_drops: Default::default(),
+        provider_icons: Default::default(),
         providers: Default::default(),
         concurrency: std::sync::RwLock::new(concurrency),
         proxy_clients: Default::default(),

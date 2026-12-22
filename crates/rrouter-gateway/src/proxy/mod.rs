@@ -23,6 +23,7 @@ pub(crate) use handle::gateway_chat;
 pub use handle::proxy;
 pub use passthrough::{compact, count_tokens, images, speech, transcriptions, voices};
 pub(crate) use upstream::qoder_stream;
+pub(crate) use wire::{read_capped, read_truncated};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pass {

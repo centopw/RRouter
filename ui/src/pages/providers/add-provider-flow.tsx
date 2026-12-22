@@ -780,7 +780,7 @@ function ProviderCard({
         className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border"
         style={{ backgroundColor: `color-mix(in srgb, ${tint} 12%, transparent)` }}
       >
-        <ProviderIcon provider={id} size={20} custom={endpoint} />
+        <ProviderIcon provider={endpoint ? "" : id} size={20} />
       </span>
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
@@ -1052,9 +1052,8 @@ function ApiKeyForm({
         </button>
         <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border bg-bgw-subtle">
           <ProviderIcon
-            provider={isCustom ? (customProtocol ?? "openai") : (selectedId || "custom")}
+            provider={isCustom ? "" : selectedId}
             size={20}
-            custom={isCustom}
           />
         </span>
         <span className="min-w-0 flex-1">

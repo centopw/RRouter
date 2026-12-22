@@ -278,6 +278,11 @@
   --provider-groq: #bd311b;
   --provider-together: #0a54c2;
   --provider-cerebras: #b54319;
+  --provider-azure: #0067b8;
+  --provider-cohere: #39594d;
+  --provider-fireworks: #5019c5;
+  --provider-jina: #b83a3a;
+  --provider-qoder: #14803a;
 
   /* ------------------------------------------------------------------------
      Tier 3: Component Tokens (--comp-*)
@@ -452,6 +457,11 @@
   --provider-groq: #ff7c66;
   --provider-together: #5ea4ff;
   --provider-cerebras: #fa8d64;
+  --provider-azure: #5cb3ff;
+  --provider-cohere: #8fc4ad;
+  --provider-fireworks: #a586ff;
+  --provider-jina: #f58a8a;
+  --provider-qoder: #2adb5c;
 
   --comp-brand-r-top: #f5f2eb;
   --comp-brand-r-mid: #e7e0d3;

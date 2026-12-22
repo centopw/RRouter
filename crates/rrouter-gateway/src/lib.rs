@@ -22,6 +22,7 @@ pub mod model_shapes;
 pub mod models_registry;
 pub mod probe;
 pub mod provider_catalog;
+pub mod provider_icon;
 pub mod provider_usage;
 pub mod proxy;
 pub mod quota_ping;

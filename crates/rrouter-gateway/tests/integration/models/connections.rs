@@ -744,3 +744,52 @@ async fn custom_provider_routes_by_code() {
         .await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }
+#[tokio::test]
+async fn a_custom_provider_wears_the_icon_of_its_own_site() {
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock as Stub, MockServer, ResponseTemplate};
+
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\nmark";
+    let site = MockServer::start().await;
+    Stub::given(method("GET"))
+        .and(path("/"))
+        .respond_with(ResponseTemplate::new(200).set_body_raw(
+            r#"<link rel="icon" sizes="64x64" href="/private.png"><link rel="icon" href="/mark.png">"#,
+            "text/html",
+        ))
+        .expect(1)
+        .mount(&site)
+        .await;
+    Stub::given(method("GET"))
+        .and(path("/private.png"))
+        .respond_with(
+            ResponseTemplate::new(302).insert_header("location", "http://169.254.169.254/latest"),
+        )
+        .mount(&site)
+        .await;
+    Stub::given(method("GET"))
+        .and(path("/mark.png"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(PNG))
+        .mount(&site)
+        .await;
+
+    let h = harness();
+    let (status, body) = h
+        .post(
+            "/api/models/providers",
+            json!({"name": "Acme", "dialect": "openai", "base_url": format!("{}/v1", site.uri())}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+
+    for _ in 0..2 {
+        let (status, size, _) = h.get_with_bytes("/api/models/providers/acme/icon").await;
+        assert_eq!((status, size), (StatusCode::OK, PNG.len()));
+    }
+    for provider in ["openai", "nobody"] {
+        let (status, _) = h
+            .get(&format!("/api/models/providers/{provider}/icon"))
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{provider}");
+    }
+}

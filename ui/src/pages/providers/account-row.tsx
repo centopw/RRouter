@@ -537,7 +537,6 @@ function AccountRow({
   onRetryTraffic: () => void;
 }) {
   const legacyCustom = isCustomConnection(connection);
-  const providerRow = providers?.find((row) => row.id === connection.provider);
   const display = displayOf(connection.provider);
   const status = accountStatus(connection, quota, subscription, providers);
   const ownerLabel = teamName(connection.team_id) ?? "Shared";
@@ -562,9 +561,8 @@ function AccountRow({
       <div className="flex min-w-0 items-center justify-between gap-2">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2 gap-y-1">
           <ProviderIcon
-            provider={connection.provider}
+            provider={legacyCustom ? "" : connection.provider}
             size={16}
-            custom={providerRow?.custom === true}
           />
           <AccountNameLink
             connection={connection}
@@ -762,7 +760,6 @@ function ProviderCard({
       : addable[0]!.kind === "oauth"
         ? `Sign in to another ${addable[0]!.display} account.`
         : `Add another ${addable[0]!.display} API key.`;
-  const iconBase = group.connections.find((c) => c.base_url_override)?.base_url_override;
   const plan =
     group.subscription !== null || group.connections.some((c) => subscriptionBy.has(c.id))
       ? "SUBSCRIPTION"
@@ -802,10 +799,8 @@ function ProviderCard({
           <div className="flex min-w-0 items-start gap-2">
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-bgw-elevated">
               <ProviderIcon
-                provider={group.provider ?? "custom"}
+                provider={legacyCustom ? "" : (group.provider ?? "")}
                 size={20}
-                custom={group.custom}
-                baseUrl={legacyCustom ? iconBase : undefined}
               />
             </span>
             <div className="min-w-0">

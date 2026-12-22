@@ -20,6 +20,7 @@ pub(crate) fn api_read() -> Router<Arc<AppState>> {
         .route("/model-presets/active", get(model_presets::active))
         .route("/model-presets/{id}", get(model_presets::get))
         .route("/models/providers", get(models::providers))
+        .route("/models/providers/{id}/icon", get(providers::icon))
 }
 
 pub(crate) fn api() -> Router<Arc<AppState>> {

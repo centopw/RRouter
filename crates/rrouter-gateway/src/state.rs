@@ -266,6 +266,7 @@ pub struct AppState {
     pub counters: KeyCounters,
     pub envelope_drops: EnvelopeDrops,
     pub providers: RwLock<crate::provider_catalog::ProviderCatalog>,
+    pub provider_icons: crate::provider_icon::ProviderIcons,
     pub concurrency: RwLock<Option<Arc<tokio::sync::Semaphore>>>,
     pub auth: crate::auth::Auth,
 }
@@ -331,6 +332,7 @@ impl AppState {
             counters: KeyCounters::default(),
             envelope_drops: EnvelopeDrops::default(),
             providers: RwLock::new(crate::provider_catalog::ProviderCatalog::default()),
+            provider_icons: crate::provider_icon::ProviderIcons::default(),
             concurrency: RwLock::new(concurrency_for(loaded.max_concurrency)),
             auth,
             http,

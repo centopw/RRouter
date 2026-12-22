@@ -111,7 +111,7 @@ fn oversize(cap: usize) -> Error {
     Error::Transport(format!("upstream response exceeds {cap} bytes"))
 }
 
-pub(super) async fn read_capped(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
+pub(crate) async fn read_capped(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
     if resp.content_length().is_some_and(|len| len > cap as u64) {
         return Err(oversize(cap));
     }
@@ -127,7 +127,7 @@ pub(super) async fn read_capped(resp: reqwest::Response, cap: usize) -> Result<B
     Ok(Bytes::from(buf))
 }
 
-pub(super) async fn read_truncated(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
+pub(crate) async fn read_truncated(resp: reqwest::Response, cap: usize) -> Result<Bytes> {
     let mut stream = resp.bytes_stream();
     let mut buf = Vec::new();
     while let Some(chunk) = stream.next().await {

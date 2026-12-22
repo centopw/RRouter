@@ -114,6 +114,9 @@ flags every member has) and omits metadata when a member cannot be resolved.
 `GET /api/models/providers` lists every provider with its `code`, `custom` flag, dialect and
 (when operator-defined) `base_url`.
 
+`GET /api/models/providers/{id}/icon` returns the icon of an operator-defined provider's own
+site, or `404` when it has none ([ADR 0109](decisions/0109-provider-site-icons.md)).
+
 | Endpoint | Body | Effect |
 | --- | --- | --- |
 | `PATCH /api/models/providers/{id}` | `{"code":"ocg"}` | Rename the shorthand. Codes are unique across compiled and custom providers and 1–16 characters of `a-z 0-9 - _ .`; `400` when taken. |
