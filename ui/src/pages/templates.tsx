@@ -19,9 +19,8 @@ import {
   Modal,
   ConfirmDialog,
   PageHeader,
-  cx,
-  type BadgeTone,
 } from "../components/ui";
+import { StarterTile } from "../components/molecules/StarterTile";
 import { DataTable, type Column } from "../components/table";
 import { ago, when } from "../lib/format";
 import {
@@ -44,7 +43,7 @@ type Draft = {
 };
 
 const bodyClass =
-  "w-full resize-y rounded-lg border border-line bg-surface-2 px-2.5 py-2 font-mono text-small leading-relaxed text-fg placeholder:text-faint focus:border-[var(--color-accent)]/60 focus:outline-none";
+  "w-full resize-y rounded-xl bg-surface-2 px-3.5 py-2.5 font-mono text-small leading-relaxed text-fg placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 function StarterTemplates({
   className,
@@ -68,85 +67,46 @@ function StarterTemplates({
   onTry: (starter: StarterTemplate) => void;
 }) {
   return (
-    <section
-      className={cx(
-        "rounded-2xl border border-bgw-border bg-bgw-surface p-5",
-        className,
-      )}
-    >
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <h2 className="text-body font-bold text-bgw-ink">Starter templates</h2>
-          <p className="mt-0.5 text-caption text-bgw-muted">
-            Practical system prompts with {`{{variable}}`} slots. Add one as-is, edit a copy, or
-            open it in the Playground.
-          </p>
-        </div>
-        <Badge tone="neutral" size="md" shape="pill">
-          {STARTER_TEMPLATES.length} examples
-        </Badge>
+    <section className={className}>
+      <div className="px-2 pb-3">
+        <h2 className="text-body font-semibold">Starter templates</h2>
+        <p className="mt-0.5 text-small text-muted">
+          Fill in the {`{{variable}}`} slots, or save one and make it yours.
+        </p>
       </div>
-
-      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
         {STARTER_TEMPLATES.map((starter) => {
           const installed = isInstalled(starter);
           const adding = addingName === starter.name;
           return (
-            <article
+            <StarterTile
               key={starter.name}
-              className="flex min-w-0 flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-4"
+              icon={starter.icon}
+              title={starter.name}
+              note={starter.category}
+              description={starter.description}
+              preview={
+                <pre className="max-h-28 overflow-hidden whitespace-pre-wrap break-words font-mono text-small text-fg [mask-image:linear-gradient(#000_45%,transparent)]">
+                  {starter.body}
+                </pre>
+              }
             >
-              <div className="flex items-start justify-between gap-3">
-                <span className="grid h-9 w-9 shrink-0 place-items-center rounded-lg bg-bgw-primary-soft text-bgw-primary">
-                  {starter.icon}
-                </span>
-                <Badge tone={starter.tone} size="md" shape="pill">
-                  {starter.category}
-                </Badge>
-              </div>
-
-              <div className="min-w-0">
-                <h3 className="text-body font-bold text-bgw-ink">{starter.name}</h3>
-                <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
-                  {starter.description}
-                </p>
-              </div>
-
-              <pre className="max-h-32 overflow-hidden whitespace-pre-wrap break-words rounded-lg border border-bgw-border bg-bgw-surface p-2.5 font-mono text-caption leading-relaxed text-bgw-muted">
-                {starter.body}
-              </pre>
-
-              {errorName === starter.name && error ? <ErrorNote error={error} /> : null}
-
-              <div className="mt-auto flex flex-wrap items-center gap-2">
-                {isAdmin ? (
-                  installed ? (
-                    <Button variant="secondary" size="sm" disabled>
-                      Added
-                    </Button>
-                  ) : (
-                    <Button
-                      variant="primary"
-                      size="sm"
-                      onClick={() => onAdd(starter)}
-                      disabled={adding}
-                      loading={adding}
-                      pendingLabel="Adding…"
-                    >
-                      Add template
-                    </Button>
-                  )
-                ) : null}
-                {isAdmin ? (
-                  <Button variant="quiet" size="sm" onClick={() => onCustomize(starter)}>
-                    Customize
+              <Button variant="secondary" onClick={() => onTry(starter)}>Try it</Button>
+              {isAdmin ? (
+                <>
+                  <Button
+                    onClick={() => onAdd(starter)}
+                    disabled={installed || adding}
+                    loading={adding}
+                    pendingLabel="Saving…"
+                  >
+                    {installed ? "Saved" : "Save"}
                   </Button>
-                ) : null}
-                <Button variant="ghost" size="sm" onClick={() => onTry(starter)}>
-                  Try in Playground
-                </Button>
-              </div>
-            </article>
+                  <Button onClick={() => onCustomize(starter)}>Edit a copy</Button>
+                </>
+              ) : null}
+              {errorName === starter.name && error ? <ErrorNote error={error} /> : null}
+            </StarterTile>
           );
         })}
       </div>
@@ -158,7 +118,6 @@ type StarterTemplate = {
   name: string;
   description: string;
   category: string;
-  tone: BadgeTone;
   icon: ReactNode;
   body: string;
 };
@@ -169,8 +128,7 @@ const STARTER_TEMPLATES: StarterTemplate[] = [
     description:
       "Reviews a pull-request diff for correctness, risk and missing tests, then orders the findings by severity.",
     category: "Engineering",
-    tone: "info",
-    icon: <Code size={18} weight="bold" />,
+    icon: <Code size={20} />,
     body: `You are a senior {{language}} engineer reviewing a pull request for the {{repository}} repository. Review the diff below as if you were the primary reviewer.
 
 Focus, in order:
@@ -189,8 +147,7 @@ Diff:
     description:
       "Turns messy free text into typed JSON that matches a supplied schema, and refuses to invent fields.",
     category: "Data",
-    tone: "pos",
-    icon: <BracketsCurly size={18} weight="bold" />,
+    icon: <BracketsCurly size={20} />,
     body: `You extract structured data from unstructured text.
 
 Output rules:
@@ -211,8 +168,7 @@ Source text:
     description:
       "Writes one portable SQL query from a plain-English question against the given schema, with the assumptions spelled out.",
     category: "Data",
-    tone: "pos",
-    icon: <Database size={18} weight="bold" />,
+    icon: <Database size={20} />,
     body: `You are a careful SQL analyst for a {{dialect}} database.
 
 Schema:
@@ -235,8 +191,7 @@ Question:
     description:
       "Turns a raw incident timeline into a blameless postmortem with root cause, impact and owned action items.",
     category: "Operations",
-    tone: "warn",
-    icon: <Bug size={18} weight="bold" />,
+    icon: <Bug size={20} />,
     body: `You write blameless incident postmortems for {{service}}.
 
 Produce these sections, in this order:
@@ -257,8 +212,7 @@ Incident {{incident_id}} timeline:
     description:
       "Groups commits into a user-facing changelog with clear categories, breaking changes first.",
     category: "Operations",
-    tone: "accent",
-    icon: <Rocket size={18} weight="bold" />,
+    icon: <Rocket size={20} />,
     body: `You write the user-facing changelog for release {{version}} of {{product}}.
 
 Input commits:
@@ -497,7 +451,7 @@ export default function Templates() {
           <>
             {showStarters ? (
               <StarterTemplates
-                className="mb-6"
+                className="mb-5"
                 isAdmin={isAdmin}
                 addingName={addingName}
                 error={create.isError ? create.error : null}

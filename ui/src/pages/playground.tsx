@@ -1,14 +1,14 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Code, Trash } from "@phosphor-icons/react";
-import { Button, ErrorNote, PageHeader, Segmented, Toggle, useCopy } from "../components/ui";
-import { EffortPicker } from "../components/effort-picker";
-import { ModelSelect } from "../components/model-select";
+import { Button, ErrorNote, PageHeader } from "../components/ui";
+import { splitRef } from "../lib/format";
 import { findModelRef } from "../lib/model-ref";
 import { useModels, usePlaygroundKey, useSystem, useTemplates } from "../lib/queries";
 import { Composer } from "./playground/composer";
+import { PlaygroundHero } from "./playground/hero";
+import { InstructionsTile } from "./playground/instructions-tile";
+import { LastReplyTile, ModelTile, RequestTile, type Sampling } from "./playground/request-tiles";
 import {
-  DIALECTS,
   ENDPOINTS,
   MAX_OUTPUT_TOKENS,
   buildWireRequest,
@@ -17,7 +17,6 @@ import {
   type Dialect,
 } from "./playground/request";
 import {
-  EmptyPlayground,
   TurnCard,
   chatDelta,
   createTurn,
@@ -47,18 +46,14 @@ export default function Playground() {
   const [model, setModel] = useState(() => searchParams.get("model")?.trim() ?? "");
   const [systemPrompt, setSystemPrompt] = useState("");
   const [activeTemplateId, setActiveTemplateId] = useState<string | null>(null);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [temp, setTemp] = useState("1");
-  const [temperatureOn, setTemperatureOn] = useState(false);
+  const [temp, setTemp] = useState<Sampling>({ on: false, value: "1" });
   const [maxTokens, setMaxTokens] = useState(MAX_OUTPUT_TOKENS);
-  const [topP, setTopP] = useState("1");
-  const [topPOn, setTopPOn] = useState(false);
+  const [topP, setTopP] = useState<Sampling>({ on: false, value: "1" });
   const [stream, setStream] = useState(true);
   const [effort, setEffort] = useState("");
   const [draft, setDraft] = useState("");
   const [turns, setTurns] = useState<Turn[]>([]);
   const [scrolledUp, setScrolledUp] = useState(false);
-  const [copiedCurl, copyCurl] = useCopy();
 
   const nextId = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -97,7 +92,6 @@ export default function Playground() {
     if (row) {
       setSystemPrompt(row.body);
       setActiveTemplateId(row.id);
-      setSettingsOpen(true);
     }
     const next = new URLSearchParams(searchParams);
     next.delete("template");
@@ -107,7 +101,6 @@ export default function Playground() {
   useEffect(() => {
     if (!promptParam) return;
     setSystemPrompt(promptParam);
-    setSettingsOpen(true);
     const next = new URLSearchParams(searchParams);
     next.delete("prompt");
     setSearchParams(next, { replace: true });
@@ -140,7 +133,7 @@ export default function Playground() {
   }, [levels, model, selected]);
 
   useEffect(() => {
-    if (Number.parseFloat(temp) > tempInfo.max) setTemp(String(tempInfo.max));
+    if (Number.parseFloat(temp.value) > tempInfo.max) setTemp({ ...temp, value: String(tempInfo.max) });
   }, [temp, tempInfo.max]);
 
   useEffect(() => {
@@ -185,6 +178,11 @@ export default function Playground() {
     el.scrollTop = el.scrollHeight;
   };
 
+  const sampling = {
+    temperature: temp.on && tempInfo.supported ? parseTemperature(temp.value, tempInfo.max) : undefined,
+    topP: topP.on && tempInfo.supported ? Number.parseFloat(topP.value) : undefined,
+  };
+
   const send = () => {
     const text = draft.trim();
     if (!text || model === "" || streaming) return;
@@ -203,12 +201,10 @@ export default function Playground() {
       text,
       turns,
       systemText: systemPrompt.trim(),
-      temperature:
-        temperatureOn && tempInfo.supported ? parseTemperature(temp, tempInfo.max) : undefined,
+      ...sampling,
       effort,
       authKey: apiKey.trim(),
       maxTokens,
-      topP: topPOn && tempInfo.supported ? Number.parseFloat(topP) : undefined,
       stream,
     });
 
@@ -395,8 +391,6 @@ export default function Playground() {
         ? "No models are registered yet."
         : undefined;
   const modelLabel = models.data?.find((m) => m.ref === model)?.display ?? model;
-  const temperature = parseTemperature(temp, tempInfo.max);
-  const topPValue = Number.parseFloat(topP);
 
   const shellQuote = (value: string) => `'${value.replace(/'/g, "'\\''")}'`;
   const curlHeaders = [
@@ -415,11 +409,10 @@ export default function Playground() {
     text: draft,
     turns: [],
     systemText: systemPrompt.trim(),
-    temperature: temperatureOn && tempInfo.supported ? temperature : undefined,
+    ...sampling,
     effort,
     authKey: "",
     maxTokens,
-    topP: topPOn && tempInfo.supported ? topPValue : undefined,
     stream,
   }).wire;
   const curlCommand = [
@@ -428,23 +421,24 @@ export default function Playground() {
     `  -d ${shellQuote(JSON.stringify(curlBody))}`,
   ].join(" \\\n");
 
+  const provider = selected?.provider ?? splitRef(model).provider ?? "";
+  const lastReply = turns.filter((turn) => turn.role === "assistant" && turn.latency !== null).at(-1);
+
   return (
     <div className="flex w-full flex-col gap-2.5 lg:h-[calc(100dvh-1.25rem)] lg:min-h-[440px]">
       <PageHeader
         title="Playground"
-        subtitle="Test models, presets and routing policies live against your connected providers."
         actions={
-          <Button
+          turns.length === 0 ? null : <Button
             variant="secondary"
-            disabled={turns.length === 0 || streaming}
+            disabled={streaming}
             onClick={() => {
               pinnedToBottomRef.current = true;
               setScrolledUp(false);
               setTurns([]);
             }}
           >
-            <Trash size={13} aria-hidden />
-            Clear
+            New chat
           </Button>
         }
       />
@@ -453,269 +447,88 @@ export default function Playground() {
       {key.isError ? (
         <ErrorNote error={key.error} onRetry={() => void key.refetch()} />
       ) : keyMissing && !key.isLoading ? (
-        <div className="rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption text-[var(--color-warn-ink)]">
+        <div className="rounded-2xl bg-[var(--color-warn-tint)] px-[22px] py-4 text-body text-[var(--color-warn-ink)]">
           This gateway requires a key and the playground's own key was not issued.
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 items-start gap-4 lg:grid-cols-12 lg:items-stretch">
-        <section className="flex h-[calc(100dvh-18rem)] min-h-[380px] min-w-0 flex-col overflow-hidden rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8 lg:h-auto lg:min-h-0">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-bgw-border bg-bgw-elevated px-4 py-3">
-            <div className="flex min-w-0 flex-1 items-center gap-2.5">
-              <span className="shrink-0 text-caption font-medium text-bgw-muted">Target:</span>
-              <div className="min-w-0 max-w-[280px] flex-1">
-                <ModelSelect
-                  value={model}
-                  onChange={setModel}
-                  ariaLabel="model"
-                  plain
-                  footer={
-                    <EffortPicker
-                      levels={levels}
-                      value={effort}
-                      onChange={setEffort}
-                      mandatory={mandatory}
-                    />
-                  }
-                />
-              </div>
-              <span className="hidden shrink-0 rounded bg-bgw-primary-soft px-2 py-0.5 font-mono text-caption font-semibold text-bgw-primary sm:inline">
-                {ENDPOINTS[dialect]}
-              </span>
-            </div>
-            <span className="text-caption font-mono text-bgw-muted">
-              Key: <span className="font-semibold text-bgw-ink">Playground</span>
-            </span>
-          </div>
-
-          <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden">
-            <div
-              ref={transcriptRef}
-              onScroll={handleTranscriptScroll}
-              className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4 sm:p-5"
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2.5 lg:col-span-7 lg:overflow-y-auto xl:col-span-8">
+          {turns.length === 0 ? (
+            <PlaygroundHero provider={provider} modelLabel={modelLabel} onPick={setDraft} />
+          ) : (
+            <section
+              aria-label="Conversation"
+              className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-2xl bg-surface max-lg:max-h-[62dvh]"
             >
-              {turns.length === 0 ? (
-                <EmptyPlayground model={modelLabel} onPick={setDraft} />
-              ) : (
-                turns.map((turn) => <TurnCard key={turn.id} turn={turn} />)
-              )}
-            </div>
-            {scrolledUp && turns.length > 0 ? (
-              <div className="pointer-events-none absolute inset-x-0 bottom-3 z-10 flex justify-center">
-                <button
-                  type="button"
-                  onClick={jumpToBottom}
-                  className="pointer-events-auto inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3 py-1.5 text-caption font-medium text-bgw-ink shadow-[var(--shadow-popover)] transition-colors hover:bg-bgw-subtle"
-                >
-                  <span aria-hidden>↓</span>
-                  Jump to bottom
-                </button>
+              <div
+                ref={transcriptRef}
+                onScroll={handleTranscriptScroll}
+                className="flex min-h-0 flex-1 flex-col gap-6 overflow-y-auto overscroll-contain px-[22px] py-5"
+              >
+                {turns.map((turn) => <TurnCard key={turn.id} turn={turn} />)}
               </div>
-            ) : null}
-          </div>
-
+              {scrolledUp ? (
+                <Button variant="secondary" className="absolute bottom-3 left-1/2 -translate-x-1/2" onClick={jumpToBottom}>
+                  Go to latest
+                </Button>
+              ) : null}
+            </section>
+          )}
           <Composer
             draft={draft}
             onDraftChange={setDraft}
             model={model}
-            onModelChange={setModel}
             modelLabel={modelLabel}
-            modelHint={modelHint}
-            effort={effort}
-            onEffortChange={setEffort}
-            levels={levels}
-            mandatory={mandatory}
-            dialect={dialect}
-            onDialectChange={setDialect}
-            systemPrompt={systemPrompt}
-            onSystemPromptChange={setSystemPrompt}
-            activeTemplateId={activeTemplateId}
-            onActiveTemplateIdChange={setActiveTemplateId}
             apiKey={apiKey}
-            keyError={key.isError}
             needsKey={needsKey}
             streaming={streaming}
-            settingsOpen={settingsOpen}
-            onSettingsOpenChange={setSettingsOpen}
+            roomy={turns.length === 0}
             onSend={send}
             onAbortStream={() => abortRef.current?.abort()}
           />
-        </section>
+        </div>
 
-        <aside className="flex min-w-0 flex-col gap-3 self-start rounded-2xl border border-bgw-border bg-bgw-surface p-4 lg:col-span-4 lg:max-h-full lg:overflow-y-auto">
-          <div className="flex items-center justify-between gap-2">
-            <div>
-              <h2 className="text-body font-bold text-bgw-ink">Parameters</h2>
-              <p className="text-caption text-bgw-muted">
-                Sampling is omitted from the request and cURL until enabled.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                setTemp("1");
-                setTemperatureOn(false);
-                setMaxTokens(MAX_OUTPUT_TOKENS);
-                setTopP("1");
-                setTopPOn(false);
-                setStream(true);
-              }}
-              className="text-caption font-medium text-bgw-primary hover:underline"
-            >
-              Reset
-            </button>
-          </div>
-
-          <div className="flex items-center justify-between gap-2">
-            <span className="text-caption font-medium text-bgw-muted">Endpoint</span>
-            <Segmented
-              options={DIALECTS}
-              value={dialect}
-              onChange={setDialect}
-              ariaLabel="endpoint dialect"
-            />
-          </div>
-
-          <SamplingControl
-            label="Temperature"
-            toggleLabel="send temperature"
-            enabled={temperatureOn}
-            onEnabledChange={setTemperatureOn}
-            disabled={!tempInfo.supported}
-            valueText={temperature.toFixed(2)}
-            hint={
-              tempInfo.hint ?? (tempInfo.supported ? "Lower is more deterministic." : "Unsupported for this model.")
-            }
-            min={0}
-            max={tempInfo.max}
-            step={0.05}
-            value={temp}
-            onChange={setTemp}
+        <aside
+          aria-label="Test settings"
+          className="flex min-h-0 min-w-0 flex-col gap-2.5 lg:col-span-5 lg:overflow-y-auto lg:rounded-2xl xl:col-span-4"
+        >
+          <ModelTile
+            provider={provider}
+            model={model}
+            onModelChange={setModel}
+            hint={modelHint}
+            levels={levels}
+            effort={effort}
+            onEffortChange={setEffort}
+            mandatory={mandatory}
           />
-
-          <SamplingControl
-            label="Top-P"
-            toggleLabel="send top p"
-            enabled={topPOn}
-            onEnabledChange={setTopPOn}
-            disabled={!tempInfo.supported}
-            valueText={topPValue.toFixed(2)}
-            hint="Nucleus sampling cutoff."
-            min={0}
-            max={1}
-            step={0.05}
-            value={topP}
-            onChange={setTopP}
+          {lastReply ? <LastReplyTile turn={lastReply} /> : null}
+          <InstructionsTile
+            value={systemPrompt}
+            onChange={setSystemPrompt}
+            activeTemplateId={activeTemplateId}
+            onActiveTemplateIdChange={setActiveTemplateId}
           />
-
-          <label className="flex flex-col gap-1">
-            <span className="flex items-center justify-between text-caption">
-              <span className="font-medium text-bgw-muted">Max Output Tokens</span>
-              <span className="font-mono font-semibold tabular-nums text-bgw-ink">
-                {maxTokens.toLocaleString()}
-              </span>
-            </span>
-            <input
-              type="range"
-              min={256}
-              max={MAX_OUTPUT_TOKENS}
-              step={256}
-              value={maxTokens}
-              onChange={(event) => setMaxTokens(Number(event.target.value))}
-              aria-label="max output tokens"
-              className="w-full accent-[var(--color-accent)]"
-            />
-            <span className="text-caption text-bgw-muted">
-              Capped at {MAX_OUTPUT_TOKENS.toLocaleString()} for the playground.
-            </span>
-          </label>
-
-          <div className="flex items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-1.5">
-            <div>
-              <div className="text-caption font-semibold text-bgw-ink">Stream</div>
-              <div className="text-caption text-bgw-muted">SSE frames, live tokens</div>
-            </div>
-            <Toggle checked={stream} onChange={setStream} label="stream responses" size="sm" />
-          </div>
-
-          <button
-            type="button"
-            onClick={() => copyCurl(curlCommand)}
-            className="flex w-full items-center justify-center gap-1.5 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          >
-            <Code size={14} aria-hidden />
-            {copiedCurl !== null ? "Copied cURL" : "Export as cURL"}
-          </button>
+          <RequestTile
+            dialect={dialect}
+            onDialectChange={setDialect}
+            temperature={temp}
+            onTemperatureChange={setTemp}
+            temperatureMax={tempInfo.max}
+            temperatureHint={tempInfo.hint}
+            topP={topP}
+            onTopPChange={setTopP}
+            samplingSupported={tempInfo.supported}
+            maxTokens={maxTokens}
+            onMaxTokensChange={setMaxTokens}
+            stream={stream}
+            onStreamChange={setStream}
+            apiKey={apiKey}
+            curl={curlCommand}
+          />
         </aside>
       </div>
-    </div>
-  );
-}
-
-function SamplingControl({
-  label,
-  toggleLabel,
-  enabled,
-  onEnabledChange,
-  disabled,
-  valueText,
-  hint,
-  min,
-  max,
-  step,
-  value,
-  onChange,
-}: {
-  label: string;
-  toggleLabel: string;
-  enabled: boolean;
-  onEnabledChange: (next: boolean) => void;
-  disabled: boolean;
-  valueText: string;
-  hint: string;
-  min: number;
-  max: number;
-  step: number;
-  value: string;
-  onChange: (next: string) => void;
-}) {
-  return (
-    <div className="flex flex-col gap-1">
-      <div className="flex items-center justify-between gap-2 text-caption">
-        <span className="flex items-center gap-2 font-medium text-bgw-muted">
-          {label}
-          <Toggle
-            checked={enabled}
-            onChange={onEnabledChange}
-            label={toggleLabel}
-            size="sm"
-            disabled={disabled}
-          />
-        </span>
-        <span
-          className={
-            enabled
-              ? "font-mono font-semibold tabular-nums text-bgw-ink"
-              : "font-mono font-semibold tabular-nums text-bgw-muted"
-          }
-        >
-          {enabled ? valueText : "Omitted"}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={value}
-        disabled={!enabled || disabled}
-        onChange={(event) => onChange(event.target.value)}
-        aria-label={label.toLowerCase()}
-        className="w-full accent-[var(--color-accent)] disabled:opacity-40"
-      />
-      {enabled ? (
-        <span className="text-caption leading-snug text-bgw-muted">{hint}</span>
-      ) : null}
     </div>
   );
 }

@@ -1,103 +1,31 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
-import * as Popover from "@radix-ui/react-popover";
-import {
-  ClockCounterClockwise,
-  MagicWand,
-  PaperPlaneRight,
-  SlidersHorizontal,
-  Square,
-} from "@phosphor-icons/react";
-import { EffortPicker } from "../../components/effort-picker";
-import { ModelSelect } from "../../components/model-select";
-import {
-  Badge,
-  Button,
-  CopyChip,
-  ErrorNote,
-  Field,
-  Input,
-  Modal,
-  Segmented,
-  Select,
-  Textarea,
-} from "../../components/ui";
-import { rewritePrompt, type Template, type TemplateVersion } from "../../lib/api";
-import { ago, when } from "../../lib/format";
-import { useCreateTemplate, useTemplateVersions, useTemplates } from "../../lib/queries";
-import { DIALECTS, ENDPOINTS, type Dialect } from "./request";
-
-const KBD_CLASS =
-  "rounded border border-line bg-surface-2 px-1 py-0.5 font-sans text-caption text-muted";
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { MagicWand, PaperPlaneRight, Square } from "@phosphor-icons/react";
+import { Button, cx } from "../../components/ui";
+import { rewritePrompt } from "../../lib/api";
 
 export type ComposerProps = {
   draft: string;
   onDraftChange: (value: string) => void;
   model: string;
-  onModelChange: (value: string) => void;
   modelLabel: string;
-  modelHint?: string;
-  effort: string;
-  onEffortChange: (value: string) => void;
-  levels: string[];
-  mandatory: boolean;
-  dialect: Dialect;
-  onDialectChange: (value: Dialect) => void;
-  systemPrompt: string;
-  onSystemPromptChange: (value: string) => void;
-  activeTemplateId: string | null;
-  onActiveTemplateIdChange: (id: string | null) => void;
   apiKey: string;
-  keyError: boolean;
   needsKey: boolean;
   streaming: boolean;
-  settingsOpen: boolean;
-  onSettingsOpenChange: (open: boolean) => void;
+  roomy: boolean;
   onSend: () => void;
   onAbortStream: () => void;
 };
 
 export function Composer({
-  draft,
-  onDraftChange,
-  model,
-  onModelChange,
-  modelLabel,
-  modelHint,
-  effort,
-  onEffortChange,
-  levels,
-  mandatory,
-  dialect,
-  onDialectChange,
-  systemPrompt,
-  onSystemPromptChange,
-  activeTemplateId,
-  onActiveTemplateIdChange,
-  apiKey,
-  keyError,
-  needsKey,
-  streaming,
-  settingsOpen,
-  onSettingsOpenChange,
-  onSend,
-  onAbortStream,
+  draft, onDraftChange, model, modelLabel, apiKey, needsKey, streaming, roomy, onSend, onAbortStream,
 }: ComposerProps) {
-  const templates = useTemplates();
-  const createTemplate = useCreateTemplate();
-  const endpointHintId = useId();
 
   const [enhancing, setEnhancing] = useState(false);
   const [enhanceError, setEnhanceError] = useState<string | null>(null);
   const [undoDraft, setUndoDraft] = useState<string | null>(null);
-  const [templatePick, setTemplatePick] = useState("");
-  const [saveTemplateOpen, setSaveTemplateOpen] = useState(false);
-  const [saveTemplateName, setSaveTemplateName] = useState("");
-  const [historyOpen, setHistoryOpen] = useState(false);
-  const [historyTemplateId, setHistoryTemplateId] = useState<string | null>(null);
 
   const enhanceAbortRef = useRef<AbortController | null>(null);
   const keyMissing = needsKey && apiKey.trim() === "";
-  const hasCustomParams = systemPrompt.trim() !== "" || dialect !== "chat";
 
   useEffect(() => {
     if (!enhancing) return;
@@ -183,440 +111,68 @@ export function Composer({
     setUndoDraft(null);
   };
 
-  const openHistory = () => {
-    const fallbackId = activeTemplateId ?? templates.data?.[0]?.id ?? null;
-    if (!fallbackId) return;
-    setHistoryTemplateId(fallbackId);
-    onSettingsOpenChange(false);
-    setHistoryOpen(true);
-  };
-
-  const templateList = templates.data ?? [];
-
   return (
-    <>
-      {enhanceError ? (
-        <p role="alert" className="px-2 pb-1 text-caption text-neg">
-          {enhanceError}
-        </p>
-      ) : null}
-
-      <div className="flex shrink-0 flex-col gap-2 border-t border-bgw-border bg-bgw-elevated p-3 sm:p-4">
-          <textarea
-            value={draft}
-            onChange={(event) => {
-              onDraftChange(event.target.value);
-              setUndoDraft(null);
-            }}
-            onKeyDown={onComposerKeyDown}
-            rows={2}
-            aria-label="message"
-            placeholder={
-              model ? `Message ${modelLabel}…` : "Choose a model to start…"
-            }
-            className="block min-h-[72px] max-h-[30dvh] w-full resize-y overflow-y-auto rounded-xl border border-bgw-border bg-bgw-surface px-3.5 py-2.5 text-body leading-relaxed text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          />
-          <div className="flex flex-wrap items-center gap-2">
-            <Popover.Root open={settingsOpen} onOpenChange={onSettingsOpenChange}>
-              <Popover.Trigger asChild>
-                <button
-                  type="button"
-                  aria-label="System prompt and request parameters"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-2.5 py-1 text-caption font-medium text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
-                >
-                  <SlidersHorizontal size={13} aria-hidden />
-                  + System prompt
-                  {hasCustomParams ? (
-                    <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-[var(--color-accent-text)]" />
-                  ) : null}
-                </button>
-              </Popover.Trigger>
-              <Popover.Portal>
-                <Popover.Content
-                  side="top"
-                  align="start"
-                  sideOffset={8}
-                  collisionPadding={12}
-                  onPointerDownOutside={(event) => {
-                    if ((event.target as HTMLElement | null)?.closest("[role='listbox'], .popover-panel")) {
-                      event.preventDefault();
-                    }
-                  }}
-                  onInteractOutside={(event) => {
-                    if ((event.target as HTMLElement | null)?.closest("[role='listbox'], .popover-panel")) {
-                      event.preventDefault();
-                    }
-                  }}
-                  className="popover-panel z-[var(--z-popover)] max-h-[min(76dvh,560px)] w-[min(500px,calc(100vw-24px))] overflow-y-auto rounded-2xl border border-bgw-border bg-bgw-surface p-4 shadow-[var(--shadow-popover)] focus:outline-none"
-                >
-                  <div className="mb-3 flex items-center justify-between gap-2 border-b border-line pb-2.5">
-                    <div>
-                      <h2 className="text-body font-semibold text-fg">Parameters</h2>
-                      <p className="text-caption text-faint">
-                        Request shape, credentials and instructions for this conversation.
-                      </p>
-                    </div>
-                    <Button size="sm" variant="quiet" onClick={() => onSettingsOpenChange(false)}>
-                      Done
-                    </Button>
-                  </div>
-
-                  <div className="flex flex-col gap-4">
-                    <Field label="Model" hint={modelHint}>
-                      <ModelSelect
-                        value={model}
-                        onChange={onModelChange}
-                        ariaLabel="model in parameters"
-                        footer={
-                          <EffortPicker
-                            levels={levels}
-                            value={effort}
-                            onChange={onEffortChange}
-                            mandatory={mandatory}
-                          />
-                        }
-                      />
-                    </Field>
-
-                    <Field label="Endpoint">
-                      <div className="flex min-w-0 flex-col gap-1.5">
-                        <div className="flex flex-wrap items-center gap-3">
-                          <Segmented
-                            options={DIALECTS}
-                            value={dialect}
-                            onChange={onDialectChange}
-                            ariaLabel="endpoint dialect"
-                            aria-describedby={endpointHintId}
-                          />
-                          <code className="truncate font-mono text-caption text-muted">
-                            {ENDPOINTS[dialect]}
-                          </code>
-                        </div>
-                        <span id={endpointHintId} className="text-caption text-faint">
-                          The body is built for this dialect; the gateway translates the reply back.
-                        </span>
-                      </div>
-                    </Field>
-
-                    <Field
-                      label="Key"
-                      hint="The gateway issues this playground its own key; its limits and permissions are edited on the API Keys page."
-                    >
-                      {apiKey ? (
-                        <CopyChip value={apiKey} label="playground key" className="w-full" />
-                      ) : (
-                        <span className="text-small text-faint">
-                          {keyError ? "the key could not be issued" : "minting the key…"}
-                        </span>
-                      )}
-                    </Field>
-
-                    <div className="border-t border-line pt-3">
-                      <Field
-                        label="System prompt"
-                        hint="Optional instructions sent before the conversation."
-                      >
-                        <Textarea
-                          id="playground-system-prompt"
-                          value={systemPrompt}
-                          onChange={(value) => {
-                            onSystemPromptChange(value);
-                          }}
-                          rows={4}
-                          ariaLabel="system prompt"
-                          placeholder="You are a concise assistant. Answer in the language of the question."
-                        />
-                      </Field>
-
-                      <div className="mt-2.5 flex flex-wrap items-center gap-2">
-                        <Select
-                          value={templatePick}
-                          onChange={(id) => {
-                            setTemplatePick("");
-                            const row = templateList.find((template) => template.id === id);
-                            if (!row) return;
-                            onSystemPromptChange(row.body);
-                            onActiveTemplateIdChange(row.id);
-                          }}
-                          ariaLabel="load a saved template into the system prompt"
-                          disabled={templates.isLoading || templateList.length === 0}
-                          className="min-w-[170px] flex-1"
-                        >
-                          <option value="">
-                            {templates.isError
-                              ? "templates unavailable"
-                              : templates.isLoading
-                                ? "loading templates…"
-                                : templateList.length > 0
-                                  ? "insert template…"
-                                  : "no templates"}
-                          </option>
-                          {templateList.map((template) => (
-                            <option key={template.id} value={template.id}>
-                              {template.name}
-                            </option>
-                          ))}
-                        </Select>
-                        <Button
-                          size="sm"
-                          onClick={() => {
-                            createTemplate.reset();
-                            onSettingsOpenChange(false);
-                            setSaveTemplateOpen(true);
-                          }}
-                          disabled={systemPrompt.trim() === ""}
-                          title={
-                            systemPrompt.trim() === ""
-                              ? "Write a system prompt first"
-                              : "Save this prompt as a template"
-                          }
-                        >
-                          Save as template
-                        </Button>
-                        <Button
-                          size="sm"
-                          variant="quiet"
-                          onClick={openHistory}
-                          disabled={templateList.length === 0}
-                          title={
-                            templateList.length === 0
-                              ? "No saved templates yet"
-                              : "Inspect template revision history"
-                          }
-                        >
-                          <ClockCounterClockwise size={13} aria-hidden />
-                          History
-                        </Button>
-                      </div>
-                    </div>
-                  </div>
-                </Popover.Content>
-              </Popover.Portal>
-            </Popover.Root>
-
-            <span className="ml-auto flex items-center gap-1 text-caption text-faint">
-              <kbd className={KBD_CLASS}>⌘↵</kbd> send · <kbd className={KBD_CLASS}>Esc</kbd> stop
-            </span>
-
-            {enhancing ? (
-              <button
-                type="button"
-                onClick={() => enhanceAbortRef.current?.abort()}
-                aria-label="stop enhancing"
-                title="Stop the rewrite"
-                className="flex h-8 items-center gap-1.5 rounded-full border border-[var(--color-line-strong)] bg-surface px-2.5 text-small text-fg hover:bg-surface-3"
-              >
-                <Square size={10} weight="fill" aria-hidden />
-                stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={enhance}
-                disabled={!canEnhance}
-                aria-label="enhance prompt"
-                title={enhanceBlocker ?? "Rewrite the draft with this model"}
-                className="flex h-8 items-center gap-1.5 rounded-full border border-line bg-surface-2 px-2.5 text-small text-muted transition-colors hover:border-[var(--color-line-strong)] hover:text-fg disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <MagicWand size={14} aria-hidden />
-                enhance
-              </button>
-            )}
-
-            {undoDraft !== null && !enhancing ? (
-              <button
-                type="button"
-                onClick={undoEnhance}
-                aria-label="undo the rewrite"
-                className="text-small text-muted underline underline-offset-2 hover:text-fg"
-              >
-                undo
-              </button>
-            ) : null}
-
-            {streaming ? (
-              <button
-                type="button"
-                onClick={onAbortStream}
-                aria-label="stop generating"
-                title="Stop"
-                className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-surface px-3.5 py-1.5 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle"
-              >
-                <Square size={11} weight="fill" aria-hidden />
-                Stop
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onSend}
-                disabled={!canSend}
-                title={canSend ? "Send (⌘↵)" : (sendBlocker ?? undefined)}
-                aria-label="send message"
-                className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3.5 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:cursor-not-allowed disabled:opacity-40"
-              >
-                <PaperPlaneRight size={14} weight="fill" aria-hidden />
-                Run prompt
-              </button>
-            )}
-          </div>
-      </div>
-
-      {saveTemplateOpen ? (
-        <Modal
-          title="Save as template"
-          variant="dialog"
-          width="sm"
-          open
-          onClose={() => setSaveTemplateOpen(false)}
-          footer={
-            <>
-              <Button onClick={() => setSaveTemplateOpen(false)}>Cancel</Button>
-              <Button
-                variant="primary"
-                disabled={saveTemplateName.trim() === "" || createTemplate.isPending}
-                onClick={() =>
-                  createTemplate.mutate(
-                    { name: saveTemplateName.trim(), body: systemPrompt },
-                    {
-                      onSuccess: (created) => {
-                        onActiveTemplateIdChange(created.id);
-                        setSaveTemplateOpen(false);
-                        setSaveTemplateName("");
-                      },
-                    },
-                  )
-                }
-              >
-                {createTemplate.isPending ? "Saving…" : "Save template"}
-              </Button>
-            </>
-          }
-        >
-          <div className="space-y-3">
-            <Field label="Name" hint="unique; shown in the Templates page and the picker">
-              <Input
-                value={saveTemplateName}
-                onChange={setSaveTemplateName}
-                placeholder="support-reply"
-                ariaLabel="template name"
-              />
-            </Field>
-            <p className="max-h-24 overflow-hidden whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-faint">
-              {systemPrompt}
-            </p>
-            {createTemplate.isError ? <ErrorNote error={createTemplate.error} /> : null}
-          </div>
-        </Modal>
-      ) : null}
-
-      {historyOpen ? (
-        <RevisionHistoryDrawer
-          templates={templateList}
-          selectedId={historyTemplateId}
-          onSelectTemplate={setHistoryTemplateId}
-          onClose={() => setHistoryOpen(false)}
-          onRestore={(template, version) => {
-            onSystemPromptChange(version.body);
-            onActiveTemplateIdChange(template.id);
-            setHistoryOpen(false);
-            onSettingsOpenChange(true);
-          }}
-        />
-      ) : null}
-    </>
-  );
-}
-
-function RevisionHistoryDrawer({
-  templates,
-  selectedId,
-  onSelectTemplate,
-  onClose,
-  onRestore,
-}: {
-  templates: Template[];
-  selectedId: string | null;
-  onSelectTemplate: (id: string) => void;
-  onClose: () => void;
-  onRestore: (template: Template, version: TemplateVersion) => void;
-}) {
-  const active = templates.find((item) => item.id === selectedId) ?? templates[0] ?? null;
-  const versions = useTemplateVersions(active?.id ?? null);
-
-  return (
-    <Modal
-      open
-      variant="drawer"
-      width="md"
-      title={active ? `History — ${active.name}` : "Revision history"}
-      description="Newest first. Restoring copies that revision into the Playground system prompt."
-      onClose={onClose}
-      footer={<Button onClick={onClose}>Close</Button>}
+    <section
+      aria-label="Your message"
+      className={cx("flex shrink-0 flex-col rounded-2xl bg-surface p-3", roomy && "lg:min-h-[170px] lg:flex-1")}
     >
-      <div className="space-y-4">
-        {templates.length > 1 && active ? (
-          <Field label="Template">
-            <Select
-              value={active.id}
-              onChange={onSelectTemplate}
-              ariaLabel="template for revision history"
-            >
-              {templates.map((template) => (
-                <option key={template.id} value={template.id}>
-                  {template.name}
-                </option>
-              ))}
-            </Select>
-          </Field>
-        ) : null}
-
-        {versions.isError ? (
-          <ErrorNote error={versions.error} onRetry={() => void versions.refetch()} />
-        ) : null}
-
-        {!versions.data ? (
-          <p className="py-6 text-center text-body text-faint">
-            {versions.isLoading ? "Loading revisions…" : "—"}
-          </p>
-        ) : versions.data.length === 0 ? (
-          <p className="py-6 text-center text-body text-faint">No revisions recorded.</p>
+      <textarea
+        value={draft}
+        onChange={(event) => {
+          onDraftChange(event.target.value);
+          setUndoDraft(null);
+        }}
+        onKeyDown={onComposerKeyDown}
+        rows={roomy ? 3 : 2}
+        aria-label="Message"
+        placeholder={model ? `Write a message to ${modelLabel}` : "Choose a model to start"}
+        className={cx(
+          "block w-full resize-none overflow-y-auto rounded-xl bg-transparent px-2.5 py-2 text-body leading-relaxed text-fg placeholder:text-muted focus-visible:outline focus-visible:outline-2 focus-visible:outline-[var(--color-focus-ring)]",
+          roomy ? "min-h-[84px] flex-1" : "min-h-[60px] max-h-[30dvh]",
+        )}
+      />
+      {enhanceError ? <p role="alert" className="px-2.5 pt-1 text-small text-neg">{enhanceError}</p> : null}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {enhancing ? (
+          <Button size="lg" variant="secondary" onClick={() => enhanceAbortRef.current?.abort()}>
+            <Square size={12} weight="fill" aria-hidden />
+            Stop rewriting
+          </Button>
         ) : (
-          <ol className="space-y-2">
-            {versions.data.map((version) => (
-              <li
-                key={version.version}
-                className="rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2.5"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="flex items-center gap-2">
-                    <Badge tone={active && version.version === active.version ? "pos" : "neutral"}>
-                      <span className="font-mono tnum">v{version.version}</span>
-                    </Badge>
-                    <span className="text-caption text-faint tnum" title={when(version.created_at)}>
-                      {when(version.created_at)} · {ago(version.created_at)}
-                    </span>
-                    {active && version.version === active.version ? (
-                      <span className="text-caption text-faint">current</span>
-                    ) : null}
-                  </span>
-                  {active ? (
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => onRestore(active, version)}
-                    >
-                      Restore
-                    </Button>
-                  ) : null}
-                </div>
-                <p className="mt-1.5 max-h-28 overflow-hidden whitespace-pre-wrap break-words font-mono text-caption leading-relaxed text-muted">
-                  {version.body}
-                </p>
-              </li>
-            ))}
-          </ol>
+          <Button
+            size="lg"
+            variant="secondary"
+            onClick={enhance}
+            disabled={!canEnhance}
+            title={enhanceBlocker ?? "Rewrite the draft with this model"}
+          >
+            <MagicWand size={17} aria-hidden />
+            Improve
+          </Button>
+        )}
+        {undoDraft !== null && !enhancing ? <Button size="lg" onClick={undoEnhance}>Undo</Button> : null}
+        <span className="ml-auto hidden text-small text-muted sm:inline">
+          {streaming ? "Esc to stop" : "⌘ Enter to send"}
+        </span>
+        {streaming ? (
+          <Button size="lg" variant="secondary" className="max-sm:ml-auto" onClick={onAbortStream}>
+            <Square size={12} weight="fill" aria-hidden />
+            Stop
+          </Button>
+        ) : (
+          <Button
+            size="lg"
+            variant="primary"
+            className="max-sm:ml-auto"
+            onClick={onSend}
+            disabled={!canSend}
+            title={sendBlocker ?? undefined}
+          >
+            Send
+            <PaperPlaneRight size={16} weight="fill" aria-hidden />
+          </Button>
         )}
       </div>
-    </Modal>
+    </section>
   );
 }

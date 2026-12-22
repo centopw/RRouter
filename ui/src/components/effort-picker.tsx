@@ -66,13 +66,13 @@ export function EffortPicker({
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <div className="flex items-center justify-between gap-2">
-        <span className="text-caption font-medium text-muted">Thinking</span>
-        <span className="text-caption text-faint">
+        <span className="text-body text-fg">Thinking</span>
+        <span className="text-small text-muted">
           {options.length === 0 ? "not reported" : (LABELS[value] ?? value)}
         </span>
       </div>
       {options.length === 0 ? (
-        <p className="text-caption text-faint">This model publishes no thinking levels.</p>
+        <p className="text-small text-muted">This model publishes no thinking levels.</p>
       ) : (
         <div role="radiogroup" aria-label="thinking level" className="flex flex-wrap gap-1">
           {options.map((level, index) => {
@@ -90,10 +90,10 @@ export function EffortPicker({
                 onClick={() => onChange(level)}
                 onKeyDown={(event) => handleKeyDown(event, index)}
                 className={cx(
-                  "rounded-md border px-2.5 py-1 text-caption transition-colors",
+                  "h-9 rounded-xl px-3 text-small transition-colors max-sm:h-11",
                   checked
-                    ? "border-[var(--color-accent)] bg-[var(--color-selected)] font-medium text-fg"
-                    : "border-line bg-surface-2 text-muted hover:border-line-strong hover:text-fg",
+                    ? "bg-surface-3 font-semibold text-fg"
+                    : "text-muted hover:text-fg",
                 )}
               >
                 {LABELS[level] ?? level}

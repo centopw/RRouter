@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { CaretDown, CaretRight, Wrench } from "@phosphor-icons/react";
-import { Badge, ErrorNote, Heading, StatusPill, cx, statusText } from "../../components/ui";
+import { Badge, ErrorNote, StatusPill, cx, statusText } from "../../components/ui";
+import { ProviderLogo } from "../../components/provider-icon";
 import { ms, splitRef } from "../../lib/format";
 import { useUsageDetail } from "../../lib/queries";
 
@@ -223,10 +224,10 @@ const num = (v: unknown): number | null =>
   typeof v === "number" && Number.isFinite(v) ? v : null;
 
 export const STATUS_LABEL: Record<TurnStatus, string> = {
-  streaming: "streaming",
-  done: "complete",
-  stopped: "stopped",
-  error: "failed",
+  streaming: "Replying",
+  done: "Done",
+  stopped: "Stopped",
+  error: "Failed",
 };
 
 export function TurnCard({ turn }: { turn: Turn }) {
@@ -241,8 +242,8 @@ export function TurnCard({ turn }: { turn: Turn }) {
 
   if (turn.role === "user") {
     return (
-      <article className="ml-auto max-w-[85%] rounded-2xl rounded-br-sm border border-bgw-border bg-bgw-subtle px-4 py-3">
-        <p className="whitespace-pre-wrap break-words text-body leading-relaxed text-bgw-ink">
+      <article className="ml-auto max-w-[85%] rounded-2xl bg-tile-violet px-4 py-3 text-tile-ink">
+        <p className="whitespace-pre-wrap break-words text-body leading-relaxed">
           {turn.text}
         </p>
       </article>
@@ -257,7 +258,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
   const failedTurn = turn.status === "error" || (effectiveStatus !== null && effectiveStatus >= 400);
   const stats = [
     turn.latency !== null ? ms(turn.latency) : null,
-    turn.ttft !== null ? `${Math.round(turn.ttft)}ms TTFT` : null,
+    turn.ttft !== null ? `first token ${ms(turn.ttft)}` : null,
     turn.promptTokens !== null || turn.completionTokens !== null
       ? `${turn.promptTokens ?? "—"} in / ${turn.completionTokens ?? "—"} out`
       : null,
@@ -265,13 +266,12 @@ export function TurnCard({ turn }: { turn: Turn }) {
 
   return (
     <article
-      className={cx(
-        "flex max-w-full flex-col gap-3 rounded-2xl rounded-bl-sm border border-bgw-border bg-bgw-elevated p-4",
-        isStreaming && "transition-none",
-      )}
+      className="flex max-w-full gap-3"
     >
+      <ProviderLogo provider={splitRef(turn.model ?? "").provider ?? ""} />
+      <div className="flex min-w-0 flex-1 flex-col gap-3">
       <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 truncate font-mono text-caption font-semibold text-bgw-ink">
+        <span className="min-w-0 truncate font-mono text-small font-semibold text-fg">
           {turn.model ?? "assistant"}
         </span>
 
@@ -282,10 +282,10 @@ export function TurnCard({ turn }: { turn: Turn }) {
             aria-expanded={waterfallOpen}
             title="Toggle attempt waterfall"
             className={cx(
-              "inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-caption leading-4 tnum transition-colors",
+              "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-small tnum transition-colors",
               failedTurn
-                ? "border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
-                : "border-[var(--color-pos-line)] bg-[var(--color-pos-tint)] text-[var(--color-pos-ink)]",
+                ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
+                : "bg-[var(--color-pos-tint)] text-[var(--color-pos-ink)]",
             )}
           >
             <span>
@@ -305,16 +305,9 @@ export function TurnCard({ turn }: { turn: Turn }) {
           </Badge>
         )}
 
-        {turn.status === "stopped" ? (
-          <span className="text-caption text-faint">stopped</span>
-        ) : null}
-
         {stats.length > 0 ? (
           <span
-            className={cx(
-              "ml-auto rounded px-2 py-0.5 text-caption tabular-nums",
-              failedTurn ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]" : "bg-bgw-sage-soft text-bgw-sage",
-            )}
+            className="ml-auto text-small tabular-nums text-muted"
           >
             {stats.join(" · ")}
           </span>
@@ -324,7 +317,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       {waterfallOpen && attempts.length > 0 ? (
         <ol
           aria-label="attempt waterfall"
-          className="divide-y divide-bgw-border rounded-xl border border-bgw-border bg-bgw-surface"
+          className="rounded-xl bg-surface-2 py-1"
         >
           {attempts.map((attempt, index) => {
             const attemptFailed =
@@ -372,7 +365,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       {turn.reasoning ? (
         <section
           aria-label="reasoning"
-          className="rounded-xl border border-bgw-border bg-bgw-surface"
+          className="rounded-xl bg-surface-2"
         >
           <button
             type="button"
@@ -387,7 +380,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             </span>
           </button>
           {reasoningOpen ? (
-            <p className="border-t border-bgw-border px-3 py-2.5 whitespace-pre-wrap break-words font-mono text-small leading-relaxed text-bgw-muted">
+            <p className="px-3 pb-3 whitespace-pre-wrap break-words font-mono text-small leading-relaxed text-bgw-muted">
               {turn.reasoning}
               {streamingReasoning ? <StreamingCaret /> : null}
             </p>
@@ -403,7 +396,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             return (
               <div
                 key={call.id || `${call.name}-${index}`}
-                className="rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2"
+                className="rounded-xl bg-surface-2 px-3 py-2"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <Wrench size={13} aria-hidden className="text-muted" />
@@ -429,7 +422,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
       <div
         aria-live={isStreaming ? "polite" : undefined}
         aria-busy={isStreaming ? true : undefined}
-        className={cx("text-lead leading-7 text-bgw-ink", isStreaming && "transition-none")}
+        className={cx("text-body leading-relaxed text-fg", isStreaming && "transition-none")}
       >
         {turn.text ? (
           <p className="whitespace-pre-wrap break-words">
@@ -460,21 +453,22 @@ export function TurnCard({ turn }: { turn: Turn }) {
             onClick={() => setRawOpen((open) => !open)}
             className="text-caption text-faint underline-offset-2 hover:text-fg hover:underline"
           >
-            {rawOpen ? "hide raw frames" : "raw frames"}
+            {rawOpen ? "Hide raw response" : "Raw response"}
           </button>
           {turn.requestId ? (
             <span className="font-mono text-caption text-faint tnum" title={turn.requestId}>
-              req {turn.requestId.slice(0, 8)}
+              Request {turn.requestId.slice(0, 8)}
             </span>
           ) : null}
         </div>
       ) : null}
 
       {!isStreaming && rawOpen ? (
-        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl border border-bgw-border bg-bgw-surface p-3 font-mono text-caption leading-relaxed text-bgw-muted">
+        <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-all rounded-xl bg-surface-2 p-3 font-mono text-caption leading-relaxed text-bgw-muted">
           {turn.raw || "No frames were received."}
         </pre>
       ) : null}
+      </div>
     </article>
   );
 }
@@ -494,45 +488,4 @@ function formatToolArguments(raw: string): string {
   } catch {
     return raw;
   }
-}
-
-export function EmptyPlayground({
-  model,
-  onPick,
-}: {
-  model: string;
-  onPick: (prompt: string) => void;
-}) {
-  const prompts = [
-    "Explain what this gateway does in two sentences.",
-    "Write a SQL query that joins users to their latest order.",
-    "Summarise the risks of sending customer data to three providers.",
-    "Draft a one-paragraph changelog for a retry policy.",
-  ];
-  return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-3.5 py-3 text-center">
-      <div>
-        <Heading level={2} className="text-body font-semibold tracking-[-0.01em] text-bgw-ink">
-          What do you want to test?
-        </Heading>
-        <p className="mx-auto mt-1 max-w-[48ch] text-small leading-relaxed text-bgw-muted">
-          {model
-            ? `Messages go to ${model} through the real gateway. Nothing is simulated.`
-            : "Pick a model in the target picker above, then send a message to see the real reply stream."}
-        </p>
-      </div>
-      <div className="grid w-full max-w-[540px] gap-1.5 min-[560px]:grid-cols-2">
-        {prompts.map((prompt) => (
-          <button
-            key={prompt}
-            type="button"
-            onClick={() => onPick(prompt)}
-            className="rounded-xl border border-bgw-border bg-bgw-surface px-3 py-2 text-left text-caption leading-snug text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-elevated focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          >
-            {prompt}
-          </button>
-        ))}
-      </div>
-    </div>
-  );
 }
