@@ -36,6 +36,7 @@ import {
   emptyStateKind,
   nameDetail,
   qualifiedTokenRange,
+  matchesTraits,
   rowIsAvailable,
   rowIsFree,
   rowsFor,
@@ -388,6 +389,22 @@ test("presetOptionLabel drops redundant ' · default' when the preset is already
   assert.equal(presetOptionLabel("Default", false), "Default");
 });
 
+test("reasoning and long-context filters look at the model and skip names", () => {
+  const rows = rowsFor({
+    models: [
+      makeModel({ ref: "a/big", provider: "a", id: "big", context: 200_000, capabilities: { ...EMPTY_CAPS, reasoning: true } }),
+      makeModel({ ref: "a/small", provider: "a", id: "small", context: 199_999, capabilities: { ...EMPTY_CAPS, reasoning: true } }),
+    ],
+    aliases: [{ alias: "fast", target: "a/big" }],
+    combos: [],
+    entries: new Map(),
+    presetAware: false,
+    autoInclude: false,
+  });
+  const count = (reasoning: boolean, long: boolean) => rows.filter((row) => matchesTraits(row, { reasoning, long })).length;
+  assert.deepEqual([count(false, false), count(true, false), count(false, true), count(true, true)], [3, 2, 1, 1]);
+});
+
 test("countActiveFilters counts non-default sheet filters without counting inline search", () => {
   const defaultStatuses = new Set<StatusKey>(["routed"]);
   assert.equal(isDefaultStatusSet(defaultStatuses), true);
@@ -398,6 +415,8 @@ test("countActiveFilters counts non-default sheet filters without counting inlin
       statuses: defaultStatuses,
       statusAware: true,
       free: false,
+      reasoning: false,
+      long: false,
       custom: false,
     }),
     0,
@@ -409,9 +428,11 @@ test("countActiveFilters counts non-default sheet filters without counting inlin
       statuses: new Set<StatusKey>(["routed", "hidden"]),
       statusAware: true,
       free: true,
+      reasoning: true,
+      long: false,
       custom: true,
     }),
-    5,
+    6,
   );
   assert.equal(
     countActiveFilters({
@@ -420,6 +441,8 @@ test("countActiveFilters counts non-default sheet filters without counting inlin
       statuses: new Set<StatusKey>(["hidden"]),
       statusAware: false,
       free: true,
+      reasoning: false,
+      long: false,
       custom: false,
     }),
     1,

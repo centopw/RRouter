@@ -7,12 +7,12 @@ import { ProbeDialog } from "../components/model-probe";
 import {
   AlertBanner,
   Button,
-  Card,
   ConfirmDialog,
   EmptyState,
   ErrorNote,
   PageHeader,
 } from "../components/ui";
+import { Tile } from "../components/molecules/Tile";
 import { PaginationBar } from "../components/table";
 import { useFeatureFlag } from "../lib/flags";
 import { effectiveGroups, groupForEntry, layoutFor, useLayoutDraft } from "../lib/layout-draft";
@@ -34,17 +34,7 @@ import {
 } from "../lib/queries";
 import { api, type Alias, type Combo, type Model, type ProbeRun } from "../lib/api";
 import { useModelActions } from "./models/actions";
-import {
-  ActiveProvidersCard,
-  BentoModelGrid,
-  DirectoryHeader,
-  ModelDetailDrawer,
-  RoutingPolicyCard,
-  quickMatches,
-  type BentoView,
-  type QuickFilter,
-  type RoutePolicy,
-} from "./models/bento";
+import { ModelsOverview } from "./models/overview";
 import { type ModelColumnsOptions } from "./models/columns";
 import { useUnifiedColumns } from "./models/columns-unified";
 import { CustomModelModal } from "./models/custom-model";
@@ -64,6 +54,7 @@ import {
   mapLegacyView,
   pageOf,
   sizeOf,
+  summarizeModelKpis,
   statusParam,
   statusesOf,
   type StatusKey,
@@ -90,6 +81,7 @@ import {
 import {
   emptyStateKind,
   matchesSearch,
+  matchesTraits,
   rowIsFree,
   rowsFor,
   type UnifiedRow,
@@ -132,6 +124,8 @@ export default function Models() {
       status: "routed",
       custom: "0",
       free: "0",
+      reasoning: "0",
+      long: "0",
       size: String(DEFAULT_SIZE),
       page: "1",
       preset: "",
@@ -161,6 +155,8 @@ export default function Models() {
     : "all";
   const customOnly = urlFilters.custom === "1";
   const freeOnly = urlFilters.free === "1";
+  const reasoningOnly = urlFilters.reasoning === "1";
+  const longOnly = urlFilters.long === "1";
   const requestedStatus = useMemo(() => statusesOf(params), [params]);
   const size = sizeOf(params);
 
@@ -214,10 +210,6 @@ export default function Models() {
   const [undo, setUndo] = useState<{ ref: string } | null>(null);
   const [probing, setProbing] = useState<Array<{ id: string; label: string }> | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(() => new Set());
-  const [view, setView] = useState<BentoView>("cards");
-  const [quick, setQuick] = useState<QuickFilter>("all");
-  const [policy, setPolicy] = useState<RoutePolicy>("cost");
-  const [detailRef, setDetailRef] = useState<string | null>(null);
 
   const all = useMemo(
     () =>
@@ -300,9 +292,7 @@ export default function Models() {
     ],
   );
 
-  const kpis = {
-    available: allRows.filter((row) => row.status === "routed").length,
-  };
+  const summary = useMemo(() => summarizeModelKpis(allRows, modelByRef), [allRows, modelByRef]);
 
   const groupChoices = useMemo(() => {
     const knownProviders = new Set(all.map((model) => model.provider));
@@ -329,6 +319,7 @@ export default function Models() {
       if (customOnly && !(row.kind === "model" && row.model?.source === "custom")) {
         return false;
       }
+      if (!matchesTraits(row, { reasoning: reasoningOnly, long: longOnly })) return false;
       return matchesSearch(row, appliedQuery, displayOf);
     });
   }, [
@@ -336,6 +327,8 @@ export default function Models() {
     requestedKind,
     effectiveProvider,
     customOnly,
+    reasoningOnly,
+    longOnly,
     appliedQuery,
     displayOf,
   ]);
@@ -393,6 +386,8 @@ export default function Models() {
     editable &&
     !customOnly &&
     !freeOnly &&
+    !reasoningOnly &&
+    !longOnly &&
     requestedKind === "all" &&
     appliedQuery === "" &&
     effectiveProvider === ALL;
@@ -415,7 +410,7 @@ export default function Models() {
 
   const flatRows = useMemo(() => {
     if (boardMode) return [];
-    return statusRows.filter((row) => quickMatches(row, quick)).sort((a, b) => {
+    return [...statusRows].sort((a, b) => {
       const ap = entryPosition.get(a.ref);
       const bp = entryPosition.get(b.ref);
       if (ap !== undefined && bp !== undefined) return ap - bp;
@@ -435,7 +430,7 @@ export default function Models() {
         providerOfRow(a).localeCompare(providerOfRow(b)) || a.ref.localeCompare(b.ref)
       );
     });
-  }, [boardMode, statusRows, entryPosition, displayOf, quick]);
+  }, [boardMode, statusRows, entryPosition, displayOf]);
 
   const total = boardMode ? boardRows.length : flatRows.length;
   const page = pageOf(params, "page", total, size);
@@ -828,7 +823,7 @@ export default function Models() {
   const showPresetLine = Boolean(isAdmin && presets.data && presetId && !layout.isError);
 
   const clearFilters = useCallback(() => {
-    resetFilters(["q", "provider", "status", "kind", "custom", "free", "page"]);
+    resetFilters(["q", "provider", "status", "kind", "custom", "free", "reasoning", "long", "page"]);
   }, [resetFilters]);
 
   const showStatus = useCallback(
@@ -843,14 +838,16 @@ export default function Models() {
     params.has("status") ||
     params.has("kind") ||
     params.has("custom") ||
-    params.has("free");
+    params.has("free") ||
+    params.has("reasoning") ||
+    params.has("long");
 
   const emptyKind = emptyStateKind({
     hasError: models.isError,
     query: appliedQuery,
     providerIsAll: effectiveProvider === ALL,
     kindIsAll: requestedKind === "all",
-    customOnly,
+    customOnly: customOnly || reasoningOnly || longOnly,
     freeOnly,
     statusAware,
     statuses: requestedStatus,
@@ -935,8 +932,6 @@ export default function Models() {
     }
   })();
 
-  const detailModel = detailRef ? (modelByRef.get(detailRef) ?? null) : null;
-
   const pagination = {
     page,
     size,
@@ -950,11 +945,6 @@ export default function Models() {
     <>
       <PageHeader
         title="Models"
-        subtitle={
-          showPresetLine
-            ? undefined
-            : "Every model this gateway can serve, with live price, context and route health."
-        }
         actions={
           <>
             {isAdmin ? (
@@ -978,33 +968,11 @@ export default function Models() {
       />
 
       {!loading && !models.isError && allRows.length > 0 ? (
-        <div className="mb-6 grid grid-cols-1 items-stretch gap-4 lg:grid-cols-12">
-          <RoutingPolicyCard
-            policy={policy}
-            onPolicy={setPolicy}
-            routes={allRows.filter((row) => row.status === "routed").length || kpis.available}
-            free={allRows.filter((row) => rowIsFree(row, modelByRef)).length}
-            hidden={allRows.filter((row) => row.status === "hidden").length}
-            defaultPreset={
-              presets.data?.data.find((preset) => preset.id === presets.data?.default_id)?.name ??
-              null
-            }
-          />
-          <ActiveProvidersCard providers={providers.data ?? []} models={all} />
-        </div>
-      ) : null}
-
-      {showPresetLine && presets.data && presetId ? (
-        <PresetControls
-          presets={presets.data.data}
-          presetId={presetId}
-          defaultId={presets.data.default_id ?? ""}
-          draft={layoutDraft}
-          busy={activatePreset.isPending || createPreset.isPending}
-          onSelect={selectPreset}
-          onSaveAsNew={() => setCopyOpen(true)}
-          onManagePresets={presetDrawerEnabled ? () => setManageOpen(true) : undefined}
-          onManageGroups={hasPreset ? openGroups : undefined}
+        <ModelsOverview
+          summary={summary}
+          models={all}
+          labelOf={displayOf}
+          onFree={() => setFilters({ free: "1", page: "1" })}
         />
       ) : null}
 
@@ -1136,31 +1104,20 @@ export default function Models() {
           isAdmin={isAdmin}
           providerLabels={providerLabels}
         >
-          <Card className="rounded-2xl">
-            <DirectoryHeader
-              total={total}
-              quick={quick}
-              onQuick={(next) => {
-                setQuick(next);
-                setFilters({ page: "1" });
-              }}
-              view={view}
-              onView={setView}
-              advanced={
-                (effectiveProvider !== ALL ? 1 : 0) +
-                (statusAware ? requestedStatus.size : 0) +
-                (requestedKind !== "all" ? 1 : 0) +
-                (customOnly ? 1 : 0) +
-                (freeOnly ? 1 : 0)
-              }
-              onAdvancedActive={
-                effectiveProvider !== ALL ||
-                (statusAware && requestedStatus.size > 0) ||
-                requestedKind !== "all" ||
-                customOnly ||
-                freeOnly
-              }
-            />
+          <Tile title={`${total.toLocaleString()} shown`}>
+            {showPresetLine && presets.data && presetId ? (
+              <PresetControls
+                presets={presets.data.data}
+                presetId={presetId}
+                defaultId={presets.data.default_id ?? ""}
+                draft={layoutDraft}
+                busy={activatePreset.isPending || createPreset.isPending}
+                onSelect={selectPreset}
+                onSaveAsNew={() => setCopyOpen(true)}
+                onManagePresets={presetDrawerEnabled ? () => setManageOpen(true) : undefined}
+                onManageGroups={hasPreset ? openGroups : undefined}
+              />
+            ) : null}
             <ModelFilters
               query={draft}
               onQuery={setDraft}
@@ -1177,6 +1134,10 @@ export default function Models() {
               onFree={() => setFilters({ free: freeOnly ? null : "1", page: "1" })}
               freeCount={freeCount}
               showFreeModeLink={isAdmin}
+              reasoning={reasoningOnly}
+              onReasoning={() => setFilters({ reasoning: reasoningOnly ? null : "1", page: "1" })}
+              long={longOnly}
+              onLong={() => setFilters({ long: longOnly ? null : "1", page: "1" })}
               custom={customOnly}
               onCustom={() => setFilters({ custom: customOnly ? null : "1", page: "1" })}
               outside={outside}
@@ -1236,32 +1197,23 @@ export default function Models() {
                 controls={controls}
                 onHide={hideRow}
               />
-            ) : view === "cards" ? (
-              <BentoModelGrid
-                rows={pageSlice}
-                probes={probes}
-                labelOf={displayOf}
-                onOpen={setDetailRef}
-                onProbe={(model) =>
-                  setProbing([{ id: model.ref, label: model.display ?? model.id }])
-                }
-              />
             ) : (
               <FlatTable caption={caption} rows={pageSlice} columns={columns} />
             )}
 
             {!loading && total > 0 ? <PaginationBar pagination={pagination} /> : null}
 
+          </Tile>
             {isAdmin && selected.size > 0 ? (
               <div
                 role="region"
                 aria-label="Bulk actions"
-                className="sticky bottom-3 z-[var(--z-popover)] mx-auto mt-3 flex w-fit max-w-full flex-wrap items-center gap-2.5 rounded-full border border-line-strong bg-surface px-4 py-1.5 shadow-[var(--shadow-popover)]"
+                className="fixed bottom-24 left-1/2 z-[var(--z-popover)] flex w-max max-w-[calc(100vw-24px)] -translate-x-1/2 flex-wrap items-center gap-2.5 rounded-2xl bg-surface-3 py-2 pl-4 pr-2 md:bottom-6"
               >
                 <span className="text-small font-semibold text-fg tnum">
                   {selected.size} selected
                 </span>
-                <div className="flex flex-wrap items-center gap-1.5 border-l border-line pl-2.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <Button
                     variant="primary"
                     size="sm"
@@ -1281,7 +1233,6 @@ export default function Models() {
                 </Button>
               </div>
             ) : null}
-          </Card>
         </UnifiedRowProvider>
       )}
 
@@ -1367,16 +1318,6 @@ export default function Models() {
             }
           }}
           onSubmit={(payload) => createCombo.mutate(payload)}
-        />
-      ) : null}
-
-      {detailModel ? (
-        <ModelDetailDrawer
-          model={detailModel}
-          routes={all.filter((model) => model.id === detailModel.id)}
-          probes={probes}
-          labelOf={displayOf}
-          onClose={() => setDetailRef(null)}
         />
       ) : null}
 

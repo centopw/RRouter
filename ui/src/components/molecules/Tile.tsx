@@ -68,7 +68,7 @@ export function HeroTile({ tone, title, detail, art, children }: {
         TONES[tone],
       )}
     >
-      <div className="absolute inset-x-0 top-0 h-[166px] sm:left-auto sm:h-full sm:w-[64%]">{art}</div>
+      <div className="absolute inset-x-0 top-0 h-[166px] sm:left-auto sm:h-full sm:w-[64%] sm:[mask-image:linear-gradient(to_right,transparent,#000_38%)]">{art}</div>
       <h2 className="relative text-display font-bold text-balance sm:max-w-[9.5em]">{title}</h2>
       <p className="relative mt-2 text-body sm:max-w-[17.5em]">{detail}</p>
       {children ? <div className="relative mt-auto flex flex-wrap gap-2 pt-4">{children}</div> : null}

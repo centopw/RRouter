@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Badge, cx } from "../../components/ui";
-import { compact, usd, when } from "../../lib/format";
+import { compact, usd, usdDisplay, when } from "../../lib/format";
 import type { BudgetWindow, Guardrails, KeyResult } from "../../lib/api";
 
 export const WINDOW_NOW: Record<BudgetWindow, string | null> = {
@@ -60,22 +60,6 @@ export function rowSummary(row: KeyResult, team: string | null | undefined): str
   ].join(" · ");
 }
 
-export function StatusCell({ row }: { row: KeyResult }) {
-  const { label } = statusOf(row);
-  const title = [
-    row.is_active ? "accepting requests" : "every request is rejected with 403",
-    row.expires_at === null ? "never expires" : `expires ${when(row.expires_at)}`,
-  ].join(" · ");
-  return (
-    <span
-      title={title}
-      className={cx("text-small", label === "expired" ? "text-warn-ink" : "text-muted")}
-    >
-      {label}
-    </span>
-  );
-}
-
 export function ExpiryBadge({
   expiresAt,
   isActive,
@@ -102,36 +86,28 @@ export function ExpiryBadge({
 export function KeyCell({
   row,
   team,
-  onOpen,
+  status,
 }: {
   row: KeyResult;
-  team?: string | null;
-  onOpen?: () => void;
+  team: string | null;
+  status: string | null;
 }) {
   const scope = modelScopeLabel(row);
   const playground = row.kind === "playground";
   const label = row.name ?? row.id.slice(0, 10);
-  const name = row.name ? (
-    <span className="min-w-0 truncate">{row.name}</span>
-  ) : (
-    <span className="min-w-0 truncate font-normal text-muted">unnamed</span>
-  );
   return (
     <div className="min-w-0">
       <div className="flex min-w-0 items-center gap-2">
-        {onOpen ? (
-          <button
-            type="button"
-            onClick={onOpen}
-            title={rowSummary(row, team)}
-            aria-label={`Open settings for ${label}`}
-            className="min-w-0 truncate rounded-sm text-left text-body font-medium text-fg underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-          >
-            {name}
-          </button>
-        ) : (
-          <span className="min-w-0 truncate text-body font-medium text-fg">{name}</span>
-        )}
+        <button
+          type="button"
+          title={rowSummary(row, team)}
+          aria-label={`Open settings for ${label}`}
+          className="min-w-0 truncate rounded-sm text-left text-body font-semibold text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+        >
+          {row.name ?? "Unnamed"}
+        </button>
+        {status ? <Badge tone={status === "expired" ? "warn" : "neutral"}>{status === "disabled" ? "off" : status}</Badge> : null}
+        {team ? <Badge title={`team ${team}`}>{team}</Badge> : null}
         {playground ? (
           <Badge title="issued by the gateway; /v1 accepts it only from the playground">
             playground
@@ -143,10 +119,10 @@ export function KeyCell({
         <ExpiryBadge expiresAt={row.expires_at} isActive={row.is_active} />
       </div>
       <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-caption text-faint">
-        <span className="shrink-0 font-mono" title={`key id ${row.id}`}>
+        <span className="hidden shrink-0 font-mono sm:inline" title={`key id ${row.id}`}>
           {row.id.slice(0, 10)}
         </span>
-        <span aria-hidden>·</span>
+        <span aria-hidden className="hidden sm:inline">·</span>
         <span className="shrink-0 tnum" title={`created ${when(row.created_at)}`}>
           {createdDay(row.created_at)}
         </span>
@@ -159,27 +135,11 @@ export function KeyCell({
   );
 }
 
-export function LastUsedCell({ lastUsedAt }: { lastUsedAt?: number }) {
-  if (!lastUsedAt) return <span className="text-faint">never</span>;
-  return <span className="tnum text-muted">{when(lastUsedAt)}</span>;
-}
-
-export function TeamCell({ team }: { team: string | null }) {
-  return (
-    <span
-      className={cx("block min-w-0 truncate text-small", team === null ? "text-faint" : "text-fg")}
-      title={team === null ? "not assigned to a team; serves instance-wide keys" : `team ${team}`}
-    >
-      {team ?? "Shared"}
-    </span>
-  );
-}
-
 function LimitChip({ children, title }: { children: ReactNode; title?: string }) {
   return (
     <span
       title={title}
-      className="inline-flex items-center rounded-md border border-line px-1.5 py-0.5 text-caption leading-4 text-muted tnum"
+      className="inline-flex items-center rounded-md bg-surface-3 px-2 py-0.5 text-caption leading-4 text-muted tnum"
     >
       {children}
     </span>
@@ -241,7 +201,7 @@ export function LimitsCell({ row }: { row: KeyResult }) {
             {compact(value)} {unit}
           </LimitChip>
         ))}
-        {hasBudget ? <LimitChip title={summary}>{usd(row.budget_micros)} budget</LimitChip> : null}
+        {hasBudget ? <LimitChip title={summary}>{usdDisplay(row.budget_micros)} budget</LimitChip> : null}
         {resetWindow ? <LimitChip title="budget reset window">{resetWindow}</LimitChip> : null}
         {row.guardrails ? <Guarded guardrails={row.guardrails} /> : null}
       </div>
@@ -308,10 +268,10 @@ export function SpendCell({ row }: { row: KeyResult }) {
     <div className="min-w-0 text-right" title={title}>
       <div className="tnum">
         <span className={cx("text-body font-semibold", reached ? "text-neg" : "text-fg")}>
-          {usd(row.spent_micros)}
+          {usdDisplay(row.spent_micros)}
         </span>
         {hasUsdBudget ? (
-          <span className="text-caption text-faint"> / {usd(row.budget_micros)}</span>
+          <span className="text-caption text-faint"> / {usdDisplay(row.budget_micros)}</span>
         ) : null}
       </div>
       <div className={cx("text-caption tnum", reached ? "text-neg" : "text-faint")}>

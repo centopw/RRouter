@@ -85,6 +85,8 @@ export function countActiveFilters({
   statuses,
   statusAware,
   free,
+  reasoning,
+  long,
   custom,
 }: {
   provider: string;
@@ -92,6 +94,8 @@ export function countActiveFilters({
   statuses: ReadonlySet<StatusKey>;
   statusAware: boolean;
   free: boolean;
+  reasoning: boolean;
+  long: boolean;
   custom: boolean;
 }): number {
   let count = 0;
@@ -99,6 +103,8 @@ export function countActiveFilters({
   if (kind !== "all") count += 1;
   if (statusAware && !isDefaultStatusSet(statuses)) count += 1;
   if (free) count += 1;
+  if (reasoning) count += 1;
+  if (long) count += 1;
   if (custom) count += 1;
   return count;
 }

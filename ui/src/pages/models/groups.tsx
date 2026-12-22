@@ -1,3 +1,4 @@
+import { ProviderLogo } from "../../components/provider-icon";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -32,12 +33,13 @@ export function GroupHeading({
 }) {
   const title = groupDisplayName(group);
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-3.5 py-2">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <h3 className="truncate text-small font-semibold text-fg">{title}</h3>
+    <div className="flex flex-wrap items-center justify-between gap-2 pb-1 pt-5">
+      <div className="flex min-w-0 items-center gap-2.5">
+        {group.provider ? <ProviderLogo provider={group.provider} size={30} /> : null}
+        <h3 className="truncate text-body font-semibold text-fg">{title}</h3>
         {providerCode ? (
           <span
-            className="shrink-0 rounded-full border border-line bg-surface px-2 py-px font-mono text-caption text-muted"
+            className="shrink-0 text-small text-muted"
             title={`Provider code ${providerCode}`}
           >
             {providerCode}
@@ -46,14 +48,11 @@ export function GroupHeading({
         {!group.provider ? (
           <CopyIconButton value={group.name} label={`Copy group name ${group.name}`} />
         ) : null}
-        {!group.provider ? (
-          <span className="shrink-0 text-caption text-faint">· custom group</span>
-        ) : null}
         <span
-          className="shrink-0 text-caption text-faint tnum"
+          className="shrink-0 text-small text-muted tnum"
           aria-label={`${count.toLocaleString()} ${count === 1 ? "entry" : "entries"}`}
         >
-          · {count.toLocaleString()}
+          {count.toLocaleString()}
         </span>
         {group.visible === false ? (
           <Badge tone="warn" title="This group and its models are not listed by /v1/models">

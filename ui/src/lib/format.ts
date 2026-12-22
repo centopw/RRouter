@@ -35,6 +35,8 @@ export function usd(micros: number | null | undefined, opts?: { dash?: boolean }
   return `$${dollars.toFixed(4)}`;
 }
 
+const USD_DISPLAY = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
 export function usdDisplay(micros: number | null | undefined, opts?: { dash?: boolean }): string {
   if (micros === null || micros === undefined || !Number.isFinite(micros)) {
     return opts?.dash ? "—" : "$0.00";
@@ -42,7 +44,7 @@ export function usdDisplay(micros: number | null | undefined, opts?: { dash?: bo
   if (micros === 0 && opts?.dash) return "—";
   const dollars = micros / MICROS;
   if (Math.abs(dollars) >= 0.01) {
-    return dollars < 0 ? `-$${Math.abs(dollars).toFixed(2)}` : `$${dollars.toFixed(2)}`;
+    return USD_DISPLAY.format(dollars);
   }
   return usd(micros, opts);
 }

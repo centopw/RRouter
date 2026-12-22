@@ -217,7 +217,7 @@ export const BoardSection = memo(function BoardSection({
             {rows.map((row, index) => (
               <li
                 key={row.ref}
-                className="border-b border-[var(--color-rule)] px-3.5 py-2.5 last:border-b-0"
+                className="py-2.5"
               >
                 <UnifiedCard
                   row={row}
@@ -279,7 +279,7 @@ export const FlatTable = memo(function FlatTable({
                 scope="col"
                 style={column.width ? { width: column.width } : undefined}
                 className={cx(
-                  "sticky top-0 z-20 border-b border-line bg-surface px-3.5 py-2 text-caption font-medium text-faint",
+                  "sticky top-0 z-20 bg-surface px-2 py-2 text-small font-normal text-muted",
                   column.align === "right" ? "text-right" : "text-left",
                   column.key === "actions" && "sticky right-0 z-30 bg-surface",
                   column.className,
@@ -344,7 +344,7 @@ function BoardTable({
         <thead className={showHeader ? "sticky top-0 z-20" : "sr-only"}>
           <tr>
             {drag ? (
-              <th scope="col" className="w-9 border-b border-line bg-surface px-1 py-2">
+              <th scope="col" className="w-9 bg-surface px-1 py-2">
                 <span className="sr-only">reorder</span>
               </th>
             ) : null}
@@ -354,7 +354,7 @@ function BoardTable({
                 scope="col"
                 style={column.width ? { width: column.width } : undefined}
                 className={cx(
-                  "sticky top-0 z-20 border-b border-line bg-surface px-3.5 py-2 text-caption font-medium text-faint",
+                  "sticky top-0 z-20 bg-surface px-2 py-2 text-small font-normal text-muted",
                   column.align === "right" ? "text-right" : "text-left",
                   column.key === "actions" && "sticky right-0 z-30 bg-surface",
                   column.className,
@@ -407,10 +407,10 @@ function RowCells({ row, columns }: { row: UnifiedRow; columns: Array<Column<Uni
       {columns.map((column) => {
         const content = column.render(row);
         const shared = cx(
-          "border-b border-[var(--color-rule)] px-3.5 py-1.5 align-middle text-fg",
+          "px-2 py-2 align-middle text-fg last:rounded-r-xl first:rounded-l-xl",
           column.align === "right" && "text-right tnum",
           column.key === "actions" &&
-            "sticky right-0 z-10 bg-surface pl-2 pr-3 group-hover:bg-[var(--color-row-hover)]",
+            "sticky right-0 z-10 bg-surface pl-2 pr-1 group-hover:bg-[var(--color-row-hover)]",
           column.className,
         );
         if (column.key === "model") {
@@ -441,7 +441,7 @@ function ComboDetailTableRow({ row, span }: { row: ComboRow; span: number }) {
     <tr>
       <td
         colSpan={span}
-        className="border-b border-[var(--color-rule)] bg-surface-2 px-3.5 py-2.5"
+        className="rounded-xl bg-surface-2 px-4 py-3"
       >
         <ComboMemberList row={row} />
       </td>
@@ -469,7 +469,7 @@ const SortableRow = memo(function SortableRow({
         data-dragging={drag.isDragging || undefined}
         className={cx("group", drag.isDragging && "relative z-10 opacity-70")}
       >
-        <td className="border-b border-[var(--color-rule)] px-1 py-1.5 align-middle group-hover:bg-[var(--color-row-hover)]">
+        <td className="rounded-l-xl px-1 py-2 align-middle group-hover:bg-[var(--color-row-hover)]">
           <DragHandle label={`Reorder ${row.ref}`} drag={drag} />
         </td>
         <RowCells row={row} columns={columns} />
@@ -651,7 +651,7 @@ export const UnifiedCards = memo(function UnifiedCards({
       {rows.map((row) => (
         <li
           key={row.ref}
-          className="border-b border-[var(--color-rule)] px-3.5 py-2.5 last:border-b-0"
+          className="py-2.5"
         >
           <UnifiedCard row={row} actions={actions} controls={controls} onHide={onHide} />
         </li>
@@ -783,7 +783,7 @@ function CardComboMembers({ row }: { row: ComboRow }) {
   const open = useContext(UnifiedRowExpandedContext).has(row.ref);
   if (!open) return null;
   return (
-    <div className="mt-1 rounded-[var(--radius-input)] border border-line bg-surface-2 px-3 py-2">
+    <div className="mt-1 rounded-xl bg-surface-2 px-4 py-3">
       <ComboMemberList row={row} />
     </div>
   );
@@ -919,7 +919,6 @@ export function NameIdentity({
 
   const aggregate = row.kind === "combo" ? aggregateOf(row.combo) : null;
   const blocked = row.kind === "combo" ? comboBlocked(aggregate) : null;
-  const capSplit = row.kind === "combo" ? comboCapabilitySplit(aggregate) : null;
   const deprecatedCount = aggregate?.deprecated_members ?? 0;
 
   return (
@@ -929,7 +928,7 @@ export function NameIdentity({
         <RowPreview
           label={`Details for ${row.kind} ${row.name}`}
           trigger={
-            <span className="min-w-0 break-all font-mono text-small font-medium text-fg">
+            <span className="min-w-0 break-all font-mono text-body font-medium text-fg">
               {row.name}
             </span>
           }
@@ -948,7 +947,7 @@ export function NameIdentity({
           </Badge>
         ) : null}
       </div>
-      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-faint tnum">
+      <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-small text-muted tnum">
         <span className="min-w-0 break-all">{nameDetail(row)}</span>
         {row.kind === "alias" && target ? (
           <>
@@ -963,20 +962,6 @@ export function NameIdentity({
         {!inBoardSection && customGroupLabel ? (
           <Badge tone="neutral">{customGroupLabel}</Badge>
         ) : null}
-        {capSplit?.known && (capSplit.guaranteed.length > 0 || capSplit.someOnly.length > 0) ? (
-          <span className="flex flex-wrap items-center gap-1">
-            {capSplit.guaranteed.slice(0, 2).map((key) => (
-              <Badge key={`all-${key}`} tone="neutral" title={`All candidates support ${CAPABILITY_LABELS[key].title}`}>
-                {CAPABILITY_LABELS[key].chip}: all
-              </Badge>
-            ))}
-            {capSplit.someOnly.slice(0, 1).map((key) => (
-              <Badge key={`some-${key}`} tone="neutral" title={`Some candidates support ${CAPABILITY_LABELS[key].title}`}>
-                {CAPABILITY_LABELS[key].chip}: some
-              </Badge>
-            ))}
-          </span>
-        ) : null}
         {row.kind === "combo" ? (
           <button
             type="button"
@@ -984,7 +969,7 @@ export function NameIdentity({
             aria-controls={open ? membersId(row.ref) : undefined}
             aria-label={`${open ? "Hide" : "Show"} ${members} members for ${row.name}`}
             onClick={() => toggle(row.ref)}
-            className="inline-flex items-center gap-1 rounded-full border border-line bg-surface-2 px-2 py-px text-caption text-muted transition-colors hover:border-line-strong hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="inline-flex items-center gap-1 rounded-lg px-1 text-small text-accent-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             {open ? <CaretUp size={11} aria-hidden /> : <CaretDown size={11} aria-hidden />}
             {open ? "Hide members" : `Show ${members} member${members === 1 ? "" : "s"}`}

@@ -542,7 +542,7 @@ export function PresetControls({
   };
 
   return (
-    <div className="-mt-3 mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
+    <div className="mb-3 flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
       <div className="flex min-w-0 flex-wrap items-center gap-2">
         <span className="text-small text-muted">Preset</span>
 
@@ -554,7 +554,7 @@ export function PresetControls({
               aria-label="Preset being edited"
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
-              className="inline-flex h-8 max-w-[220px] items-center gap-1.5 rounded-full border border-line bg-surface px-3 text-small font-medium text-fg transition-colors hover:border-[var(--color-line-strong)] hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-xl bg-surface-2 px-3.5 text-small font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <span className="truncate">{currentLabel}</span>
               <CaretDown size={11} className="shrink-0 text-muted" aria-hidden />
@@ -1003,7 +1003,7 @@ export function AddMenu({
           type="button"
           aria-label="Add a model, alias or combo"
           aria-haspopup="menu"
-          className="inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-full border border-transparent bg-accent px-3.5 text-body font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+          className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-accent px-4 text-body font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           <Plus size={14} weight="bold" aria-hidden />
           Add

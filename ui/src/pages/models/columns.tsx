@@ -1,9 +1,8 @@
-import { useMemo } from "react";
 import { Link } from "react-router-dom";
 import { Badge, CopyIconButton, cx } from "../../components/ui";
+import { ProviderLogo } from "../../components/provider-icon";
 import { CapabilityChips } from "../../components/capability-chips";
 import { ProbeSummary } from "../../components/model-probe";
-import type { Column } from "../../components/table";
 import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
@@ -19,10 +18,7 @@ import {
   FreeBadge,
   ModelMetaLine,
   ModelPreviewBody,
-  PROVIDER_LINK,
-  RowMenu,
   RowPreview,
-  TestButton,
   TestOutcomeInline,
   useBoardSection,
 } from "./rows";
@@ -91,9 +87,9 @@ export function ModelIdentityCell({
             to="/providers"
             aria-label={`View ${providerDisplay} on Providers`}
             title={`${providerDisplay} · ${providerCode}`}
-            className={PROVIDER_LINK}
+            className="mr-1 shrink-0 rounded-lg"
           >
-            {providerCode}
+            <ProviderLogo provider={m.provider} size={26} />
           </Link>
         ) : null}
         <RowPreview
@@ -101,7 +97,7 @@ export function ModelIdentityCell({
           trigger={
             <span
               className={cx(
-                "min-w-0 break-all font-mono text-small font-medium",
+                "min-w-0 break-all font-mono text-body font-medium",
                 m.enabled ? "text-fg" : "text-faint",
               )}
             >
@@ -142,11 +138,6 @@ export function ModelIdentityCell({
         {isFree(m.cost) ? <FreeBadge linked={isAdmin} /> : null}
       </div>
       <ModelMetaLine model={m}>
-        {reference !== m.ref ? (
-          <span className="min-w-0 break-all font-mono text-caption text-faint">
-            {reference}
-          </span>
-        ) : null}
         {!inBoardSection && customGroupLabel ? (
           <Badge tone="neutral">{customGroupLabel}</Badge>
         ) : null}
@@ -156,105 +147,4 @@ export function ModelIdentityCell({
       </ModelMetaLine>
     </div>
   );
-}
-
-export function useModelColumns({
-  isAdmin,
-  testTarget,
-  testResults,
-  toggleTarget,
-  removeTarget,
-  onTest,
-  onToggle,
-  onEdit,
-  onDelete,
-  onProbe,
-  probes,
-  hide,
-  hideFor,
-  onMoveTop,
-  onMoveBottom,
-  canMoveTop,
-  canMoveBottom,
-  groups,
-  groupOf,
-  onMoveGroup,
-}: ModelColumnsOptions): Array<Column<Model>> {
-  return useMemo<Array<Column<Model>>>(() => {
-    const movable = isAdmin && groups ? groups : undefined;
-    const list: Array<Column<Model>> = [
-      {
-        key: "model",
-        title: "Model",
-        wrap: true,
-        render: (m) => (
-          <ModelIdentityCell
-            model={m}
-            isAdmin={isAdmin}
-            groups={groups}
-            groupId={groupOf?.(m.ref)}
-            outcome={testResults?.get(m.ref)}
-            probe={probes?.get(m.ref) ?? null}
-          />
-        ),
-      },
-      {
-        key: "actions",
-        title: "Actions",
-        srOnlyTitle: true,
-        align: "right",
-        width: "5.25rem",
-        render: (m) => (
-          <div className="flex items-center justify-end gap-0.5">
-            <TestButton
-              model={m}
-              pending={testTarget === m.ref}
-              onTest={() => onTest(m)}
-            />
-            <RowMenu
-              model={m}
-              pendingDelete={removeTarget === m.ref}
-              pendingToggle={toggleTarget === m.id}
-              onEdit={() => onEdit(m)}
-              onDelete={() => onDelete(m)}
-              onProbe={onProbe ? () => onProbe(m) : undefined}
-              onToggle={() => onToggle(m)}
-              onHide={hide && (!hideFor || hideFor(m.ref)) ? () => hide(m.ref) : undefined}
-              onMoveTop={onMoveTop ? () => onMoveTop(m.ref) : undefined}
-              onMoveBottom={onMoveBottom ? () => onMoveBottom(m.ref) : undefined}
-              canMoveTop={canMoveTop ? canMoveTop(m.ref) : undefined}
-              canMoveBottom={canMoveBottom ? canMoveBottom(m.ref) : undefined}
-              groups={movable}
-              currentGroup={groupOf?.(m.ref)}
-              onMoveGroup={
-                onMoveGroup && movable ? (next: string | null) => onMoveGroup(m.ref, next) : undefined
-              }
-            />
-          </div>
-        ),
-      },
-    ];
-    return isAdmin ? list : list.filter((column) => column.key !== "actions");
-  }, [
-    isAdmin,
-    testTarget,
-    testResults,
-    toggleTarget,
-    removeTarget,
-    onTest,
-    onToggle,
-    onEdit,
-    onDelete,
-    onProbe,
-    probes,
-    hide,
-    hideFor,
-    onMoveTop,
-    onMoveBottom,
-    canMoveTop,
-    canMoveBottom,
-    groups,
-    groupOf,
-    onMoveGroup,
-  ]);
 }

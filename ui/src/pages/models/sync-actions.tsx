@@ -107,27 +107,19 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
   };
 
   return (
-    <div className="flex flex-wrap items-center gap-1.5">
+    <div className="contents">
       {pill ? (
         <span
-          className="inline-flex items-center gap-1.5 rounded-full border border-bgw-border bg-bgw-elevated px-2.5 py-1 font-mono text-caption tabular-nums text-bgw-muted"
+          className="mr-1.5 inline-flex items-center gap-2 text-small text-muted max-sm:w-full"
           title="Background refresh runs models.dev metadata and every listable provider's model list"
           aria-live="polite"
         >
-          <span
-            aria-hidden
-            className={cx(
-              "h-1.5 w-1.5 rounded-full",
-              busy ? "animate-pulse bg-bgw-primary" : "bg-emerald-500",
-            )}
-          />
           {pill}
         </span>
       ) : null}
 
       <Button
         variant="secondary"
-        size="sm"
         loading={sync.isPending}
         pendingLabel="Syncing…"
         onClick={() => sync.mutate()}
@@ -135,7 +127,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
         title="Rebuild model metadata from models.dev"
       >
         <ArrowsClockwise size={14} aria-hidden />
-        Sync metadata
+        Sync
       </Button>
 
       <div className="relative" ref={menu}>
@@ -144,10 +136,10 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
-          className="inline-flex h-7 items-center gap-1.5 rounded-[var(--comp-button-radius)] border border-bgw-border bg-bgw-elevated px-2.5 text-label-md font-medium text-fg transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          className="inline-flex h-10 items-center gap-2 rounded-xl bg-surface-2 px-4 text-body font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
         >
           <CloudArrowDown size={14} aria-hidden />
-          Fetch from provider
+          Fetch models
           <CaretDown
             size={11}
             aria-hidden
@@ -159,7 +151,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
           <div
             role="menu"
             aria-label="Fetch models from a provider"
-            className="absolute right-0 top-full z-30 mt-1 w-72 overflow-hidden rounded-xl border border-bgw-border bg-bgw-surface shadow-[var(--shadow-popover)]"
+            className="absolute right-0 top-full z-30 mt-1 w-72 overflow-hidden rounded-xl bg-surface shadow-[var(--shadow-popover)]"
           >
             <button
               type="button"
@@ -181,13 +173,11 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                   className="h-3 w-3 animate-spin rounded-full border-2 border-current border-t-transparent"
                 />
               ) : (
-                <span className="font-mono text-caption font-normal tabular-nums text-bgw-muted">
+                <span className="text-caption font-normal tabular-nums text-bgw-muted">
                   {targets.length}
                 </span>
               )}
             </button>
-
-            <div className="border-t border-bgw-border" />
 
             <p className="px-3 pb-1 pt-2 text-caption font-semibold text-bgw-muted">
               Connected providers
@@ -216,7 +206,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
                           className="h-3 w-3 shrink-0 animate-spin rounded-full border-2 border-current border-t-transparent"
                         />
                       ) : (
-                        <span className="shrink-0 font-mono text-caption tabular-nums text-bgw-muted">
+                        <span className="shrink-0 text-caption tabular-nums text-bgw-muted">
                           fetch
                         </span>
                       )}

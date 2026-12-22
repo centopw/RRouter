@@ -2,98 +2,91 @@ import { QueryContent } from "../components/query-content";
 import { useCallback, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
-import {
-  KeyIcon,
-  MagnifyingGlassIcon,
-  PlusIcon,
-  TrashIcon,
-  ArrowUpRightIcon,
-} from "@phosphor-icons/react";
-import { Button, ConfirmDialog } from "../components/ui";
+import { CaretDownIcon, CheckIcon, CopyIcon, KeyIcon, TrashIcon } from "@phosphor-icons/react";
+import { SplitBar } from "../components/charts";
+import { GatewayLines } from "../components/gateway-lines";
+import { HERO_PRIMARY, HERO_SECONDARY, HeroTile, StatTile, Tile, TileGrid } from "../components/molecules/Tile";
+import { Button, ConfirmDialog, IconButton, PageHeader, SearchField, Segmented, cx } from "../components/ui";
 import { useCopy } from "../components/atoms/useCopy";
 import { CreateKeyModal } from "../components/create-key-modal";
 import { qk, useKeys, useSystem, useTeams } from "../lib/queries";
 import { useUrlFilterState } from "../lib/url-state";
 import { api, type KeyResult } from "../lib/api";
-import { when } from "../lib/format";
+import { ago, when } from "../lib/format";
+import { swapView } from "../lib/view-transition";
 import { KeySettingsDrawer, PlaygroundKeyModal } from "./keys/key-settings-drawer";
-import { SpendCell, LimitsCell, createdDay, modelScopeLabel, rowSummary, statusOf } from "./keys/spend-cell";
-
-function CopyPill({ label, value }: { label: string; value: string }) {
-  const [copied, copy] = useCopy();
-  const done = copied === value;
-  return (
-    <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-      <div className="min-w-0">
-        <div className="text-caption font-medium text-bgw-muted">{label}</div>
-        <div className="mt-0.5 truncate font-mono text-caption text-bgw-ink" title={value}>
-          {value}
-        </div>
-      </div>
-      <button
-        type="button"
-        onClick={() => copy(value)}
-        aria-label={done ? `Copied ${label}` : `Copy ${label}`}
-        title={done ? "Copied" : `Copy ${label}`}
-        className="shrink-0 rounded-lg p-1.5 text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink"
-      >
-        {done ? (
-          <span className="text-caption font-semibold text-bgw-sage">Copied</span>
-        ) : (
-          <svg width="14" height="14" viewBox="0 0 256 256" aria-hidden="true" fill="currentColor">
-            <path d="M216,32H88a8,8,0,0,0-8,8V80H40a8,8,0,0,0-8,8V216a8,8,0,0,0,8,8H168a8,8,0,0,0,8-8V176h40a8,8,0,0,0,8-8V40A8,8,0,0,0,216,32ZM160,208H48V96H160Zm48-48H176V88a8,8,0,0,0-8-8H96V48H208Z" />
-          </svg>
-        )}
-      </button>
-      <span role="status" aria-live="polite" className="sr-only">
-        {done ? "Copied to clipboard" : ""}
-      </span>
-    </div>
-  );
-}
-
-function StatusPill({ row }: { row: KeyResult }) {
-  const { label } = statusOf(row);
-  if (label === "active") {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-sage-soft px-2 py-0.5 font-mono text-caption text-bgw-sage">
-        <span className="h-1.5 w-1.5 rounded-full bg-bgw-sage" />
-        active
-      </span>
-    );
-  }
-  if (label === "expired") {
-    return (
-      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-amber-soft px-2 py-0.5 font-mono text-caption text-bgw-amber">
-        <span className="h-1.5 w-1.5 rounded-full bg-bgw-amber" />
-        expired
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-bgw-subtle px-2 py-0.5 font-mono text-caption text-bgw-muted">
-      <span className="h-1.5 w-1.5 rounded-full bg-bgw-strong" />
-      disabled
-    </span>
-  );
-}
-
-function Chip({ children, title }: { children: string; title?: string }) {
-  return (
-    <span
-      title={title}
-      className="inline-flex min-w-0 max-w-full truncate rounded-md border border-bgw-border bg-bgw-elevated px-1.5 py-0.5 text-caption font-mono text-bgw-muted"
-    >
-      {children}
-    </span>
-  );
-}
+import { KeyCell, LimitsCell, SpendCell, modelScopeLabel, statusOf } from "./keys/spend-cell";
 
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "active", label: "Active" },
-  { id: "disabled", label: "Disabled" },
+  { id: "disabled", label: "Off" },
 ] as const;
+
+type StatusFilter = (typeof FILTERS)[number]["id"];
+
+const WEEK_S = 7 * 86_400;
+const PAGE = 15;
+const COLUMNS = "lg:grid-cols-[minmax(0,2fr)_100px_minmax(0,1.3fr)_150px_84px]";
+const AVATARS = ["bg-tile-violet", "bg-tile-cyan", "bg-tile-amber", "bg-tile-mint", "bg-tile-blue", "bg-tile-coral"];
+
+function avatarTone(name: string): string {
+  return AVATARS[[...name].reduce((sum, char) => sum + char.charCodeAt(0), 0) % AVATARS.length]!;
+}
+
+function KeyRow({ row, team, onOpen, onReveal, onDelete }: {
+  row: KeyResult;
+  team: string | null;
+  onOpen: () => void;
+  onReveal: () => void;
+  onDelete: () => void;
+}) {
+  const label = row.name ?? row.id.slice(0, 8);
+  const status = statusOf(row).label;
+  return (
+    <li
+      onClick={onOpen}
+      className={cx(
+        "-mx-2 grid cursor-pointer grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 gap-y-1 rounded-xl px-2 py-2.5 transition-colors hover:bg-row-hover",
+        COLUMNS,
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-3">
+        <span aria-hidden className={cx("grid size-[38px] shrink-0 place-items-center rounded-xl text-body font-bold text-tile-ink", avatarTone(label))}>
+          {label.slice(0, 1).toUpperCase()}
+        </span>
+        <KeyCell row={row} team={team} status={status === "active" ? null : status} />
+      </div>
+      <span className="hidden text-small text-muted lg:block" title={row.last_used_at ? when(row.last_used_at) : undefined}>
+        {row.last_used_at ? ago(row.last_used_at) : "Never"}
+      </span>
+      <div className="hidden min-w-0 lg:block"><LimitsCell row={row} /></div>
+      <SpendCell row={row} />
+      <span className="hidden items-center justify-end lg:flex" onClick={(event) => event.stopPropagation()}>
+        {row.kind === "playground" ? (
+          <IconButton label="Show the playground key" onClick={onReveal}>
+            <KeyIcon size={16} aria-hidden />
+          </IconButton>
+        ) : null}
+        <IconButton label={`Delete key ${label}`} onClick={onDelete}>
+          <TrashIcon size={16} aria-hidden />
+        </IconButton>
+      </span>
+    </li>
+  );
+}
+
+function CopyAddress({ value }: { value: string }) {
+  const [copied, copy] = useCopy();
+  const done = copied === value;
+  return (
+    <button type="button" onClick={() => copy(value)} aria-label={`Copy ${value}`} className={cx(HERO_SECONDARY, "min-w-0 max-w-full")}>
+      {done ? <CheckIcon size={16} weight="bold" aria-hidden /> : <CopyIcon size={16} aria-hidden />}
+      <span className="truncate">{value.replace(/^https?:\/\//, "")}</span>
+      <span role="status" className="sr-only">{done ? "Copied to clipboard" : ""}</span>
+    </button>
+  );
+}
 
 export default function Keys() {
   const keys = useKeys();
@@ -116,9 +109,8 @@ export default function Keys() {
       defaults: { q: "" },
       searchKey: "q",
     });
-  const [statusFilter, setStatusFilter] = useState<"all" | "active" | "disabled">("all");
+  const [statusFilter, setStatusFilter] = useState<StatusFilter>("all");
 
-  const origin = window.location.origin;
   const allRows = useMemo(() => keys.data ?? [], [keys.data]);
   const visibleRows = useMemo(() => {
     const needle = appliedSearch.trim().toLowerCase();
@@ -141,9 +133,27 @@ export default function Keys() {
     });
   }, [allRows, appliedSearch, statusFilter, teamName]);
 
-  const configured = allRows.filter((row) => row.kind !== "playground").length;
-  const activeCount = allRows.filter((row) => statusOf(row).label === "active").length;
+  const now = Date.now() / 1000;
+  const ownKeys = allRows.filter((row) => row.kind !== "playground");
+  const usedThisWeek = (row: KeyResult) => (row.last_used_at ?? 0) > now - WEEK_S;
+  const busy = ownKeys.filter(usedThisWeek).length;
+  const unused = ownKeys.filter((row) => !row.last_used_at).length;
+  const withBudget = ownKeys.filter((row) => row.budget_micros > 0).length;
   const filtering = query.trim().length > 0 || statusFilter !== "all";
+  const ordered = [...visibleRows].sort((a, b) => (b.last_used_at ?? 0) - (a.last_used_at ?? 0));
+  const main = filtering ? ordered : ordered.filter(usedThisWeek);
+  const quiet = filtering ? [] : ordered.filter((row) => !usedThisWeek(row));
+  const [limit, setLimit] = useState(PAGE);
+  const renderRow = (row: KeyResult) => (
+    <KeyRow
+      key={row.id}
+      row={row}
+      team={teamName(row.team_id)}
+      onOpen={() => setEditing(row)}
+      onReveal={() => setRevealing(true)}
+      onDelete={() => setDeleting(row)}
+    />
+  );
   const clearFilters = () => {
     resetFilters(["q"], true);
     setStatusFilter("all");
@@ -158,25 +168,6 @@ export default function Keys() {
       void client.invalidateQueries({ queryKey: qk.system });
     },
   });
-
-  const emptyState = (
-    <div className="flex flex-col items-center gap-2 px-5 py-10 text-center">
-      <span className="text-caption text-bgw-muted">
-        {query.trim()
-          ? `No keys match “${query.trim()}”.`
-          : statusFilter === "active"
-            ? "No active keys."
-            : statusFilter === "disabled"
-              ? "No disabled keys."
-              : "No keys yet. Create one above to require authentication on /v1."}
-      </span>
-      {filtering ? (
-        <Button variant="quiet" onClick={clearFilters}>
-          Clear filters
-        </Button>
-      ) : null}
-    </div>
-  );
 
   return (
     <>
@@ -206,226 +197,102 @@ export default function Keys() {
         }}
       />
 
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-bold tracking-tight text-bgw-ink">API keys</h1>
-            <p className="mt-0.5 text-caption text-bgw-muted">
-              Clients authenticate against <code className="font-mono">/v1</code>. Keys are stored
-              as SHA-256 hashes; the plaintext is shown once.
-            </p>
-          </div>
-          <Button variant="primary" onClick={() => setCreating(true)}>
-            <PlusIcon size={14} weight="bold" aria-hidden />
-            Create key
-          </Button>
-        </div>
+      <PageHeader
+        title="API keys"
+        actions={<Segmented options={FILTERS} value={statusFilter} onChange={(next) => swapView(() => setStatusFilter(next))} ariaLabel="Show keys" />}
+      />
 
-        <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-          <div className="flex flex-wrap items-start justify-between gap-2">
-            <div>
-              <h2 className="text-body font-bold text-bgw-ink">Connection details</h2>
-              <p className="mt-0.5 text-caption text-bgw-muted">
-                OpenAI-compatible clients use <code className="font-mono">/v1</code>; Anthropic
-                clients append <code className="font-mono">/v1/messages</code>.
-              </p>
-            </div>
-            <Link
-              to="/quickstart"
-              className="inline-flex shrink-0 items-center gap-1 text-caption font-semibold text-bgw-primary hover:underline"
-            >
-              Quick start
-              <ArrowUpRightIcon size={12} aria-hidden />
-            </Link>
-          </div>
-          <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-3">
-            <CopyPill label="OpenAI base URL" value={`${origin}/v1`} />
-            <CopyPill label="Anthropic base URL" value={origin} />
-            <CopyPill label="Authorization header" value="Authorization: Bearer sk-rr-…" />
-          </div>
-        </section>
+      <QueryContent query={keys} label="API keys">
+        <TileGrid>
+          <HeroTile
+            tone="mint"
+            title="Connect a client"
+            detail="Use this address with any key below. Anthropic clients leave out /v1."
+            art={<GatewayLines />}
+          >
+            <button type="button" onClick={() => setCreating(true)} className={HERO_PRIMARY}>Create key</button>
+            <CopyAddress value={`${window.location.origin}/v1`} />
+          </HeroTile>
+          <StatTile value={ownKeys.length} label={ownKeys.length === 1 ? "key" : "keys"}>
+            <SplitBar
+              parts={[
+                { label: "Used this week", value: busy, color: "var(--color-pos-fill)" },
+                { label: "Quiet", value: ownKeys.length - busy - unused, color: "var(--color-series-6)" },
+                { label: "Never used", value: unused, color: "var(--color-surface-3)" },
+              ]}
+            />
+          </StatTile>
+          <StatTile value={withBudget} label={withBudget === 1 ? "has a spend limit" : "have a spend limit"}>
+            <SplitBar
+              parts={[
+                { label: "Limited", value: withBudget, color: "var(--color-series-1)" },
+                { label: "No limit", value: ownKeys.length - withBudget, color: "var(--color-surface-3)" },
+              ]}
+            />
+          </StatTile>
 
-        <QueryContent query={keys} label="API keys">
-          <section className="rounded-2xl border border-bgw-border bg-bgw-surface">
-            <div className="flex flex-wrap items-start justify-between gap-3 border-b border-bgw-border px-5 py-3.5">
-              <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-body font-bold text-bgw-ink">Keys</h2>
-                  <span className="rounded-md bg-bgw-subtle px-1.5 py-0.5 font-mono text-caption tabular-nums text-bgw-muted">
-                    {filtering ? `${visibleRows.length}/${allRows.length}` : allRows.length}
-                  </span>
+          <Tile
+            title={filtering ? "Matching keys" : "Used this week"}
+            aside={<SearchField value={query} onChange={setQuery} label="Search keys" placeholder="Find a key" className="w-[220px]" />}
+          >
+            {main.length > 0 ? (
+              <>
+                <div className={cx("hidden gap-x-4 pb-1 text-small text-muted lg:grid", COLUMNS)}>
+                  <span>Key</span>
+                  <span>Last used</span>
+                  <span>Limits</span>
+                  <span className="text-right">Spent</span>
                 </div>
-                <div className="mt-0.5 text-caption text-bgw-muted">
-                  {activeCount} active · {configured} operator {configured === 1 ? "key" : "keys"}
-                </div>
-              </div>
-
-              <div className="flex flex-wrap items-center gap-2">
-                <div className="relative">
-                  <MagnifyingGlassIcon
-                    size={13}
-                    aria-hidden
-                    className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-bgw-muted"
-                  />
-                  <input
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Search keys…"
-                    aria-label="Search keys"
-                    className="h-7 w-44 rounded-lg border border-bgw-border bg-bgw-elevated pl-7 pr-2.5 text-caption text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
-                  />
-                </div>
-                <div className="inline-flex items-center gap-0.5 rounded-lg border border-bgw-border bg-bgw-subtle p-1 text-caption font-medium">
-                  {FILTERS.map((filter) => {
-                    const on = statusFilter === filter.id;
-                    return (
-                      <button
-                        key={filter.id}
-                        type="button"
-                        aria-pressed={on}
-                        onClick={() => setStatusFilter(filter.id)}
-                        className={
-                          on
-                            ? "rounded bg-bgw-surface px-2.5 py-0.5 font-semibold text-bgw-ink"
-                            : "rounded px-2.5 py-0.5 text-bgw-muted hover:text-bgw-ink"
-                        }
-                      >
-                        {filter.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {visibleRows.length === 0 ? (
-              emptyState
+                <ul>{main.slice(0, limit).map(renderRow)}</ul>
+                {main.length > limit ? (
+                  <Button variant="quiet" onClick={() => setLimit(limit + PAGE)} className="mt-2 self-start">
+                    Show {Math.min(PAGE, main.length - limit)} more
+                  </Button>
+                ) : null}
+              </>
             ) : (
-              <div className="divide-y divide-bgw-border">
-                {visibleRows.map((row) => {
-                  const label = row.name ?? row.id.slice(0, 8);
-                  const team = teamName(row.team_id);
-                  return (
-                    <div
-                      key={row.id}
-                      title={rowSummary(row, team)}
-                      onClick={() => setEditing(row)}
-                      className="flex cursor-pointer flex-wrap items-center gap-x-5 gap-y-2.5 px-5 py-3.5 transition-colors hover:bg-bgw-elevated"
-                    >
-                      <div className="min-w-0 flex-1 basis-[13rem]">
-                        <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setEditing(row);
-                            }}
-                            aria-label={`Open settings for ${label}`}
-                            className="min-w-0 truncate rounded-sm text-left text-body font-bold text-bgw-ink underline-offset-2 hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-                          >
-                            {row.name ?? (
-                              <span className="font-normal text-bgw-muted">unnamed</span>
-                            )}
-                          </button>
-                          {team ? <Chip title={`team ${team}`}>{team}</Chip> : null}
-                          {row.kind === "playground" ? (
-                            <Chip title="issued by the gateway; /v1 accepts it only from the playground">
-                              playground
-                            </Chip>
-                          ) : null}
-                          {row.scope === "admin" ? (
-                            <Chip title="manages the gateway; cannot call /v1 or spend tokens">
-                              admin
-                            </Chip>
-                          ) : null}
-                        </div>
-                        <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-1.5 font-mono text-caption text-bgw-muted">
-                          <span title={`key id ${row.id}`}>{row.id.slice(0, 8)}••••</span>
-                          <span aria-hidden>·</span>
-                          <span className="tnum" title={`created ${when(row.created_at)}`}>
-                            {createdDay(row.created_at)}
-                          </span>
-                          <span aria-hidden>·</span>
-                          <span className="min-w-0 truncate">{modelScopeLabel(row)}</span>
-                        </div>
-                      </div>
-
-                      <StatusPill row={row} />
-
-                      <div className="hidden min-w-0 max-w-[15rem] md:block">
-                        <LimitsCell row={row} />
-                      </div>
-
-                      <div className="shrink-0">
-                        <SpendCell row={row} />
-                      </div>
-
-                      <div className="hidden w-[92px] shrink-0 text-right font-mono text-caption tabular-nums text-bgw-muted sm:block">
-                        {row.last_used_at ? when(row.last_used_at) : "never"}
-                      </div>
-
-                      <span className="flex shrink-0 items-center gap-0.5">
-                        {row.kind === "playground" ? (
-                          <button
-                            type="button"
-                            title="Show the playground key"
-                            aria-label="Show the playground key"
-                            onClick={(event) => {
-                              event.stopPropagation();
-                              setRevealing(true);
-                            }}
-                            className="rounded p-1 text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink"
-                          >
-                            <KeyIcon size={15} aria-hidden />
-                          </button>
-                        ) : null}
-                        <button
-                          type="button"
-                          title={`Delete key ${label}`}
-                          aria-label={`Delete key ${label}`}
-                          onClick={(event) => {
-                            event.stopPropagation();
-                            setDeleting(row);
-                          }}
-                          className="rounded p-1 text-bgw-muted hover:bg-[var(--color-neg-tint)] hover:text-neg"
-                        >
-                          <TrashIcon size={15} aria-hidden />
-                        </button>
-                      </span>
-                    </div>
-                  );
-                })}
+              <div className="flex flex-col items-center gap-3 py-10 text-center text-body text-muted">
+                <p>
+                  {allRows.length === 0
+                    ? "No keys yet. Create one to let a client in."
+                    : filtering
+                      ? "No key matches."
+                      : "No key was used in the last 7 days."}
+                </p>
+                {filtering ? <Button variant="secondary" onClick={clearFilters}>Show all keys</Button> : null}
               </div>
             )}
 
-            <div className="flex flex-wrap items-center gap-2 border-t border-bgw-border px-5 py-3 text-caption text-bgw-muted">
-              <span className="ml-auto flex flex-wrap items-center gap-1.5">
-                {system.isPending ? (
-                  <span role="status">checking enforcement…</span>
-                ) : system.isError ? (
-                  <>
-                    enforcement unknown ·{" "}
-                    <code className="font-mono">RROUTER_REQUIRE_API_KEY</code> was not reported
-                    <Button variant="quiet" size="sm" onClick={() => void system.refetch()}>
-                      Retry
-                    </Button>
-                  </>
-                ) : system.data?.require_api_key ? (
-                  <>
-                    clients must present a key ·{" "}
-                    <code className="font-mono">RROUTER_REQUIRE_API_KEY=true</code>
-                  </>
-                ) : (
-                  <>
-                    enforcement is off ·{" "}
-                    <code className="font-mono">RROUTER_REQUIRE_API_KEY=false</code>
-                  </>
-                )}
-              </span>
-            </div>
-          </section>
-        </QueryContent>
-      </div>
+            {quiet.length > 0 ? (
+              <details className="group mt-2" open={main.length === 0}>
+                <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 text-body font-semibold [&::-webkit-details-marker]:hidden">
+                  {quiet.length} quiet key{quiet.length === 1 ? "" : "s"}
+                  <span className="text-small font-normal text-muted">not used in 7 days</span>
+                  <CaretDownIcon size={14} aria-hidden className="text-muted transition-transform duration-300 group-open:rotate-180" />
+                </summary>
+                <ul>{quiet.map(renderRow)}</ul>
+              </details>
+            ) : null}
+
+            <p className="mt-3 text-small text-muted">
+              {system.isPending ? (
+                "Checking whether clients must present a key…"
+              ) : system.isError ? (
+                <>
+                  Could not check whether clients must present a key.{" "}
+                  <button type="button" onClick={() => void system.refetch()} className="text-accent-text">Try again</button>
+                </>
+              ) : system.data?.require_api_key ? (
+                <>Clients must present a key. The full key is shown once, when you create it. <Link to="/quickstart" viewTransition className="text-accent-text">Quick start</Link></>
+              ) : (
+                <span className="text-warn">
+                  Clients can connect without a key. Set <code className="font-mono">RROUTER_REQUIRE_API_KEY=true</code> to require one.
+                </span>
+              )}
+            </p>
+          </Tile>
+        </TileGrid>
+      </QueryContent>
 
       {creating ? (
         <CreateKeyModal

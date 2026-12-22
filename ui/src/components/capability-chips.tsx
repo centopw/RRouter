@@ -36,7 +36,7 @@ export function CapabilityChips({
   subject?: string;
 }) {
   const on = CAPABILITY_KEYS.filter((key) => capabilities?.[key] === true);
-  if (on.length === 0) return <span className="text-faint">—</span>;
+  if (on.length === 0) return null;
   const shown = on.slice(0, max);
   const rest = on.slice(max);
   const who = subject ? ` for ${subject}` : "";
@@ -54,7 +54,7 @@ export function CapabilityChips({
               type="button"
               aria-label={`Show ${rest.length} more ${rest.length === 1 ? "capability" : "capabilities"}${who}`}
               aria-haspopup="dialog"
-              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-full border border-line bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
             >
               +{rest.length}
             </button>

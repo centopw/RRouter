@@ -1,9 +1,9 @@
 import { useState } from "react";
 import * as Popover from "@radix-ui/react-popover";
-import { CaretDown, Check, MagnifyingGlass, SlidersHorizontal } from "@phosphor-icons/react";
+import { CaretDown, Check, SlidersHorizontal } from "@phosphor-icons/react";
 import { Link } from "react-router-dom";
 import { Checkbox } from "../../components/atoms";
-import { Button, Field, FilterChip, Input, Modal, Select, cx } from "../../components/ui";
+import { Button, Field, FilterChip, Modal, SearchField, Select, cx } from "../../components/ui";
 import {
   ALL,
   STATUSES,
@@ -24,13 +24,13 @@ export const KIND_LABELS: Record<KindKey, string> = {
 };
 
 const PILL_TRIGGER_BASE =
-  "inline-flex h-8 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full border px-3 text-small transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-small transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 const PILL_TRIGGER_REST =
-  "border-line bg-surface-2 text-muted hover:border-[var(--color-line-strong)] hover:text-fg";
+  "bg-surface-2 text-muted hover:text-fg";
 
 const PILL_TRIGGER_ACTIVE =
-  "border-[var(--color-line-strong)] bg-surface text-fg hover:border-[var(--color-fg)]/40";
+  "bg-surface-3 text-fg";
 
 export function ModelFilters({
   query,
@@ -48,6 +48,10 @@ export function ModelFilters({
   onFree,
   freeCount,
   showFreeModeLink,
+  reasoning,
+  onReasoning,
+  long,
+  onLong,
   custom,
   onCustom,
   outside,
@@ -71,6 +75,10 @@ export function ModelFilters({
   onFree: () => void;
   freeCount: number;
   showFreeModeLink: boolean;
+  reasoning: boolean;
+  onReasoning: () => void;
+  long: boolean;
+  onLong: () => void;
   custom: boolean;
   onCustom: () => void;
   outside: number;
@@ -87,6 +95,8 @@ export function ModelFilters({
     statuses,
     statusAware: showStatus,
     free,
+    reasoning,
+    long,
     custom,
   });
 
@@ -106,24 +116,23 @@ export function ModelFilters({
     onStatus(next);
   };
 
+  const traitChips = (
+    <>
+      <FilterChip on={free} onClick={onFree} ariaLabel="Only free ($0) models, aliases and combos">
+        Free
+        {freeCount > 0 ? <span className="opacity-70 tnum">{freeCount.toLocaleString()}</span> : null}
+      </FilterChip>
+      <FilterChip on={reasoning} onClick={onReasoning} ariaLabel="Only reasoning models">Reasoning</FilterChip>
+      <FilterChip on={long} onClick={onLong} ariaLabel="Only models with 200K context or more">200K+ context</FilterChip>
+      <FilterChip on={custom} onClick={onCustom} ariaLabel="Only custom model rows">Custom</FilterChip>
+    </>
+  );
+
   return (
     <>
       {phone ? (
-        <div className="flex items-center gap-2 border-b border-line px-3.5 py-2.5">
-          <div className="relative min-w-0 flex-1">
-            <MagnifyingGlass
-              size={14}
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint"
-            />
-            <Input
-              value={query}
-              onChange={onQuery}
-              placeholder="Search models, aliases, combos…"
-              ariaLabel="Search rows"
-              className="pl-8"
-            />
-          </div>
+        <div className="mb-3 flex items-center gap-2">
+          <SearchField value={query} onChange={onQuery} label="Search rows" placeholder="Find a model" className="flex-1" />
           <button
             type="button"
             onClick={() => setSheetOpen(true)}
@@ -133,7 +142,7 @@ export function ModelFilters({
             className={cx(
               PILL_TRIGGER_BASE,
               activeCount > 0
-                ? "border-accent bg-accent font-medium text-[var(--color-accent-ink)]"
+                ? "bg-surface-3 font-medium text-fg"
                 : PILL_TRIGGER_REST,
             )}
           >
@@ -143,21 +152,8 @@ export function ModelFilters({
           </button>
         </div>
       ) : (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line px-4 py-2.5">
-          <div className="relative w-[260px] max-w-full shrink-0">
-            <MagnifyingGlass
-              size={14}
-              aria-hidden
-              className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-faint"
-            />
-            <Input
-              value={query}
-              onChange={onQuery}
-              placeholder="Search models, aliases, combos…"
-              ariaLabel="Search rows"
-              className="pl-8"
-            />
-          </div>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <SearchField value={query} onChange={onQuery} label="Search rows" placeholder="Find a model" className="w-[260px]" />
 
           <PillMenu
             label="Provider"
@@ -192,16 +188,7 @@ export function ModelFilters({
             />
           ) : null}
 
-          <FilterChip on={free} onClick={onFree} ariaLabel="Only free ($0) models, aliases and combos">
-            <span>Free</span>
-            {freeCount > 0 ? (
-              <span className="text-caption opacity-80 tnum">{freeCount.toLocaleString()}</span>
-            ) : null}
-          </FilterChip>
-
-          <FilterChip on={custom} onClick={onCustom} ariaLabel="Only custom model rows">
-            Custom
-          </FilterChip>
+          {traitChips}
 
           {canClear ? (
             <div className="ml-auto flex items-center pl-2">
@@ -214,7 +201,7 @@ export function ModelFilters({
       )}
 
       {free && showFreeModeLink ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line bg-surface-2 px-4 py-1.5 text-caption text-muted">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 text-small text-muted">
           <span>
             Showing models with a $0 catalog price. Find more free endpoints or enable automatic
             fallback when paid quota runs out in{" "}
@@ -226,7 +213,7 @@ export function ModelFilters({
       ) : null}
 
       {outside > 0 ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-line bg-surface-2 px-4 py-1.5 text-caption text-muted">
+        <div className="flex flex-wrap items-center gap-2 pb-3 text-small text-muted">
           <span className="tnum">
             {outside.toLocaleString()} match{outside === 1 ? "" : "es"} outside{" "}
             {statusSelectionLabel(statuses)}
@@ -332,19 +319,7 @@ export function ModelFilters({
             <div className="flex flex-col gap-2">
               <span className="text-small font-medium text-fg">Attributes</span>
               <div className="flex flex-wrap items-center gap-2">
-                <FilterChip
-                  on={free}
-                  onClick={onFree}
-                  ariaLabel="Only free ($0) models, aliases and combos"
-                >
-                  <span>Free</span>
-                  {freeCount > 0 ? (
-                    <span className="text-caption opacity-80 tnum">{freeCount.toLocaleString()}</span>
-                  ) : null}
-                </FilterChip>
-                <FilterChip on={custom} onClick={onCustom} ariaLabel="Only custom model rows">
-                  Custom
-                </FilterChip>
+                {traitChips}
               </div>
             </div>
           </div>

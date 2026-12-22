@@ -3,6 +3,8 @@ import type { DraftEntry } from "../../lib/layout-draft";
 import { compact } from "../../lib/format.ts";
 import { isFree, rangeText, type NumberRange } from "./price.ts";
 
+const LONG_CONTEXT = 200_000;
+
 export type RowStatus = "routed" | "hidden" | "disabled" | "unrouted" | "catalog";
 
 export type ModelRow = {
@@ -206,7 +208,7 @@ export function nameDetail(row: AliasRow | ComboRow): string {
   if (!aggregate) return count;
   const parts = [count];
   const ctx = qualifiedTokenRange(aggregate.context, "ctx");
-  parts.push(ctx ?? "ctx —");
+  if (ctx) parts.push(ctx);
   const price = comboPriceText(aggregate);
   if (price && price !== "Free") parts.push(price);
   return parts.join(" · ");
@@ -490,6 +492,14 @@ export function rowsFor({
     });
   }
   return rows;
+}
+
+export function matchesTraits(row: UnifiedRow, traits: { reasoning: boolean; long: boolean }): boolean {
+  if (!traits.reasoning && !traits.long) return true;
+  const model = row.kind === "model" ? row.model : null;
+  if (!model) return false;
+  if (traits.reasoning && !model.capabilities.reasoning && !model.reasoning) return false;
+  return !traits.long || (model.context ?? 0) >= LONG_CONTEXT;
 }
 
 export function matchesSearch(

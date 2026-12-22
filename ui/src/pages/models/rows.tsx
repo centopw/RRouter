@@ -17,7 +17,7 @@ import { HealthBadge, type HealthStatus } from "../../components/molecules/Healt
 import { CAPABILITY_KEYS, CAPABILITY_LABELS, CapabilityChips } from "../../components/capability-chips";
 import { compact, ms } from "../../lib/format";
 import { ProbeSummary } from "../../components/model-probe";
-import { canonicalRef } from "../../lib/model-ref";
+import { ProviderLogo } from "../../components/provider-icon";
 import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
@@ -27,12 +27,7 @@ import { providerCodeOf, providerDisplayOf, refWithCode, spellingsWithCode } fro
 import { groupDisplayName, type RowStatus, type RowStatusMeta } from "./unified-rows";
 
 export const PROVIDER_PILL =
-  "inline-flex shrink-0 items-center rounded-full border border-line bg-surface-2 px-2 py-px font-mono text-caption text-muted";
-
-export const PROVIDER_LINK = cx(
-  PROVIDER_PILL,
-  "transition-colors hover:border-line-strong hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text",
-);
+  "inline-flex shrink-0 items-center rounded-lg bg-surface-2 px-2 py-0.5 text-small text-muted";
 
 export type BoardSectionContextValue = {
   inBoardSection: boolean;
@@ -69,6 +64,9 @@ export function RowStatusPill({
   href?: string;
   ariaLabel?: string;
 }) {
+  if (meta.kind === "routed" || meta.kind === "available") {
+    return <span title={meta.title} className="shrink-0 text-small text-muted">{meta.kind === "routed" ? "Routed" : "Available"}</span>;
+  }
   const mapped = HEALTH_STATUS_FOR_ROW[meta.kind];
   const pill = (
     <HealthBadge
@@ -882,9 +880,9 @@ export function ModelCardBody({
               to="/providers"
               aria-label={`View ${providerDisplay} on Providers`}
               title={`${providerDisplay} · ${providerCode}`}
-              className={PROVIDER_LINK}
+              className="mr-1 shrink-0 rounded-lg"
             >
-              {providerCode}
+              <ProviderLogo provider={m.provider} size={26} />
             </Link>
           ) : null}
           <RowPreview
@@ -946,10 +944,7 @@ export function ModelCardBody({
       {m.display && m.display !== m.id ? (
         <p className="truncate text-caption text-faint">{m.display}</p>
       ) : null}
-      {reference !== m.ref ? (
-        <p className="break-all font-mono text-caption text-faint">{reference}</p>
-      ) : null}
-      <ModelMetaLine model={m} compactLayout />
+      <ModelMetaLine model={m} />
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <div className="flex min-w-0 flex-wrap items-center gap-1">
           {isFree(m.cost) ? <FreeBadge linked={isAdmin} /> : null}
@@ -983,14 +978,6 @@ export function ModelCardBody({
       </div>
     </div>
   );
-}
-
-export function groupProviderRef(
-  model: Model,
-  groupId: string | undefined,
-  groups: Array<DraftGroup & { implicit?: boolean }> | undefined,
-): string {
-  return canonicalRef(model, groups, groupId);
 }
 
 export function EmptyRegistry({
@@ -1087,32 +1074,14 @@ export function FreeBadge({ linked }: { linked: boolean }) {
   );
 }
 
-export function ModelMetaLine({
-  model,
-  children,
-  compactLayout = false,
-}: {
-  model: Model;
-  children?: ReactNode;
-  compactLayout?: boolean;
-}) {
-  const cache = compactLayout ? null : cacheText(model.cost);
+export function ModelMetaLine({ model, children }: { model: Model; children?: ReactNode }) {
+  const facts = [
+    model.context ? `${compact(model.context)} context` : null,
+    model.cost && !isFree(model.cost) ? priceText(model.cost) : null,
+  ].filter(Boolean);
   return (
-    <div
-      className={cx(
-        "flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-faint",
-        compactLayout ? "" : "mt-0.5",
-      )}
-    >
-      <span className="whitespace-nowrap tnum">
-        ctx {compact(model.context)} · max {compact(model.max_output)}
-      </span>
-      {isFree(model.cost) ? null : (
-        <span className="whitespace-nowrap tnum" title={tierText(model.cost) ?? undefined}>
-          {priceText(model.cost)}
-        </span>
-      )}
-      {cache ? <span className="whitespace-nowrap tnum">{cache}</span> : null}
+    <div className="mt-0.5 flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1 text-small text-muted">
+      {facts.length > 0 ? <span className="tnum" title={tierText(model.cost) ?? undefined}>{facts.join(" · ")}</span> : null}
       {children}
     </div>
   );
