@@ -1,9 +1,11 @@
 import { useState } from "react";
-import { Devices, SignOut } from "@phosphor-icons/react";
-import { Button, ConfirmDialog, CopyChip, ErrorNote, PageHeader, cx } from "../../components/ui";
+import { DeviceMobile, Laptop, SignOut } from "@phosphor-icons/react";
+import { Button, ConfirmDialog, CopyChip, ErrorNote, PageHeader } from "../../components/ui";
+import { HERO_PRIMARY, HeroTile, IconSquare, Tile, TileGrid } from "../../components/molecules/Tile";
 import type { SessionRow } from "../../lib/auth";
 import { useMe, useRevokeOtherSessions, useRevokeSession } from "../../lib/queries";
 import { when } from "../../lib/format";
+import { DevicesArt } from "./art";
 
 function shortRef(id: string): string {
   return `session ${id.slice(0, 12)}`;
@@ -46,37 +48,33 @@ export default function SessionsSettings() {
         onClose={() => setConfirming(null)}
       />
 
-      <PageHeader
-        title="Sessions"
-        subtitle="Every browser signed in to this account. Revoking ends that session only."
-      />
+      <PageHeader title="Sessions" />
 
       {me.isError ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote error={me.error} onRetry={() => void me.refetch()} />
         </div>
       ) : null}
       {failure ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote error={failure} title="Could not revoke" />
         </div>
       ) : null}
 
-      <div className="grid gap-4 lg:grid-cols-12">
-        <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface lg:col-span-8">
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-bgw-border px-5 py-4">
-            <div>
-              <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                <Devices size={14} weight="bold" className="text-bgw-primary" />
-                Devices
-              </h2>
-              <p className="mt-0.5 text-caption text-bgw-muted">
-                {sessions.length} active {sessions.length === 1 ? "session" : "sessions"}
-              </p>
-            </div>
-            {sessions.length > 1 ? (
-              <Button
-                variant="danger"
+      {me.isLoading ? (
+        <Tile><p className="text-body text-muted" role="status">Reading your sessions…</p></Tile>
+      ) : (
+        <TileGrid>
+          <HeroTile
+            tone="mint"
+            title={sessions.length === 1 ? "1 device signed in" : `${sessions.length} devices signed in`}
+            detail="Signing one out ends that browser only. It takes effect at once."
+            art={<DevicesArt />}
+          >
+            {others.length > 0 ? (
+              <button
+                type="button"
+                className={HERO_PRIMARY}
                 disabled={revokeOthers.isPending}
                 onClick={() =>
                   setConfirming({
@@ -87,143 +85,84 @@ export default function SessionsSettings() {
                   })
                 }
               >
-                Sign out others
-              </Button>
+                <SignOut size={18} aria-hidden />
+                Sign out all others
+              </button>
             ) : null}
-          </div>
+          </HeroTile>
 
-          <ul aria-label="Active sessions" className="flex flex-col">
+          <Tile title="This device" span="col-span-12 min-[1180px]:col-span-4">
             {currentSession ? (
-              <li className="border-b border-bgw-border bg-bgw-sage-soft/40 px-5 py-4">
-                <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-small font-semibold text-bgw-ink">
-                        {currentSession.device_label ?? "Unknown device"}
-                      </span>
-                      <span className="rounded-full bg-bgw-sage-soft px-2 py-0.5 text-caption font-semibold text-bgw-sage">
-                        This device
-                      </span>
-                    </div>
-                    <p className="mt-1 text-caption text-bgw-muted tnum">
-                      Signed in {when(currentSession.created_at)} · expires{" "}
-                      {when(currentSession.expires_at)}
-                    </p>
-                    <div className="mt-1 flex min-w-0 flex-col gap-0.5 text-caption text-bgw-muted">
-                      {currentSession.user_agent ? (
-                        <span
-                          className="min-w-0 max-w-[62ch] truncate font-mono"
-                          title={currentSession.user_agent}
-                        >
-                          {currentSession.user_agent}
-                        </span>
-                      ) : null}
-                      {currentSession.ip ? (
-                        <span className="font-mono tnum" title="address that created this session">
-                          {currentSession.ip}
-                        </span>
-                      ) : null}
-                    </div>
-                  </div>
-                  <CopyChip
-                    value={currentSession.id}
-                    label="session reference"
-                    className="w-[min(320px,46vw)]"
-                  />
-                </div>
+              <>
+                <SessionIdentity session={currentSession} />
+                <SessionFacts session={currentSession} />
+                <CopyChip value={currentSession.id} label="session reference" className="mt-auto w-full" />
+              </>
+            ) : (
+              <p className="text-body text-muted">This browser is not using a session, for example because it signed in with an admin token.</p>
+            )}
+          </Tile>
+
+          <ul aria-label="Other signed-in devices" className="col-span-12 grid gap-2.5 md:grid-cols-2 xl:grid-cols-3">
+            {others.map((session) => (
+              <li key={session.id} className="flex min-w-0 flex-col rounded-2xl bg-surface px-[22px] py-5">
+                <SessionIdentity session={session} />
+                <SessionFacts session={session} />
+                <Button
+                  variant="secondary"
+                  className="mt-auto self-start"
+                  ariaLabel={`Sign out ${shortRef(session.id)}, signed in ${when(session.created_at)}`}
+                  onClick={() => confirmRevoke(session)}
+                >
+                  Sign out
+                </Button>
+              </li>
+            ))}
+            {others.length === 0 ? (
+              <li className="rounded-2xl bg-surface px-[22px] py-5 text-body text-muted md:col-span-2 xl:col-span-3">
+                No other devices are signed in.
               </li>
             ) : null}
-
-            {me.isLoading ? (
-              <li className="px-5 py-4 text-small text-bgw-muted" role="status">
-                Reading your sessions…
-              </li>
-            ) : others.length === 0 ? (
-              <li className="px-5 py-4 text-small text-bgw-muted">
-                {currentSession ? "No other devices are signed in." : "No active sessions."}
-              </li>
-            ) : (
-              others.map((session) => (
-                <li key={session.id} className="border-b border-bgw-border px-5 py-4 last:border-b-0">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <span
-                        className={cx(
-                          "block min-w-0 truncate text-small font-semibold",
-                          session.device_label ? "text-bgw-ink" : "text-bgw-muted",
-                        )}
-                        title={session.device_label ?? "the gateway did not recognise this user agent"}
-                      >
-                        {session.device_label ?? "Unknown device"}
-                      </span>
-                      <p className="mt-1 text-caption text-bgw-muted tnum">
-                        Signed in {when(session.created_at)} · expires{" "}
-                        {when(session.expires_at)}
-                      </p>
-                      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-caption text-bgw-muted">
-                        {session.ip ? (
-                          <span
-                            className="font-mono tnum"
-                            title="address that created this session"
-                          >
-                            {session.ip}
-                          </span>
-                        ) : null}
-                        <span className="font-mono tnum" title="session reference">
-                          {shortRef(session.id)}
-                        </span>
-                        {session.user_agent ? (
-                          <span
-                            className="min-w-0 max-w-[38ch] truncate font-mono"
-                            title={session.user_agent}
-                          >
-                            {session.user_agent}
-                          </span>
-                        ) : null}
-                      </div>
-                      {!session.device_label && !session.user_agent && !session.ip ? (
-                        <p className="mt-1 text-caption text-bgw-muted">
-                          recorded before this gateway stored session details
-                        </p>
-                      ) : null}
-                    </div>
-                    <Button
-                      variant="danger"
-                      ariaLabel={`Sign out ${shortRef(session.id)}, signed in ${when(session.created_at)}`}
-                      onClick={() => confirmRevoke(session)}
-                    >
-                      <SignOut size={13} weight="bold" />
-                      Revoke
-                    </Button>
-                  </div>
-                </li>
-              ))
-            )}
           </ul>
-
-          <p className="border-t border-bgw-border px-5 py-3 text-caption leading-relaxed text-bgw-muted">
-            Addresses are taken from <span className="font-mono">X-Forwarded-For</span> when a proxy
-            sets it and from the connection otherwise. The header is not authenticated, so behind a
-            proxy these addresses are only as trustworthy as that proxy; a direct caller can send
-            any value.
-          </p>
-        </section>
-
-        <aside className="flex min-w-0 flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
-          <h2 className="text-body font-bold text-bgw-ink">How revocation works</h2>
-          <ul className="flex flex-col gap-2 text-caption leading-relaxed text-bgw-muted">
-            <li className="border-b border-bgw-border pb-2">
-              Revoking one device ends that browser only; everywhere else stays signed in.
-            </li>
-            <li className="border-b border-bgw-border pb-2">
-              Changing your password ends every other session automatically.
-            </li>
-            <li>
-              A revoked device must sign in again — there is no grace period.
-            </li>
-          </ul>
-        </aside>
-      </div>
+        </TileGrid>
+      )}
+      <p className="mt-3 max-w-[80ch] px-2 text-small text-muted text-pretty">
+        Behind a proxy, the address comes from its <span className="font-mono">X-Forwarded-For</span> header,
+        so it is only as reliable as that proxy. Changing your password also signs out every other device.
+      </p>
     </>
+  );
+}
+
+function SessionIdentity({ session }: { session: SessionRow }) {
+  const phone = /android|ios|iphone|ipad/i.test(`${session.device_label ?? ""} ${session.user_agent ?? ""}`);
+  const Icon = phone ? DeviceMobile : Laptop;
+  return (
+    <div className="flex items-center gap-3">
+      <IconSquare><Icon size={20} aria-hidden /></IconSquare>
+      <div className="min-w-0">
+        <h3 className="truncate text-body font-semibold" title={session.user_agent ?? undefined}>
+          {session.device_label ?? "Unknown device"}
+        </h3>
+        <p className="text-small text-muted tnum">Signed in {when(session.created_at)}</p>
+      </div>
+    </div>
+  );
+}
+
+function SessionFacts({ session }: { session: SessionRow }) {
+  return (
+    <dl className="my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-small">
+      <dt className="text-muted">Address</dt>
+      <dd className="truncate text-right font-mono tnum">{session.ip ?? "Not recorded"}</dd>
+      <dt className="text-muted">Expires</dt>
+      <dd className="truncate text-right tnum">{when(session.expires_at)}</dd>
+      {session.current ? null : (
+        <>
+          <dt className="text-muted">Reference</dt>
+          <dd className="truncate text-right font-mono">{session.id.slice(0, 12)}</dd>
+        </>
+      )}
+    </dl>
   );
 }

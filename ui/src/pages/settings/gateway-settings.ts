@@ -1,6 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../../lib/api";
 
+export const UNSET_ACCENT = "#c2410c";
+
 export type CompressionLevel = "lite" | "full" | "ultra";
 
 export type ContextModeLevel = "gentle" | "balanced" | "aggressive";

@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Key, Password, ShieldCheck } from "@phosphor-icons/react";
 import { api, adminToken, setAdminToken } from "../../lib/api";
 import {
   Button,
@@ -13,9 +12,12 @@ import {
   Toggle,
   Segmented,
 } from "../../components/ui";
+import { SettingRow } from "../../components/molecules/SettingRow";
+import { HeroTile, Tile, TileGrid } from "../../components/molecules/Tile";
 import { useIsAdmin, useUpdateMe } from "../../lib/queries";
-import { cx } from "../../lib/cx";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
+import { GuardArt, LockArt } from "./art";
+import { SaveBar } from "./save-bar";
 
 type GuardrailMode = "pre" | "post" | "both";
 type SecurityPane = "account" | "gateway";
@@ -32,8 +34,8 @@ const MIN_TIMEOUT_MS = 50;
 const MAX_TIMEOUT_MS = 30_000;
 
 const PANES: ReadonlyArray<{ id: SecurityPane; label: string }> = [
-  { id: "account", label: "Account and token" },
-  { id: "gateway", label: "Gateway guardrails" },
+  { id: "account", label: "Your account" },
+  { id: "gateway", label: "Guardrail" },
 ];
 
 export default function SecuritySettings() {
@@ -134,163 +136,118 @@ export default function SecuritySettings() {
     <>
       <PageHeader
         title="Security"
-        subtitle={
-          isAdmin
-            ? "Your own account first; gateway-wide policy kept apart from it."
-            : "Your password. Gateway policy is managed by an administrator."
-        }
         tabs={isAdmin ? <Segmented options={PANES} value={pane} onChange={setPane} ariaLabel="Security sections" /> : undefined}
       />
 
       {notice ? (
-        <p className="mb-4 text-small text-[var(--color-pos)]" role="status">
+        <p className="mb-2.5 px-2 text-small text-[var(--color-pos)]" role="status">
           {notice}
         </p>
       ) : null}
 
       {showAccount ? (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
-            <div className="flex items-start justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                  <Password size={14} weight="bold" className="text-bgw-primary" />
-                  Password
-                </h2>
-                <p className="mt-0.5 text-caption text-bgw-muted">
-                  Changing it signs out every other session.
-                </p>
-              </div>
-            </div>
-            <div className="mt-4 flex max-w-[420px] flex-col gap-4">
+        <TileGrid>
+          <HeroTile
+            tone="violet"
+            title="Your password"
+            detail="Changing it signs out every other device you use."
+            art={<LockArt />}
+          />
+          {isAdmin ? (
+            <Tile
+              title="Admin token"
+              aside={hasAdminToken ? "In use in this tab" : "Not in use"}
+              span="col-span-12 min-[1180px]:col-span-4"
+            >
+              <p className="mb-4 text-small text-muted text-pretty">
+                {hasAdminToken
+                  ? "This tab also sends RROUTER_ADMIN_TOKEN with its requests. It is forgotten when you close the tab."
+                  : "If this gateway asks for RROUTER_ADMIN_TOKEN, enter it here. It stays in this tab only."}
+              </p>
+              {hasAdminToken ? (
+                <Button
+                  variant="danger"
+                  className="mt-auto self-start"
+                  onClick={() => {
+                    setAdminToken(null);
+                    setHasAdminToken(false);
+                    setNotice("Admin token forgotten for this tab.");
+                  }}
+                >
+                  Forget token
+                </Button>
+              ) : (
+                <Link
+                  to="/sign-in/token"
+                  className="mt-auto inline-flex h-10 items-center self-start rounded-xl bg-surface-2 px-4 text-body font-medium text-fg transition-colors hover:bg-surface-3"
+                >
+                  Use an admin token
+                </Link>
+              )}
+            </Tile>
+          ) : null}
+          <Tile title="Change password">
+            <div className="grid gap-4 md:grid-cols-2">
               <Field label="Current password">
                 <Input
                   type="password"
+                  size="lg"
                   value={current}
                   onChange={setCurrent}
                   ariaLabel="current password"
                   autoComplete="current-password"
                 />
               </Field>
-              <Field label="New password" hint="At least 12 characters. Other sessions end.">
+              <Field label="New password" hint="At least 12 characters.">
                 <Input
                   type="password"
+                  size="lg"
                   value={next}
                   onChange={setNext}
                   ariaLabel="new password"
                   autoComplete="new-password"
                 />
               </Field>
-              <div className="flex justify-end">
-                <Button
-                  variant="primary"
-                  disabled={update.isPending || current === "" || next.length < 12}
-                  onClick={savePassword}
-                >
-                  {update.isPending ? "Saving…" : "Change password"}
-                </Button>
-              </div>
             </div>
-          </section>
-
-          {isAdmin ? (
-            <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-5">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                  <Key size={14} weight="bold" className="text-bgw-primary" />
-                  Admin token
-                </h2>
-                <span
-                  className={cx(
-                    "rounded-full px-2 py-0.5 text-caption font-medium",
-                    hasAdminToken
-                      ? "bg-bgw-sage-soft text-bgw-sage"
-                      : "bg-bgw-subtle text-bgw-muted",
-                  )}
-                >
-                  {hasAdminToken ? "stored in this tab" : "not stored"}
-                </span>
-              </div>
-              <p className="mt-3 text-small leading-relaxed text-bgw-muted">
-                {hasAdminToken ? (
-                  <>
-                    This tab is calling the admin API with{" "}
-                    <code className="font-mono text-caption text-bgw-ink">RROUTER_ADMIN_TOKEN</code>{" "}
-                    instead of, or alongside, your sign-in. The token lives in session storage and
-                    is discarded when the tab closes.
-                  </>
-                ) : (
-                  <>
-                    No admin token is stored. A deployment that requires{" "}
-                    <code className="font-mono text-caption text-bgw-ink">RROUTER_ADMIN_TOKEN</code>{" "}
-                    can authenticate this tab with it; the token stays in session storage.
-                  </>
-                )}
-              </p>
-              <div className="mt-4 border-t border-bgw-border pt-3">
-                {hasAdminToken ? (
-                  <Button
-                    variant="danger"
-                    onClick={() => {
-                      setAdminToken(null);
-                      setHasAdminToken(false);
-                      setNotice("Admin token forgotten for this tab.");
-                    }}
-                  >
-                    Forget token
-                  </Button>
-                ) : (
-                  <Link
-                    to="/sign-in/token"
-                    className="inline-flex h-8 items-center rounded-lg border border-bgw-border bg-bgw-elevated px-3 text-label-lg text-bgw-ink transition-colors hover:border-bgw-strong hover:bg-bgw-subtle"
-                  >
-                    Use an admin token
-                  </Link>
-                )}
-              </div>
-            </section>
-          ) : null}
-        </div>
+            <Button
+              variant="primary"
+              className="mt-4 self-end"
+              disabled={update.isPending || current === "" || next.length < 12}
+              onClick={savePassword}
+            >
+              {update.isPending ? "Saving…" : "Change password"}
+            </Button>
+          </Tile>
+        </TileGrid>
       ) : null}
 
       {showGuardrail ? (
-        <div className="grid gap-4 lg:grid-cols-12">
-          <section className="rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-8">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div>
-                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                  <ShieldCheck size={14} weight="bold" className="text-bgw-primary" />
-                  Guardrail callout
-                </h2>
-                <p className="mt-0.5 text-caption text-bgw-muted">
-                  One hook evaluated before dispatch and, outside streaming, after completion.
-                </p>
-              </div>
-              <span
-                className={cx(
-                  "rounded-full px-2 py-0.5 text-caption font-medium",
-                  stored?.guardrail_url
-                    ? "bg-bgw-sage-soft text-bgw-sage"
-                    : "bg-bgw-subtle text-bgw-muted",
-                )}
+        <TileGrid>
+          <HeroTile
+            tone="coral"
+            title={stored?.guardrail_url ? "Guardrail is on" : "Guardrail is off"}
+            detail="Your own service can allow, block or redact each request before it leaves."
+            art={<GuardArt on={Boolean(stored?.guardrail_url)} />}
+          />
+          <Tile title="How it works" span="col-span-12 min-[1180px]:col-span-4">
+            <p className="text-small text-muted text-pretty">
+              RRouter sends the prompt to your address and waits for an answer. It applies to every team, key and
+              session on this gateway. Streamed replies are only checked before they start.
+            </p>
+            <code className="mt-auto block rounded-xl bg-surface-2 px-3 py-2.5 font-mono text-small text-fg">
+              {'{"action":"allow|block|redact"}'}
+            </code>
+          </Tile>
+          <Tile title="Your service" span="col-span-12 md:col-span-7">
+            <div className="grid gap-4">
+              <Field
+                label="Address"
+                hint="Leave it empty to turn the guardrail off."
+                error={urlValid ? undefined : "Start with http:// or https:// and leave out spaces."}
               >
-                {stored?.guardrail_url ? "configured" : "off"}
-              </span>
-            </div>
-
-            <div className="mt-4 flex max-w-[620px] flex-col gap-4">
-              <p className="text-small leading-relaxed text-bgw-muted">
-                RRouter posts the prompt to this URL before dispatch and, outside streaming, the
-                completion afterwards. The hook answers{" "}
-                <code className="font-mono text-caption text-bgw-ink">
-                  {'{"action":"allow|block|redact"}'}
-                </code>
-                . Leave the URL empty to turn the callout off. Streaming requests only get the
-                pre-hook.
-              </p>
-              <Field label="Hook URL" hint="http or https. Empty turns the callout off.">
                 <Input
                   type="url"
+                  size="lg"
                   value={guardrailUrl}
                   onChange={(value) => edit(() => setGuardrailUrl(value))}
                   ariaLabel="guardrail hook URL"
@@ -298,46 +255,49 @@ export default function SecuritySettings() {
                   placeholder="https://guardrail.internal/check"
                 />
               </Field>
-              <div className="flex flex-wrap gap-4">
-                <div className="min-w-[180px] flex-1">
-                  <Field label="Stage">
-                    <Select
-                      ariaLabel="guardrail stage"
-                      value={mode}
-                      onChange={(value) => edit(() => setMode(value as GuardrailMode))}
-                    >
-                      <option value="pre">pre</option>
-                      <option value="post">post</option>
-                      <option value="both">both</option>
-                    </Select>
-                  </Field>
-                </div>
-                <div className="min-w-[180px] flex-1">
-                  <Field
-                    label="Timeout (ms)"
-                    hint={`${MIN_TIMEOUT_MS}–${MAX_TIMEOUT_MS}`}
-                    error={timeoutValid ? undefined : "whole milliseconds in range"}
+              <div className="grid gap-4 sm:grid-cols-2">
+                <Field label="Check">
+                  <Select
+                    className="h-11"
+                    ariaLabel="guardrail stage"
+                    value={mode}
+                    onChange={(value) => edit(() => setMode(value as GuardrailMode))}
                   >
-                    <Input
-                      type="number"
-                      value={timeoutMs}
-                      onChange={(value) => edit(() => setTimeoutMs(value))}
-                      ariaLabel="guardrail timeout in milliseconds"
-                      invalid={!timeoutValid}
-                    />
-                  </Field>
-                </div>
+                    <option value="pre">Prompts</option>
+                    <option value="post">Replies</option>
+                    <option value="both">Prompts and replies</option>
+                  </Select>
+                </Field>
+                <Field
+                  label="Wait at most (ms)"
+                  hint={`${MIN_TIMEOUT_MS} to ${MAX_TIMEOUT_MS.toLocaleString()}`}
+                  error={timeoutValid ? undefined : "Enter whole milliseconds in this range."}
+                >
+                  <Input
+                    type="number"
+                    size="lg"
+                    value={timeoutMs}
+                    onChange={(value) => edit(() => setTimeoutMs(value))}
+                    ariaLabel="guardrail timeout in milliseconds"
+                    invalid={!timeoutValid}
+                  />
+                </Field>
               </div>
+            </div>
+          </Tile>
+          <Tile title="Trust and failures" span="col-span-12 md:col-span-5">
+            <div className="grid gap-4">
               <Field
                 label="Shared secret"
                 hint={
                   stored?.guardrail_secret_set
-                    ? "A secret is stored. Type a new one to replace it, or clear it below."
-                    : "Sent as the x-guardrail-secret header. Never returned by the API."
+                    ? "One is stored. Type a new one to replace it."
+                    : "Sent as the x-guardrail-secret header. Never shown again."
                 }
               >
                 <Input
                   type="password"
+                  size="lg"
                   value={secret}
                   onChange={(value) => edit(() => setSecret(value))}
                   ariaLabel="guardrail shared secret"
@@ -347,69 +307,51 @@ export default function SecuritySettings() {
                 />
               </Field>
               {stored?.guardrail_secret_set ? (
-                <Toggle
-                  checked={clearSecret}
-                  onChange={(value) => edit(() => setClearSecret(value))}
-                  label="Remove the stored secret"
-                />
+                <SettingRow label="Remove the stored secret">
+                  <Toggle
+                    checked={clearSecret}
+                    onChange={(value) => edit(() => setClearSecret(value))}
+                    label="Remove the stored secret"
+                  />
+                </SettingRow>
               ) : null}
-              <Toggle
-                checked={failOpen}
-                onChange={(value) => edit(() => setFailOpen(value))}
-                label="Fail open when the hook times out or errors"
-              />
-              <div className="flex flex-wrap items-center justify-between gap-4 border-t border-bgw-border pt-3">
-                <span className="text-caption text-bgw-muted">
-                  {guardrailNote ?? (guardrailDirty ? "Unsaved changes" : "Saved")}
-                </span>
-                <Button
-                  variant="primary"
-                  disabled={
-                    savingGuardrail ||
-                    !timeoutValid ||
-                    !urlValid ||
-                    (!guardrailDirty && secret === "" && !clearSecret)
-                  }
-                  onClick={saveGuardrail}
-                >
-                  {savingGuardrail ? "Saving…" : "Save guardrail"}
-                </Button>
-              </div>
+              <SettingRow
+                label="Let requests through if it fails"
+                detail={failOpen ? "A timeout or error does not stop traffic." : "A timeout or error blocks the request."}
+              >
+                <Toggle
+                  checked={failOpen}
+                  onChange={(value) => edit(() => setFailOpen(value))}
+                  label="Let requests through if the guardrail fails"
+                />
+              </SettingRow>
             </div>
-          </section>
-
-          <aside className="rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-4">
-            <h2 className="text-body font-bold text-bgw-ink">Where this applies</h2>
-            <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
-              Gateway-wide: every request from every team, key and session on this deployment —
-              not just yours. Account security lives in Account &amp; Token.
-            </p>
-            <ul className="mt-3 flex flex-col gap-2 border-t border-bgw-border pt-3 text-caption text-bgw-muted">
-              <li className="flex items-center justify-between gap-2">
-                <span>stage</span>
-                <span className="font-mono text-bgw-ink">{mode}</span>
-              </li>
-              <li className="flex items-center justify-between gap-2">
-                <span>timeout</span>
-                <span className="font-mono text-bgw-ink tnum">{timeoutMs} ms</span>
-              </li>
-              <li className="flex items-center justify-between gap-2">
-                <span>on error</span>
-                <span className="font-mono text-bgw-ink">{failOpen ? "fail open" : "fail closed"}</span>
-              </li>
-            </ul>
-          </aside>
-        </div>
+          </Tile>
+          <SaveBar status={guardrailDirty ? "Unsaved changes" : guardrailNote ?? "Everything is saved"}>
+            <Button
+              variant="primary"
+              disabled={
+                savingGuardrail ||
+                !timeoutValid ||
+                !urlValid ||
+                (!guardrailDirty && secret === "" && !clearSecret)
+              }
+              onClick={saveGuardrail}
+            >
+              {savingGuardrail ? "Saving…" : "Save guardrail"}
+            </Button>
+          </SaveBar>
+        </TileGrid>
       ) : null}
 
       {failure ? (
-        <div className="mt-4">
+        <div className="mt-2.5">
           <ErrorNote error={failure} title="Could not change password" />
         </div>
       ) : null}
 
       {guardrailError ? (
-        <div className="mt-4">
+        <div className="mt-2.5">
           <ErrorNote error={guardrailError} title="Could not save the guardrail" />
         </div>
       ) : null}

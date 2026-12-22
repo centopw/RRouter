@@ -1,6 +1,6 @@
 import { BookOpenIcon, ChatTextIcon, DatabaseIcon, ShieldCheckIcon } from "@phosphor-icons/react";
 import { BrandMark } from "../../components/brand-mark";
-import { HeroTile } from "../../components/molecules/Tile";
+import { HeroTile, IconSquare } from "../../components/molecules/Tile";
 import { ProviderIcon } from "../../components/provider-icon";
 
 const PROMPTS = [
@@ -68,9 +68,7 @@ export function PlaygroundHero({ provider, modelLabel, onPick }: {
             onClick={() => onPick(text)}
             className="flex flex-col rounded-2xl bg-surface p-4 text-left transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
-            <span className="grid size-[38px] place-items-center rounded-xl bg-surface-3 text-fg">
-              <Icon size={20} aria-hidden />
-            </span>
+            <IconSquare><Icon size={20} aria-hidden /></IconSquare>
             <span className="mt-3 text-body font-semibold text-fg">{label}</span>
             <span className="mt-0.5 text-small text-muted text-pretty">{text}</span>
           </button>

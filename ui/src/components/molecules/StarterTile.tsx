@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { Tile } from "./Tile";
+import { IconSquare, Tile } from "./Tile";
 
 export function StarterTile({ icon, title, note, description, preview, children }: {
   icon: ReactNode;
@@ -12,7 +12,7 @@ export function StarterTile({ icon, title, note, description, preview, children 
   return (
     <Tile span="">
       <div className="flex items-center gap-3">
-        <span className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-surface-3 text-fg">{icon}</span>
+        <IconSquare>{icon}</IconSquare>
         <div className="min-w-0">
           <h3 className="truncate text-body font-semibold">{title}</h3>
           <p className="text-small text-muted">{note}</p>

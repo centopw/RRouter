@@ -14,7 +14,7 @@ export function KpiTile({ label, value, suffix, detail, className }: {
         <span className="truncate text-display font-bold tnum">{value}</span>
         {suffix ? <span className="truncate text-small text-muted">{suffix}</span> : null}
       </p>
-      <p className="truncate text-body font-medium">{label}</p>
+      <p className="text-body font-medium text-balance">{label}</p>
       {detail ? <p title={detail} className="truncate text-small text-muted">{detail}</p> : null}
     </article>
   );

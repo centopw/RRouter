@@ -13,12 +13,11 @@ import { ChartTip } from "./components/charts";
 import { swapView } from "./lib/view-transition";
 import { useHealth, useIsAdmin, useSystem } from "./lib/queries";
 import { useCapacity } from "./pages/usage/use-capacity";
-import { GATEWAY_SETTINGS_KEY, type Brand } from "./pages/settings/gateway-settings";
+import { UNSET_ACCENT, GATEWAY_SETTINGS_KEY, type Brand } from "./pages/settings/gateway-settings";
 
 const SIDEBAR_COLLAPSED = "rrouter:sidebar-collapsed";
 const SETUP_DISMISSED = "rrouter:setup-dismissed";
 const BRAND_ACCENT = /^#(?:[0-9a-f]{3,4}|[0-9a-f]{6}|[0-9a-f]{8})$/i;
-const DEFAULT_ACCENT = "#c2410c";
 
 function savedFlag(key: string) {
   try {
@@ -110,7 +109,7 @@ export function Shell() {
   }, [name, page]);
 
   useEffect(() => {
-    if (!color || !BRAND_ACCENT.test(color) || color.toLowerCase() === DEFAULT_ACCENT) return;
+    if (!color || !BRAND_ACCENT.test(color) || color.toLowerCase() === UNSET_ACCENT) return;
     const style = document.documentElement.style;
     style.setProperty("--sem-accent", color);
     style.setProperty("--sem-accent-text", color);

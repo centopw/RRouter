@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
 import { Code } from "@phosphor-icons/react";
 import { SplitBar } from "../../components/charts";
 import { EffortPicker } from "../../components/effort-picker";
 import { ModelSelect } from "../../components/model-select";
+import { SettingRow } from "../../components/molecules/SettingRow";
 import { Tile } from "../../components/molecules/Tile";
 import { ProviderLogo } from "../../components/provider-icon";
 import { Button, CopyChip, Segmented, Toggle, useCopy } from "../../components/ui";
@@ -87,9 +87,9 @@ export function RequestTile({
   return (
     <Tile title="Request" aside={<code className="font-mono">{ENDPOINTS[dialect]}</code>} className="shrink-0">
       <div className="flex flex-col gap-3">
-        <Row label="API format">
+        <SettingRow label="API format">
           <Segmented options={DIALECTS} value={dialect} onChange={onDialectChange} ariaLabel="API format" />
-        </Row>
+        </SettingRow>
         <SamplingRow
           label="Temperature"
           setting={temperature}
@@ -100,9 +100,9 @@ export function RequestTile({
         />
         <SamplingRow label="Top P" setting={topP} onChange={onTopPChange} max={1} disabled={!samplingSupported} />
         <div>
-          <Row label="Longest reply">
+          <SettingRow label="Longest reply">
             <span className="num text-body font-semibold">{maxTokens.toLocaleString()} tokens</span>
-          </Row>
+          </SettingRow>
           <Slider
             label="Longest reply in tokens"
             min={256}
@@ -112,9 +112,9 @@ export function RequestTile({
             onChange={(value) => onMaxTokensChange(Number(value))}
           />
         </div>
-        <Row label="Stream the reply">
+        <SettingRow label="Stream the reply">
           <Toggle checked={stream} onChange={onStreamChange} label="Stream the reply" />
-        </Row>
+        </SettingRow>
       </div>
       <div className="mt-4 flex min-w-0 flex-wrap items-center gap-2">
         <Button variant="secondary" onClick={() => copy(curl)}>
@@ -124,15 +124,6 @@ export function RequestTile({
         {apiKey ? <CopyChip value={apiKey} label="playground key" className="min-w-0 flex-1" /> : null}
       </div>
     </Tile>
-  );
-}
-
-function Row({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div className="flex min-h-9 items-center justify-between gap-3">
-      <span className="text-body text-fg">{label}</span>
-      {children}
-    </div>
   );
 }
 
@@ -166,14 +157,14 @@ function SamplingRow({ label, setting, onChange, max, disabled, hint }: {
   const active = setting.on && !disabled;
   return (
     <div>
-      <Row label={label}>
+      <SettingRow label={label}>
         <span className="flex items-center gap-3">
           <span className={active ? "num text-body font-semibold" : "text-small text-muted"}>
             {active ? Number.parseFloat(setting.value).toFixed(2) : disabled ? "Not available" : "Model default"}
           </span>
           <Toggle checked={active} onChange={(on) => onChange({ ...setting, on })} label={`Set ${label.toLowerCase()}`} disabled={disabled} />
         </span>
-      </Row>
+      </SettingRow>
       {active ? (
         <Slider label={label} min={0} max={max} step={0.05} value={setting.value} onChange={(value) => onChange({ ...setting, value })} />
       ) : null}

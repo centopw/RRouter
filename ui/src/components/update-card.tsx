@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowsClockwise, ArrowSquareOut } from "@phosphor-icons/react";
-import { Badge, Button, Card, CardHeader, ConfirmDialog, CopyButton, Disclosure, ErrorNote } from "./ui";
-import { Checkbox, Grid, Stack } from "./atoms";
+import { ArrowSquareOut } from "@phosphor-icons/react";
+import { Button, ConfirmDialog, CopyButton, Disclosure, ErrorNote, Toggle } from "./ui";
+import { SettingRow } from "./molecules/SettingRow";
+import { Tile } from "./molecules/Tile";
 import { useToast } from "./toast";
 import { api, getUpdateStatus, type UpdateStatus } from "../lib/api";
 import { when } from "../lib/format";
@@ -65,15 +66,9 @@ export function UpdateCard() {
 
   if (!status) {
     return (
-      <Card>
-        <CardHeader
-          title="Software updates"
-          icon={<ArrowsClockwise size={15} weight="bold" />}
-        />
-        <div className="px-5 pb-5 text-small text-bgw-muted">
-          {failure ? <ErrorNote error={failure} /> : "loading…"}
-        </div>
-      </Card>
+      <Tile title="Software updates">
+          {failure ? <ErrorNote error={failure} /> : <p className="text-body text-muted">Reading update status…</p>}
+      </Tile>
     );
   }
 
@@ -103,139 +98,98 @@ export function UpdateCard() {
         onClose={() => setConfirming(false)}
       />
 
-      <Card>
-        <CardHeader
-          title="Software updates"
-          icon={<ArrowsClockwise size={15} weight="bold" />}
-          action={
-            <Badge tone="neutral">
-              <span className="font-mono tnum">v{status.current_version}</span>
-            </Badge>
-          }
-        />
-        <Stack gap="lg" className="px-5 pb-5">
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-small">
-            <span className="text-bgw-muted">
-              {newer ? "latest" : "last seen"}{" "}
-              <span className="font-mono text-bgw-ink tnum">
-                {status.latest_version ? `v${status.latest_version}` : "—"}
-              </span>
-            </span>
-            <span className="text-bgw-muted">
-              checked{" "}
-              <span className="text-bgw-ink tnum">
-                {status.checked_at ? when(status.checked_at) : "never"}
-              </span>
-            </span>
-            {newer ? (
-              <Badge tone="accent">
-                {status.deployment.automatic ? "update available" : "update available · manual"}
-              </Badge>
-            ) : status.up_to_date && !status.error ? (
-              <Badge tone="pos">up to date</Badge>
-            ) : null}
-            {status.downloaded ? <Badge tone="pos">downloaded</Badge> : null}
-          </div>
-
-          <div className="rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2.5">
-            <div className="flex flex-wrap items-baseline gap-2">
-              <span className="text-small font-medium text-bgw-ink">Deployment</span>
-              <Badge tone="neutral">{status.deployment.label}</Badge>
-              <span className="text-caption text-bgw-muted">
-                {status.deployment.automatic ? "this process can finish the upgrade" : "supervisor owns the upgrade"}
-              </span>
+      <Tile
+        title="Software updates"
+        aside={status.checked_at ? `Checked ${when(status.checked_at)}` : "Never checked"}
+      >
+        <div className="grid gap-x-10 gap-y-6 lg:grid-cols-2">
+          <div className="flex min-w-0 flex-col">
+            <p className="text-display font-bold">
+              {newer
+                ? `Version ${status.latest_version} is available`
+                : status.up_to_date && !status.error ? "Up to date" : `Version ${status.current_version}`}
+            </p>
+            <p className="mt-1 text-body text-muted">
+              Running {status.current_version} on {status.deployment.label}
+              {status.downloaded ? ". The new version is downloaded." : ""}
+            </p>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {ready ? (
+                <Button variant="primary" onClick={() => setConfirming(true)}>
+                  {status.deployment.kind === "brew" ? "Run brew upgrade" : "Restart to update"}
+                </Button>
+              ) : null}
+              {newer && !status.downloaded && status.deployment.can_download ? (
+                <Button
+                  variant="primary"
+                  onClick={() => void run("/api/update/download", "Update downloaded")}
+                  disabled={working}
+                >
+                  {working && status.phase === "downloading" ? "Downloading…" : "Download"}
+                </Button>
+              ) : null}
+              <Button variant="secondary" onClick={() => void run("/api/update/check", "Update check finished")} disabled={working}>
+                {working && status.phase === "checking" ? "Checking…" : "Check now"}
+              </Button>
+              <a
+                className="inline-flex min-h-11 items-center gap-1 px-2 text-body font-semibold text-accent-text"
+                href={status.release_url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                Release page
+                <ArrowSquareOut size={14} weight="bold" aria-hidden />
+              </a>
             </div>
-            <p className="mt-1 text-caption leading-relaxed text-bgw-muted">{status.deployment.detail}</p>
-            {status.deployment.command ? (
-              <div className="mt-2 flex items-center gap-2">
-                <code className="min-w-0 flex-1 truncate rounded border border-bgw-border bg-bgw-surface px-2 py-1 font-mono text-caption text-fg">
-                  {status.deployment.command}
-                </code>
-                <CopyButton value={status.deployment.command} label="Copy command" />
-              </div>
-            ) : null}
           </div>
 
-          <Grid cols={2} gap="md" className="max-[700px]:grid-cols-1">
-            <label className="flex items-start gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
-              <Checkbox
+          <div className="grid content-start gap-4">
+            <SettingRow label="Check daily" detail="Ask GitHub once a day for a newer release.">
+              <Toggle
                 checked={status.options.auto_check}
                 onChange={(next) => void saveOptions({ auto_check: next })}
-                className="mt-0.5"
+                label="Check daily"
               />
-              <span>
-                <span className="block text-small font-medium text-bgw-ink">Check daily</span>
-                <span className="block text-caption text-bgw-muted">Ask GitHub once a day for a newer release.</span>
-              </span>
-            </label>
-            <label className="flex items-start gap-3 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2.5">
-              <Checkbox
+            </SettingRow>
+            <SettingRow
+              label="Download automatically"
+              detail={
+                status.deployment.can_download
+                  ? "Verifies the download against its SHA-256. Nothing restarts by itself."
+                  : `${status.deployment.label} replaces the whole install, so there is nothing to download here.`
+              }
+            >
+              <Toggle
                 checked={status.options.auto_download}
                 disabled={!status.deployment.can_download}
                 onChange={(next) => void saveOptions({ auto_download: next })}
-                className="mt-0.5"
+                label="Download automatically"
               />
-              <span>
-                <span className="block text-small font-medium text-bgw-ink">Download automatically</span>
-                <span className="block text-caption text-bgw-muted">
-                  {status.deployment.can_download
-                    ? "Verify and stage the archive; nothing restarts by itself."
-                    : `${status.deployment.label} replaces the whole install, so there is no binary to stage.`}
-                </span>
-              </span>
-            </label>
-          </Grid>
-
-          {status.notes ? (
-            <Disclosure title="Release notes" contentClassName="pt-0">
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap font-sans text-caption leading-relaxed text-bgw-muted">
-                {status.notes}
-              </pre>
-            </Disclosure>
-          ) : null}
-
-          {status.error ? <ErrorNote error={status.error} /> : null}
-          {!status.error && status.last_error ? (
-            <p className="text-caption text-bgw-muted">
-              The last automatic check failed: {status.last_error}
-            </p>
-          ) : null}
-          {failure ? <ErrorNote error={failure} /> : null}
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Button variant="quiet" onClick={() => void run("/api/update/check", "Update check finished")} disabled={working}>
-              {working && status.phase === "checking" ? "Checking…" : "Check now"}
-            </Button>
-            {newer && !status.downloaded ? (
-              <Button
-                variant="primary"
-                onClick={() => void run("/api/update/download", "Update downloaded")}
-                disabled={working || !status.deployment.can_download}
-              >
-                {working && status.phase === "downloading" ? "downloading…" : "download"}
-              </Button>
-            ) : null}
-            {ready ? (
-              <Button variant="primary" onClick={() => setConfirming(true)}>
-                {status.deployment.kind === "brew" ? "run brew upgrade" : "restart to update"}
-              </Button>
-            ) : null}
-            <a
-              className="ml-auto inline-flex items-center gap-1 text-small text-bgw-primary hover:underline"
-              href={status.release_url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Release page
-              <ArrowSquareOut size={12} weight="bold" />
-            </a>
+            </SettingRow>
           </div>
-          <p className="text-caption leading-relaxed text-bgw-muted">
-            Downloads are verified against the release SHA-256. The staged binary lives under
-            the data directory; restarting is the only step that changes the running process.
-          </p>
-        </Stack>
-      </Card>
+        </div>
+
+        {status.deployment.command ? (
+          <div className="mt-5">
+            <p className="text-small text-muted text-pretty">{status.deployment.detail}</p>
+            <div className="mt-2 flex items-center gap-2 rounded-xl bg-surface-2 py-1.5 pl-3.5 pr-1.5">
+              <code className="min-w-0 flex-1 truncate font-mono text-small text-fg">{status.deployment.command}</code>
+              <CopyButton value={status.deployment.command} label="Copy command" />
+            </div>
+          </div>
+        ) : null}
+
+        {status.notes ? (
+          <Disclosure title="Release notes" className="mt-4" contentClassName="pt-0">
+            <pre className="max-h-56 overflow-auto whitespace-pre-wrap font-sans text-small text-muted">{status.notes}</pre>
+          </Disclosure>
+        ) : null}
+        {status.error ? <ErrorNote error={status.error} className="mt-4" /> : null}
+        {!status.error && status.last_error ? (
+          <p className="mt-4 text-small text-muted">The last automatic check failed: {status.last_error}</p>
+        ) : null}
+        {failure ? <ErrorNote error={failure} className="mt-4" /> : null}
+      </Tile>
     </>
   );
 }

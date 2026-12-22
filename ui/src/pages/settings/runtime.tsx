@@ -1,13 +1,8 @@
 import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import {
-  ClockCounterClockwise,
-  Eye,
-} from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useSystem } from "../../lib/queries";
 import {
-  AlertBanner,
   Button,
   ErrorNote,
   Field,
@@ -16,19 +11,23 @@ import {
   Toggle,
   Segmented,
 } from "../../components/ui";
+import { KpiTile } from "../../components/molecules/KpiTile";
+import { SettingRow } from "../../components/molecules/SettingRow";
+import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../../components/molecules/Tile";
 import { UpdateCard } from "../../components/update-card";
 import { uptime } from "../../lib/format";
-import { cx } from "../../lib/cx";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
+import { CaptureArt, HistoryArt, PulseArt } from "./art";
+import { SaveBar } from "./save-bar";
 
 const MAX_RETENTION_DAYS = 3650;
 
 type RuntimeTab = "system" | "capture" | "history";
 
 const TABS: ReadonlyArray<{ id: RuntimeTab; label: string }> = [
-  { id: "system", label: "System and updates" },
+  { id: "system", label: "System" },
   { id: "capture", label: "Request capture" },
-  { id: "history", label: "History and retention" },
+  { id: "history", label: "History" },
 ];
 
 type SettingsState = "loading" | "error" | "ready";
@@ -157,14 +156,6 @@ export default function RuntimeSettings() {
     blob !== undefined ? "ready" : settings.isError ? "error" : "loading";
   const captureOn = blob?.capture_bodies === true;
   const contextAnalyticsOn = blob?.context_analytics ?? true;
-  const captureStatus =
-    settingsState === "ready"
-      ? captureOn
-        ? "on · writing bodies to the local database"
-        : "off by default"
-      : settingsState === "error"
-        ? "unknown · settings did not load"
-        : "loading…";
 
   const [baseline, setBaseline] = useState<RetentionDraft | null>(null);
   const [captureBaseline, setCaptureBaseline] = useState<string | null>(null);
@@ -240,9 +231,9 @@ export default function RuntimeSettings() {
 
   const settingsBlocked =
     settingsState === "error"
-      ? "Save disabled — settings did not load."
+      ? "Settings did not load, so nothing can be saved."
       : settingsState === "loading"
-        ? "Save disabled — settings are still loading."
+        ? "Reading settings…"
         : null;
 
   const toggleCapture = async (next: boolean) => {
@@ -354,111 +345,74 @@ export default function RuntimeSettings() {
     <>
       <PageHeader
         title="Runtime"
-        subtitle="Process facts, request capture and stored history — each in its own place."
         tabs={<Segmented options={TABS} value={tab} onChange={setTab} ariaLabel="Runtime sections" />}
       />
 
       {system.isError ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote error={system.error} onRetry={() => void system.refetch()} />
         </div>
       ) : null}
 
-      {tab === "system" ? (
-        <div className="grid min-w-0 grid-cols-1 gap-4">
-          <section className="grid min-w-0 gap-4 lg:grid-cols-12">
-            <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-12">
-              <div className="flex flex-wrap items-start justify-between gap-2">
-                <div>
-                  <h2 className="text-body font-bold text-bgw-ink">Process facts</h2>
-                  <p className="mt-0.5 text-caption text-bgw-muted">
-                    Read-only: what this process is, and what it is serving.
-                  </p>
-                </div>
-                <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-caption font-medium text-bgw-muted">
-                  read-only
-                </span>
-              </div>
-              <dl className="mt-3 grid gap-x-8 text-body md:grid-cols-2">
-                <Row k="Version" v={`v${version}`} />
-                <Row k="Uptime" v={system.data ? uptime(system.data.uptime_secs) : "—"} />
-                <Row k="API keys required" v={system.data?.require_api_key ? "yes" : "no"} />
-                <Row
-                  k="Remote admin"
-                  v={system.data?.allow_remote_admin ? "allowed" : "loopback only"}
-                />
-                <Row k="Master key" v={system.data?.master_key_source ?? "—"} />
-                <Row
-                  k="Static assets"
-                  v={system.data?.static_assets ? "served from disk" : "built in"}
-                />
-                <Row
-                  k="Connections"
-                  v={counts ? `${counts.active_connections} active of ${counts.connections}` : "—"}
-                />
-                <Row k="API keys" v={counts ? String(counts.api_keys) : "—"} />
-                <Row k="Disabled models" v={counts ? String(counts.disabled_models) : "—"} />
-                <Row k="Aliases / combos" v={counts ? `${counts.aliases} / ${counts.combos}` : "—"} />
-              </dl>
-              <p className="mt-3 border-t border-bgw-border pt-3 text-small leading-relaxed text-bgw-muted">
-                Bind address, timeouts and other process settings are environment variables; see
-                docs/DEPLOY.md. This page never shows credential material.
-              </p>
-            </div>
-          </section>
-
-          <UpdateCard />
+      {tab !== "system" && settingsState === "error" ? (
+        <div className="mb-2.5">
+          <ErrorNote error={settings.error} title="Settings did not load" onRetry={() => void settings.refetch()} />
         </div>
       ) : null}
 
+      {tab === "system" ? (
+        <TileGrid>
+          <HeroTile
+            tone="blue"
+            title={system.data ? `Up ${uptime(system.data.uptime_secs)}` : "Gateway process"}
+            detail={`RRouter ${version}, with ${system.data?.static_assets ? "the dashboard served from disk" : "the dashboard built in"}.`}
+            art={<PulseArt />}
+          />
+          <Tile title="Startup settings" span="col-span-12 min-[1180px]:col-span-4">
+            <dl className="grid gap-2.5 text-body">
+              <Fact label="API keys" value={system.data ? (system.data.require_api_key ? "Required" : "Not required") : "—"} />
+              <Fact label="Remote admin" value={system.data ? (system.data.allow_remote_admin ? "Allowed" : "This machine only") : "—"} />
+              <Fact label="Master key" value={system.data?.master_key_source ?? "—"} />
+            </dl>
+            <p className="mt-auto pt-4 text-small text-muted text-pretty">
+              Set by environment variables when RRouter starts. See docs/CONFIG.md.
+            </p>
+          </Tile>
+          <KpiTile className="col-span-6 md:col-span-3" value={counts?.active_connections ?? "—"} suffix={counts ? `of ${counts.connections}` : undefined} label="Accounts on" />
+          <KpiTile className="col-span-6 md:col-span-3" value={counts?.api_keys ?? "—"} label="API keys" />
+          <KpiTile className="col-span-6 md:col-span-3" value={counts ? counts.aliases + counts.combos : "—"} label="Aliases and combos" />
+          <KpiTile className="col-span-6 md:col-span-3" value={counts?.disabled_models ?? "—"} label="Models turned off" />
+          <UpdateCard />
+        </TileGrid>
+      ) : null}
+
       {tab === "capture" ? (
-        <div className="grid gap-4">
-          {settingsState === "error" ? (
-            <ErrorNote
-              error={settings.error}
-              title="Settings did not load"
-              onRetry={() => void settings.refetch()}
-            />
-          ) : null}
-
-          <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                  <Eye size={14} weight="bold" className="text-bgw-primary" />
-                  Request capture
-                </h2>
-                <p className="mt-0.5 text-caption text-bgw-muted">
-                  Debug one request without keeping every conversation.
-                </p>
-              </div>
-              <span
-                className={cx(
-                  "rounded-full px-2 py-0.5 text-caption font-medium",
-                  captureOn ? "bg-bgw-amber-soft text-bgw-amber" : "bg-bgw-sage-soft text-bgw-sage",
-                )}
-              >
-                {captureStatus}
-              </span>
-            </div>
-
-            <div className="mt-4 flex min-w-0 flex-col gap-4">
-              <AlertBanner tone="warn" title="This stores prompt and response content on this machine">
-                Turning capture on writes each request body and the response the client received —
-                including streamed SSE frames — into the gateway's local SQLite database. The values
-                of <code className="font-mono text-caption">authorization</code>,{" "}
-                <code className="font-mono text-caption">x-api-key</code>,{" "}
-                <code className="font-mono text-caption">api-key</code> and{" "}
-                <code className="font-mono text-caption">cookie</code> are redacted before writing,
-                but the conversation itself is kept in cleartext. Bodies are capped at 64 KiB each
-                and pruned on the captured-body retention below.
-              </AlertBanner>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-3">
-                <p id={captureHintId} className="max-w-[62ch] text-small leading-relaxed text-bgw-muted">
-                  Needed only to debug a specific request in the inspector, for example to see the
-                  exact prompt a provider received. Leave it off otherwise.
-                </p>
+        <TileGrid>
+          <HeroTile
+            tone={captureOn ? "coral" : "mint"}
+            title={settingsState !== "ready" ? "Request capture" : captureOn ? "Capture is on" : "Capture is off"}
+            detail={
+              settingsState !== "ready"
+                ? settingsState === "error" ? "Its state is unknown until settings load." : "Reading settings…"
+                : captureOn
+                  ? "Every prompt and reply is being written to this gateway's database."
+                  : "Prompts and replies are not stored on this gateway."
+            }
+            art={<CaptureArt on={captureOn} />}
+          />
+          <Tile title="Before you turn it on" span="col-span-12 min-[1180px]:col-span-4">
+            <p className="text-small text-muted text-pretty">
+              Conversations are stored as readable text, up to 64 KiB each. The{" "}
+              <code className="font-mono">authorization</code>, <code className="font-mono">x-api-key</code>,{" "}
+              <code className="font-mono">api-key</code> and <code className="font-mono">cookie</code> headers are removed first.
+            </p>
+            <p className="mt-3 text-small text-muted text-pretty">
+              Use it to debug one request, then turn it off. Stored conversations stay until their time runs out.
+            </p>
+          </Tile>
+          <Tile title="What to record" span="col-span-12 md:col-span-7">
+            <div className="grid gap-5">
+              <SettingRow label="Prompts and replies" detailId={captureHintId} detail="Lets the request inspector show exactly what was sent and received.">
                 <Toggle
                   checked={captureOn}
                   aria-describedby={captureHintId}
@@ -470,16 +424,8 @@ export default function RuntimeSettings() {
                   disabled={savingCapture || settingsState !== "ready"}
                   onChange={(next) => void toggleCapture(next)}
                 />
-              </div>
-
-              <div className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-3">
-                <div className="max-w-[62ch]">
-                  <p className="text-small font-semibold text-bgw-ink">Context analytics</p>
-                  <p id={contextAnalyticsHintId} className="mt-0.5 text-small leading-relaxed text-bgw-muted">
-                    Stores names, counts and sizes of tools and prompt sections per request, never
-                    text, and powers Usage → Context efficiency.
-                  </p>
-                </div>
+              </SettingRow>
+              <SettingRow label="Context analytics" detailId={contextAnalyticsHintId} detail="Stores names, counts and sizes of tools and prompt sections, never their text. Used by Usage, Context.">
                 <Toggle
                   checked={contextAnalyticsOn}
                   aria-describedby={contextAnalyticsHintId}
@@ -491,259 +437,172 @@ export default function RuntimeSettings() {
                   disabled={savingContextAnalytics || settingsState !== "ready"}
                   onChange={(next) => void toggleContextAnalytics(next)}
                 />
-              </div>
-
-              <div className="flex flex-wrap items-end gap-4 border-t border-bgw-border pt-4">
-                <Field
-                  className="w-[190px] max-w-full shrink-0"
-                  label="Keep captured bodies (days)"
-                  hint="Blank follows the usage window; 0 keeps bodies until deleted by hand."
-                  error={captureDaysError}
-                >
-                  <Input
-                    type="number"
-                    size="sm"
-                    mono
-                    value={captureRetention}
-                    onChange={setCaptureRetention}
-                    placeholder={settingsState === "ready" ? "follow usage" : "unknown"}
-                    ariaLabel="captured bodies retention in days"
-                    disabled={savingCaptureDays || settingsState !== "ready"}
-                  />
-                </Field>
-                <p className="mb-1 min-w-[200px] max-w-[52ch] flex-1 text-caption leading-snug text-bgw-muted">
-                  Applies to captured bodies only, and only while capture is on: turning capture
-                  off writes nothing new, and bodies already stored age out on this setting.
-                </p>
-              </div>
-
-              {captureError ? (
-                <ErrorNote error={captureError} title="Could not save capture settings" />
-              ) : null}
-
-              {captureStoredChanged ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-bgw-border bg-bgw-amber-soft/50 px-3 py-2">
-                  <p role="status" className="text-caption leading-snug text-[var(--color-warn-ink)]">
-                    Another admin changed the saved capture retention after this form loaded.
-                    Saving replaces that value with what is shown here.
-                  </p>
-                  <Button size="sm" variant="quiet" onClick={reloadSavedCaptureDays}>
-                    reload saved values
-                  </Button>
-                </div>
-              ) : null}
-
-              <div className="flex flex-wrap items-center gap-3 border-t border-bgw-border pt-3">
-                <Button
-                  variant="primary"
-                  disabled={
-                    settingsState !== "ready" ||
-                    savingCaptureDays ||
-                    !captureDaysDirty ||
-                    captureDaysError !== undefined
-                  }
-                  onClick={() => void saveCaptureDays()}
-                >
-                  {savingCaptureDays ? "Saving…" : "Save captured-body retention"}
-                </Button>
-                {settingsBlocked ? (
-                  <span className="text-small text-bgw-muted">{settingsBlocked}</span>
-                ) : captureDaysError ? (
-                  <span className="text-small text-bgw-muted">Fix the highlighted value to save.</span>
-                ) : captureDaysDirty ? (
-                  <span className="text-small text-bgw-muted">Unsaved changes</span>
-                ) : null}
-                {captureNote ? (
-                  <p role="status" aria-live="polite" className="text-small text-[var(--color-pos)]">
-                    {captureNote}
-                  </p>
-                ) : null}
-              </div>
+              </SettingRow>
             </div>
-          </section>
-        </div>
+          </Tile>
+          <Tile title="How long to keep them" span="col-span-12 md:col-span-5">
+            <Field
+              label="Days to keep prompts and replies"
+              hint="Empty follows the usage history. 0 keeps them until you delete them."
+              error={captureDaysError}
+            >
+              <Input
+                type="number"
+                size="lg"
+                value={captureRetention}
+                onChange={setCaptureRetention}
+                placeholder={settingsState === "ready" ? "Same as usage history" : "Unknown"}
+                ariaLabel="captured bodies retention in days"
+                disabled={savingCaptureDays || settingsState !== "ready"}
+              />
+            </Field>
+          </Tile>
+          <SaveBar
+            status={
+              captureStoredChanged ? (
+                <span className="text-[var(--color-warn-ink)]">
+                  Another admin changed this while you were editing. Saving replaces theirs.
+                </span>
+              ) : settingsBlocked ?? (captureDaysError ? "Fix the highlighted value to save." : captureDaysDirty ? "Unsaved changes" : captureNote ?? "Everything is saved")
+            }
+          >
+            {captureStoredChanged ? <Button onClick={reloadSavedCaptureDays}>Load theirs</Button> : null}
+            <Button
+              variant="primary"
+              disabled={
+                settingsState !== "ready" ||
+                savingCaptureDays ||
+                !captureDaysDirty ||
+                captureDaysError !== undefined
+              }
+              onClick={() => void saveCaptureDays()}
+            >
+              {savingCaptureDays ? "Saving…" : "Save days"}
+            </Button>
+          </SaveBar>
+        </TileGrid>
+      ) : null}
+      {tab === "capture" && captureError ? (
+        <ErrorNote error={captureError} title="Could not save capture settings" className="mt-2.5" />
       ) : null}
 
       {tab === "history" ? (
-        <div className="grid gap-4">
-          {settingsState === "error" ? (
-            <ErrorNote
-              error={settings.error}
-              title="Settings did not load"
-              onRetry={() => void settings.refetch()}
-            />
-          ) : null}
-
-          <section className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div className="flex flex-wrap items-start justify-between gap-2">
-              <div className="min-w-0">
-                <h2 className="flex items-center gap-1.5 text-body font-bold text-bgw-ink">
-                  <ClockCounterClockwise size={14} weight="bold" className="text-bgw-primary" />
-                  Stored history
-                </h2>
-                <p className="mt-0.5 text-caption text-bgw-muted">
-                  One lifetime per store; swept daily.
-                </p>
-              </div>
-              <span className="rounded-full bg-bgw-subtle px-2 py-0.5 text-caption font-medium text-bgw-muted">
-                swept daily · 0 keeps until deleted
-              </span>
-            </div>
-
-            <p className="mt-3 max-w-[70ch] text-small leading-relaxed text-bgw-muted">
-              A blank box follows the usage window. The switches and days below are a draft:
-              nothing changes until you choose save retention, and turning a switch off stops new
-              rows being written without touching rows already stored.
+        <TileGrid>
+          <HeroTile
+            tone="amber"
+            title="Stored history"
+            detail="Old records are deleted once a day, after the number of days you choose."
+            art={<HistoryArt />}
+          >
+            <button type="button" className={HERO_PRIMARY} disabled={sweepBusy} onClick={() => void sweepNow()}>
+              {sweepBusy ? "Cleaning up…" : "Clean up now"}
+            </button>
+          </HeroTile>
+          <Tile title="Choosing days" span="col-span-12 min-[1180px]:col-span-4">
+            <p className="text-small text-muted text-pretty">
+              Empty follows the usage history. 0 keeps records until you delete them. The most is{" "}
+              {MAX_RETENTION_DAYS.toLocaleString()} days.
             </p>
-
-            <div className="mt-4 flex min-w-0 flex-col gap-4">
-              {settingsState === "ready" && draft && dayErrors ? (
-                <div className="min-w-0 max-w-full overflow-x-auto">
-                  <table className="w-full border-collapse text-body">
-                    <thead>
-                      <tr className="border-b border-bgw-border text-caption text-bgw-muted">
-                        <th className="py-2 pr-4 text-left font-medium">store</th>
-                        <th className="py-2 pr-4 text-left font-medium">record</th>
-                        <th className="w-[140px] py-2 text-left font-medium">Keep (days)</th>
-                      </tr>
-                    </thead>
-                    <tbody>
-                      <RetentionRow
-                        what="Usage, cost and quota history"
-                        detail="The accounting ledger: budgets, quotas and the Activity page read it, so it cannot be switched off."
-                        value={draft.usage_retention_days}
-                        error={dayErrors.usage}
-                        onChange={(v) => setDraft({ ...draft, usage_retention_days: v })}
-                      />
-                      <RetentionRow
-                        what="Attempt traces"
-                        detail="One row per dispatch attempt: provider, model, status and latency. Backs the request inspector."
-                        toggle={{
-                          on: draft.record_attempts,
-                          label: "record attempts",
-                          onChange: (on) => setDraft({ ...draft, record_attempts: on }),
-                        }}
-                        value={draft.attempts_retention_days}
-                        error={dayErrors.attempts}
-                        onChange={(v) => setDraft({ ...draft, attempts_retention_days: v })}
-                      />
-                      <RetentionRow
-                        what="Audit trail"
-                        detail="Admin and identity events, and the webhook fan-out they feed."
-                        toggle={{
-                          on: draft.record_audit,
-                          label: "record audit events",
-                          onChange: (on) => setDraft({ ...draft, record_audit: on }),
-                        }}
-                        value={draft.audit_retention_days}
-                        error={dayErrors.audit}
-                        onChange={(v) => setDraft({ ...draft, audit_retention_days: v })}
-                      />
-                      <RetentionRow
-                        what="System logs"
-                        detail="The in-memory console buffer behind the System logs page; its switch lives there."
-                        value={draft.system_log_retention_days}
-                        error={dayErrors.logs}
-                        onChange={(v) => setDraft({ ...draft, system_log_retention_days: v })}
-                      />
-                    </tbody>
-                  </table>
-                </div>
-              ) : (
-                <p className="text-small leading-relaxed text-bgw-muted">
-                  {settingsState === "error"
-                    ? "Retention values are unknown: the settings request failed, and this page never shows a guessed value instead. Retry the request above to read them."
-                    : "Reading retention settings…"}
-                </p>
-              )}
-
-              {storedChanged ? (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-xl border border-bgw-border bg-bgw-amber-soft/50 px-3 py-2">
-                  <p role="status" className="text-caption leading-snug text-[var(--color-warn-ink)]">
-                    Another admin changed the saved retention after this form loaded. Saving
-                    replaces those values with what is shown here.
-                  </p>
-                  <Button size="sm" variant="quiet" onClick={reloadSavedRetention}>
-                    reload saved values
-                  </Button>
-                </div>
-              ) : null}
-
-              <div className="flex flex-wrap items-center gap-3 border-t border-bgw-border pt-3">
-                <Button
-                  variant="primary"
-                  disabled={
-                    settingsState !== "ready" ||
-                    savingRetention ||
-                    !retentionDirty ||
-                    retentionInvalid
-                  }
-                  onClick={() => void saveRetention()}
-                >
-                  {savingRetention ? "Saving…" : "Save retention"}
-                </Button>
-                <Button variant="quiet" disabled={sweepBusy} onClick={() => void sweepNow()}>
-                  {sweepBusy ? "sweeping…" : "run sweep now"}
-                </Button>
-                {settingsBlocked ? (
-                  <span className="text-small text-bgw-muted">{settingsBlocked}</span>
-                ) : retentionInvalid ? (
-                  <span className="text-small text-bgw-muted">
-                    Fix the highlighted day values to save.
-                  </span>
-                ) : retentionDirty ? (
-                  <span className="text-small text-bgw-muted">Unsaved changes</span>
-                ) : null}
-                {sweepNote ? (
-                  <span role="status" aria-live="polite" className="text-small text-bgw-muted">
-                    {sweepNote}
-                  </span>
-                ) : null}
-              </div>
-
-              {retentionError ? (
-                <ErrorNote
-                  error={retentionError}
-                  title="Could not save retention"
-                  onRetry={() => void saveRetention()}
-                />
-              ) : null}
-              {sweepError ? (
-                <ErrorNote
-                  error={sweepError}
-                  title="Could not run the sweep"
-                  onRetry={() => void sweepNow()}
-                />
-              ) : null}
-              {retentionNote ? (
-                <p role="status" aria-live="polite" className="text-small text-[var(--color-pos)]">
-                  {retentionNote}
-                </p>
-              ) : null}
-              <p className="text-caption leading-relaxed text-bgw-muted">
-                Days must be a whole number from 0 to {MAX_RETENTION_DAYS}; anything else is refused
-                before the save, and the box keeps what you typed so you can fix it. The next
-                scheduled sweep applies a change within a day, and “run sweep now” applies it
-                immediately.
+            <p className="mt-3 text-small text-muted text-pretty">
+              Turning a record off stops new ones. It does not delete what is already stored.
+            </p>
+            {sweepNote ? (
+              <p role="status" aria-live="polite" className="mt-auto pt-3 text-body font-medium first-letter:uppercase">{sweepNote}</p>
+            ) : null}
+          </Tile>
+          {settingsState === "ready" && draft && dayErrors ? (
+            <>
+              <RetentionTile
+                what="Usage, cost and quota"
+                detail="Budgets, quotas and the Usage page read it, so it is always recorded."
+                value={draft.usage_retention_days}
+                error={dayErrors.usage}
+                onChange={(v) => setDraft({ ...draft, usage_retention_days: v })}
+              />
+              <RetentionTile
+                what="Attempts"
+                detail="Each try at a provider, with its model, result and time. Used by the request inspector."
+                toggle={{
+                  on: draft.record_attempts,
+                  label: "record attempts",
+                  onChange: (on) => setDraft({ ...draft, record_attempts: on }),
+                }}
+                value={draft.attempts_retention_days}
+                error={dayErrors.attempts}
+                onChange={(v) => setDraft({ ...draft, attempts_retention_days: v })}
+              />
+              <RetentionTile
+                what="Audit log"
+                detail="Sign-ins and changes made by admins, and the webhooks they send."
+                toggle={{
+                  on: draft.record_audit,
+                  label: "record audit events",
+                  onChange: (on) => setDraft({ ...draft, record_audit: on }),
+                }}
+                value={draft.audit_retention_days}
+                error={dayErrors.audit}
+                onChange={(v) => setDraft({ ...draft, audit_retention_days: v })}
+              />
+              <RetentionTile
+                what="System logs"
+                detail="Kept in memory. Turn them on or off from the Logs page."
+                value={draft.system_log_retention_days}
+                error={dayErrors.logs}
+                onChange={(v) => setDraft({ ...draft, system_log_retention_days: v })}
+              />
+            </>
+          ) : (
+            <Tile>
+              <p className="text-body text-muted">
+                {settingsState === "error" ? "The saved days are unknown. Try again above to read them." : "Reading settings…"}
               </p>
-            </div>
-          </section>
-        </div>
+            </Tile>
+          )}
+          <SaveBar
+            status={
+              storedChanged ? (
+                <span className="text-[var(--color-warn-ink)]">
+                  Another admin changed these while you were editing. Saving replaces theirs.
+                </span>
+              ) : settingsBlocked ?? (retentionInvalid ? "Fix the highlighted days to save." : retentionDirty ? "Unsaved changes" : retentionNote ?? "Everything is saved")
+            }
+          >
+            {storedChanged ? <Button onClick={reloadSavedRetention}>Load theirs</Button> : null}
+            <Button
+              variant="primary"
+              disabled={
+                settingsState !== "ready" ||
+                savingRetention ||
+                !retentionDirty ||
+                retentionInvalid
+              }
+              onClick={() => void saveRetention()}
+            >
+              {savingRetention ? "Saving…" : "Save history"}
+            </Button>
+          </SaveBar>
+        </TileGrid>
+      ) : null}
+      {tab === "history" && retentionError ? (
+        <ErrorNote error={retentionError} title="Could not save history settings" onRetry={() => void saveRetention()} className="mt-2.5" />
+      ) : null}
+      {tab === "history" && sweepError ? (
+        <ErrorNote error={sweepError} title="Could not clean up" onRetry={() => void sweepNow()} className="mt-2.5" />
       ) : null}
     </>
   );
 }
 
-function Row({ k, v }: { k: string; v: string }) {
+function Fact({ label, value }: { label: string; value: string }) {
   return (
-    <div className="flex items-center justify-between gap-4 border-b border-bgw-border py-2.5 last:border-0">
-      <dt className="text-bgw-muted">{k}</dt>
-      <dd className="min-w-0 truncate text-right font-mono text-small text-bgw-ink tnum">{v}</dd>
+    <div className="flex items-center justify-between gap-4">
+      <dt className="text-muted">{label}</dt>
+      <dd className="min-w-0 truncate font-medium">{value}</dd>
     </div>
   );
 }
 
-function RetentionRow({
+function RetentionTile({
   what,
   detail,
   toggle,
@@ -758,51 +617,26 @@ function RetentionRow({
   error?: string;
   onChange: (value: string) => void;
 }) {
-  const id = useId();
-  const errorId = `${id}-error`;
-  const detailId = `${id}-detail`;
+  const detailId = useId();
   return (
-    <tr className="border-b border-bgw-border align-top last:border-0">
-      <td className="py-3 pr-4">
-        <div className="text-small font-semibold text-bgw-ink">{what}</div>
-        <p id={detailId} className="mt-0.5 max-w-[52ch] text-caption leading-snug text-bgw-muted">
-          {detail}
-        </p>
-      </td>
-      <td className="py-3 pr-4">
+    <Tile span="col-span-12 md:col-span-6 xl:col-span-3">
+      <div className="flex min-h-6 items-center justify-between gap-3">
+        <h2 className="text-body font-semibold">{what}</h2>
         {toggle ? (
-          <Toggle
-            checked={toggle.on}
-            label={toggle.label}
-            aria-describedby={detailId}
-            onChange={toggle.onChange}
-          />
-        ) : (
-          <span className="text-caption text-bgw-muted">always on</span>
-        )}
-      </td>
-      <td className="w-[140px] py-2.5">
-        <label htmlFor={id} className="sr-only">
-          keep (days)
-        </label>
+          <Toggle checked={toggle.on} label={toggle.label} aria-describedby={detailId} onChange={toggle.onChange} />
+        ) : null}
+      </div>
+      <p id={detailId} className="mb-4 mt-1.5 text-small text-muted text-pretty">{detail}</p>
+      <Field label="Days to keep" error={error} className="mt-auto">
         <Input
-          id={id}
           type="number"
-          size="sm"
-          mono
+          size="lg"
           value={value}
           onChange={onChange}
-          placeholder="follow usage"
+          placeholder="Same as usage history"
           ariaLabel={`${what} retention in days`}
-          invalid={Boolean(error)}
-          aria-describedby={error ? errorId : undefined}
         />
-        {error ? (
-          <span id={errorId} role="alert" className="mt-1 block text-caption text-[var(--color-neg-ink)]">
-            {error}
-          </span>
-        ) : null}
-      </td>
-    </tr>
+      </Field>
+    </Tile>
   );
 }
