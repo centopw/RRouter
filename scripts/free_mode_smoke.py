@@ -291,7 +291,6 @@ def main() -> int:
             **os.environ,
             "RROUTER_PORT": str(port),
             "RROUTER_DATA_DIR": data_dir,
-            "RROUTER_LOG_FILTER": "rrouter=debug",
         }
         gateway = subprocess.Popen([RR], env=env, stdout=log, stderr=subprocess.STDOUT)
         ready = False

@@ -373,7 +373,6 @@ def main() -> int:
         **os.environ,
         "RROUTER_PORT": str(gateway_port),
         "RROUTER_DATA_DIR": data_dir,
-        "RROUTER_LOG_FILTER": "rrouter=debug",
         "RROUTER_ALLOW_INSECURE_OAUTH": "1",
         "RROUTER_OAUTH_OVERRIDE_GOOGLE_ANTIGRAVITY_AUTHORIZE": f"{base}/authorize",
         "RROUTER_OAUTH_OVERRIDE_GOOGLE_ANTIGRAVITY_TOKEN": f"{base}/token",
