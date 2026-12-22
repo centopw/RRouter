@@ -425,7 +425,7 @@ export default function Playground() {
   const lastReply = turns.filter((turn) => turn.role === "assistant" && turn.latency !== null).at(-1);
 
   return (
-    <div className="flex w-full flex-col gap-2.5 lg:h-[calc(100dvh-1.25rem)] lg:min-h-[440px]">
+    <div className="flex w-full flex-col gap-2.5 xl:h-[calc(100dvh-1.25rem)] xl:min-h-[440px]">
       <PageHeader
         title="Playground"
         actions={
@@ -452,14 +452,14 @@ export default function Playground() {
         </div>
       ) : null}
 
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 lg:grid-cols-12">
-        <div className="flex min-h-0 min-w-0 flex-col gap-2.5 lg:col-span-7 lg:overflow-y-auto xl:col-span-8">
+      <div className="grid min-h-0 flex-1 grid-cols-1 gap-2.5 xl:grid-cols-12">
+        <div className="flex min-h-0 min-w-0 flex-col gap-2.5 xl:overflow-y-auto xl:col-span-8">
           {turns.length === 0 ? (
             <PlaygroundHero provider={provider} modelLabel={modelLabel} onPick={setDraft} />
           ) : (
             <section
               aria-label="Conversation"
-              className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-2xl bg-surface max-lg:max-h-[62dvh]"
+              className="relative flex min-h-[320px] flex-1 flex-col overflow-hidden rounded-2xl bg-surface max-xl:max-h-[62dvh]"
             >
               <div
                 ref={transcriptRef}
@@ -491,7 +491,7 @@ export default function Playground() {
 
         <aside
           aria-label="Test settings"
-          className="flex min-h-0 min-w-0 flex-col gap-2.5 lg:col-span-5 lg:overflow-y-auto lg:rounded-2xl xl:col-span-4"
+          className="flex min-h-0 min-w-0 flex-col gap-2.5 xl:overflow-y-auto xl:rounded-2xl xl:col-span-4"
         >
           <ModelTile
             provider={provider}

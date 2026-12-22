@@ -114,7 +114,7 @@ export function Composer({
   return (
     <section
       aria-label="Your message"
-      className={cx("flex shrink-0 flex-col rounded-2xl bg-surface p-3", roomy && "lg:min-h-[170px] lg:flex-1")}
+      className={cx("flex shrink-0 flex-col rounded-2xl bg-surface p-3", roomy && "xl:min-h-[170px] xl:flex-1")}
     >
       <textarea
         value={draft}
