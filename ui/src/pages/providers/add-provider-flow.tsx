@@ -1,15 +1,9 @@
+import { SearchField } from "../../components/atoms/SearchField";
 import { BrandMark } from "../../components/brand-mark";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation } from "@tanstack/react-query";
-import {
-  ArrowLeft,
-  ArrowRight,
-  CheckCircle,
-  MagnifyingGlass,
-  WarningCircle,
-  X,
-} from "@phosphor-icons/react";
+import { ArrowLeft, ArrowRight, CheckCircle, WarningCircle } from "@phosphor-icons/react";
 import { Heading } from "../../components/atoms";
 import { ProbeDialog } from "../../components/model-probe";
 import { ProviderIcon, providerBrand } from "../../components/provider-icon";
@@ -387,39 +381,12 @@ export function AddProviderFlow({
       subHeader={
         step === "pick" ? (
           <div className="flex flex-col">
-            <div className="relative">
-              <MagnifyingGlass
-                size={16}
-                aria-hidden
-                className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-bgw-muted"
-              />
-              <input
-                type="search"
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape" && query !== "") {
-                    event.preventDefault();
-                    setQuery("");
-                  }
-                }}
-                aria-label="Search providers"
-                placeholder="Search providers…"
-                autoComplete="off"
-                spellCheck={false}
-                className="h-10 w-full min-w-0 rounded-xl border border-bgw-border bg-bgw-elevated pl-9 pr-9 text-body text-bgw-ink placeholder:text-bgw-muted transition-colors focus:border-bgw-primary focus:bg-bgw-surface focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-focus-ring)]/25 [&::-webkit-search-cancel-button]:hidden"
-              />
-              {query !== "" ? (
-                <button
-                  type="button"
-                  onClick={() => setQuery("")}
-                  aria-label="Clear provider search"
-                  className="absolute right-2 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-lg text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-                >
-                  <X size={12} aria-hidden />
-                </button>
-              ) : null}
-            </div>
+            <SearchField
+              value={query}
+              onChange={setQuery}
+              label="Search providers"
+              placeholder="Search providers…"
+            />
 
             <div
               role="group"

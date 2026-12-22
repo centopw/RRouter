@@ -44,8 +44,6 @@ const KNOWN_PROVIDER_LABELS: Record<string, string> = {
   cerebras: "Cerebras",
 };
 
-export type BoardFilter = "all" | "at_risk" | "failing" | "healthy" | "no_limit";
-
 export type BoardStatusKind =
   | "exhausted"
   | "at_risk"
@@ -96,17 +94,6 @@ export type BoardAccount = {
   isAtRisk: boolean;
   isFailing: boolean;
   status: BoardStatusKind;
-};
-
-export type BoardSummary = {
-  total: number;
-  atRisk: number;
-  failing: number;
-  healthy: number;
-  noLimit: number;
-  totalSpendMicros: number;
-  totalRequests: number;
-  totalErrors: number;
 };
 
 export function resolveProviderDisplay(
@@ -491,55 +478,6 @@ export function buildBoardAccounts(input: BuildBoardInput): BoardAccount[] {
   return items;
 }
 
-export function summarizeBoard(
-  items: ReadonlyArray<BoardAccount>,
-  rangeTotals: Totals,
-): BoardSummary {
-  let atRisk = 0;
-  let failing = 0;
-  let healthy = 0;
-  let noLimit = 0;
-
-  for (const item of items) {
-    if (!item.isActive) continue;
-    if (item.isAtRisk) atRisk += 1;
-    if (item.isFailing) failing += 1;
-    if (item.status === "healthy") healthy += 1;
-    if (item.status === "no_limit" || item.status === "unavailable") noLimit += 1;
-  }
-
-  return {
-    total: items.length,
-    atRisk,
-    failing,
-    healthy,
-    noLimit,
-    totalSpendMicros: rangeTotals.costMicros,
-    totalRequests: rangeTotals.requests,
-    totalErrors: rangeTotals.errors,
-  };
-}
-
-export function filterBoardAccounts(
-  items: ReadonlyArray<BoardAccount>,
-  filter: BoardFilter,
-): BoardAccount[] {
-  switch (filter) {
-    case "all":
-      return [...items];
-    case "at_risk":
-      return items.filter((item) => item.isAtRisk);
-    case "failing":
-      return items.filter((item) => item.isFailing);
-    case "healthy":
-      return items.filter((item) => item.status === "healthy");
-    case "no_limit":
-      return items.filter(
-        (item) => item.isActive && (item.status === "no_limit" || item.status === "unavailable"),
-      );
-  }
-}
-
 export function isWindowChartable(window: Pick<SubscriptionWindow, "window_seconds">): boolean {
   return window.window_seconds === null || window.window_seconds >= MIN_CHART_WINDOW_S;
 }
@@ -606,64 +544,6 @@ export function projectionTick(risk: WindowRisk): number | null {
   if (p.state !== "ok" || p.projectedAtReset === null) return null;
   if (p.projectedAtReset <= window.used_percent + 0.5) return null;
   return Math.min(100, p.projectedAtReset);
-}
-
-export type BoardGroup = "attention" | "ok" | "untracked" | "inactive";
-
-export const BOARD_GROUP_ORDER: ReadonlyArray<BoardGroup> = [
-  "attention",
-  "ok",
-  "untracked",
-  "inactive",
-];
-
-export function boardGroupOf(item: Pick<BoardAccount, "status" | "isActive" | "hasLimits">): BoardGroup {
-  if (!item.isActive || item.status === "inactive") return "inactive";
-  switch (item.status) {
-    case "exhausted":
-    case "at_risk":
-    case "failing":
-    case "degraded":
-    case "unavailable":
-      return "attention";
-    case "no_limit":
-      return "untracked";
-    case "loading":
-    case "admin_only":
-      return item.hasLimits ? "ok" : "untracked";
-    case "healthy":
-      return "ok";
-  }
-}
-
-export function groupBoardAccounts(
-  items: ReadonlyArray<BoardAccount>,
-): { group: BoardGroup; items: BoardAccount[] }[] {
-  const buckets = new Map<BoardGroup, BoardAccount[]>();
-  for (const item of items) {
-    const group = boardGroupOf(item);
-    const list = buckets.get(group);
-    if (list) list.push(item);
-    else buckets.set(group, [item]);
-  }
-  return BOARD_GROUP_ORDER.filter((g) => buckets.has(g)).map((group) => ({
-    group,
-    items: buckets.get(group)!,
-  }));
-}
-
-export function failureSummary(
-  item: Pick<BoardAccount, "refusal" | "totals" | "isFailing" | "status" | "backoffLevel">,
-): string | null {
-  const { requests, errors } = item.totals;
-  if (item.refusal) return null;
-  if (errors > 0 && (item.isFailing || item.status === "degraded")) {
-    return errors === requests
-      ? `All ${compactCount(requests)} requests failed`
-      : `${compactCount(errors)} of ${compactCount(requests)} requests failed`;
-  }
-  if (item.backoffLevel > 0) return "Backing off after recent upstream errors";
-  return null;
 }
 
 export { pace, type Pace };

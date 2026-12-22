@@ -3,7 +3,7 @@ import { useEffect, type ReactNode } from "react";
 import { Navigate, useLocation, useNavigate } from "react-router-dom";
 import { adminToken, SIGN_IN_REQUIRED_EVENT } from "../../lib/api";
 import { useAuthState, useIsAdmin } from "../../lib/queries";
-import { adminRequiredState } from "../../app/admin-gate";
+import { adminRequiredState } from "./admin-required";
 import { AuthCard, AuthNotice, AuthShell } from "../../components/auth-form";
 
 function signInPath(location: { pathname: string; search: string }): string {

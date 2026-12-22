@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Code, Trash } from "@phosphor-icons/react";
-import { Button, ErrorNote, Segmented, Toggle, useCopy } from "../components/ui";
-import { Heading } from "../components/atoms";
+import { Button, ErrorNote, PageHeader, Segmented, Toggle, useCopy } from "../components/ui";
 import { EffortPicker } from "../components/effort-picker";
 import { ModelSelect } from "../components/model-select";
 import { findModelRef } from "../lib/model-ref";
@@ -430,36 +429,12 @@ export default function Playground() {
   ].join(" \\\n");
 
   return (
-    <div className="flex w-full flex-col gap-3 lg:h-[calc(100dvh-15.5rem)] lg:min-h-[440px]">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <Heading level={1} className="text-title font-bold tracking-tight text-bgw-ink">
-            Playground
-          </Heading>
-          <p className="mt-0.5 text-caption text-bgw-muted">
-            Test models, presets, and routing policies live against your connected providers.
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <div
-            role="group"
-            aria-label="Playground mode"
-            className="inline-flex items-center rounded-xl border border-bgw-border bg-bgw-subtle p-1 text-caption font-medium"
-          >
-            <span className="rounded-lg bg-bgw-surface px-2.5 py-1 font-semibold text-bgw-ink">
-              Single
-            </span>
-            <button
-              type="button"
-              disabled
-              title="Compare mode is not available yet"
-              className="rounded-lg px-2.5 py-1 text-bgw-muted opacity-50"
-            >
-              Compare
-            </button>
-          </div>
+    <div className="flex w-full flex-col gap-2.5 lg:h-[calc(100dvh-1.25rem)] lg:min-h-[440px]">
+      <PageHeader
+        title="Playground"
+        subtitle="Test models, presets and routing policies live against your connected providers."
+        actions={
           <Button
-            size="sm"
             variant="secondary"
             disabled={turns.length === 0 || streaming}
             onClick={() => {
@@ -471,8 +446,8 @@ export default function Playground() {
             <Trash size={13} aria-hidden />
             Clear
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {models.isError ? <ErrorNote error={models.error} onRetry={() => void models.refetch()} /> : null}
       {key.isError ? (

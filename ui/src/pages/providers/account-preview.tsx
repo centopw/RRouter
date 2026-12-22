@@ -6,8 +6,8 @@ import { ms } from "../../lib/format";
 import { paceSentence } from "../usage/headline";
 import { accountRisk } from "../usage/pace";
 import { QuotaCell as UsageQuotaCell, quotaBars } from "../usage/quota";
+import { derivedIdentifiers } from "../../lib/connection-label";
 import {
-  derivedIdentifiers,
   hostOf,
   type AccountStatus,
   type ConnectionTestResult,

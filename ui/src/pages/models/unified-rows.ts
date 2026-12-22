@@ -1,7 +1,7 @@
 import type { Alias, Capabilities, Combo, ComboStrategy, Model } from "../../lib/api";
 import type { DraftEntry } from "../../lib/layout-draft";
 import { compact } from "../../lib/format.ts";
-import { isFree, rangeText, type NumberRange } from "./price.ts";
+import { isFree, rangeText, type NumberRange } from "../../lib/price.ts";
 
 const LONG_CONTEXT = 200_000;
 
@@ -329,44 +329,6 @@ export function rowIsAvailable(
     const candidate = modelByRef.get(ref);
     return candidate !== undefined && candidate.enabled && candidate.available;
   });
-}
-
-export type RowsSummary = {
-  total: number;
-  routed: number;
-  available: number;
-  routedAvailable: number;
-  free: number;
-  routedFree: number;
-};
-
-export function summarizeRows(
-  rows: readonly UnifiedRow[],
-  modelByRef: ReadonlyMap<string, Model>,
-): RowsSummary {
-  let routed = 0;
-  let available = 0;
-  let routedAvailable = 0;
-  let free = 0;
-  let routedFree = 0;
-  for (const row of rows) {
-    const isRouted = row.status === "routed";
-    const isAvail = rowIsAvailable(row, modelByRef);
-    const freeRow = rowIsFree(row, modelByRef);
-    if (isRouted) routed += 1;
-    if (isAvail) available += 1;
-    if (isRouted && isAvail) routedAvailable += 1;
-    if (freeRow) free += 1;
-    if (isRouted && freeRow) routedFree += 1;
-  }
-  return {
-    total: rows.length,
-    routed,
-    available,
-    routedAvailable,
-    free,
-    routedFree,
-  };
 }
 
 export type EmptyStateKind =

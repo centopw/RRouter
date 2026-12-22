@@ -758,7 +758,6 @@
         "routing/aliases",
         "routing/free-mode",
         "routing/presets",
-        "settings/runtime",
         "setup",
         "usage/context",
         "usage/overview"
@@ -1703,7 +1702,6 @@
   "pages": {
     "access/audit": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -1745,6 +1743,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -1754,11 +1753,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [],
@@ -1768,7 +1767,6 @@
       "route": "access/audit",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -1810,6 +1808,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -1819,11 +1818,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "ui/tests/audit.test.ts",
@@ -1834,7 +1833,6 @@
     },
     "access/keys": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -1884,6 +1882,7 @@
         "ui/src/components/molecules/Tile.tsx": 1,
         "ui/src/components/provider-brands.ts": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 4,
@@ -1892,17 +1891,17 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/models.ts": 3,
+        "ui/src/lib/price.ts": 3,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/url-state.ts": 1,
         "ui/src/lib/view-transition.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/keys/key-settings-drawer.tsx": 1,
-        "ui/src/pages/keys/spend-cell.tsx": 1,
-        "ui/src/pages/models/price.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/keys/spend-cell.tsx": 1
       },
       "docs": [
         "docs/API.md",
@@ -1960,7 +1959,6 @@
         "docs/screenshots/keys.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2010,6 +2008,7 @@
         "ui/src/components/molecules/Tile.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -2018,17 +2017,17 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/models.ts",
+        "ui/src/lib/price.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/url-state.ts",
         "ui/src/lib/view-transition.ts",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/keys/key-settings-drawer.tsx",
-        "ui/src/pages/keys/spend-cell.tsx",
-        "ui/src/pages/models/price.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/keys/spend-cell.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/keys.rs",
@@ -2066,7 +2065,6 @@
     },
     "access/teams": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2108,6 +2106,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -2117,11 +2116,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/API.md",
@@ -2177,7 +2176,6 @@
         "docs/screenshots/teams.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2219,6 +2217,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -2228,11 +2227,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -2261,7 +2260,6 @@
     },
     "access/users": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2303,6 +2301,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -2312,11 +2311,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [],
@@ -2348,7 +2347,6 @@
       "route": "access/users",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2390,6 +2388,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -2399,11 +2398,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "ui/tests/browser/dashboard.spec.ts",
@@ -2412,7 +2411,6 @@
     },
     "capability/embeddings": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2457,19 +2455,20 @@
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 2,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 2,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 3,
         "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 4,
         "ui/src/lib/free-mode.ts": 3,
         "ui/src/lib/http.ts": 4,
         "ui/src/lib/queries.ts": 2,
         "ui/src/pages/capability/default-editor.tsx": 2,
         "ui/src/pages/capability/shared.tsx": 1,
         "ui/src/pages/capability/tryout.tsx": 2,
-        "ui/src/pages/free-mode/model.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 3
       },
       "docs": [
@@ -2499,7 +2498,6 @@
       "route": "capability/embeddings",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2544,19 +2542,20 @@
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/capability/default-editor.tsx",
         "ui/src/pages/capability/shared.tsx",
         "ui/src/pages/capability/tryout.tsx",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -2588,7 +2587,6 @@
     },
     "capability/rerank": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2633,19 +2631,20 @@
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 2,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 2,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 3,
         "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 4,
         "ui/src/lib/free-mode.ts": 3,
         "ui/src/lib/http.ts": 4,
         "ui/src/lib/queries.ts": 2,
         "ui/src/pages/capability/default-editor.tsx": 2,
         "ui/src/pages/capability/shared.tsx": 1,
         "ui/src/pages/capability/tryout.tsx": 2,
-        "ui/src/pages/free-mode/model.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 3
       },
       "docs": [
@@ -2675,7 +2674,6 @@
       "route": "capability/rerank",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2720,19 +2718,20 @@
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/capability/default-editor.tsx",
         "ui/src/pages/capability/shared.tsx",
         "ui/src/pages/capability/tryout.tsx",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -2764,7 +2763,6 @@
     },
     "capability/search": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -2809,19 +2807,20 @@
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 2,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 2,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 3,
         "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 4,
         "ui/src/lib/free-mode.ts": 3,
         "ui/src/lib/http.ts": 4,
         "ui/src/lib/queries.ts": 2,
         "ui/src/pages/capability/default-editor.tsx": 2,
         "ui/src/pages/capability/shared.tsx": 1,
         "ui/src/pages/capability/tryout.tsx": 2,
-        "ui/src/pages/free-mode/model.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 3
       },
       "docs": [
@@ -2851,7 +2850,6 @@
       "route": "capability/search",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -2896,19 +2894,20 @@
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/capability/default-editor.tsx",
         "ui/src/pages/capability/shared.tsx",
         "ui/src/pages/capability/tryout.tsx",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -2946,7 +2945,6 @@
     },
     "combos": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -2991,6 +2989,7 @@
         "ui/src/components/provider-brands.ts": 2,
         "ui/src/components/provider-icon.tsx": 1,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -2999,14 +2998,14 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 1,
         "ui/src/lib/model-name.ts": 1,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/combos/shared.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
         "README.md",
@@ -3042,7 +3041,6 @@
       "route": "combos",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3087,6 +3085,7 @@
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -3095,14 +3094,14 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/model-name.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/combos/shared.tsx",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
@@ -3117,7 +3116,6 @@
     },
     "combos/edit/:name": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3160,6 +3158,7 @@
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -3168,13 +3167,13 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/model-name.ts": 1,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/combos/shared.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
         "docs/COMBOS.md",
@@ -3213,7 +3212,6 @@
       "route": "combos/edit/:name",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3256,6 +3254,7 @@
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -3264,13 +3263,13 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/model-name.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/combos/shared.tsx",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -3292,7 +3291,6 @@
     },
     "combos/new": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3335,6 +3333,7 @@
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -3343,13 +3342,13 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/model-name.ts": 1,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/combos/shared.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
         "docs/COMBOS.md",
@@ -3388,7 +3387,6 @@
       "route": "combos/new",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3431,6 +3429,7 @@
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -3439,13 +3438,13 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/model-name.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/combos/shared.tsx",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -3467,7 +3466,6 @@
     },
     "compression": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3508,6 +3506,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -3516,11 +3515,11 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -3547,7 +3546,6 @@
       "route": "compression",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3588,6 +3586,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -3596,11 +3595,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -3624,7 +3623,6 @@
     },
     "forgot": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3668,6 +3666,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -3684,7 +3683,6 @@
       "route": "forgot",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3728,6 +3726,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -3740,7 +3739,6 @@
     },
     "invite/:token": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -3784,6 +3782,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -3791,12 +3790,12 @@
         "ui/src/lib/auth.ts": 1,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/auth/sign-in.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/pages/auth/sign-in.tsx": 1
       },
       "docs": [],
       "endpoints": [],
@@ -3806,7 +3805,6 @@
       "route": "invite/:token",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -3850,6 +3848,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -3857,18 +3856,17 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/auth/sign-in.tsx",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/auth/sign-in.tsx"
       ],
       "tests": []
     },
     "models": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -3921,6 +3919,7 @@
         "ui/src/components/molecules/Tile.tsx": 1,
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/sortable-list.tsx": 2,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 4,
@@ -3932,6 +3931,7 @@
         "ui/src/lib/flags.ts": 1,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/layout-draft.ts": 1,
@@ -3939,9 +3939,10 @@
         "ui/src/lib/model-name.ts": 2,
         "ui/src/lib/model-ref.ts": 2,
         "ui/src/lib/models.ts": 1,
+        "ui/src/lib/price.ts": 2,
+        "ui/src/lib/provider-labels.ts": 1,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/url-state.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/actions.ts": 1,
         "ui/src/pages/models/columns-unified.tsx": 1,
         "ui/src/pages/models/columns.tsx": 1,
@@ -3951,9 +3952,7 @@
         "ui/src/pages/models/overview.tsx": 1,
         "ui/src/pages/models/params.ts": 1,
         "ui/src/pages/models/preset-header.tsx": 1,
-        "ui/src/pages/models/price.ts": 2,
         "ui/src/pages/models/provider-context.tsx": 2,
-        "ui/src/pages/models/provider-labels.ts": 1,
         "ui/src/pages/models/rows.tsx": 1,
         "ui/src/pages/models/sync-actions.tsx": 1,
         "ui/src/pages/models/sync-state.ts": 2,
@@ -4085,7 +4084,6 @@
         "docs/screenshots/models.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4138,6 +4136,7 @@
         "ui/src/components/molecules/Tile.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/sortable-list.tsx",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
@@ -4149,6 +4148,7 @@
         "ui/src/lib/flags.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/layout-draft.ts",
@@ -4156,9 +4156,10 @@
         "ui/src/lib/model-name.ts",
         "ui/src/lib/model-ref.ts",
         "ui/src/lib/models.ts",
+        "ui/src/lib/price.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/url-state.ts",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/actions.ts",
         "ui/src/pages/models/columns-unified.tsx",
         "ui/src/pages/models/columns.tsx",
@@ -4168,9 +4169,7 @@
         "ui/src/pages/models/overview.tsx",
         "ui/src/pages/models/params.ts",
         "ui/src/pages/models/preset-header.tsx",
-        "ui/src/pages/models/price.ts",
         "ui/src/pages/models/provider-context.tsx",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/models/rows.tsx",
         "ui/src/pages/models/sync-actions.tsx",
         "ui/src/pages/models/sync-state.ts",
@@ -4228,7 +4227,6 @@
     },
     "playground/chat": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4254,7 +4252,6 @@
         "ui/src/components/atoms/Text.tsx": 2,
         "ui/src/components/atoms/Textarea.tsx": 2,
         "ui/src/components/atoms/Toggle.tsx": 2,
-        "ui/src/components/atoms/index.ts": 1,
         "ui/src/components/atoms/layout.ts": 2,
         "ui/src/components/atoms/typography.ts": 2,
         "ui/src/components/atoms/useCopy.ts": 2,
@@ -4272,22 +4269,23 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
-        "ui/src/lib/api.ts": 2,
+        "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
-        "ui/src/lib/http.ts": 3,
+        "ui/src/lib/http.ts": 4,
         "ui/src/lib/media.ts": 2,
         "ui/src/lib/model-ref.ts": 1,
+        "ui/src/lib/price.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/price.ts": 2,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/playground/composer.tsx": 1,
         "ui/src/pages/playground/request.ts": 1,
         "ui/src/pages/playground/turn-card.tsx": 1
@@ -4344,7 +4342,6 @@
       "route": "playground/chat",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4370,7 +4367,6 @@
         "ui/src/components/atoms/Text.tsx",
         "ui/src/components/atoms/Textarea.tsx",
         "ui/src/components/atoms/Toggle.tsx",
-        "ui/src/components/atoms/index.ts",
         "ui/src/components/atoms/layout.ts",
         "ui/src/components/atoms/typography.ts",
         "ui/src/components/atoms/useCopy.ts",
@@ -4388,6 +4384,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -4396,14 +4393,14 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/model-ref.ts",
+        "ui/src/lib/price.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/price.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/playground/composer.tsx",
         "ui/src/pages/playground/request.ts",
         "ui/src/pages/playground/turn-card.tsx"
@@ -4437,7 +4434,6 @@
     },
     "playground/evals": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4479,6 +4475,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -4488,11 +4485,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/MODEL_PRESETS.md",
@@ -4549,7 +4546,6 @@
         "docs/screenshots/evals.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4591,6 +4587,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -4600,11 +4597,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -4624,7 +4621,6 @@
     },
     "playground/templates": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -4666,6 +4662,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -4675,11 +4672,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [
@@ -4712,7 +4709,6 @@
       "route": "playground/templates",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -4754,6 +4750,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -4763,11 +4760,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -4778,7 +4775,6 @@
     },
     "providers": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -4794,7 +4790,7 @@
         "ui/src/components/atoms/Inline.tsx": 3,
         "ui/src/components/atoms/Input.tsx": 3,
         "ui/src/components/atoms/Meter.tsx": 3,
-        "ui/src/components/atoms/SearchField.tsx": 3,
+        "ui/src/components/atoms/SearchField.tsx": 2,
         "ui/src/components/atoms/SectionLabel.tsx": 3,
         "ui/src/components/atoms/Segmented.tsx": 3,
         "ui/src/components/atoms/Select.tsx": 3,
@@ -4832,23 +4828,25 @@
         "ui/src/components/oauth-dialog.tsx": 1,
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 4,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/activity.ts": 1,
         "ui/src/lib/api.ts": 1,
         "ui/src/lib/auth.ts": 1,
+        "ui/src/lib/connection-label.ts": 2,
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/oauth.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 1,
         "ui/src/lib/view-transition.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/providers/account-preview.tsx": 2,
         "ui/src/pages/providers/account-row.tsx": 1,
         "ui/src/pages/providers/add-provider-flow.tsx": 1,
@@ -4952,7 +4950,6 @@
         "docs/screenshots/providers.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5006,23 +5003,25 @@
         "ui/src/components/oauth-dialog.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/activity.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
+        "ui/src/lib/connection-label.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/oauth.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
         "ui/src/lib/view-transition.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/providers/account-preview.tsx",
         "ui/src/pages/providers/account-row.tsx",
         "ui/src/pages/providers/add-provider-flow.tsx",
@@ -5089,7 +5088,6 @@
     },
     "quickstart": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5134,6 +5132,7 @@
         "ui/src/components/molecules/Modal.tsx": 3,
         "ui/src/components/molecules/PageHeader.tsx": 3,
         "ui/src/components/molecules/PageLayout.tsx": 3,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 4,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 4,
@@ -5142,13 +5141,13 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/models.ts": 3,
+        "ui/src/lib/price.ts": 3,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/price.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/quickstart/recipes.ts": 1
       },
       "docs": [
@@ -5181,7 +5180,6 @@
       "route": "quickstart",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5226,6 +5224,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -5234,13 +5233,13 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/models.ts",
+        "ui/src/lib/price.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/price.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/quickstart/recipes.ts"
       ],
       "tests": [
@@ -5268,7 +5267,6 @@
     },
     "register": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5312,17 +5310,18 @@
         "ui/src/components/molecules/Modal.tsx": 3,
         "ui/src/components/molecules/PageHeader.tsx": 3,
         "ui/src/components/molecules/PageLayout.tsx": 3,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 4,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/api.ts": 2,
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 3,
+        "ui/src/lib/free-mode-model.ts": 4,
         "ui/src/lib/free-mode.ts": 3,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/queries.ts": 2,
-        "ui/src/pages/auth/sign-in.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 4
+        "ui/src/pages/auth/sign-in.tsx": 1
       },
       "docs": [
         "docs/PROVIDERS.md"
@@ -5334,7 +5333,6 @@
       "route": "register",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5378,23 +5376,23 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/auth/sign-in.tsx",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/auth/sign-in.tsx"
       ],
       "tests": []
     },
     "routing/aliases": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -5439,6 +5437,7 @@
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/target-picker.tsx": 1,
         "ui/src/components/toast.tsx": 3,
@@ -5448,12 +5447,12 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/model-name.ts": 1,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/COMBOS.md",
@@ -5492,7 +5491,6 @@
       "route": "routing/aliases",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5537,6 +5535,7 @@
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/target-picker.tsx",
         "ui/src/components/toast.tsx",
@@ -5546,12 +5545,12 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/model-name.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -5574,7 +5573,6 @@
     },
     "routing/free-mode": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -5618,27 +5616,28 @@
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/provider-brands.ts": 3,
         "ui/src/components/provider-icon.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 2,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
-        "ui/src/lib/api.ts": 2,
+        "ui/src/lib/api.ts": 3,
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 2,
+        "ui/src/lib/free-mode-model.ts": 1,
         "ui/src/lib/free-mode.ts": 2,
-        "ui/src/lib/http.ts": 3,
+        "ui/src/lib/http.ts": 4,
         "ui/src/lib/model-ref.ts": 3,
+        "ui/src/lib/provider-labels.ts": 2,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/free-mode/advanced-section.tsx": 1,
         "ui/src/pages/free-mode/egress-section.tsx": 1,
         "ui/src/pages/free-mode/fallback-card.tsx": 1,
         "ui/src/pages/free-mode/hooks.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 1,
         "ui/src/pages/free-mode/models-section.tsx": 1,
-        "ui/src/pages/free-mode/status-hero.tsx": 1,
-        "ui/src/pages/models/provider-labels.ts": 2
+        "ui/src/pages/free-mode/status-hero.tsx": 1
       },
       "docs": [
         "docs/API.md",
@@ -5672,7 +5671,6 @@
       "route": "routing/free-mode",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5716,6 +5714,7 @@
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -5725,18 +5724,18 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/model-ref.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/free-mode/advanced-section.tsx",
         "ui/src/pages/free-mode/egress-section.tsx",
         "ui/src/pages/free-mode/fallback-card.tsx",
         "ui/src/pages/free-mode/hooks.ts",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/free-mode/models-section.tsx",
-        "ui/src/pages/free-mode/status-hero.tsx",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/pages/free-mode/status-hero.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/egress_deploy.rs",
@@ -5756,7 +5755,6 @@
     },
     "routing/presets": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -5802,6 +5800,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -5810,17 +5809,17 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/layout-draft.ts": 1,
         "ui/src/lib/media.ts": 3,
         "ui/src/lib/model-name.ts": 2,
+        "ui/src/lib/price.ts": 4,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
         "ui/src/pages/models/params.ts": 2,
         "ui/src/pages/models/preset-header.tsx": 1,
-        "ui/src/pages/models/price.ts": 4,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/models/unified-rows.ts": 3
       },
       "docs": [
@@ -5874,7 +5873,6 @@
       "route": "routing/presets",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -5920,6 +5918,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -5928,17 +5927,17 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/layout-draft.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/model-name.ts",
+        "ui/src/lib/price.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
         "ui/src/pages/models/params.ts",
         "ui/src/pages/models/preset-header.tsx",
-        "ui/src/pages/models/price.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/models/unified-rows.ts"
       ],
       "tests": [
@@ -5962,7 +5961,6 @@
     },
     "routing/topology": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6006,6 +6004,7 @@
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/provider-brands.ts": 2,
         "ui/src/components/provider-icon.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6014,13 +6013,13 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/media.ts": 1,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/lib/use-page-visible.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/use-page-visible.ts": 1
       },
       "docs": [
         "docs/API.md",
@@ -6052,7 +6051,6 @@
       "route": "routing/topology",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6096,6 +6094,7 @@
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6104,13 +6103,13 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/lib/use-page-visible.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/use-page-visible.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -6135,7 +6134,6 @@
     },
     "settings/appearance": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6176,6 +6174,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6191,7 +6190,6 @@
       "route": "settings/appearance",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6232,6 +6230,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6246,7 +6245,6 @@
     },
     "settings/general": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6288,6 +6286,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6295,11 +6294,11 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -6320,7 +6319,6 @@
       "route": "settings/general",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6362,6 +6360,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6369,11 +6368,11 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -6397,7 +6396,6 @@
     },
     "settings/profile": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6438,6 +6436,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6445,11 +6444,11 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [],
@@ -6466,7 +6465,6 @@
       "route": "settings/profile",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6507,6 +6505,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6514,11 +6513,11 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "ui/tests/browser/dashboard.spec.ts",
@@ -6527,7 +6526,6 @@
     },
     "settings/runtime": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -6569,6 +6567,7 @@
         "ui/src/components/molecules/Modal.tsx": 3,
         "ui/src/components/molecules/PageHeader.tsx": 3,
         "ui/src/components/molecules/PageLayout.tsx": 3,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/update-card.tsx": 1,
@@ -6578,21 +6577,18 @@
         "ui/src/lib/cx.ts": 1,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
         "docs/API.md",
-        "docs/COMPRESSION.md",
-        "docs/MODEL_PRESETS.md",
-        "docs/ROUTING.md"
+        "docs/COMPRESSION.md"
       ],
       "endpoints": [
-        "/api/models",
         "/api/settings",
         "/api/settings/retention/sweep",
         "/api/system"
@@ -6607,7 +6603,6 @@
       "route": "settings/runtime",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6649,6 +6644,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/update-card.tsx",
@@ -6658,11 +6654,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -6673,15 +6669,12 @@
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
         "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
-        "crates/rrouter-gateway/tests/integration/models/mod.rs",
-        "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
-        "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/context-waste-model.test.ts",
         "ui/tests/http.test.ts",
@@ -6690,7 +6683,6 @@
     },
     "settings/security": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6731,6 +6723,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6738,11 +6731,11 @@
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 1
       },
       "docs": [
@@ -6765,7 +6758,6 @@
       "route": "settings/security",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6806,6 +6798,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6813,11 +6806,11 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
@@ -6838,7 +6831,6 @@
     },
     "settings/sessions": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -6879,6 +6871,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -6887,11 +6880,11 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [],
@@ -6911,7 +6904,6 @@
       "route": "settings/sessions",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -6952,6 +6944,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -6960,11 +6953,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "ui/tests/browser/dashboard.spec.ts",
@@ -6975,7 +6968,6 @@
     },
     "setup": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7020,6 +7012,7 @@
         "ui/src/components/oauth-dialog.tsx": 1,
         "ui/src/components/provider-brands.ts": 2,
         "ui/src/components/provider-icon.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -7028,12 +7021,12 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/oauth.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/setup/first-request.ts": 2,
         "ui/src/pages/setup/key.tsx": 1,
         "ui/src/pages/setup/request.tsx": 1,
@@ -7089,7 +7082,6 @@
       "route": "setup",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7134,6 +7126,7 @@
         "ui/src/components/oauth-dialog.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -7142,12 +7135,12 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/oauth.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/setup/first-request.ts",
         "ui/src/pages/setup/key.tsx",
         "ui/src/pages/setup/request.tsx",
@@ -7186,7 +7179,6 @@
     },
     "setup/admin": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7230,6 +7222,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -7237,11 +7230,11 @@
         "ui/src/lib/auth.ts": 1,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [],
       "endpoints": [],
@@ -7255,7 +7248,6 @@
       "route": "setup/admin",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7299,6 +7291,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -7306,17 +7299,16 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": []
     },
     "sign-in": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7360,6 +7352,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -7367,11 +7360,11 @@
         "ui/src/lib/auth.ts": 1,
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/CONFIG.md",
@@ -7388,7 +7381,6 @@
       "route": "sign-in",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7432,6 +7424,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -7439,11 +7432,11 @@
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "ui/tests/browser/recovery.spec.ts",
@@ -7452,7 +7445,6 @@
     },
     "sign-in/token": {
       "components": {
-        "ui/src/app/section-tabs.ts": 4,
         "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 3,
         "ui/src/components/atoms/Checkbox.tsx": 3,
@@ -7496,17 +7488,18 @@
         "ui/src/components/molecules/Modal.tsx": 3,
         "ui/src/components/molecules/PageHeader.tsx": 3,
         "ui/src/components/molecules/PageLayout.tsx": 3,
+        "ui/src/components/section-tabs.ts": 4,
         "ui/src/components/toast.tsx": 4,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 4,
         "ui/src/lib/api.ts": 1,
         "ui/src/lib/auth.ts": 2,
         "ui/src/lib/cx.ts": 3,
+        "ui/src/lib/free-mode-model.ts": 4,
         "ui/src/lib/free-mode.ts": 3,
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/queries.ts": 2,
-        "ui/src/pages/auth/sign-in.tsx": 1,
-        "ui/src/pages/free-mode/model.ts": 4
+        "ui/src/pages/auth/sign-in.tsx": 1
       },
       "docs": [],
       "endpoints": [],
@@ -7516,7 +7509,6 @@
       "route": "sign-in/token",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7560,23 +7552,23 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
         "ui/src/lib/api.ts",
         "ui/src/lib/auth.ts",
         "ui/src/lib/cx.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/auth/sign-in.tsx",
-        "ui/src/pages/free-mode/model.ts"
+        "ui/src/pages/auth/sign-in.tsx"
       ],
       "tests": []
     },
     "system/health": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7619,6 +7611,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -7628,11 +7621,11 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/API.md",
@@ -7659,7 +7652,6 @@
       "route": "system/health",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7702,6 +7694,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -7711,11 +7704,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/keys.rs",
@@ -7746,7 +7739,6 @@
     },
     "system/logs": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7787,6 +7779,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 1,
         "ui/src/components/ui.tsx": 1,
@@ -7812,7 +7805,6 @@
       "route": "system/logs",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -7853,6 +7845,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -7871,7 +7864,6 @@
     },
     "system/webhooks": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -7914,6 +7906,7 @@
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 1,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -7923,11 +7916,11 @@
         "ui/src/lib/cx.ts": 2,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1
       },
       "docs": [
         "docs/EVENTS.md",
@@ -7966,7 +7959,6 @@
         "docs/screenshots/webhooks.png"
       ],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -8009,6 +8001,7 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/query-content.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -8018,11 +8011,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts"
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/webhooks.rs",
@@ -8034,7 +8027,6 @@
     },
     "usage/context": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
         "ui/src/components/atoms/Badge.tsx": 2,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 2,
@@ -8075,6 +8067,7 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/toast.tsx": 2,
         "ui/src/components/ui.tsx": 1,
         "ui/src/components/use-dialog-focus.ts": 3,
@@ -8083,11 +8076,11 @@
         "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 2,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 4,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
         "ui/src/pages/settings/gateway-settings.ts": 2,
         "ui/src/pages/usage/context-doctor-card.tsx": 1,
         "ui/src/pages/usage/context-efficiency-card.tsx": 1,
@@ -8139,7 +8132,6 @@
       "route": "usage/context",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -8180,6 +8172,7 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
         "ui/src/components/use-dialog-focus.ts",
@@ -8188,11 +8181,11 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
         "ui/src/pages/settings/gateway-settings.ts",
         "ui/src/pages/usage/context-doctor-card.tsx",
         "ui/src/pages/usage/context-efficiency-card.tsx",
@@ -8227,15 +8220,14 @@
     },
     "usage/overview": {
       "components": {
-        "ui/src/app/section-tabs.ts": 3,
-        "ui/src/components/atoms/Badge.tsx": 4,
+        "ui/src/components/atoms/Badge.tsx": 3,
         "ui/src/components/atoms/Button.tsx": 2,
         "ui/src/components/atoms/Checkbox.tsx": 4,
         "ui/src/components/atoms/CopyButton.tsx": 2,
         "ui/src/components/atoms/CopyChip.tsx": 2,
         "ui/src/components/atoms/CopyIconButton.tsx": 2,
         "ui/src/components/atoms/Divider.tsx": 2,
-        "ui/src/components/atoms/Dot.tsx": 4,
+        "ui/src/components/atoms/Dot.tsx": 3,
         "ui/src/components/atoms/FilterChip.tsx": 2,
         "ui/src/components/atoms/Grid.tsx": 2,
         "ui/src/components/atoms/Heading.tsx": 2,
@@ -8271,7 +8263,7 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
-        "ui/src/components/molecules/HealthBadge.tsx": 3,
+        "ui/src/components/molecules/HealthBadge.tsx": 2,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
@@ -8281,6 +8273,7 @@
         "ui/src/components/provider-icon.tsx": 3,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/request-inspector-drawer.tsx": 3,
+        "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 3,
         "ui/src/components/toast.tsx": 3,
         "ui/src/components/ui.tsx": 1,
@@ -8288,19 +8281,18 @@
         "ui/src/lib/activity.ts": 1,
         "ui/src/lib/api.ts": 2,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 4,
+        "ui/src/lib/cx.ts": 3,
         "ui/src/lib/format.ts": 1,
         "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/model-ref.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 3,
         "ui/src/lib/url-state.ts": 1,
         "ui/src/pages/activity/request-log.tsx": 2,
-        "ui/src/pages/free-mode/model.ts": 3,
-        "ui/src/pages/models/provider-labels.ts": 4,
-        "ui/src/pages/providers/types.ts": 2,
         "ui/src/pages/usage/aggregate.ts": 1,
         "ui/src/pages/usage/board-model.ts": 1,
         "ui/src/pages/usage/capacity-hero.tsx": 1,
@@ -8403,7 +8395,6 @@
       "route": "usage/overview",
       "screenshots": [],
       "shared": [
-        "ui/src/app/section-tabs.ts",
         "ui/src/components/atoms/Badge.tsx",
         "ui/src/components/atoms/Button.tsx",
         "ui/src/components/atoms/Checkbox.tsx",
@@ -8457,6 +8448,7 @@
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/request-inspector-drawer.tsx",
+        "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
         "ui/src/components/ui.tsx",
@@ -8467,17 +8459,16 @@
         "ui/src/lib/cx.ts",
         "ui/src/lib/format.ts",
         "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/model-ref.ts",
+        "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
         "ui/src/lib/url-state.ts",
         "ui/src/pages/activity/request-log.tsx",
-        "ui/src/pages/free-mode/model.ts",
-        "ui/src/pages/models/provider-labels.ts",
-        "ui/src/pages/providers/types.ts",
         "ui/src/pages/usage/aggregate.ts",
         "ui/src/pages/usage/board-model.ts",
         "ui/src/pages/usage/capacity-hero.tsx",

@@ -1,4 +1,4 @@
-import type { ModelCost } from "../../lib/api";
+import type { ModelCost } from "./api";
 
 
 export function isFree(cost: ModelCost | null | undefined): boolean {

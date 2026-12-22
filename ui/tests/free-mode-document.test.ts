@@ -21,7 +21,7 @@ import {
   statusHeadline,
   type FreeModel,
   type FreeModeState,
-} from "../src/pages/free-mode/model.ts";
+} from "../src/lib/free-mode-model.ts";
 
 
 test("the shipped example validates with no problems", () => {

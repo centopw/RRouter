@@ -204,7 +204,7 @@ export function UpdateCard() {
 
           <div className="flex flex-wrap items-center gap-2">
             <Button variant="quiet" onClick={() => void run("/api/update/check", "Update check finished")} disabled={working}>
-              {working && status.phase === "checking" ? "checking…" : "check now"}
+              {working && status.phase === "checking" ? "Checking…" : "Check now"}
             </Button>
             {newer && !status.downloaded ? (
               <Button
@@ -226,7 +226,7 @@ export function UpdateCard() {
               target="_blank"
               rel="noreferrer"
             >
-              release page
+              Release page
               <ArrowSquareOut size={12} weight="bold" />
             </a>
           </div>

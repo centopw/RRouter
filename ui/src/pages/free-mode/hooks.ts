@@ -16,7 +16,7 @@ import {
   applyProbeSingleToState,
   applyToggleToState,
   modelKey,
-} from "./model";
+} from "../../lib/free-mode-model";
 
 export function usePatchFreeMode() {
   const client = useQueryClient();

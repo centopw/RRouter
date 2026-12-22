@@ -21,6 +21,11 @@ export function SearchField({ value, onChange, label, placeholder, className }: 
         type="search"
         value={value}
         onChange={(event) => onChange(event.target.value)}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || value === "") return;
+          event.preventDefault();
+          onChange("");
+        }}
         aria-label={label}
         placeholder={placeholder}
         className="w-full min-w-0 bg-transparent text-body text-fg placeholder:text-muted focus:outline-none"

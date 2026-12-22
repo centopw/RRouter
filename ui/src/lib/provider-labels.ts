@@ -1,10 +1,10 @@
-import type { ModelProvider } from "../../lib/api";
+import type { ModelProvider } from "./api";
 import {
   alsoMatches,
   canonicalRef,
   type ModelRefGroup,
   type ModelRefRow,
-} from "../../lib/model-ref";
+} from "./model-ref";
 
 export type ProviderLabel = { display: string; code: string };
 export type ProviderLabelMap = ReadonlyMap<string, ProviderLabel>;

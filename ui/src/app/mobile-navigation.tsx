@@ -16,7 +16,7 @@ export function MobileHeader({ name, logo, status, onSearch }: {
   const { theme, setTheme } = useAppearance();
   const otherTheme = theme === "dark" ? "light" : "dark";
   return (
-    <header className="flex h-14 shrink-0 items-center gap-1 pl-4 pr-2 min-[1024px]:hidden">
+    <header className="flex h-14 shrink-0 items-center gap-1 pl-4 pr-2.5 min-[1024px]:hidden">
       <Link to="/" aria-label={name} className="mr-auto flex h-11 min-w-0 items-center gap-2.5">
         <Brand name={name} logo={logo} />
         <GatewayIndicator status={status} />

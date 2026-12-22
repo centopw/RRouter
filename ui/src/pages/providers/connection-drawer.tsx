@@ -30,12 +30,12 @@ import { reenableConsequence } from "../../lib/refusal";
 import { paceSentence } from "../usage/headline";
 import { accountRisk } from "../usage/pace";
 import { quotaBars, resetsIn } from "../usage/quota";
+import { connectionLabel, derivedIdentifiers, isCustomConnection } from "../../lib/connection-label";
 import {
   accountStatus,
   apiKeyReplacement,
   baseUrlProblem,
   codeProblemFor,
-  connectionLabel,
   CURRENCY_PRESETS,
   currencyCodeProblem,
   currencyHint,
@@ -43,10 +43,8 @@ import {
   currencyRateFor,
   currencySettingsDirty,
   credentialShapeOf,
-  derivedIdentifiers,
   freeRpmProblem,
   intProblem,
-  isCustomConnection,
   needsBaseUrlOverride,
   OTHER_CURRENCY,
   proxyProblem,

@@ -21,9 +21,9 @@ import { ProviderLogo } from "../../components/provider-icon";
 import type { Model, ProbeRun } from "../../lib/api";
 import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
-import { cacheText, isFree, priceText, tierText } from "./price";
+import { cacheText, isFree, priceText, tierText } from "../../lib/price";
 import { useProviderLabels } from "./provider-context";
-import { providerCodeOf, providerDisplayOf, refWithCode, spellingsWithCode } from "./provider-labels";
+import { providerCodeOf, providerDisplayOf, refWithCode, spellingsWithCode } from "../../lib/provider-labels";
 import { groupDisplayName, type RowStatus, type RowStatusMeta } from "./unified-rows";
 
 export const PROVIDER_PILL =

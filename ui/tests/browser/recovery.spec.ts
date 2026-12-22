@@ -43,13 +43,13 @@ test("usage keeps independent panels available when a trend request fails", asyn
     ? route.fulfill({ status: 503, json: { error: { message: "Trend unavailable" } } })
     : route.continue());
   await operator.goto("/app/usage");
-  const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage trend" });
+  const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage over time" });
   await expect(alert).toBeVisible();
-  await expect(operator.getByText("Quota Alerts", { exact: true })).toBeVisible();
+  await expect(operator.getByRole("heading", { name: "Next to run out" })).toBeVisible();
   fail = false;
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(alert).toHaveCount(0);
-  await expect(operator.getByText("Usage Trend", { exact: true })).toBeVisible();
+  await expect(operator.getByRole("heading", { name: "Tokens, 30 days" })).toBeVisible();
 });
 
 test("audit category tabs issue one request per selection and paginate with before cursor", async ({ operator }) => {
@@ -153,7 +153,7 @@ test("admin gate shows a rejection notice, clears the stale token, and links bac
 
   await page.route("**/api/connections", (route) =>
     route.fulfill({ status: 401, json: { error: { message: "Admin token required" } } }));
-  await page.getByRole("link", { name: "Providers" }).first().click();
+  await page.goto("/app/providers");
 
   await expect(page.getByText("Admin token required", { exact: true })).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("rejected or has expired");

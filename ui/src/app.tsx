@@ -1,16 +1,13 @@
 import { Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Outlet, useLocation, useNavigate } from "react-router-dom";
-import {
-  AdminGate,
-  AdminRequiredNotice,
-  isAdminRequiredState,
-} from "./app/admin-gate";
+import { AdminGate } from "./app/admin-gate";
+import { AdminRequiredNotice, isAdminRequiredState } from "./pages/auth/admin-required";
 import { DesktopSidebar } from "./app/desktop-sidebar";
 import { MobileHeader, MobileTabs } from "./app/mobile-navigation";
 import { isActivePath, navigationFor } from "./app/navigation";
 import { RouteLoading } from "./app/route-feedback";
-import { CommandPalette } from "./components/command-palette";
+import { CommandPalette } from "./app/command-palette";
 import { ADMIN_REQUIRED_EVENT, api } from "./lib/api";
 import { ChartTip } from "./components/charts";
 import { swapView } from "./lib/view-transition";

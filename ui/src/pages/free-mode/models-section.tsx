@@ -24,7 +24,7 @@ import {
   withProviderLabels,
   type FreeModel,
   type ModelFilter,
-} from "./model";
+} from "../../lib/free-mode-model";
 
 function StatusCell({
   row,

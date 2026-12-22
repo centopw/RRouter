@@ -12,7 +12,7 @@ import {
   isDefaultStatusSet,
   type StatusKey,
 } from "./params";
-import { providerOptionLabel } from "./provider-labels";
+import { providerOptionLabel } from "../../lib/provider-labels";
 
 export const KINDS = ["all", "models", "aliases", "combos"] as const;
 export type KindKey = (typeof KINDS)[number];

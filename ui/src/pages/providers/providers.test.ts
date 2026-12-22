@@ -9,6 +9,8 @@ import type {
   OAuthProvider,
   UsageSummaryByConnection,
 } from "../../lib/api.ts";
+import { until } from "../../lib/format.ts";
+import { providerLabel } from "../../lib/connection-label.ts";
 import {
   accountSentence,
   accountStatus,
@@ -21,11 +23,9 @@ import {
   unitsProblem,
   unitsToUsdRate,
   usdRateToUnits,
-  providerLabel,
   providerOptions,
   providerSentence,
   subscriptionUnavailableText,
-  until,
 } from "./types.ts";
 import {
   customProviderBody,
@@ -111,7 +111,7 @@ test("accountStatus and buildProviderGroups agree on missing base URL (no endpoi
 });
 
 test("plan window at 90%+ flags account as plan_at_limit even when operator quota is low", () => {
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = 1_760_000_000;
   const quota: AccountQuotaRow = {
     connection_id: "c-cl",
     name: "claude-backup",
@@ -145,19 +145,19 @@ test("plan window at 90%+ flags account as plan_at_limit even when operator quot
     error: null,
   };
   const conn = makeConnection({ id: "c-cl", provider: "claude" });
-  const status = accountStatus(conn, quota, sub);
+  const status = accountStatus(conn, quota, sub, undefined, nowSec);
   assert.equal(status.kind, "plan_at_limit");
   assert.equal(status.ready, false);
   assert.equal(status.health, "warning");
 
-  const [group] = buildProviderGroups([conn], undefined, [quota], [sub]);
+  const [group] = buildProviderGroups([conn], undefined, [quota], [sub], nowSec);
   assert.ok(group);
   assert.equal(group.ready, 0);
   assert.equal(group.state, "down");
 });
 
 test("ready account nearing a limit (>=70%) reports Warning while staying ready", () => {
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = 1_760_000_000;
   const sub: AccountSubscription = {
     connection_id: "c-max",
     name: "claude-max",
@@ -182,7 +182,7 @@ test("ready account nearing a limit (>=70%) reports Warning while staying ready"
   assert.equal(status.label, "Warning");
   assert.equal(status.health, "warning");
 
-  const [group] = buildProviderGroups([conn], undefined, undefined, [sub]);
+  const [group] = buildProviderGroups([conn], undefined, undefined, [sub], nowSec);
   assert.ok(group);
   assert.equal(group.ready, 1);
   assert.equal(group.state, "healthy");
@@ -364,7 +364,7 @@ test("providerSentence answers the card in words, with the pressing fact last", 
   assert.ok(down);
   assert.deepEqual(providerSentence(down, false), { text: "Not ready · unreachable right now", tone: "neg" });
 
-  const nowSec = Math.floor(Date.now() / 1000);
+  const nowSec = 1_760_000_000;
   const sub: AccountSubscription = {
     connection_id: "c-4",
     name: "plus",
@@ -376,9 +376,9 @@ test("providerSentence answers the card in words, with the pressing fact last", 
     fetched_at: nowSec,
     error: null,
   };
-  const [near] = buildProviderGroups([makeConnection({ id: "c-4", provider: "openai" })], undefined, undefined, [sub]);
+  const [near] = buildProviderGroups([makeConnection({ id: "c-4", provider: "openai" })], undefined, undefined, [sub], nowSec);
   assert.ok(near);
-  const sentence = providerSentence(near, true);
+  const sentence = providerSentence(near, true, nowSec);
   assert.equal(sentence.tone, "info");
   assert.match(sentence.text, /^Ready · 1 account · 84% of quota used, resets in 22d/);
   assert.deepEqual(providerSentence(near, false), { text: "Ready · 1 account", tone: "pos" });

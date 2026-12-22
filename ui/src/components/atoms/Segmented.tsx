@@ -60,7 +60,7 @@ export function Segmented<T extends string>({
             onChange(option.id);
           }}
           className={cx(
-            "h-10 shrink-0 whitespace-nowrap rounded-xl px-3.5 text-body transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)]",
+            "h-10 max-sm:h-11 shrink-0 whitespace-nowrap rounded-xl px-3.5 text-body transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)]",
             "text-muted data-[state=off]:hover:text-fg",
             "data-[state=on]:bg-surface-3 data-[state=on]:text-fg",
             "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",

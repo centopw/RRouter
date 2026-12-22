@@ -9,17 +9,11 @@ import {
   type UsageSummaryByConnection,
 } from "../src/lib/api.ts";
 import { duration, uptime, usd, usdDisplay } from "../src/lib/format.ts";
-import { emptyTotals } from "../src/pages/usage/aggregate.ts";
 import {
-  boardGroupOf,
   buildBoardAccounts,
   defaultChartWindowId,
-  failureSummary,
-  filterBoardAccounts,
-  groupBoardAccounts,
   projectionTick,
   resolveProviderDisplay,
-  summarizeBoard,
   windowPaceStatus,
 } from "../src/pages/usage/board-model.ts";
 import { windowRisk } from "../src/pages/usage/pace.ts";
@@ -258,36 +252,6 @@ test("board includes every account of every provider sorted by risk; unrouted tr
   assert.equal(items[4]!.status, "no_limit");
   assert.equal(items[5]!.status, "inactive");
 
-  assert.deepEqual(
-    groupBoardAccounts(items).map(({ group, items: g }) => [group, g.map((i) => i.key)]),
-    [
-      ["attention", ["c-codex", "c-claude", "c-or"]],
-      ["ok", ["c-ocg"]],
-      ["untracked", ["c-oa"]],
-      ["inactive", ["c-off"]],
-    ],
-  );
-  assert.equal(failureSummary(items[2]!), "All 6 requests failed");
-  assert.equal(failureSummary(items[3]!), null);
-
-  const rangeTotals = {
-    requests: 3897,
-    errors: 31,
-    tokens: 316_150_000,
-    costMicros: 14_079_400,
-  };
-  const summary = summarizeBoard(items, rangeTotals);
-  assert.equal(summary.total, 6);
-  assert.equal(summary.atRisk, 2);
-  assert.equal(summary.failing, 1);
-  assert.equal(summary.healthy, 1);
-  assert.equal(summary.noLimit, 1);
-  assert.equal(summary.totalSpendMicros, 14_079_400);
-
-  assert.equal(filterBoardAccounts(items, "at_risk").length, 2);
-  assert.equal(filterBoardAccounts(items, "failing").length, 1);
-  assert.equal(filterBoardAccounts(items, "healthy").length, 1);
-  assert.equal(filterBoardAccounts(items, "no_limit").length, 1);
 });
 
 test("non-admin sees activity cards with admin_only status and no false no_limit", () => {
@@ -309,8 +273,6 @@ test("non-admin sees activity cards with admin_only status and no false no_limit
   assert.equal(items[0]!.status, "admin_only");
   assert.equal(items[0]!.hasLimits, false);
   assert.equal(items[0]!.windows.length, 0);
-  assert.equal(summarizeBoard(items, emptyTotals()).noLimit, 0);
-  assert.equal(boardGroupOf(items[0]!), "untracked");
 });
 
 test("admin sees loading, never a false no_limit or healthy, until both limit sources answer", () => {
@@ -338,8 +300,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
   });
   assert.equal(empty.length, 1);
   assert.equal(empty[0]!.status, "loading");
-  assert.equal(summarizeBoard(empty, emptyTotals()).noLimit, 0);
-  assert.equal(filterBoardAccounts(empty, "no_limit").length, 0);
 
   const partial = buildBoardAccounts({
     connections,
@@ -354,13 +314,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
   assert.equal(partial[0]!.hasLimits, true);
   assert.equal(partial[0]!.isAtRisk, false);
   assert.equal(partial[0]!.earliestHitAt, null);
-  const partialSummary = summarizeBoard(partial, emptyTotals());
-  assert.equal(partialSummary.atRisk, 0);
-  assert.equal(partialSummary.healthy, 0);
-  assert.equal(partialSummary.noLimit, 0);
-  assert.equal(filterBoardAccounts(partial, "at_risk").length, 0);
-  assert.equal(filterBoardAccounts(partial, "healthy").length, 0);
-  assert.equal(filterBoardAccounts(partial, "no_limit").length, 0);
 
   const loaded = buildBoardAccounts({
     connections,
@@ -373,7 +326,6 @@ test("admin sees loading, never a false no_limit or healthy, until both limit so
   });
   assert.equal(loaded[0]!.status, "exhausted");
   assert.equal(loaded[0]!.isAtRisk, true);
-  assert.equal(summarizeBoard(loaded, emptyTotals()).atRisk, 1);
 });
 
 test("operator quota cap marks account exhausted and includes cap bars", () => {
@@ -473,31 +425,6 @@ test("windowPaceStatus prints only notable pace; quiet states stay in the meter"
   assert.equal(noWindow.tone, "faint");
   assert.equal(noWindow.notable, false);
   assert.equal(noWindow.text, "No reset window reported");
-});
-
-test("failureSummary explains partial failures and backoff in one sentence", () => {
-  const base = {
-    refusal: null,
-    isFailing: false,
-    status: "degraded" as const,
-    backoffLevel: 0,
-  };
-  assert.equal(
-    failureSummary({ ...base, totals: { requests: 1200, errors: 150, tokens: 0, costMicros: 0 } }),
-    "150 of 1.2K requests failed",
-  );
-  assert.equal(
-    failureSummary({ ...base, backoffLevel: 2, totals: emptyTotals() }),
-    "Backing off after recent upstream errors",
-  );
-  assert.equal(
-    failureSummary({ ...base, refusal: "account_suspended", isFailing: true, totals: emptyTotals() }),
-    null,
-  );
-  assert.equal(
-    failureSummary({ ...base, status: "healthy", totals: { requests: 10, errors: 1, tokens: 0, costMicros: 0 } }),
-    null,
-  );
 });
 
 const UNROUTED_ROWS: UsageSummaryByConnection[] = [

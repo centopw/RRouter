@@ -1,9 +1,7 @@
-import { Link } from "react-router-dom";
 import type { AccountSubscription, Connection } from "../../lib/api";
-import { cx } from "../../components/ui";
-import { connectionLabel, providerLabel } from "../providers/types";
-import type { Pace, WindowRisk } from "./pace";
-import { capitalized, resetsIn, shortDate } from "./quota";
+import { connectionLabel, providerLabel } from "../../lib/connection-label";
+import type { Pace } from "./pace";
+import { shortDate } from "./quota";
 
 const DAY_MS = 86_400_000;
 
@@ -33,44 +31,9 @@ export function paceSentence(pace: Pace, now: number): string | null {
   }
 }
 
-export function renewalText(risk: WindowRisk): string {
-  const { window } = risk;
-  if (window.resets_at === null) return "";
-  if (window.window_seconds !== null && window.window_seconds >= 86_400) {
-    return `Renews ${shortDate(window.resets_at * 1000)}`;
-  }
-  return resetsIn(window.resets_at);
-}
-
-export function planTitle(account: AccountSubscription): string {
-  const provider = providerLabel(account.provider);
-  return account.plan ? `${provider} ${capitalized(account.plan)}` : provider;
-}
-
 export function accountName(account: AccountSubscription, connections?: Connection[]): string {
   const connection = connections?.find((row) => row.id === account.connection_id);
   if (connection) return connectionLabel(connection, providerLabel(account.provider));
   return account.name ?? providerLabel(account.provider);
 }
 
-export function AccountLink({
-  account,
-  connections,
-  className,
-}: {
-  account: AccountSubscription;
-  connections?: Connection[];
-  className?: string;
-}) {
-  return (
-    <Link
-      to={`/providers?inspect=${encodeURIComponent(account.connection_id)}`}
-      className={cx(
-        "text-accent-text underline-offset-2 hover:underline focus-visible:underline",
-        className,
-      )}
-    >
-      {accountName(account, connections)}
-    </Link>
-  );
-}

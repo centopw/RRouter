@@ -4,7 +4,7 @@ import { HERO_PRIMARY, HERO_SECONDARY, HeroTile, StatTile, TileGrid } from "../.
 import { ProviderIcon } from "../../components/provider-icon";
 import type { Model } from "../../lib/api";
 import type { ModelKpiSummary } from "./params";
-import { isFree } from "./price";
+import { isFree } from "../../lib/price";
 
 const COLUMNS = 9;
 const DOT_ROWS = 14;

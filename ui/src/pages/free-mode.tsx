@@ -11,7 +11,7 @@ import {
   useRefreshFreeMode,
   useToggleFreeModel,
 } from "./free-mode/hooks";
-import type { FreeModel } from "./free-mode/model";
+import type { FreeModel } from "../lib/free-mode-model";
 import { ModelsSection } from "./free-mode/models-section";
 import { StatusHero } from "./free-mode/status-hero";
 

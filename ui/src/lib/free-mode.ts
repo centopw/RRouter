@@ -20,7 +20,7 @@ import {
   type FreeModelToggleResult,
   type FreeProbeAllResult,
   type FreeProbeSingleResult,
-} from "../pages/free-mode/model";
+} from "./free-mode-model";
 
 export type {
   FreeAccount,

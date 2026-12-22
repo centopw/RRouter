@@ -21,8 +21,8 @@ import type { DraftGroup } from "../../lib/layout-draft";
 import type { ModelTestOutcome } from "./actions";
 import { GroupHeading } from "./groups";
 import { ProviderLabelProvider, useProviderLabels } from "./provider-context";
-import { codeRef, providerCodeOf, type ProviderLabelMap } from "./provider-labels";
-import { cacheText, isFree, priceText, tierText } from "./price";
+import { codeRef, providerCodeOf, type ProviderLabelMap } from "../../lib/provider-labels";
+import { cacheText, isFree, priceText, tierText } from "../../lib/price";
 import {
   BoardSectionContext,
   FreeBadge,

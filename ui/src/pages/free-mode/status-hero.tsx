@@ -1,7 +1,7 @@
 import { ArrowsClockwise } from "@phosphor-icons/react";
 import { Button, Card, CopyIconButton, Dot, Toggle, cx } from "../../components/ui";
 import { ago, when } from "../../lib/format";
-import { statusHeadline, type FreeModeState } from "./model";
+import { statusHeadline, type FreeModeState } from "../../lib/free-mode-model";
 
 export function StatusHero({
   state,

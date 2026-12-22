@@ -1,7 +1,7 @@
 import { useMemo, useState, type ReactNode } from "react";
 import type { Model } from "../lib/api";
 import { useModelProviders, useModels } from "../lib/queries";
-import { isFree } from "../pages/models/price";
+import { isFree } from "../lib/price";
 import { Badge, cx } from "./ui";
 import { Checkbox } from "./atoms";
 import { compareModels } from "../lib/models";

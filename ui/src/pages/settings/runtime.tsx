@@ -1,12 +1,8 @@
-import { useId, useState, type ComponentType } from "react";
+import { useId, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
 import {
   ClockCounterClockwise,
-  Cpu,
   Eye,
-  Info,
-  SquaresFour,
 } from "@phosphor-icons/react";
 import { api } from "../../lib/api";
 import { useSystem } from "../../lib/queries";
@@ -18,6 +14,7 @@ import {
   Input,
   PageHeader,
   Toggle,
+  Segmented,
 } from "../../components/ui";
 import { UpdateCard } from "../../components/update-card";
 import { uptime } from "../../lib/format";
@@ -28,57 +25,11 @@ const MAX_RETENTION_DAYS = 3650;
 
 type RuntimeTab = "system" | "capture" | "history";
 
-const TABS: Array<{
-  id: RuntimeTab;
-  label: string;
-  hint: string;
-  icon: ComponentType<{ size?: number; weight?: "bold" | "regular" }>;
-}> = [
-  { id: "system", label: "System & Updates", hint: "process facts and software updates", icon: Cpu },
-  { id: "capture", label: "Request Capture", hint: "privacy and body capture", icon: Eye },
-  { id: "history", label: "History & Retention", hint: "stored history and purge", icon: ClockCounterClockwise },
+const TABS: ReadonlyArray<{ id: RuntimeTab; label: string }> = [
+  { id: "system", label: "System and updates" },
+  { id: "capture", label: "Request capture" },
+  { id: "history", label: "History and retention" },
 ];
-
-function SectionTabs({
-  tab,
-  onChange,
-}: {
-  tab: RuntimeTab;
-  onChange: (next: RuntimeTab) => void;
-}) {
-  return (
-    <div
-      role="tablist"
-      aria-label="Runtime sections"
-      className="flex min-w-0 max-w-full flex-wrap gap-1 overflow-x-auto pb-px"
-    >
-      {TABS.map((item) => {
-        const active = item.id === tab;
-        const Icon = item.icon;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-label={item.label}
-            title={item.hint}
-            onClick={() => onChange(item.id)}
-            className={cx(
-              "inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-t-lg border-b-2 px-3 py-2 text-caption font-semibold transition-colors",
-              active
-                ? "border-bgw-primary bg-bgw-primary-soft/60 text-bgw-primary"
-                : "border-transparent text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
-            )}
-          >
-            <Icon size={14} weight={active ? "bold" : "regular"} />
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 type SettingsState = "loading" | "error" | "ready";
 
@@ -404,7 +355,7 @@ export default function RuntimeSettings() {
       <PageHeader
         title="Runtime"
         subtitle="Process facts, request capture and stored history — each in its own place."
-        tabs={<SectionTabs tab={tab} onChange={setTab} />}
+        tabs={<Segmented options={TABS} value={tab} onChange={setTab} ariaLabel="Runtime sections" />}
       />
 
       {system.isError ? (
@@ -416,7 +367,7 @@ export default function RuntimeSettings() {
       {tab === "system" ? (
         <div className="grid min-w-0 grid-cols-1 gap-4">
           <section className="grid min-w-0 gap-4 lg:grid-cols-12">
-            <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-7">
+            <div className="min-w-0 rounded-2xl border border-bgw-border bg-bgw-surface p-5 lg:col-span-12">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div>
                   <h2 className="text-body font-bold text-bgw-ink">Process facts</h2>
@@ -452,30 +403,6 @@ export default function RuntimeSettings() {
               <p className="mt-3 border-t border-bgw-border pt-3 text-small leading-relaxed text-bgw-muted">
                 Bind address, timeouts and other process settings are environment variables; see
                 docs/DEPLOY.md. This page never shows credential material.
-              </p>
-            </div>
-
-            <div className="flex min-w-0 flex-col justify-between gap-3 rounded-2xl border border-bgw-border bg-bgw-elevated p-5 lg:col-span-5">
-              <div className="flex items-start gap-2">
-                <Info size={16} weight="bold" className="mt-0.5 shrink-0 text-bgw-primary" />
-                <div>
-                  <h2 className="text-body font-bold text-bgw-ink">Model metadata moved</h2>
-                  <p className="mt-1 text-caption leading-relaxed text-bgw-muted">
-                    Sync and fetch now live with the registry they change, so routing edits stay
-                    in one place.
-                  </p>
-                </div>
-              </div>
-              <Link
-                to="/models"
-                className="inline-flex w-fit items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover"
-              >
-                <SquaresFour size={14} weight="bold" />
-                Open Models
-              </Link>
-              <p className="text-caption leading-relaxed text-bgw-muted">
-                Registry-only: metadata never adds or removes a model, so it cannot change
-                routing.
               </p>
             </div>
           </section>
@@ -617,7 +544,7 @@ export default function RuntimeSettings() {
                   }
                   onClick={() => void saveCaptureDays()}
                 >
-                  {savingCaptureDays ? "saving…" : "save captured-body retention"}
+                  {savingCaptureDays ? "Saving…" : "Save captured-body retention"}
                 </Button>
                 {settingsBlocked ? (
                   <span className="text-small text-bgw-muted">{settingsBlocked}</span>
@@ -753,7 +680,7 @@ export default function RuntimeSettings() {
                   }
                   onClick={() => void saveRetention()}
                 >
-                  {savingRetention ? "saving…" : "save retention"}
+                  {savingRetention ? "Saving…" : "Save retention"}
                 </Button>
                 <Button variant="quiet" disabled={sweepBusy} onClick={() => void sweepNow()}>
                   {sweepBusy ? "sweeping…" : "run sweep now"}

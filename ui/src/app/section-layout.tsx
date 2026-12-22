@@ -2,7 +2,7 @@ import { useMemo } from "react";
 import { Outlet } from "react-router-dom";
 import { useIsAdmin } from "../lib/queries";
 import { sectionTabs, type Section } from "./navigation";
-import { SectionTabsContext } from "./section-tabs";
+import { SectionTabsContext } from "../components/section-tabs";
 
 export function SectionLayout({ surface }: { surface: Section }) {
   const isAdmin = useIsAdmin();

@@ -1,3 +1,5 @@
+import type { AccountQuotaWindow } from "./api";
+
 export function compact(n: number | null | undefined): string {
   if (n === null || n === undefined) return "—";
   const abs = Math.abs(n);
@@ -107,4 +109,16 @@ export function splitRef(ref: string): { provider: string | null; id: string } {
   return slash === -1
     ? { provider: null, id: ref }
     : { provider: ref.slice(0, slash), id: ref.slice(slash + 1) };
+}
+
+export const WINDOW_LABEL: Record<AccountQuotaWindow, string> = {
+  daily: "daily",
+  weekly: "weekly",
+  monthly: "monthly",
+};
+
+export function until(ts: number | null, nowSec = Math.floor(Date.now() / 1000)): string {
+  if (!ts) return "";
+  const secs = Math.max(0, ts - nowSec);
+  return duration(Math.max(60, secs));
 }

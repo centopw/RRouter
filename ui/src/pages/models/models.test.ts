@@ -9,7 +9,7 @@ import {
   summarizeModelKpis,
   type StatusKey,
 } from "./params.ts";
-import { cacheText, dollars, isFree, priceText, rangeText, tierText } from "./price.ts";
+import { cacheText, dollars, isFree, priceText, rangeText, tierText } from "../../lib/price.ts";
 import {
   codeRef,
   providerCodeOf,
@@ -18,7 +18,7 @@ import {
   providerOptionLabel,
   refWithCode,
   spellingsWithCode,
-} from "./provider-labels.ts";
+} from "../../lib/provider-labels.ts";
 import {
   cadenceLabel,
   elapsedLabel,
@@ -40,7 +40,6 @@ import {
   rowIsAvailable,
   rowIsFree,
   rowsFor,
-  summarizeRows,
   type ComboAggregate,
 } from "./unified-rows.ts";
 
@@ -243,7 +242,7 @@ test("comboCapabilitySplit separates guaranteed (AND) from some-only (OR)", () =
   assert.deepEqual(split.someOnly, ["vision", "reasoning"]);
 });
 
-test("rowsFor, summarizeRows, rowIsAvailable and rowIsFree agree across models, aliases, combos", () => {
+test("rowsFor, rowIsAvailable and rowIsFree agree across models, aliases, combos", () => {
   const paid = makeModel({
     ref: "anthropic/claude-sonnet-4-6",
     provider: "anthropic",
@@ -332,16 +331,6 @@ test("rowsFor, summarizeRows, rowIsAvailable and rowIsFree agree across models, 
   assert.equal(rowIsFree(byRef.get("rrouter/free-alias")!, modelByRef), true);
   assert.equal(rowIsFree(byRef.get("rrouter/free-chain")!, modelByRef), true);
   assert.equal(rowIsFree(byRef.get("rrouter/broken")!, modelByRef), false);
-
-  const summary = summarizeRows(rows, modelByRef);
-  assert.deepEqual(summary, {
-    total: 6,
-    routed: 6,
-    available: 4,
-    routedAvailable: 4,
-    free: 3,
-    routedFree: 3,
-  });
 
   const freeComboRow = byRef.get("rrouter/free-chain")!;
   assert.equal(freeComboRow.kind, "combo");

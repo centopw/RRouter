@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from "react";
-import type { ProviderLabelMap } from "./provider-labels";
+import type { ProviderLabelMap } from "../../lib/provider-labels";
 
 const EMPTY: ProviderLabelMap = new Map();
 

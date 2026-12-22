@@ -13,7 +13,8 @@ import {
   type QuotaPingRow,
   type UsageSummaryByConnection,
 } from "../../lib/api";
-import { duration } from "../../lib/format";
+import { isCustomConnection } from "../../lib/connection-label";
+import { until, WINDOW_LABEL } from "../../lib/format";
 import { qk } from "../../lib/queries";
 import { refusalView, type RefusalView } from "../../lib/refusal";
 
@@ -24,7 +25,7 @@ export type ProviderSentence = {
   tone: "pos" | "info" | "warn" | "neg" | "muted";
 };
 
-export function providerSentence(group: ProviderGroup, isAdmin: boolean): ProviderSentence {
+export function providerSentence(group: ProviderGroup, isAdmin: boolean, nowSec?: number): ProviderSentence {
   if (group.disabled > 0 && group.expected === 0) {
     return {
       text: `Turned off · ${group.disabled} account${group.disabled === 1 ? "" : "s"} disabled`,
@@ -55,7 +56,7 @@ export function providerSentence(group: ProviderGroup, isAdmin: boolean): Provid
   if (group.ready === group.expected && group.disabled === 0) {
     const worst = group.subscription;
     if (isAdmin && worst && worst.percent >= 70) {
-      const reset = worst.resets_at ? until(worst.resets_at) : "";
+      const reset = worst.resets_at ? until(worst.resets_at, nowSec) : "";
       return {
         text: `${plain} · ${worst.percent}% of quota used${reset ? `, resets in ${reset}` : ""}`,
         tone: worst.percent >= 90 ? "warn" : "info",
@@ -190,12 +191,6 @@ export const DIALECT_LABELS: Record<string, string> = {
   qoder_agent: "Qoder agent",
 };
 
-export const WINDOW_LABEL: Record<AccountQuotaWindow, string> = {
-  daily: "daily",
-  weekly: "weekly",
-  monthly: "monthly",
-};
-
 export const QUOTA_WINDOWS: ReadonlyArray<{ id: AccountQuotaWindow; label: string }> = [
   { id: "daily", label: "daily" },
   { id: "weekly", label: "weekly" },
@@ -221,14 +216,6 @@ export const PING_MODES: ReadonlyArray<{ id: QuotaPingMode; label: string; hint:
   },
 ];
 
-export function isCustomConnection(connection: Connection): boolean {
-  return (
-    connection.auth_type === "api_key" &&
-    connection.base_url_override !== null &&
-    (connection.provider === "openai" || connection.provider === "anthropic")
-  );
-}
-
 export function groupKeyOf(connection: Connection): string {
   return isCustomConnection(connection)
     ? `custom:${connection.name ?? connection.id}`
@@ -245,26 +232,6 @@ export function hostOf(url: string): string {
     .replace(/[/?#].*$/, "")
     .replace(/^[^@]*@/, "")
     .replace(/:\d+$/, "");
-}
-
-export function derivedIdentifiers(
-  connection: Connection,
-  display: string,
-): Array<{ text: string; mono?: boolean }> {
-  const parts: Array<{ text: string; mono?: boolean }> = [];
-  if (connection.email) parts.push({ text: connection.email });
-  if (connection.project_id) {
-    parts.push({ text: `project ${connection.project_id}`, mono: true });
-  }
-  if (connection.auth_type === "oauth") parts.push({ text: `${display} (OAuth)` });
-  return parts;
-}
-
-export function connectionLabel(connection: Connection, display: string): string {
-  if (isCustomConnection(connection)) {
-    return connection.name ?? `${display} (custom URL)`;
-  }
-  return connection.name ?? derivedIdentifiers(connection, display)[0]?.text ?? display;
 }
 
 export function credentialShapeOf(connection: Connection): string {
@@ -480,20 +447,6 @@ export function publishedDefaultUrl(provider?: ModelProvider): string | null {
   return candidate;
 }
 
-export function providerLabel(provider: string): string {
-  return provider === "claude"
-    ? "Claude"
-    : provider === "codex"
-      ? "Codex"
-      : provider === "github"
-        ? "GitHub Copilot"
-        : provider === "opencode-go"
-          ? "OpenCode Go"
-          : provider === "opencode"
-            ? "OpenCode"
-            : provider;
-}
-
 export function quotaUsagePercent(row?: AccountQuotaRow): number | null {
   if (!row) return null;
   const ratios = [
@@ -514,12 +467,6 @@ export function subscriptionUnavailableText(error?: string | null): string {
   return error
     ? `Limits unavailable — ${error}`
     : "Limits unavailable — the provider did not answer.";
-}
-
-export function until(ts: number | null, nowSec = Math.floor(Date.now() / 1000)): string {
-  if (!ts) return "";
-  const secs = Math.max(0, ts - nowSec);
-  return duration(Math.max(60, secs));
 }
 
 export function parseAnchor(value: string): number | null {
@@ -609,6 +556,7 @@ export function accountStatus(
   quota?: AccountQuotaRow,
   subscription?: AccountSubscription,
   providers?: ModelProvider[],
+  nowSec?: number,
 ): AccountStatus {
   const refusal = refusalView(connection.refusal);
   if (refusal) {
@@ -653,7 +601,7 @@ export function accountStatus(
     };
   }
   if (quota?.exhausted) {
-    const reset = until(quota.resets_at);
+    const reset = until(quota.resets_at, nowSec);
     return {
       kind: "over_quota",
       ready: false,
@@ -670,7 +618,7 @@ export function accountStatus(
         )
       : null;
   if (worstWindow && worstWindow.used_percent >= 90) {
-    const reset = until(worstWindow.resets_at);
+    const reset = until(worstWindow.resets_at, nowSec);
     const exhausted = worstWindow.used_percent >= 100;
     return {
       kind: "plan_at_limit",
@@ -683,7 +631,7 @@ export function accountStatus(
   }
   const tightest = tightestLimitForAccount(quota, subscription);
   if (tightest && tightest.percent >= 70) {
-    const reset = until(tightest.resetsAt);
+    const reset = until(tightest.resetsAt, nowSec);
     return {
       kind: "warning",
       ready: true,
@@ -736,6 +684,7 @@ export function buildProviderGroups(
   providers?: ModelProvider[],
   quotas?: AccountQuotaRow[],
   subscriptions?: AccountSubscription[],
+  nowSec?: number,
 ): ProviderGroup[] {
   const quotaBy = new Map((quotas ?? []).map((row) => [row.connection_id, row]));
   const subscriptionBy = new Map(
@@ -783,7 +732,7 @@ export function buildProviderGroups(
     for (const account of connections) {
       const quota = quotaBy.get(account.id);
       const subscription = subscriptionBy.get(account.id);
-      const status = accountStatus(account, quota, subscription, providers);
+      const status = accountStatus(account, quota, subscription, providers, nowSec);
       if (status.ready) ready += 1;
       if (account.is_active) enabled += 1;
       if (status.kind === "disabled") disabled += 1;

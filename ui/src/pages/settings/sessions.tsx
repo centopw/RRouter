@@ -87,7 +87,7 @@ export default function SessionsSettings() {
                   })
                 }
               >
-                sign out others
+                Sign out others
               </Button>
             ) : null}
           </div>
@@ -193,7 +193,7 @@ export default function SessionsSettings() {
                       onClick={() => confirmRevoke(session)}
                     >
                       <SignOut size={13} weight="bold" />
-                      revoke
+                      Revoke
                     </Button>
                   </div>
                 </li>

@@ -12,7 +12,7 @@ import {
   providerDisplayOf,
   refWithCode,
   spellingsWithCode,
-} from "./provider-labels";
+} from "../../lib/provider-labels";
 import {
   AvailabilityBadge,
   FreeBadge,
@@ -22,7 +22,7 @@ import {
   TestOutcomeInline,
   useBoardSection,
 } from "./rows";
-import { isFree } from "./price";
+import { isFree } from "../../lib/price";
 import type { RowStatus } from "./unified-rows";
 
 export type ModelColumnsOptions = {

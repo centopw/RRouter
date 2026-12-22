@@ -1,7 +1,7 @@
 import type { AccountQuotaRow, AccountSubscription, SubscriptionWindow } from "../../lib/api";
 import { Meter, barText, cx } from "../../components/ui";
 import { compact, usdDisplay } from "../../lib/format";
-import { until, WINDOW_LABEL } from "../providers/types";
+import { until, WINDOW_LABEL } from "../../lib/format";
 
 export type QuotaBar = {
   id: string;

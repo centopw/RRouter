@@ -697,7 +697,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                     onClick={saveContext}
                     disabled={!contextDirty || updateSuite.isPending}
                   >
-                    {updateSuite.isPending ? "saving…" : "Save context"}
+                    {updateSuite.isPending ? "Saving…" : "Save context"}
                   </Button>
                   {contextDraft !== null && contextDirty ? (
                     <Button variant="quiet" onClick={() => setContextDraft(null)}>
@@ -705,7 +705,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                     </Button>
                   ) : null}
                   {!contextDirty && contextDraft === null ? (
-                    <span className="text-caption text-faint">saved</span>
+                    <span className="text-caption text-faint">Saved</span>
                   ) : null}
                 </div>
               ) : null}
@@ -845,7 +845,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                     />
                   </Field>
                   <Button variant="ghost" onClick={addCase} disabled={createCase.isPending}>
-                    {createCase.isPending ? "adding…" : "add case"}
+                    {createCase.isPending ? "Adding…" : "Add case"}
                   </Button>
                 </div>
                 {createCase.isError ? <ErrorNote error={createCase.error} /> : null}
@@ -1119,7 +1119,7 @@ function SuiteModal({ suite, onClose }: { suite?: EvalSuite; onClose: () => void
             cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy}>
-            {busy ? "saving…" : suite ? "save" : "create suite"}
+            {busy ? "Saving…" : suite ? "Save" : "Create suite"}
           </Button>
         </>
       )}

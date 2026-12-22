@@ -1,5 +1,5 @@
 import { Card, CardHeader, Toggle, cx } from "../../components/ui";
-import { fallbackPreview, type FreeModeState } from "./model";
+import { fallbackPreview, type FreeModeState } from "../../lib/free-mode-model";
 
 export function FallbackCard({
   state,

@@ -1,4 +1,4 @@
-import { useEffect, useState, type ComponentType } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { Key, Password, ShieldCheck } from "@phosphor-icons/react";
@@ -11,6 +11,7 @@ import {
   PageHeader,
   Select,
   Toggle,
+  Segmented,
 } from "../../components/ui";
 import { useIsAdmin, useUpdateMe } from "../../lib/queries";
 import { cx } from "../../lib/cx";
@@ -30,52 +31,10 @@ type GuardrailSettings = {
 const MIN_TIMEOUT_MS = 50;
 const MAX_TIMEOUT_MS = 30_000;
 
-const PANES: Array<{
-  id: SecurityPane;
-  label: string;
-  hint: string;
-  icon: ComponentType<{ size?: number; weight?: "bold" | "regular" }>;
-}> = [
-  { id: "account", label: "Account & Token", hint: "your password and this tab's admin token", icon: Password },
-  { id: "gateway", label: "Gateway Guardrails", hint: "gateway-wide content hook", icon: ShieldCheck },
+const PANES: ReadonlyArray<{ id: SecurityPane; label: string }> = [
+  { id: "account", label: "Account and token" },
+  { id: "gateway", label: "Gateway guardrails" },
 ];
-
-function PaneSwitcher({
-  pane,
-  onChange,
-}: {
-  pane: SecurityPane;
-  onChange: (next: SecurityPane) => void;
-}) {
-  return (
-    <div role="tablist" aria-label="Security sections" className="flex flex-wrap gap-1 pb-px">
-      {PANES.map((item) => {
-        const active = item.id === pane;
-        const Icon = item.icon;
-        return (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            aria-label={item.label}
-            title={item.hint}
-            onClick={() => onChange(item.id)}
-            className={cx(
-              "inline-flex items-center gap-1.5 rounded-t-lg border-b-2 px-3 py-2 text-caption font-semibold transition-colors",
-              active
-                ? "border-bgw-primary bg-bgw-primary-soft/60 text-bgw-primary"
-                : "border-transparent text-bgw-muted hover:bg-bgw-subtle hover:text-bgw-ink",
-            )}
-          >
-            <Icon size={14} weight={active ? "bold" : "regular"} />
-            {item.label}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
 
 export default function SecuritySettings() {
   const update = useUpdateMe();
@@ -180,7 +139,7 @@ export default function SecuritySettings() {
             ? "Your own account first; gateway-wide policy kept apart from it."
             : "Your password. Gateway policy is managed by an administrator."
         }
-        tabs={isAdmin ? <PaneSwitcher pane={pane} onChange={setPane} /> : undefined}
+        tabs={isAdmin ? <Segmented options={PANES} value={pane} onChange={setPane} ariaLabel="Security sections" /> : undefined}
       />
 
       {notice ? (
@@ -228,7 +187,7 @@ export default function SecuritySettings() {
                   disabled={update.isPending || current === "" || next.length < 12}
                   onClick={savePassword}
                 >
-                  {update.isPending ? "saving…" : "Change password"}
+                  {update.isPending ? "Saving…" : "Change password"}
                 </Button>
               </div>
             </div>
@@ -401,7 +360,7 @@ export default function SecuritySettings() {
               />
               <div className="flex flex-wrap items-center justify-between gap-4 border-t border-bgw-border pt-3">
                 <span className="text-caption text-bgw-muted">
-                  {guardrailNote ?? (guardrailDirty ? "unsaved changes" : "saved")}
+                  {guardrailNote ?? (guardrailDirty ? "Unsaved changes" : "Saved")}
                 </span>
                 <Button
                   variant="primary"
@@ -413,7 +372,7 @@ export default function SecuritySettings() {
                   }
                   onClick={saveGuardrail}
                 >
-                  {savingGuardrail ? "saving…" : "Save guardrail"}
+                  {savingGuardrail ? "Saving…" : "Save guardrail"}
                 </Button>
               </div>
             </div>

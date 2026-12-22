@@ -1,5 +1,5 @@
+import { SearchField } from "../../components/atoms/SearchField";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import {
   Button,
   Card,
@@ -142,25 +142,16 @@ export function OverviewRequestLog({
             !providerFilter || providerOf(e) === providerFilter || e.provider === providerFilter,
           ).length}</span>
         </FilterChip>
-        <div className="relative min-w-0 flex-1">
-          <MagnifyingGlassIcon
-            size={14}
-            aria-hidden
-            className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-muted"
-          />
-          <input
-            data-search-input
-            type="search"
-            value={searchDraft}
-            onChange={(e) => {
-              onSearch(e.target.value);
-              setSelectedId(null);
-            }}
-            placeholder="Filter by trace ID, model…"
-            aria-label="Filter requests by trace ID, model, or provider"
-            className="h-9 w-full rounded-[var(--radius-control)] border border-line bg-surface pl-8 pr-3 text-small text-fg placeholder:text-faint focus:border-[var(--color-accent)] focus:outline-none"
-          />
-        </div>
+        <SearchField
+          value={searchDraft}
+          onChange={(value) => {
+            onSearch(value);
+            setSelectedId(null);
+          }}
+          label="Filter requests by trace ID, model, or provider"
+          placeholder="Filter by trace ID, model…"
+          className="flex-1"
+        />
       </div>
 
       {usage.isError ? (

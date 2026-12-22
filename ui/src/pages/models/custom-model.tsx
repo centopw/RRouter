@@ -6,7 +6,7 @@ import { CAPABILITY_KEYS, CAPABILITY_LABELS } from "../../components/capability-
 import { api, type Capabilities, type Model, type ModelProvider } from "../../lib/api";
 import { numeric } from "./rows";
 import { normalisedPreview } from "../../lib/model-name";
-import { providerOptionLabel } from "./provider-labels";
+import { providerOptionLabel } from "../../lib/provider-labels";
 
 export function CustomModelModal({
   providers,
@@ -75,7 +75,7 @@ export function CustomModelModal({
         <>
           <Button onClick={onClose}>cancel</Button>
           <Button variant="primary" disabled={!ready} onClick={() => create.mutate()}>
-            {create.isPending ? "saving…" : initial ? "save changes" : "add model"}
+            {create.isPending ? "Saving…" : initial ? "Save changes" : "Add model"}
           </Button>
         </>
       }

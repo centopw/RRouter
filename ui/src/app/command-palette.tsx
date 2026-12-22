@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { useDialogFocus } from "./use-dialog-focus";
+import { useDialogFocus } from "../components/use-dialog-focus";
 import * as Dialog from "@radix-ui/react-dialog";
 import { MagnifyingGlassIcon } from "@phosphor-icons/react";
 import { useNavigate } from "react-router-dom";
 import { cx } from "../lib/cx";
-import { type Navigation } from "../app/navigation";
-import { useGlobalSearch } from "../app/use-global-search";
+import { type Navigation } from "./navigation";
+import { useGlobalSearch } from "./use-global-search";
 
 export type PaletteEntry = {
   id: string;

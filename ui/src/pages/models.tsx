@@ -45,7 +45,7 @@ import {
   providerCodeOf,
   providerDisplayOf,
   providerLabelMap,
-} from "./models/provider-labels";
+} from "../lib/provider-labels";
 import {
   ALL,
   DEFAULT_SIZE,

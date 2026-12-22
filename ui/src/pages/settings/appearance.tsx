@@ -38,7 +38,7 @@ export default function AppearanceSettings() {
           <label
             key={id}
             className={cx(
-              "flex cursor-pointer flex-col gap-3 rounded-2xl p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[var(--color-focus-ring)]",
+              "relative flex cursor-pointer flex-col gap-3 rounded-2xl p-3 transition-colors has-focus-visible:outline-2 has-focus-visible:outline-offset-2 has-focus-visible:outline-[var(--color-focus-ring)]",
               theme === id ? "bg-tile-cyan text-tile-ink" : "bg-surface text-fg hover:bg-surface-2",
             )}
           >

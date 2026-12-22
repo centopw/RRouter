@@ -1,10 +1,10 @@
-import type { ModelProvider } from "../../lib/api.ts";
-import type { FreeRouting } from "../../lib/free-mode-document.ts";
+import type { ModelProvider } from "./api.ts";
+import type { FreeRouting } from "./free-mode-document.ts";
 import {
   providerCodeOf,
   providerDisplayOf,
   providerLabelMap,
-} from "../models/provider-labels.ts";
+} from "./provider-labels.ts";
 
 export type FreeModelAuthMode = "key_or_anonymous" | "key_required" | "anonymous";
 

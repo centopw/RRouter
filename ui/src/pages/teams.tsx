@@ -119,7 +119,7 @@ export default function Teams() {
                     : undefined
                 }
               >
-                {connections.isError ? "unknown" : "checking…"}
+                {connections.isError ? "Unknown" : "Checking…"}
               </span>
               {isAdmin ? (
                 <Link
@@ -914,7 +914,7 @@ function RenameTeamModal({ team, onClose }: { team: Team; onClose: () => void })
             onClick={submit}
             disabled={update.isPending || name.trim() === "" || name.trim() === team.name}
           >
-            {update.isPending ? "saving…" : "rename"}
+            {update.isPending ? "Saving…" : "Rename"}
           </Button>
         </>
       }

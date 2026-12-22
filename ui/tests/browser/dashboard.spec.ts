@@ -129,7 +129,8 @@ test("Escape cancels a destructive confirmation and returns focus to the action"
 
 test("the chosen theme survives a page reload", async ({ operator }) => {
   await operator.goto("/app/settings/appearance");
-  await operator.getByRole("radio", { name: "Dark", exact: true }).click();
+  await operator.getByText("Dark", { exact: true }).click();
+  await expect(operator.getByRole("radio", { name: "Dark", exact: true })).toBeChecked();
   await operator.reload();
   await expect(operator.locator("html")).toHaveAttribute("data-theme", "dark");
 });

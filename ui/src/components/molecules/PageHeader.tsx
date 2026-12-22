@@ -1,6 +1,6 @@
 import { useContext, useEffect, useRef, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
-import { SectionTabsContext } from "../../app/section-tabs";
+import { SectionTabsContext } from "../section-tabs";
 import { cx } from "../../lib/cx";
 import { Heading } from "../atoms/Heading";
 import { Inline } from "../atoms/Inline";

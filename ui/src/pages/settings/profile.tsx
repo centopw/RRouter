@@ -87,14 +87,14 @@ export default function ProfileSettings() {
 
               <div className="flex items-center justify-between gap-3 border-t border-bgw-border pt-3">
                 <span className="text-caption text-bgw-muted">
-                  {name.trim() === user.name ? "saved" : "unsaved change"}
+                  {name.trim() === user.name ? "Saved" : "Unsaved change"}
                 </span>
                 <Button
                   variant="primary"
                   disabled={update.isPending || name.trim() === "" || name.trim() === user.name}
                   onClick={saveName}
                 >
-                  {update.isPending ? "saving…" : "Save name"}
+                  {update.isPending ? "Saving…" : "Save name"}
                 </Button>
               </div>
             </div>

@@ -73,7 +73,7 @@ export function DesktopSidebar({
         to="/"
         viewTransition
         aria-label={name}
-        className={cx("mb-3 flex h-11 shrink-0 items-center gap-2.5 rounded-xl", collapsed ? "justify-center" : "px-2")}
+        className={cx("mb-3 flex h-11 shrink-0 items-center gap-2.5 rounded-xl", collapsed ? "justify-center" : "px-3")}
       >
         <Brand name={name} logo={logo} compact={collapsed} />
       </Link>

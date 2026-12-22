@@ -15,13 +15,11 @@ import { refusalView } from "../../lib/refusal";
 import { accountRisk } from "../usage/pace";
 import { quotaBars, resetsIn } from "../usage/quota";
 import { AccountNameLink } from "./account-preview";
+import { connectionLabel, derivedIdentifiers, isCustomConnection } from "../../lib/connection-label";
 import {
   accountSentence,
   accountStatus,
-  connectionLabel,
-  derivedIdentifiers,
   hostOf,
-  isCustomConnection,
   protocolLabel,
   subscriptionUnavailableText,
   type AccountStatus,

@@ -218,7 +218,7 @@ export default function Webhooks() {
               onClick={() => void status.refetch()}
               disabled={status.isFetching}
             >
-              {status.isFetching ? "refreshing…" : "refresh status"}
+              {status.isFetching ? "Refreshing…" : "Refresh status"}
             </Button>
             <Button
               variant="primary"
@@ -561,7 +561,7 @@ function WebhookModal({
             cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy}>
-            {busy ? "saving…" : webhook ? "save" : "add endpoint"}
+            {busy ? "Saving…" : webhook ? "Save" : "Add endpoint"}
           </Button>
         </>
       )}

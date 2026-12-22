@@ -25,7 +25,7 @@ import { DotsSixVertical } from "@phosphor-icons/react";
 import type { Model } from "../lib/api";
 import { useReducedMotion } from "../lib/media";
 import { useModelProviders, useModels } from "../lib/queries";
-import { isFree } from "../pages/models/price";
+import { isFree } from "../lib/price";
 import { Select, cx } from "./ui";
 
 
