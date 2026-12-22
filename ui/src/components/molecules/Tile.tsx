@@ -6,10 +6,11 @@ export function TileGrid({ children, className }: { children: ReactNode; classNa
   return <div className={cx("tile-grid grid grid-cols-12 gap-2.5", className)}>{children}</div>;
 }
 
-export function Tile({ title, aside, span = "col-span-12", className, children, id }: {
+export function Tile({ title, aside, span = "col-span-12", flush = false, className, children, id }: {
   title?: string;
   aside?: ReactNode;
   span?: string;
+  flush?: boolean;
   className?: string;
   children: ReactNode;
   id?: string;
@@ -17,10 +18,10 @@ export function Tile({ title, aside, span = "col-span-12", className, children, 
   return (
     <section
       id={id}
-      className={cx("relative flex min-w-0 flex-col overflow-hidden rounded-2xl bg-surface px-[22px] py-5", span, className)}
+      className={cx("relative flex min-w-0 flex-col overflow-hidden rounded-2xl bg-surface", flush ? "px-1.5 pb-1 pt-5" : "px-[22px] py-5", span, className)}
     >
       {title ? (
-        <div className="mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <div className={cx("mb-3 flex flex-wrap items-center justify-between gap-x-3 gap-y-1", flush && "px-4")}>
           <h2 className="text-body font-semibold">{title}</h2>
           {aside ? <div className="text-small text-muted">{aside}</div> : null}
         </div>

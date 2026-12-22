@@ -121,3 +121,44 @@ export function HistoryArt() {
     </Scene>
   );
 }
+
+export function EventsArt({ on }: { on: boolean }) {
+  return (
+    <Scene>
+      {[58, 118, 178].map((y, index) => (
+        <g key={y}>
+          <path
+            d={`M132,118C190,118 200,${y} 268,${y}`}
+            className={INK}
+            strokeWidth={on ? 5 : 7}
+            strokeLinecap="round"
+            strokeDasharray={on ? undefined : "0.1 14"}
+            opacity={0.85}
+          />
+          <rect x={268} y={y - 22} width={62} height={44} rx={13} className={index === 1 ? "fill-tile-ink" : "fill-tile-plate"} />
+          <path d={`M284,${y}h30`} className={index === 1 ? "stroke-tile-plate" : INK} strokeWidth={6} strokeLinecap="round" opacity={0.5} />
+        </g>
+      ))}
+      <circle cx={122} cy={118} r={34} className="fill-tile-ink" />
+      <path d="M126,98l-14,22h20l-12,20" className="stroke-tile-plate" strokeWidth={6} strokeLinecap="round" strokeLinejoin="round" />
+    </Scene>
+  );
+}
+
+export function LogArt({ on }: { on: boolean }) {
+  return (
+    <Scene>
+      <rect x={112} y={34} width={218} height={176} rx={20} className="fill-tile-ink" />
+      {[132, 146, 160].map((x) => <circle key={x} cx={x} cy={54} r={4} className="fill-tile-plate" opacity={0.4} />)}
+      {on ? (
+        <g className="stroke-tile-plate" strokeWidth={7} strokeLinecap="round">
+          <path d="M132,84h26M176,84h104" opacity={0.85} />
+          <path d="M132,108h26M176,108h72" opacity={0.6} />
+          <path d="M132,132h26M176,132h124" opacity={0.45} />
+          <path d="M132,156h26M176,156h88" opacity={0.3} />
+        </g>
+      ) : null}
+      <path d={on ? "M132,184h16" : "M132,84h16"} className="stroke-tile-cyan" strokeWidth={8} strokeLinecap="round" />
+    </Scene>
+  );
+}

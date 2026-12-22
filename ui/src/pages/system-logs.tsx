@@ -1,16 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowsOutSimple, Trash, WarningCircle } from "@phosphor-icons/react";
+import { LogArt } from "../components/hero-art";
+import { HERO_PRIMARY, HERO_SECONDARY, HeroTile, Tile, TileGrid } from "../components/molecules/Tile";
 import { DataTable, type Column } from "../components/table";
 import { useToast } from "../components/toast";
 import {
-  Badge,
   Button,
-  Card,
-  CardHeader,
   ConfirmDialog,
   CopyIconButton,
-  EmptyState,
   ErrorNote,
   Modal,
   PageHeader,
@@ -72,7 +70,7 @@ const LEVEL_TONE: Record<string, string> = {
 };
 
 const ROW_ACTION =
-  "inline-flex h-6 w-6 items-center justify-center rounded-full text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  "inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 export function SystemLogs() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -348,24 +346,22 @@ export function SystemLogs() {
     await load(false).catch(setReadError);
   };
 
-  const subtitle =
-    "Platform events for debugging the gateway itself. Off by default; nothing is written to disk.";
-
   const logRows = useMemo(() => [...entries].reverse(), [entries]);
 
   const logColumns: Array<Column<Entry>> = [
     {
       key: "ts",
       title: "Time",
-      width: "88px",
+      width: "96px",
       className: "tnum",
-      render: (entry) => clock(entry.ts),
+      render: (entry) => hhmmss(entry.ts),
+      cellTitle: (entry) => clock(entry.ts),
     },
     {
       key: "level",
       title: "Level",
-      width: "76px",
-      className: "font-mono",
+      width: "84px",
+      className: "font-mono max-[600px]:hidden",
       render: (entry) => (
         <span className={cx("font-semibold", LEVEL_TONE[entry.level] ?? "text-muted")}>
           {entry.level}
@@ -379,7 +375,10 @@ export function SystemLogs() {
       className: "font-mono",
       wrap: true,
       render: (entry) => (
-        <div className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">{entry.message}</div>
+        <div className="line-clamp-3 whitespace-pre-wrap [overflow-wrap:anywhere]">
+          <span className={cx("font-semibold min-[601px]:hidden", LEVEL_TONE[entry.level] ?? "text-muted")}>{entry.level} </span>
+          {entry.message}
+        </div>
       ),
     },
     {
@@ -432,130 +431,83 @@ export function SystemLogs() {
     },
   ];
 
-  const controls = (
-    <>
-      {enabled !== null && <Badge tone={enabled ? "pos" : "neutral"}>{enabled ? "capturing" : "off"}</Badge>}
-      <Button
-        variant={enabled ? "quiet" : "primary"}
-        onClick={
-          enabled
-            ? () => {
-                setFailure(null);
-                setPendingStop(true);
-              }
-            : () => void setLogging(true)
-        }
-        disabled={busy || enabled === null}
-      >
-        {busy ? "Saving…" : enabled ? "Disable logging" : "Enable logging"}
-      </Button>
-      <Button
-        variant="quiet"
-        onClick={() => {
-          setClearError(null);
-          setPendingClear(true);
-        }}
-        disabled={!enabled || entries.length === 0 || clearing}
-      >
-        Clear
-      </Button>
-    </>
-  );
-
   const body = (
     <>
       <PageHeader
         title="System logs"
-        subtitle={subtitle}
         actions={
-          <>
-            <Link
-              to="/system/health"
-              className="inline-flex h-8 items-center rounded-full border border-line bg-surface px-3 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg"
-            >
-              System health →
-            </Link>
-            {controls}
-          </>
+          <Link to="/system/health" className="inline-flex h-11 items-center rounded-xl bg-surface px-4 text-body font-medium text-fg transition-colors hover:bg-surface-2">
+            Open health
+          </Link>
         }
       />
 
       {failure ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote error={failure} />
         </div>
       ) : null}
 
-      <Card>
-        <CardHeader
-          title="Gateway events"
-          action={
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-caption text-faint tnum">
-                {entries.length.toLocaleString()} / {capacity.toLocaleString()} in memory
-              </span>
-              {enabled ? (
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  onClick={paused ? resume : pause}
-                  aria-pressed={paused}
-                  title={
-                    paused
-                      ? "Show new events again"
-                      : "Hold this table still; the gateway keeps capturing"
+      <TileGrid className="mb-2.5">
+        <HeroTile
+          tone="cyan"
+          title={enabled === null ? "Gateway events" : enabled ? "Recording events" : "Logs are off"}
+          detail="The gateway's own events, for finding out why something failed. Prompts and replies are never logged."
+          art={<LogArt on={enabled === true} />}
+        >
+          <button
+            type="button"
+            className={enabled ? HERO_SECONDARY : HERO_PRIMARY}
+            onClick={
+              enabled
+                ? () => {
+                    setFailure(null);
+                    setPendingStop(true);
                   }
-                >
-                  {paused ? "Resume" : "Pause"}
-                </Button>
-              ) : null}
-            </div>
-          }
-        />
+                : () => void setLogging(true)
+            }
+            disabled={busy || enabled === null}
+          >
+            {busy ? "Saving…" : enabled ? "Turn off" : "Turn on"}
+          </button>
+        </HeroTile>
+        <Tile title="In memory" span="col-span-12 min-[1180px]:col-span-4">
+          <p className="text-kpi font-bold tnum">{entries.length.toLocaleString()}</p>
+          <p className="mb-4 text-small text-muted">of {capacity.toLocaleString()} events. The oldest are dropped first, and nothing is written to disk.</p>
+          <Button
+            variant="secondary"
+            className="mt-auto self-start"
+            onClick={() => {
+              setClearError(null);
+              setPendingClear(true);
+            }}
+            disabled={!enabled || entries.length === 0 || clearing}
+          >
+            Clear
+          </Button>
+        </Tile>
+      </TileGrid>
 
-        {enabled ? (
-          <div className="flex h-9 items-center gap-x-2 border-b border-line bg-surface-2 px-4 text-small text-muted">
-            {paused ? (
-              <>
-                <span className="shrink-0 font-semibold text-fg">Paused</span>
-                <span className="hidden min-w-0 truncate md:inline">
-                  Capture keeps running in the gateway; this table is frozen.
-                </span>
-                <span className="hidden shrink-0 whitespace-nowrap tnum sm:inline">
-                  {pendingCount === 0
-                    ? "No new events yet."
-                    : `${pendingCount.toLocaleString()} new event${pendingCount === 1 ? "" : "s"} waiting.`}
-                </span>
-                <span className="shrink-0 whitespace-nowrap tnum sm:hidden">
-                  {pendingCount === 0 ? "none waiting" : `${pendingCount.toLocaleString()} new`}
-                </span>
-                <Button
-                  size="sm"
-                  variant="quiet"
-                  className="ml-auto shrink-0"
-                  onClick={resume}
-                >
-                  Resume
-                </Button>
-              </>
-            ) : (
-              <>
-                <span className="shrink-0 font-semibold text-fg">Live</span>
-                <span className="min-w-0 truncate">
-                  Following the stream; new events appear at the top as they arrive.
-                </span>
-                {lastUpdate ? (
-                  <span className="ml-auto shrink-0 text-caption text-faint tnum">
-                    read {hhmmss(lastUpdate)}
-                  </span>
-                ) : null}
-              </>
-            )}
-          </div>
-        ) : null}
-
+      <Tile
+        title="Events"
+        flush
+        aside={
+          enabled ? (
+            <span className="flex flex-wrap items-center gap-3">
+              <span role="status" className="tnum">
+                {paused
+                  ? pendingCount === 0 ? "Paused, nothing new" : `Paused, ${pendingCount.toLocaleString()} new`
+                  : lastUpdate ? `Live, read at ${hhmmss(lastUpdate)}` : "Live"}
+              </span>
+              <Button size="sm" variant="secondary" onClick={paused ? resume : pause} aria-pressed={paused}>
+                {paused ? "Resume" : "Pause"}
+              </Button>
+            </span>
+          ) : undefined
+        }
+      >
         {readError && enabled !== null ? (
-          <div className="border-b border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-4 py-2 text-small text-[var(--color-warn-ink)]">
+          <div className="mx-4 mb-3 rounded-xl bg-[var(--color-warn-tint)] px-4 py-2.5 text-small text-[var(--color-warn-ink)]">
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
               <WarningCircle size={14} aria-hidden className="shrink-0" />
               <span className="font-semibold">Reconnecting…</span>
@@ -584,15 +536,9 @@ export function SystemLogs() {
             onRetry={() => void load(false).catch(setReadError)}
           />
         ) : enabled === null ? (
-          <div className="px-5 py-8 text-small text-faint">loading…</div>
+          <div className="px-4 pb-4 text-body text-muted">Reading logs…</div>
         ) : !enabled ? (
-          <EmptyState>
-            <div>System logging is off.</div>
-            <div className="mt-1.5 max-w-[460px] text-small text-muted">
-              Enabling captures the gateway’s own log events in memory so you can debug a
-              failure here. It is not persisted, and prompt or response content is never logged.
-            </div>
-          </EmptyState>
+          <p className="px-4 pb-4 text-body text-muted">Turn logs on to see events here as they happen.</p>
         ) : (
           <div ref={tableHost} className="[overflow-anchor:none]">
             <DataTable<Entry>
@@ -606,7 +552,7 @@ export function SystemLogs() {
             />
           </div>
         )}
-      </Card>
+      </Tile>
 
       <Modal
         open={detail !== null}
@@ -702,7 +648,7 @@ export function SystemLogs() {
             the gateway drops them from memory and they cannot be recovered.
           </>
         }
-        confirmLabel="Disable logging"
+        confirmLabel="Turn off logs"
         busy={busy}
         error={failure}
         onConfirm={() => void setLogging(false).then((ok) => setPendingStop(!ok))}
@@ -711,7 +657,7 @@ export function SystemLogs() {
     </>
   );
 
-  return <div className="mx-auto max-w-[1160px]">{body}</div>;
+  return body;
 }
 
 export default SystemLogs;

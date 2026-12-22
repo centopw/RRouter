@@ -5,7 +5,7 @@ import { HERO_PRIMARY, HeroTile, IconSquare, Tile, TileGrid } from "../../compon
 import type { SessionRow } from "../../lib/auth";
 import { useMe, useRevokeOtherSessions, useRevokeSession } from "../../lib/queries";
 import { when } from "../../lib/format";
-import { DevicesArt } from "./art";
+import { DevicesArt } from "../../components/hero-art";
 
 function shortRef(id: string): string {
   return `session ${id.slice(0, 12)}`;

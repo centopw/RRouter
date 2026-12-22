@@ -17,7 +17,7 @@ import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../../components/molecul
 import { UpdateCard } from "../../components/update-card";
 import { uptime } from "../../lib/format";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
-import { CaptureArt, HistoryArt, PulseArt } from "./art";
+import { CaptureArt, HistoryArt, PulseArt } from "../../components/hero-art";
 import { SaveBar } from "./save-bar";
 
 const MAX_RETENTION_DAYS = 3650;

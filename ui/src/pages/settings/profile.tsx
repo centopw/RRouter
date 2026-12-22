@@ -5,7 +5,7 @@ import { Button, ErrorNote, Field, Input, PageHeader } from "../../components/ui
 import { SettingRow } from "../../components/molecules/SettingRow";
 import { HeroTile, Tile, TileGrid } from "../../components/molecules/Tile";
 import { useMe, useUpdateMe } from "../../lib/queries";
-import { BadgeArt } from "./art";
+import { BadgeArt } from "../../components/hero-art";
 
 export default function ProfileSettings() {
   const me = useMe();

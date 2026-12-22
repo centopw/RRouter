@@ -16,7 +16,7 @@ import { SettingRow } from "../../components/molecules/SettingRow";
 import { HeroTile, Tile, TileGrid } from "../../components/molecules/Tile";
 import { useIsAdmin, useUpdateMe } from "../../lib/queries";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
-import { GuardArt, LockArt } from "./art";
+import { GuardArt, LockArt } from "../../components/hero-art";
 import { SaveBar } from "./save-bar";
 
 type GuardrailMode = "pre" | "post" | "both";

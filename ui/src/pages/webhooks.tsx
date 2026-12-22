@@ -1,12 +1,8 @@
-import { QueryContent } from "../components/query-content";
 import { useMemo, useState } from "react";
 import {
   Badge,
   Button,
-  Card,
-  CardHeader,
   ConfirmDialog,
-  EmptyState,
   ErrorNote,
   Field,
   Input,
@@ -14,6 +10,9 @@ import {
   PageHeader,
   cx,
 } from "../components/ui";
+import { Plus } from "@phosphor-icons/react";
+import { EventsArt } from "../components/hero-art";
+import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../components/molecules/Tile";
 import { DataTable, type Column } from "../components/table";
 import { Checkbox, Heading, Toggle } from "../components/atoms";
 import { when } from "../lib/format";
@@ -52,13 +51,10 @@ export default function Webhooks() {
 
   if (!isAdmin) {
     return (
-      <Card className="px-6 py-10 text-center">
-        <Heading level={2} className="text-heading font-medium">Webhooks are admin-only</Heading>
-        <p className="mx-auto mt-2 max-w-[420px] text-body text-muted">
-          Delivery endpoints and their signing configuration are managed by a gateway
-          administrator.
-        </p>
-      </Card>
+      <Tile>
+        <Heading level={2} className="text-body font-semibold">Webhooks are for admins</Heading>
+        <p className="mt-1 text-body text-muted">Ask a gateway administrator to add or change an endpoint.</p>
+      </Tile>
     );
   }
 
@@ -72,7 +68,7 @@ export default function Webhooks() {
             {row.url}
           </div>
           <div className="mt-0.5 text-caption text-faint tnum">
-            {row.updated_at ? `updated ${when(row.updated_at)}` : `added ${when(row.created_at)}`}
+            {row.updated_at ? `Updated ${when(row.updated_at)}` : `Added ${when(row.created_at)}`}
           </div>
         </div>
       ),
@@ -84,7 +80,7 @@ export default function Webhooks() {
       render: (row) =>
         row.event_types.includes("*") ? (
           <Badge tone="accent" title="every event this gateway records">
-            all events
+            All events
           </Badge>
         ) : (
           <span className="flex flex-wrap gap-1">
@@ -112,17 +108,17 @@ export default function Webhooks() {
                   : "the named variable is not set (or is not UTF-8) in the gateway environment"
             }
           >
-            {!row.has_secret ? "unsigned" : row.secret_configured ? "signed" : "secret not set"}
+            {!row.has_secret ? "Not signed" : row.secret_configured ? "Signed" : "Secret not set"}
           </Badge>
           <div
             className="mt-0.5 truncate font-mono text-caption text-faint"
             title="environment variable name, never its value"
           >
-            {row.secret_env ?? "no secret configured"}
+            {row.secret_env ?? "No secret"}
           </div>
           {!row.secret_configured && row.has_secret ? (
             <div className="mt-0.5 text-caption text-warn">
-              deliveries will fail until the variable is set
+              Deliveries fail until it is set
             </div>
           ) : null}
         </div>
@@ -144,7 +140,7 @@ export default function Webhooks() {
             }
           />
           <span className="text-caption text-faint">
-            {row.ready ? "ready" : row.enabled ? "cannot deliver" : "not receiving"}
+            {row.ready ? "Ready" : row.enabled ? "Cannot deliver" : "Off"}
           </span>
         </div>
       ),
@@ -157,11 +153,11 @@ export default function Webhooks() {
       width: "9rem",
       render: (row) => (
         <span className="flex justify-end gap-1.5">
-          <Button variant="quiet" onClick={() => setEditing(row)}>
-            edit
+          <Button variant="secondary" onClick={() => setEditing(row)}>
+            Edit
           </Button>
           <Button variant="danger" onClick={() => setDeleting(row)}>
-            delete
+            Delete
           </Button>
         </span>
       ),
@@ -208,52 +204,17 @@ export default function Webhooks() {
         }}
       />
 
-      <PageHeader
-        title="Webhooks"
-        subtitle="Deliver this gateway's events to an HTTP endpoint. Deliveries are signed with the secret named on each endpoint."
-        actions={
-          <>
-            <Button
-              variant="quiet"
-              onClick={() => void status.refetch()}
-              disabled={status.isFetching}
-            >
-              {status.isFetching ? "Refreshing…" : "Refresh status"}
-            </Button>
-            <Button
-              variant="primary"
-              onClick={() => setEditing("new")}
-              disabled={(list.data?.max ?? 0) > 0 && rows.length >= (list.data?.max ?? 0)}
-            >
-              Add endpoint
-            </Button>
-          </>
-        }
-      />
+      <PageHeader title="Webhooks" />
 
       {unready.length > 0 ? (
-        <div
-          role="alert"
-          className="mb-4 rounded-lg border border-warn/40 bg-warn/10 px-4 py-3 text-body text-fg"
-        >
-          <span className="font-medium tnum">
-            {unready.length === 1
-              ? "1 enabled endpoint cannot deliver"
-              : `${unready.length} enabled endpoints cannot deliver`}
-          </span>
-          <span className="text-muted">
-            {" "}
-            — the signing variable is not set in the gateway environment:
-          </span>{" "}
-          {unready.map((row) => (
-            <span key={row.id} className="mr-2 font-mono text-small">
-              {row.secret_env ?? "unnamed"}
-            </span>
-          ))}
-          <div className="mt-1 text-caption text-muted">
-            Export the variable and restart, or disable the endpoint until it is in place. Every
-            matching event fails its first attempt until then.
-          </div>
+        <div role="alert" className="mb-2.5 rounded-2xl bg-warn-tint px-[22px] py-4 text-body text-warn-ink">
+          <p className="font-semibold">
+            {unready.length === 1 ? "1 endpoint cannot deliver" : `${unready.length} endpoints cannot deliver`}
+          </p>
+          <p className="mt-1 text-small">
+            Set {unready.map((row) => row.secret_env ?? "the signing variable").join(", ")} in the gateway's environment
+            and restart it, or turn the endpoint off. Until then every matching event fails.
+          </p>
         </div>
       ) : null}
       {failure ? (
@@ -261,24 +222,35 @@ export default function Webhooks() {
           <ErrorNote error={failure} />
         </div>
       ) : null}
-      <QueryContent query={list} label="webhook endpoints">
-        <Card>
-          <CardHeader
-            title="Endpoints"
-            action={
-              <span className="text-caption text-faint tnum">
-                {rows.length}
-                {list.data?.max ? ` of ${list.data.max}` : ""} registered
-              </span>
-            }
-          />
-          {rows.length === 0 ? (
-            <EmptyState>
-              No webhook endpoints yet. Add one to receive events such as
-              <span className="font-mono"> key.created</span> or
-              <span className="font-mono"> connection.degraded</span>.
-            </EmptyState>
-          ) : (
+      <TileGrid>
+        <HeroTile
+          tone="violet"
+          title={!list.data ? "Webhooks" : rows.length === 0 ? "No webhooks yet" : rows.length === 1 ? "1 endpoint" : `${rows.length} endpoints`}
+          detail="Send events such as a new key or a failing account to your own service, signed."
+          art={<EventsArt on={rows.some((row) => row.enabled)} />}
+        >
+          <button
+            type="button"
+            className={HERO_PRIMARY}
+            onClick={() => setEditing("new")}
+            disabled={(list.data?.max ?? 0) > 0 && rows.length >= (list.data?.max ?? 0)}
+          >
+            <Plus size={18} aria-hidden />
+            Add endpoint
+          </button>
+        </HeroTile>
+        <Tile title="Deliveries" span="col-span-12 min-[1180px]:col-span-4">
+          <QueueSummary status={status.data} error={status.isError} />
+          <Button variant="secondary" className="mt-auto self-start" onClick={() => void status.refetch()} disabled={status.isFetching}>
+            {status.isFetching ? "Refreshing…" : "Refresh"}
+          </Button>
+        </Tile>
+        {list.isError ? (
+          <div className="col-span-12">
+            <ErrorNote title="Could not load webhook endpoints" error={list.error} onRetry={() => void list.refetch()} />
+          </div>
+        ) : rows.length > 0 ? (
+          <Tile title="Endpoints" aside={list.data?.max ? `Up to ${list.data.max}` : undefined} flush>
             <DataTable
               columns={columns}
               rows={rows}
@@ -286,49 +258,25 @@ export default function Webhooks() {
               rowHeaderKey="url"
               scrollLabel="Webhook endpoints"
             />
-          )}
-        </Card>
-      </QueryContent>
-      <Card className="mt-5">
-        <CardHeader
-          title="Delivery queue"
-          action={
-            <span className="flex items-center gap-2 text-caption text-faint">
-              <QueueHealth status={status.data} error={status.isError} />
-            </span>
-          }
-        />
-        <QueryContent query={status} label="delivery queue">
-            <div className="grid grid-cols-2 gap-2 px-4 pb-4 sm:grid-cols-5 sm:px-5">
-              <Figure label="Pending" value={status.data?.outbox.pending ?? 0} tone="neutral" />
-              <Figure
-                label="In progress"
-                value={status.data?.outbox.delivering ?? 0}
-                tone="warn"
-              />
-              <Figure label="Delivered" value={status.data?.outbox.delivered ?? 0} tone="pos" />
-              <Figure
-                label="Unmatched"
-                value={status.data?.outbox.unmatched ?? 0}
-                tone="neutral"
-              />
-              <Figure label="Dead" value={status.data?.outbox.dead ?? 0} tone="neg" />
-            </div>
+          </Tile>
+        ) : null}
+        {status.isError ? (
+          <div className="col-span-12">
+            <ErrorNote title="Could not load deliveries" error={status.error} onRetry={() => void status.refetch()} />
+          </div>
+        ) : (
+          <Tile title="Recent deliveries" flush>
             <DataTable
               columns={attemptColumns}
               rows={status.data?.recent}
               rowKey={(row) => String(row.id)}
               scrollLabel="Recent webhook attempts"
-              maxBodyHeight="20rem"
-              empty="No deliveries yet. Events appear here once an endpoint is registered and something happens."
+              maxBodyHeight="24rem"
+              empty="No deliveries yet. Add an endpoint and events appear here as they happen."
             />
-            <p className="border-t border-line px-6 py-3 text-caption text-faint">
-              Attempts are listed without payloads: the queue does not carry request bodies to
-              this screen, and a signing secret is never shown. <span className="text-muted">unmatched</span> is
-              terminal: the event was recorded but no enabled endpoint subscribed to its type.
-            </p>
-        </QueryContent>
-      </Card>
+          </Tile>
+        )}
+      </TileGrid>
     </>
   );
 }
@@ -351,14 +299,14 @@ const attemptColumns: Array<Column<WebhookAttempt>> = [
     width: "8rem",
     render: (row) => (
       <Badge
-        tone={STATUS_TONE[row.status] ?? "neutral"}
+        tone={STATUS[row.status]?.tone ?? "neutral"}
         title={
           row.status === "unmatched"
-            ? "terminal: no enabled endpoint subscribed to this event type"
+            ? "No enabled endpoint listens for this event, so it was not sent"
             : undefined
         }
       >
-        {row.status}
+        {STATUS[row.status]?.label ?? row.status}
       </Badge>
     ),
   },
@@ -380,7 +328,7 @@ const attemptColumns: Array<Column<WebhookAttempt>> = [
         )}
         title={row.last_error ?? ""}
       >
-        {row.last_error ?? "—"}
+        {row.status === "unmatched" ? "—" : row.last_error ?? "—"}
       </span>
     ),
   },
@@ -390,9 +338,9 @@ const attemptColumns: Array<Column<WebhookAttempt>> = [
     width: "10rem",
     render: (row) =>
       row.status === "unmatched" ? (
-        <span className="whitespace-nowrap text-caption text-faint">no retry</span>
+        <span className="whitespace-nowrap text-caption text-faint">Not sent</span>
       ) : row.delivered_at ? (
-        <span className="whitespace-nowrap text-caption text-pos">delivered</span>
+        <span className="whitespace-nowrap text-caption text-pos">Done</span>
       ) : row.next_attempt_at ? (
         <span className="whitespace-nowrap text-caption text-muted tnum">
           {when(row.next_attempt_at)}
@@ -403,60 +351,35 @@ const attemptColumns: Array<Column<WebhookAttempt>> = [
   },
 ];
 
-const STATUS_TONE: Record<string, "pos" | "warn" | "neg" | "accent" | "neutral"> = {
-  delivered: "pos",
-  dead: "neg",
-  pending: "warn",
-  delivering: "accent",
-  unmatched: "neutral",
+const STATUS: Record<string, { label: string; tone: "pos" | "warn" | "neg" | "accent" | "neutral" }> = {
+  delivered: { label: "Delivered", tone: "pos" },
+  dead: { label: "Gave up", tone: "neg" },
+  pending: { label: "Waiting", tone: "warn" },
+  delivering: { label: "Sending", tone: "accent" },
+  unmatched: { label: "No endpoint", tone: "neutral" },
 };
 
-function QueueHealth({ status, error }: { status?: WebhookStatus; error: boolean }) {
-  if (error || !status) return <span>queue unavailable</span>;
-  const { pending, delivering, dead } = status.outbox;
-  if (dead > 0) {
-    return (
-      <Badge tone="neg" title="deliveries that exhausted their retries">
-        <span className="tnum">{dead} dead</span>
-      </Badge>
-    );
-  }
-  if (pending + delivering > 0) {
-    return (
-      <span className="flex items-center gap-2">
-        <Badge tone="warn">in flight</Badge>
-        <span className="tnum">depth {pending + delivering}</span>
-      </span>
-    );
-  }
-  return <Badge tone="pos">queue empty</Badge>;
-}
-
-function Figure({
-  label,
-  value,
-  tone,
-}: {
-  label: string;
-  value: number;
-  tone: "pos" | "warn" | "neg" | "neutral";
-}) {
+function QueueSummary({ status, error }: { status?: WebhookStatus; error: boolean }) {
+  if (error || !status) return <p className="text-body text-muted">{error ? "Not available right now." : "Reading deliveries…"}</p>;
+  const { pending, delivering, delivered, unmatched, dead } = status.outbox;
+  const rest: Array<[string, number]> = [
+    ["Waiting or sending", pending + delivering],
+    ["Gave up", dead],
+    ["No endpoint for the event", unmatched],
+  ];
   return (
-    <div className="rounded-lg border border-line bg-surface-2 px-3 py-2">
-      <div className="text-caption text-faint">{label}</div>
-      <div
-        className={cx(
-          "mt-0.5 text-subtitle font-semibold tnum",
-          value === 0 && "text-faint",
-          value > 0 && tone === "neg" && "text-neg",
-          value > 0 && tone === "warn" && "text-warn",
-          value > 0 && tone === "pos" && "text-pos",
-          value > 0 && tone === "neutral" && "text-fg",
-        )}
-      >
-        {value.toLocaleString()}
-      </div>
-    </div>
+    <>
+      <p className="text-kpi font-bold tnum">{delivered.toLocaleString()}</p>
+      <p className="text-small text-muted">Delivered</p>
+      <dl className="my-3 grid gap-1 text-small">
+        {rest.map(([label, value]) => (
+          <div key={label} className="flex justify-between gap-3">
+            <dt className="text-muted">{label}</dt>
+            <dd className={cx("font-medium tnum", label === "Gave up" && value > 0 && "text-neg-ink")}>{value.toLocaleString()}</dd>
+          </div>
+        ))}
+      </dl>
+    </>
   );
 }
 
@@ -558,7 +481,7 @@ function WebhookModal({
       footer={({ requestClose }) => (
         <>
           <Button onClick={requestClose} disabled={busy}>
-            cancel
+            Cancel
           </Button>
           <Button variant="primary" onClick={submit} disabled={busy}>
             {busy ? "Saving…" : webhook ? "Save" : "Add endpoint"}
@@ -586,8 +509,8 @@ function WebhookModal({
           label="Signing secret variable"
           hint={
             webhook?.secret_env
-              ? `the name of the environment variable; currently ${webhook.secret_env}. Leave blank to keep it.`
-              : "the name of the environment variable that holds the signing secret"
+              ? `The name of the environment variable, now ${webhook.secret_env}. Leave blank to keep it.`
+              : "The name of the environment variable that holds the signing secret"
           }
         >
           <Input
@@ -607,10 +530,10 @@ function WebhookModal({
         <section className="flex min-w-0 flex-col gap-2">
           <div className="flex items-baseline justify-between gap-3">
             <span className="text-caption font-medium text-faint">
-              event types
+              Events
             </span>
             <span className="text-caption text-faint tnum">
-              {star ? "all events" : `${selected.length} selected`}
+              {star ? "All events" : `${selected.length} selected`}
             </span>
           </div>
           <div className="flex items-start gap-2 text-body text-fg">
@@ -625,10 +548,9 @@ function WebhookModal({
               className="mt-0.5"
             />
             <span>
-              all events
+              All events
               <span className="mt-0.5 block text-caption text-faint">
-                subscribes with <span className="font-mono">*</span>, including events added in
-                a later release
+                Includes events added in later releases
               </span>
             </span>
           </div>
@@ -674,9 +596,9 @@ function WebhookModal({
               className="mt-0.5"
             />
             <span>
-              enabled
+              Enabled
               <span className="mt-0.5 block text-caption text-faint">
-                a disabled endpoint stays registered but receives nothing
+                Turn it off to keep the endpoint without sending to it
               </span>
             </span>
           </div>

@@ -293,7 +293,7 @@ on the request.
 ### Reading it
 
 ```sh
-curl -s "localhost:20128/api/compression/stats?hours=168" -H "x-api-key: <admin token>"
+curl -s "http://127.0.0.1:20128/api/compression/stats?hours=168" -H "x-admin-token: <admin token>"
 ```
 
 ```json
