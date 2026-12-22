@@ -11,7 +11,7 @@ use axum::Router;
 use rrouter_gateway::config::Config;
 use rrouter_gateway::updates::{self, Endpoints};
 use rrouter_gateway::{auth::Auth, AppState};
-use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
+use rrouter_router::{Breaker, Dispatcher};
 use rrouter_store::Store;
 use serde_json::{json, Value};
 
@@ -194,22 +194,13 @@ fn harness() -> (Arc<AppState>, support::TempDir) {
         .build()
         .expect("client");
     let state = Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
-        http,
-        config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: std::time::Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: Auth::load(&data_dir, false),
+        ..AppState::new(
+            Arc::new(Store::open_in_memory().expect("store")),
+            http,
+            rrouter_gateway::config::ConfigSnapshot::from(config),
+            Auth::load(&data_dir, false),
+        )
     });
     (state, data_dir)
 }

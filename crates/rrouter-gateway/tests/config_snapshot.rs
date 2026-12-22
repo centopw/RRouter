@@ -9,7 +9,6 @@ use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
 use rrouter_gateway::config::Config;
 use rrouter_gateway::{app, AppState};
-use rrouter_router::{Catalog, Planner};
 use rrouter_store::{ApiKeyPatch, Store, UsageRecord};
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -77,32 +76,15 @@ struct H {
 fn harness(access_log: bool) -> H {
     let config = config(access_log);
     let data_dir = support::TempDir::adopt(config.data_dir.clone());
-    let state = Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .expect("client"),
-        )),
-        planner: Arc::new(Planner::new()),
-        dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
-        http: reqwest::Client::builder()
+    let state = Arc::new(AppState::new(
+        Arc::new(Store::open_in_memory().expect("store")),
+        reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
             .expect("client"),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: std::time::Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
-    });
+        rrouter_gateway::config::ConfigSnapshot::from(config),
+        rrouter_gateway::auth::Auth::load(&data_dir, false),
+    ));
     let router = app(Arc::clone(&state));
     H {
         state,

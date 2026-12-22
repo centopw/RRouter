@@ -7,7 +7,7 @@ use axum::http::{HeaderMap, Method, Request, StatusCode};
 use axum::Router;
 use http_body_util::BodyExt;
 use rrouter_gateway::{app, auth::Auth, config::Config, AppState};
-use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
+use rrouter_router::{Breaker, Dispatcher};
 use rrouter_store::Store;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -69,29 +69,17 @@ fn data_dir() -> support::TempDir {
 }
 
 fn harness(dir: &Path) -> H {
-    let client = || {
-        reqwest::Client::builder()
-            .timeout(Duration::from_secs(2))
-            .build()
-            .expect("client")
-    };
     let state = Arc::new(AppState {
-        store: Arc::new(Store::open(&dir.join("rrouter.db"), None).expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(client())),
-        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(Dispatcher::new(Breaker::new()).with_max_attempts(4)),
-        http: client(),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config(dir)),
-        started: std::time::Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: Auth::load(dir, false),
+        ..AppState::new(
+            Arc::new(Store::open(&dir.join("rrouter.db"), None).expect("store")),
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(2))
+                .build()
+                .expect("client"),
+            rrouter_gateway::config::ConfigSnapshot::from(config(dir)),
+            Auth::load(dir, false),
+        )
     });
     let router = app(Arc::clone(&state));
     H { state, router }

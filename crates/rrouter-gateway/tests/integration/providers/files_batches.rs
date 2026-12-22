@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -11,7 +11,6 @@ use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
 use rrouter_gateway::config::Config;
 use rrouter_gateway::{app, AppState};
-use rrouter_router::{Catalog, Planner};
 use rrouter_store::Store;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -210,34 +209,15 @@ fn config(require_api_key: bool) -> Config {
 fn harness(require_api_key: bool) -> H {
     let config = config(require_api_key);
     let data_dir = support::TempDir::adopt(config.data_dir.clone());
-    let dispatcher = Arc::new(rrouter_gateway::state::dispatcher(&config));
-    let concurrency = rrouter_gateway::state::concurrency_for(config.max_concurrency);
-    let state = Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(5))
-                .build()
-                .expect("client"),
-        )),
-        planner: std::sync::Arc::new(Planner::new()),
-        dispatcher,
-        http: reqwest::Client::builder()
+    let state = Arc::new(AppState::new(
+        Arc::new(Store::open_in_memory().expect("store")),
+        reqwest::Client::builder()
             .timeout(Duration::from_secs(5))
             .build()
             .expect("client"),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: RwLock::new(concurrency),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
-    });
+        rrouter_gateway::config::ConfigSnapshot::from(config),
+        rrouter_gateway::auth::Auth::load(&data_dir, false),
+    ));
     let router = app(Arc::clone(&state));
     H {
         state,

@@ -283,6 +283,34 @@ pub fn concurrency_for(max_concurrency: usize) -> Option<Arc<tokio::sync::Semaph
 pub struct InternalCall;
 
 impl AppState {
+    pub fn new(
+        store: Arc<Store>,
+        http: reqwest::Client,
+        config: ConfigSnapshot,
+        auth: crate::auth::Auth,
+    ) -> Self {
+        let routing = config.routing();
+        let loaded = config.load();
+        Self {
+            store,
+            catalog: Arc::new(rrouter_router::Catalog::builtin()),
+            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
+            planner: Arc::new(rrouter_router::Planner::new()),
+            dispatcher: Arc::new(dispatcher_with(&loaded, &routing)),
+            proxy_clients: ProxyClients::default(),
+            rtk_watermarks: RtkWatermarks::default(),
+            config,
+            started: Instant::now(),
+            oauth: rrouter_auth::OAuthFlows::new(),
+            counters: KeyCounters::default(),
+            envelope_drops: EnvelopeDrops::default(),
+            providers: RwLock::new(crate::provider_catalog::ProviderCatalog::default()),
+            concurrency: RwLock::new(concurrency_for(loaded.max_concurrency)),
+            auth,
+            http,
+        }
+    }
+
     pub fn http_for(&self, creds: &Credentials) -> Result<reqwest::Client> {
         if !creds.has_proxy() {
             return Ok(self.http.clone());
@@ -1795,22 +1823,13 @@ mod tests {
         let config = Config::resolve(&env, None).expect("config").config;
         let http = reqwest::Client::new();
         let state = AppState {
-            store: Arc::new(Store::open_in_memory().expect("store")),
-            catalog: Arc::new(rrouter_router::Catalog::builtin()),
-            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-            planner: Arc::new(rrouter_router::Planner::new()),
-            dispatcher: Arc::new(dispatcher(&config)),
-            http,
-            config: ConfigSnapshot::from(config),
-            started: Instant::now(),
-            oauth: rrouter_auth::OAuthFlows::new(),
-            counters: KeyCounters::default(),
-            envelope_drops: EnvelopeDrops::default(),
-            providers: RwLock::default(),
             concurrency: RwLock::new(None),
-            proxy_clients: ProxyClients::default(),
-            rtk_watermarks: RtkWatermarks::default(),
-            auth: crate::auth::Auth::load(&data_dir, false),
+            ..AppState::new(
+                Arc::new(Store::open_in_memory().expect("store")),
+                http,
+                ConfigSnapshot::from(config),
+                crate::auth::Auth::load(&data_dir, false),
+            )
         };
         let (_, key) = state
             .store

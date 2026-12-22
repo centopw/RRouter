@@ -1,7 +1,7 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -11,7 +11,7 @@ use axum::routing::post;
 use axum::{Json, Router};
 use http_body_util::BodyExt;
 use rrouter_gateway::{app, config::Config, AppState};
-use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
+use rrouter_router::{Breaker, Dispatcher};
 use rrouter_store::Store;
 use serde_json::{json, Value};
 use tokio::net::TcpListener;
@@ -191,69 +191,55 @@ mod url {
 
 fn test_state() -> Arc<AppState> {
     Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(
+        dispatcher: Arc::new(Dispatcher::new(Breaker::new())),
+        ..AppState::new(
+            Arc::new(Store::open_in_memory().expect("store")),
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(10))
                 .build()
                 .expect("client"),
-        )),
-        planner: Arc::new(Planner::new()),
-        dispatcher: Arc::new(Dispatcher::new(Breaker::new())),
-        http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(10))
-            .build()
-            .expect("client"),
-        config: rrouter_gateway::config::ConfigSnapshot::from(Config {
-            host: "127.0.0.1".parse().expect("host"),
-            port: 0,
-            data_dir: std::env::temp_dir(),
-            master_key: None,
-            require_api_key: false,
-            request_timeout_secs: 5,
-            stream_first_byte_timeout_secs: 60,
-            stream_idle_timeout_secs: 120,
-            max_response_bytes: 32 * 1024 * 1024,
-            max_error_body_bytes: 64 * 1024,
-            connect_timeout_secs: 5,
-            log_filter: "rrouter=error".into(),
-            static_dir: None,
-            cors_origins: vec![],
-            allow_remote_admin: false,
-            admin_token: None,
-            max_concurrency: 0,
-            max_attempts: 4,
-            retry_attempts: 1,
-            retry_base_ms: 200,
-            retry_max_ms: 5000,
-            shutdown_grace_secs: 20,
-            strategy: Default::default(),
-            cache: Default::default(),
-            cache_ttl_secs: 300,
-            cache_max_entries: 1000,
-            usage_retention_days: 0,
-            log_format: rrouter_gateway::config::LogFormat::Text,
-            access_log: true,
-            hedge_ms: 0,
-            canary: None,
-            subscription_reserve_percent: 90,
-            semantic_cache: rrouter_gateway::config::CacheMode::Off,
-            semantic_cache_threshold: 0.92,
-            semantic_embedding_model: None,
-            semantic_cache_ttl_secs: 3600,
-            semantic_cache_max_entries: 1000,
-            semantic_embedding_timeout_ms: 1500,
-        }),
-        started: Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&std::env::temp_dir(), false),
+            rrouter_gateway::config::ConfigSnapshot::from(Config {
+                host: "127.0.0.1".parse().expect("host"),
+                port: 0,
+                data_dir: std::env::temp_dir(),
+                master_key: None,
+                require_api_key: false,
+                request_timeout_secs: 5,
+                stream_first_byte_timeout_secs: 60,
+                stream_idle_timeout_secs: 120,
+                max_response_bytes: 32 * 1024 * 1024,
+                max_error_body_bytes: 64 * 1024,
+                connect_timeout_secs: 5,
+                log_filter: "rrouter=error".into(),
+                static_dir: None,
+                cors_origins: vec![],
+                allow_remote_admin: false,
+                admin_token: None,
+                max_concurrency: 0,
+                max_attempts: 4,
+                retry_attempts: 1,
+                retry_base_ms: 200,
+                retry_max_ms: 5000,
+                shutdown_grace_secs: 20,
+                strategy: Default::default(),
+                cache: Default::default(),
+                cache_ttl_secs: 300,
+                cache_max_entries: 1000,
+                usage_retention_days: 0,
+                log_format: rrouter_gateway::config::LogFormat::Text,
+                access_log: true,
+                hedge_ms: 0,
+                canary: None,
+                subscription_reserve_percent: 90,
+                semantic_cache: rrouter_gateway::config::CacheMode::Off,
+                semantic_cache_threshold: 0.92,
+                semantic_embedding_model: None,
+                semantic_cache_ttl_secs: 3600,
+                semantic_cache_max_entries: 1000,
+                semantic_embedding_timeout_ms: 1500,
+            }),
+            rrouter_gateway::auth::Auth::load(&std::env::temp_dir(), false),
+        )
     })
 }
 

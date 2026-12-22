@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -11,7 +11,7 @@ use axum::Router;
 use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
 use rrouter_gateway::{app, config::Config, AppState};
-use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
+use rrouter_router::{Breaker, Dispatcher};
 use rrouter_store::Store;
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -151,37 +151,22 @@ fn harness(admin_token: Option<&str>) -> Harness {
 }
 
 fn build_state(config: Config) -> AppState {
-    let concurrency = rrouter_gateway::state::concurrency_for(config.max_concurrency);
     let data_dir = config.data_dir.clone();
     AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(
-            reqwest::Client::builder()
-                .timeout(Duration::from_secs(30))
-                .build()
-                .expect("client"),
-        )),
-        planner: std::sync::Arc::new(Planner::new()),
         dispatcher: Arc::new(
             Dispatcher::new(Breaker::new())
                 .with_max_attempts(config.max_attempts)
                 .with_hedge((config.hedge_ms > 0).then(|| Duration::from_millis(config.hedge_ms))),
         ),
-        http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("client"),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(concurrency),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
+        ..AppState::new(
+            Arc::new(Store::open_in_memory().expect("store")),
+            reqwest::Client::builder()
+                .timeout(Duration::from_secs(30))
+                .build()
+                .expect("client"),
+            rrouter_gateway::config::ConfigSnapshot::from(config),
+            rrouter_gateway::auth::Auth::load(&data_dir, false),
+        )
     }
 }
 

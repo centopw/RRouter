@@ -1178,24 +1178,16 @@ mod tests {
             .build()
             .expect("http");
         Arc::new(AppState {
-            store,
-            catalog: Arc::new(rrouter_router::Catalog::builtin()),
-            refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
             dispatcher: Arc::new(rrouter_router::Dispatcher::new(
                 rrouter_router::Breaker::new(),
             )),
-            http,
-            proxy_clients: Default::default(),
-            rtk_watermarks: Default::default(),
-            config: crate::config::ConfigSnapshot::from(config),
-            started: std::time::Instant::now(),
-            oauth: rrouter_auth::OAuthFlows::new(),
-            counters: Default::default(),
-            envelope_drops: Default::default(),
-            providers: Default::default(),
             concurrency: std::sync::RwLock::new(None),
-            auth: crate::auth::Auth::load(&data_dir, false),
+            ..AppState::new(
+                store,
+                http,
+                crate::config::ConfigSnapshot::from(config),
+                crate::auth::Auth::load(&data_dir, false),
+            )
         })
     }
 

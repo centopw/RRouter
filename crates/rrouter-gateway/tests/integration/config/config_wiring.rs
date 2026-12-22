@@ -3,9 +3,8 @@ use std::sync::Arc;
 
 use rrouter_gateway::auth::Auth;
 use rrouter_gateway::config::{Config, ConfigSnapshot, RoutingSettings};
-use rrouter_gateway::state::dispatcher_with;
 use rrouter_gateway::AppState;
-use rrouter_router::{Catalog, Strategy};
+use rrouter_router::Strategy;
 use rrouter_store::Store;
 
 use crate::support;
@@ -152,22 +151,13 @@ fn reload_reports_policy_and_health_as_restart_required_but_flips_cache_breakpoi
 fn state(config: Config, routing: RoutingSettings) -> Arc<AppState> {
     let data_dir = config.data_dir.clone();
     Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(reqwest::Client::new())),
-        planner: std::sync::Arc::new(rrouter_router::Planner::new()),
-        dispatcher: Arc::new(dispatcher_with(&config, &routing)),
-        http: reqwest::Client::new(),
-        config: ConfigSnapshot::new(config.clone()).with_routing(routing.clone()),
-        started: std::time::Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
         concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: Auth::load(&data_dir, false),
+        ..AppState::new(
+            Arc::new(Store::open_in_memory().expect("store")),
+            reqwest::Client::new(),
+            ConfigSnapshot::new(config).with_routing(routing),
+            Auth::load(&data_dir, false),
+        )
     })
 }
 

@@ -7,7 +7,6 @@ use axum::Router;
 use http_body_util::BodyExt;
 use rrouter_auth::Credentials;
 use rrouter_gateway::{app, config::Config, AppState};
-use rrouter_router::{Catalog, Planner};
 use rrouter_store::{Store, UsageQuery, UsageRecord};
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -206,31 +205,18 @@ impl Gateway {
 }
 
 fn build_state(config: Config) -> AppState {
-    let concurrency = rrouter_gateway::state::concurrency_for(config.max_concurrency);
     let data_dir = config.data_dir.clone();
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(config.request_timeout_secs))
         .connect_timeout(Duration::from_secs(config.connect_timeout_secs))
         .build()
         .expect("client");
-    AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(http.clone())),
-        planner: std::sync::Arc::new(Planner::new()),
-        dispatcher: Arc::new(rrouter_gateway::state::dispatcher(&config)),
+    AppState::new(
+        Arc::new(Store::open_in_memory().expect("store")),
         http,
-        config: rrouter_gateway::config::ConfigSnapshot::from(config),
-        started: std::time::Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(concurrency),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
-    }
+        rrouter_gateway::config::ConfigSnapshot::from(config),
+        rrouter_gateway::auth::Auth::load(&data_dir, false),
+    )
 }
 
 pub fn openai_chat(model: &str, stream: bool) -> Value {

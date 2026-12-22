@@ -1,16 +1,14 @@
 use std::process::ExitCode;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rrouter_gateway::auth::Auth;
 use rrouter_gateway::logging::{self, NonBlockingWriter};
 use rrouter_gateway::{
     app,
     config::{Config, Loaded, LogFormat, RoutingSettings},
-    state::{concurrency_for, dispatcher_with},
     AppState,
 };
-use rrouter_router::Catalog;
 use rrouter_store::{hash_password, random_token, Store};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
@@ -697,7 +695,6 @@ async fn serve(
         rrouter_router::FreeRotation::new(),
     ));
     planner.set_lease_config(routing.lease_config());
-    let dispatcher = Arc::new(dispatcher_with(&config, &routing));
     let refresher = match &redis {
         Some(coord) => Arc::new(rrouter_auth::Refresher::with_lock_provider(
             http.clone(),
@@ -709,32 +706,27 @@ async fn serve(
         Some(coord) => rrouter_gateway::state::KeyCounters::with_redis(Arc::clone(coord)),
         None => Default::default(),
     };
-    if let Some(coord) = &redis {
-        dispatcher
-            .breaker()
-            .set_sync_hook(Some(coord.breaker_hook()));
-        coord.spawn_breaker_sync(dispatcher.breaker_arc());
-    }
     let state = Arc::new(AppState {
-        store,
-        catalog: Arc::new(Catalog::builtin()),
         refresher,
         planner,
-        dispatcher,
-        http,
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        config: rrouter_gateway::config::ConfigSnapshot::new(config.clone())
-            .with_routing(routing)
-            .with_ha(ha),
-        started: Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
         counters,
-        envelope_drops: Default::default(),
         providers: std::sync::RwLock::new(providers),
-        concurrency: std::sync::RwLock::new(concurrency_for(config.max_concurrency)),
-        auth: rrouter_gateway::auth::Auth::load(&config.data_dir, users_exist),
+        ..AppState::new(
+            store,
+            http,
+            rrouter_gateway::config::ConfigSnapshot::new(config.clone())
+                .with_routing(routing)
+                .with_ha(ha),
+            rrouter_gateway::auth::Auth::load(&config.data_dir, users_exist),
+        )
     });
+    if let Some(coord) = &redis {
+        state
+            .dispatcher
+            .breaker()
+            .set_sync_hook(Some(coord.breaker_hook()));
+        coord.spawn_breaker_sync(state.dispatcher.breaker_arc());
+    }
 
     if let Err(e) = rrouter_gateway::settings::prime(&state).await {
         tracing::warn!(error = %e, "settings could not be primed; Token Saver defaults on");

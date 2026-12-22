@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use axum::body::Body;
 use axum::extract::State;
@@ -10,7 +10,7 @@ use axum::routing::get;
 use axum::Router;
 use http_body_util::BodyExt;
 use rrouter_gateway::{app, config::Config, AppState};
-use rrouter_router::{Breaker, Catalog, Dispatcher, Planner};
+use rrouter_router::{Breaker, Dispatcher};
 use rrouter_store::{ModelRow, Store};
 use serde_json::{json, Value};
 use tower::ServiceExt;
@@ -127,30 +127,16 @@ async fn harness() -> Harness {
     });
     let (upstream, hits) = start_mock(models).await;
     let state = Arc::new(AppState {
-        store: Arc::new(Store::open_in_memory().expect("store")),
-        catalog: Arc::new(Catalog::builtin()),
-        refresher: Arc::new(rrouter_auth::Refresher::new(
+        dispatcher: Arc::new(Dispatcher::new(Breaker::new())),
+        ..AppState::new(
+            Arc::new(Store::open_in_memory().expect("store")),
             reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .build()
                 .expect("client"),
-        )),
-        planner: std::sync::Arc::new(Planner::new()),
-        dispatcher: Arc::new(Dispatcher::new(Breaker::new())),
-        http: reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .expect("client"),
-        config: rrouter_gateway::config::ConfigSnapshot::from(config()),
-        started: Instant::now(),
-        oauth: rrouter_auth::OAuthFlows::new(),
-        counters: Default::default(),
-        envelope_drops: Default::default(),
-        providers: Default::default(),
-        concurrency: std::sync::RwLock::new(None),
-        proxy_clients: Default::default(),
-        rtk_watermarks: Default::default(),
-        auth: rrouter_gateway::auth::Auth::load(&config().data_dir, false),
+            rrouter_gateway::config::ConfigSnapshot::from(config()),
+            rrouter_gateway::auth::Auth::load(&config().data_dir, false),
+        )
     });
     let router = app(Arc::clone(&state));
     Harness {

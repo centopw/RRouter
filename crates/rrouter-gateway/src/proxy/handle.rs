@@ -1065,32 +1065,19 @@ mod egress_refusal_tests {
             .config;
         config.data_dir = dir.clone();
         let state = Arc::new(crate::AppState {
-            store: Arc::new(rrouter_store::Store::open_in_memory().expect("store")),
-            catalog: Arc::new(rrouter_router::Catalog::builtin()),
-            refresher: Arc::new(rrouter_auth::Refresher::new(
+            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
+                rrouter_router::Breaker::new(),
+            )),
+            concurrency: std::sync::RwLock::new(None),
+            ..AppState::new(
+                Arc::new(rrouter_store::Store::open_in_memory().expect("store")),
                 reqwest::Client::builder()
                     .timeout(std::time::Duration::from_secs(10))
                     .build()
                     .expect("client"),
-            )),
-            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
-            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
-                rrouter_router::Breaker::new(),
-            )),
-            http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .expect("client"),
-            config: crate::config::ConfigSnapshot::from(config),
-            started: Instant::now(),
-            oauth: rrouter_auth::OAuthFlows::new(),
-            counters: Default::default(),
-            envelope_drops: Default::default(),
-            providers: std::sync::RwLock::new(Default::default()),
-            concurrency: std::sync::RwLock::new(None),
-            proxy_clients: Default::default(),
-            rtk_watermarks: Default::default(),
-            auth: crate::auth::Auth::load(&dir, false),
+                crate::config::ConfigSnapshot::from(config),
+                crate::auth::Auth::load(&dir, false),
+            )
         });
 
         let mocks = Mocks {
@@ -1333,32 +1320,19 @@ mod egress_refusal_tests {
         std::fs::create_dir_all(&dir).expect("dir");
         config.data_dir = dir.clone();
         Arc::new(crate::AppState {
-            store: Arc::new(rrouter_store::Store::open_in_memory().expect("store")),
-            catalog: Arc::new(rrouter_router::Catalog::builtin()),
-            refresher: Arc::new(rrouter_auth::Refresher::new(
+            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
+                rrouter_router::Breaker::new(),
+            )),
+            concurrency: std::sync::RwLock::new(None),
+            ..AppState::new(
+                Arc::new(rrouter_store::Store::open_in_memory().expect("store")),
                 reqwest::Client::builder()
                     .timeout(std::time::Duration::from_secs(10))
                     .build()
                     .expect("client"),
-            )),
-            planner: std::sync::Arc::new(rrouter_router::Planner::new()),
-            dispatcher: Arc::new(rrouter_router::Dispatcher::new(
-                rrouter_router::Breaker::new(),
-            )),
-            http: reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(10))
-                .build()
-                .expect("client"),
-            config: crate::config::ConfigSnapshot::from(config),
-            started: Instant::now(),
-            oauth: rrouter_auth::OAuthFlows::new(),
-            counters: Default::default(),
-            envelope_drops: Default::default(),
-            providers: std::sync::RwLock::new(Default::default()),
-            concurrency: std::sync::RwLock::new(None),
-            proxy_clients: Default::default(),
-            rtk_watermarks: Default::default(),
-            auth: crate::auth::Auth::load(&dir, false),
+                crate::config::ConfigSnapshot::from(config),
+                crate::auth::Auth::load(&dir, false),
+            )
         })
     }
 
