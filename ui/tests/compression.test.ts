@@ -97,7 +97,7 @@ test("formatCompressionEffect handles missing stats, older backends, and combine
   });
 });
 
-test("Compression page renders Context Mode card, pipeline order, controls, and 5 effect cells", () => {
+test("Compression page shows the savings, the three methods in order, and their controls", () => {
   const htmlOff = renderCompression(
     { compression: { rtk: true, context_mode: false, context_mode_level: "balanced", caveman: false } },
     {
@@ -112,9 +112,6 @@ test("Compression page renders Context Mode card, pipeline order, controls, and 
     },
   );
 
-  assert.match(htmlOff, /guardrails.*RTK.*Context Mode.*Caveman.*provider/);
-  assert.match(htmlOff, /<span>Context Mode<\/span>/);
-  assert.match(htmlOff, /input · large tool results/);
   assert.match(htmlOff, /aria-label="Context Mode"/);
   assert.match(htmlOff, /aria-label="Context Mode level: Balanced"/);
   assert.match(htmlOff, /disabled=""[^>]*aria-label="Context Mode level: Balanced"/);
@@ -127,19 +124,16 @@ test("Compression page renders Context Mode card, pipeline order, controls, and 
     /Full text for about an hour: GET \/v1\/context\/[0-9a-f]{32}\?q=&lt;words&gt; or \?offset=&lt;line&gt; on this API with the same key\./,
   );
   assert.match(htmlOff, /Otherwise re-run the tool with a narrower filter or range\./);
-  assert.match(htmlOff, /for about an hour so the agent can fetch it with the same API key/);
+  assert.match(htmlOff, /for about an hour, so the agent can fetch it with the same API key/);
   assert.match(htmlOff, /never written to disk or a database/);
   assert.match(htmlOff, /a restart clears it/);
-  assert.match(htmlOff, /The same input always gives the same cut, so prompt caches stay valid/);
+  assert.match(htmlOff, /the same input always gives the same cut, so prompt caches keep working/);
   assert.doesNotMatch(htmlOff, /Nothing is stored/);
-  assert.match(htmlOff, /tool results over 16 KB keep the best 8 KB/);
-  assert.match(htmlOff, /over 8 KB keep the best 4 KB/);
-  assert.match(htmlOff, /over 4 KB keep the best 1 KB/);
-  assert.match(htmlOff, /Requests compressed/);
-  assert.match(htmlOff, /Est\. tokens saved/);
+  assert.match(htmlOff, /Tool results over 8 KB keep the best 4 KB/);
+  assert.match(htmlOff, /Requests shortened/);
+  assert.match(htmlOff, /3\.75K tokens saved/);
   assert.match(htmlOff, /Caveman requests/);
-  assert.doesNotMatch(htmlOff, /<dt[^>]*>Removed<\/dt>/);
-  assert.match(htmlOff, /RTK and Context Mode tool-result text only/);
+  assert.match(htmlOff, /Counts tool results only, not whole prompts/);
 
   const rtkIndex = htmlOff.indexOf(">RTK</h2>");
   const contextIndex = htmlOff.indexOf(">Context Mode</h2>");
@@ -149,7 +143,7 @@ test("Compression page renders Context Mode card, pipeline order, controls, and 
   const htmlOn = renderCompression({
     compression: { rtk: true, context_mode: true, context_mode_level: "aggressive", caveman: false },
   });
-  assert.match(htmlOn, /<span class="text-fg">Context Mode<\/span>/);
+  assert.match(htmlOn, /Tool results over 4 KB keep the best 1 KB/);
   assert.match(htmlOn, /aria-label="Context Mode level: Aggressive"/);
   assert.doesNotMatch(htmlOn, /disabled=""[^>]*aria-label="Context Mode level: Aggressive"/);
 });

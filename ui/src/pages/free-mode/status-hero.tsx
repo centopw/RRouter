@@ -1,5 +1,7 @@
 import { ArrowsClockwise } from "@phosphor-icons/react";
-import { Button, Card, CopyIconButton, Dot, Toggle, cx } from "../../components/ui";
+import { GiftArt } from "../../components/hero-art";
+import { HERO_PRIMARY, HERO_SECONDARY, HeroTile, Tile } from "../../components/molecules/Tile";
+import { CopyIconButton } from "../../components/ui";
 import { ago, when } from "../../lib/format";
 import { statusHeadline, type FreeModeState } from "../../lib/free-mode-model";
 
@@ -18,88 +20,50 @@ export function StatusHero({
   onTogglePool: (enabled: boolean) => void;
   onRefresh: () => void;
 }) {
-  const isProbing = probingPool || (refreshing && state.enabled);
-  const headline = statusHeadline(state, isProbing);
+  const testing = probingPool || (refreshing && state.enabled);
+  const headline = statusHeadline(state, testing);
   const failedCatalogs = state.catalogs.filter((catalog) => catalog.error !== null);
   const checkedAt =
     state.last_checked_at !== null && state.last_checked_at > 0 ? state.last_checked_at : null;
 
   return (
-    <Card className="p-5">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-        <div className="flex items-start gap-3.5 min-w-0">
-          <div className="flex items-center gap-2 pt-0.5 shrink-0">
-            <Toggle
-              checked={state.enabled}
-              onChange={onTogglePool}
-              label="Enable free models"
-              disabled={togglingPool}
-              size="md"
-            />
-            <span
-              className={cx(
-                "w-6 text-caption font-semibold tnum",
-                state.enabled ? "text-fg" : "text-faint",
-              )}
-            >
-              {state.enabled ? "ON" : "OFF"}
-            </span>
-          </div>
-
-          <div className="min-w-0 flex-1">
-            <div className="flex items-start gap-2">
-              <Dot tone={headline.tone} className="mt-1.5 shrink-0" />
-              <p role="status" className="text-body font-semibold text-fg tnum">
-                {headline.title}
-              </p>
-            </div>
-            <p className="mt-1 text-small leading-relaxed text-muted">{headline.detail}</p>
-
-            <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-              <div className="inline-flex items-center gap-1.5">
-                <span className="text-caption text-faint">Model name</span>
-                <code className="rounded-[var(--radius-control)] border border-line bg-surface-2 px-2 py-0.5 font-mono text-small text-fg select-all">
-                  {state.ref}
-                </code>
-                <CopyIconButton value={state.ref} label={`Copy ${state.ref} model name`} />
-              </div>
-
-              {checkedAt !== null ? (
-                <span className="text-caption text-faint" title={when(checkedAt)}>
-                  Last check {ago(checkedAt)}
-                </span>
-              ) : null}
-            </div>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 items-center gap-2 sm:pl-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            loading={refreshing}
-            disabled={togglingPool || refreshing}
-            onClick={onRefresh}
-          >
-            {!refreshing ? <ArrowsClockwise size={14} aria-hidden /> : null}
-            {refreshing ? (state.enabled ? "Checking…" : "Refreshing…") : "Refresh"}
-          </Button>
-        </div>
-      </div>
-
-      {failedCatalogs.length > 0 ? (
-        <div
-          role="alert"
-          className="mt-4 rounded-[var(--radius-surface)] border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption text-[var(--color-warn-ink)]"
+    <>
+      <HeroTile tone={state.enabled ? "mint" : "violet"} title={headline.title} detail={headline.detail} art={<GiftArt on={state.enabled} />}>
+        <button
+          type="button"
+          className={state.enabled ? HERO_SECONDARY : HERO_PRIMARY}
+          disabled={togglingPool}
+          onClick={() => onTogglePool(!state.enabled)}
         >
+          {togglingPool ? "Saving…" : state.enabled ? "Turn off" : "Turn on"}
+        </button>
+        <button type="button" className={state.enabled ? HERO_PRIMARY : HERO_SECONDARY} disabled={togglingPool || refreshing} onClick={onRefresh}>
+          <ArrowsClockwise size={18} aria-hidden />
+          {refreshing ? "Checking…" : state.enabled ? "Test models" : "Look for models"}
+        </button>
+      </HeroTile>
+      <Tile title="Free models" span="col-span-12 min-[1180px]:col-span-4">
+        <p className="flex items-baseline gap-1.5">
+          <span className="text-kpi font-bold tnum">{state.summary.working.toLocaleString()}</span>
+          <span className="text-small text-muted tnum">of {state.summary.usable.toLocaleString()} answered</span>
+        </p>
+        <p className="text-small text-muted" title={checkedAt !== null ? when(checkedAt) : undefined}>
+          {checkedAt !== null ? `Tested ${ago(checkedAt)}` : "Not tested yet"}
+        </p>
+        <p className="mt-auto flex items-center gap-1 pt-4 text-small text-muted">
+          Use the model name <code className="font-mono text-fg">{state.ref}</code>
+          <CopyIconButton value={state.ref} label={`Copy the model name ${state.ref}`} />
+        </p>
+      </Tile>
+      {failedCatalogs.length > 0 ? (
+        <div role="alert" className="col-span-12 rounded-2xl bg-warn-tint px-[22px] py-4 text-small text-warn-ink">
           {failedCatalogs.map((catalog) => (
-            <p key={catalog.provider} className="leading-relaxed">
-              Could not refresh the <span className="font-mono">{catalog.provider}</span> catalog:{" "}
-              {catalog.error}
+            <p key={catalog.provider}>
+              Could not refresh the models of {catalog.provider}: {catalog.error}
             </p>
           ))}
         </div>
       ) : null}
-    </Card>
+    </>
   );
 }

@@ -155,7 +155,7 @@ export default function Users() {
           <Tile title="Invitations" span="col-span-12 min-[1180px]:col-span-4">
             <QueryContent query={invites} label="invitations">
               {invites.data?.length ? (
-                <ul className="grid gap-3">
+                <ul className="grid grid-cols-1 gap-3">
                   {invites.data.map((invite) => (
                     <li key={invite.id} className="flex items-center gap-3">
                       <div className="min-w-0 flex-1">
@@ -181,7 +181,7 @@ export default function Users() {
             </QueryContent>
           </Tile>
           <Tile title="People">
-            <ul className="grid gap-5">
+            <ul className="grid grid-cols-1 gap-5">
               {people.map((user) => (
                 <li key={user.id} className="flex flex-wrap items-center gap-x-4 gap-y-3">
                   <span aria-hidden className="grid size-[38px] shrink-0 place-items-center rounded-xl bg-tile-blue text-body font-bold text-tile-ink">

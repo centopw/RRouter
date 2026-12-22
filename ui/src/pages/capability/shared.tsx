@@ -1,11 +1,11 @@
-import { useMemo } from "react";
+import { useMemo, type ReactNode } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { ArrowRight } from "@phosphor-icons/react";
 import { ProviderLogo } from "../../components/provider-icon";
 import { QueryContent } from "../../components/query-content";
-import { Badge, Card, EmptyState, Modal, PageHeader } from "../../components/ui";
-import { KpiTile } from "../../components/molecules/KpiTile";
-import { useCapabilities, useConnections, useModels, type CapabilityName } from "../../lib/queries";
+import type { TileTone } from "../../components/provider-brands";
+import { HeroTile, Tile, TileGrid } from "../../components/molecules/Tile";
+import { Badge, Button, CopyIconButton, Modal, PageHeader } from "../../components/ui";
+import { useCapabilities, useConnections, useModels, type CapabilityName, type CapabilityProvider } from "../../lib/queries";
 import { DefaultEditor } from "./default-editor";
 import { Tryout } from "./tryout";
 
@@ -13,14 +13,23 @@ type CapabilityPageProps = {
   capability: CapabilityName;
   title: string;
   endpoint: string;
+  summary: string;
+  tone: TileTone;
+  art: ReactNode;
   eligibilityNote?: string;
 };
 
-export function CapabilityPage({ capability, title, endpoint, eligibilityNote }: CapabilityPageProps) {
+function endpointUrl(endpoint: string): string {
+  return `${window.location.origin}${endpoint.replace(/^\S+\s+/, "")}`;
+}
+
+export function CapabilityPage({ capability, title, endpoint, summary, tone, art, eligibilityNote }: CapabilityPageProps) {
   const [params, setParams] = useSearchParams();
   const catalog = useCapabilities();
   const models = useModels(capability !== "search");
   const providers = catalog.data?.providers[capability];
+  const connected = providers?.filter((row) => row.connected) ?? [];
+  const others = providers?.filter((row) => !row.connected) ?? [];
   const stored = catalog.data?.defaults[capability] ?? null;
   const selected = providers?.find((row) => row.provider === params.get("provider"));
   const connections = useConnections(Boolean(selected));
@@ -52,82 +61,43 @@ export function CapabilityPage({ capability, title, endpoint, eligibilityNote }:
 
   return (
     <>
-      <PageHeader title={title} subtitle={endpoint} />
+      <PageHeader title={title} />
       <QueryContent query={catalog} label={`${title.toLowerCase()} providers`}>
-        <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-2 gap-2.5 lg:grid-cols-4">
-            <KpiTile
-              label="Providers"
-              value={providers?.length ?? 0}
-              suffix="eligible"
-              detail={`Serving ${title.toLowerCase()}`}
-            />
-            <KpiTile
-              label="Connected"
-              value={providers?.filter((row) => row.connected).length ?? 0}
-              detail="With an active account"
-            />
-            <KpiTile
-              label="Default route"
-              value={stored ?? "None"}
-              detail={stored ? "Used when the model is omitted" : "Model required per request"}
-            />
-            <KpiTile
-              label="Endpoint"
-              value={<span className="font-mono text-body">{endpoint}</span>}
-              detail="Wire format"
-            />
-          </div>
-          <div className="grid grid-cols-1 items-start gap-2.5 xl:grid-cols-12">
-          <div className="xl:col-span-5">
-            <DefaultEditor capability={capability} stored={stored} suggestions={suggestions} />
-          </div>
-          <Card className="xl:col-span-7">
-            <div className="px-4 py-4 sm:px-5">
-              <h2 className="text-lead font-semibold">{eligibilityNote ? "Eligible providers" : "Providers"}</h2>
-              {eligibilityNote && <p className="mt-1 text-small text-muted">{eligibilityNote}</p>}
-            </div>
-            {providers?.length ? (
-              <ul className="pb-2">
-                {[...providers].sort((a, b) => Number(b.connected) - Number(a.connected)).map((row) => (
-                  <li key={row.provider} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 sm:px-5">
-                    <ProviderLogo provider={row.provider} />
-                    <div className="min-w-0 flex-1">
-                      <button type="button" onClick={() => inspect(row.provider)} className="block max-w-full break-words text-left text-body font-semibold hover:underline">
-                        {row.display}
-                      </button>
-                      <span className="text-small text-muted">{row.connected ? `${row.accounts} active account${row.accounts === 1 ? "" : "s"}` : "No active accounts"}</span>
-                    </div>
-                    {row.connected ? (
-                      <button type="button" onClick={() => inspect(row.provider)} className="inline-flex items-center gap-1 rounded px-2 py-2 text-small font-medium text-accent-text hover:underline">
-                        Test request <ArrowRight aria-hidden />
-                      </button>
-                    ) : (
-                      <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} className="rounded px-2 py-2 text-small font-medium text-accent-text hover:underline">Connect</Link>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : <EmptyState>No providers in this gateway support {title.toLowerCase()}.</EmptyState>}
-          </Card>
-          </div>
-        </div>
+        <TileGrid>
+          <HeroTile
+            tone={tone}
+            title={connected.length === 0 ? "No provider yet" : connected.length === 1 ? "1 provider ready" : `${connected.length} providers ready`}
+            detail={summary}
+            art={art}
+          >
+            <span className="inline-flex h-11 items-center gap-1 rounded-xl bg-tile-ink/12 pl-4 pr-2 font-mono text-small font-medium">
+              {endpoint}
+              <CopyIconButton value={endpointUrl(endpoint)} label={`Copy the ${title.toLowerCase()} URL`} />
+            </span>
+          </HeroTile>
+          <DefaultEditor capability={capability} stored={stored} suggestions={suggestions} />
+          {connected.length > 0 ? <ProviderTile title="Ready" rows={connected} onOpen={inspect} /> : null}
+          {others.length > 0 ? <ProviderTile title="Connect another" note={eligibilityNote} rows={others} onOpen={inspect} /> : null}
+          {providers?.length === 0 ? (
+            <Tile><p className="text-body text-muted">No provider in this gateway supports {title.toLowerCase()}.</p></Tile>
+          ) : null}
+        </TileGrid>
       </QueryContent>
       {selected && (
         <Modal key={selected.provider} open width="lg" title={selected.display} description={endpoint} onClose={() => inspect()}>
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             <section>
               <div className="mb-2 flex items-center justify-between">
-                <h2 className="text-body font-semibold">Provider accounts</h2>
-                <Link className="text-small text-accent-text hover:underline" to={`/providers?add=${encodeURIComponent(selected.provider)}`}>Add connection</Link>
+                <h2 className="text-body font-semibold">Accounts</h2>
+                <Link className="text-small text-accent-text hover:underline" to={`/providers?add=${encodeURIComponent(selected.provider)}`}>Add account</Link>
               </div>
               <QueryContent query={connections} label="provider accounts">
-                {accounts?.length ? <ul className="divide-y divide-rule rounded-lg border border-line">
+                {accounts?.length ? <ul className="rounded-xl bg-surface-2 p-1">
                   {accounts.map((account) => (
                     <li key={account.id}>
-                      <Link className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-surface-2" to={`/providers?inspect=${encodeURIComponent(account.id)}`}>
+                      <Link className="flex items-center justify-between gap-3 rounded-lg px-3 py-2.5 hover:bg-surface-3" to={`/providers?inspect=${encodeURIComponent(account.id)}`}>
                         <span className="min-w-0 truncate text-body">{account.name ?? account.email ?? account.id}</span>
-                        <Badge tone={account.is_active ? "pos" : "neutral"}>{account.is_active ? "Active" : "Disabled"}</Badge>
+                        <Badge tone={account.is_active ? "pos" : "neutral"}>{account.is_active ? "On" : "Off"}</Badge>
                       </Link>
                     </li>
                   ))}
@@ -139,5 +109,37 @@ export function CapabilityPage({ capability, title, endpoint, eligibilityNote }:
         </Modal>
       )}
     </>
+  );
+}
+
+function ProviderTile({ title, note, rows, onOpen }: {
+  title: string;
+  note?: string;
+  rows: CapabilityProvider[];
+  onOpen: (provider: string) => void;
+}) {
+  return (
+    <Tile title={title} aside={note}>
+      <ul className="grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2 xl:grid-cols-3">
+        {rows.map((row) => (
+          <li key={row.provider} className="flex min-w-0 items-center gap-3">
+            <ProviderLogo provider={row.provider} />
+            <div className="min-w-0 flex-1">
+              <p className="truncate text-body font-medium">{row.display}</p>
+              <p className="text-small text-muted">
+                {!row.connected ? "Not connected" : row.accounts === 1 ? "1 account" : `${row.accounts} accounts`}
+              </p>
+            </div>
+            {row.connected ? (
+              <Button variant="secondary" ariaLabel={`Test ${row.display}`} onClick={() => onOpen(row.provider)}>Test</Button>
+            ) : (
+              <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} aria-label={`Connect ${row.display}`} className="px-2 py-2 text-small font-semibold text-accent-text">
+                Connect
+              </Link>
+            )}
+          </li>
+        ))}
+      </ul>
+    </Tile>
   );
 }

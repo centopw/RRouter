@@ -381,8 +381,8 @@ export function summarizeEgressPool(
   const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
   const sentence =
     total === 0
-      ? "No egresses yet"
-      : `${plural(total, "egress", "egresses")}, ${healthy} healthy, ${plural(ips.size, "distinct IP", "distinct IPs")}`;
+      ? "No relays yet"
+      : `${plural(total, "relay", "relays")}, ${healthy} working, ${plural(ips.size, "address", "addresses")} in use.`;
   return { total, healthy, distinctIps: ips.size, duplicates, quarantined, sentence };
 }
 
@@ -400,8 +400,8 @@ export function egressUsage(used: number | null, max: number | null): EgressUsag
     max === null
       ? used === null
         ? "—"
-        : `${used} · no cap`
-      : `${used ?? 0} / ${max}`;
+        : `${used}, no limit`
+      : `${used ?? 0} of ${max}`;
   return { used, max, percent, text };
 }
 

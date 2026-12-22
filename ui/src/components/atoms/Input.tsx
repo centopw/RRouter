@@ -31,6 +31,7 @@ export function Input({
   id,
   name,
   autoComplete,
+  list,
   ariaLabel,
   "aria-describedby": ariaDescribedBy,
   className,
@@ -51,6 +52,7 @@ export function Input({
   id?: string;
   name?: string;
   autoComplete?: string;
+  list?: string;
   ariaLabel?: string;
   "aria-describedby"?: string;
   className?: string;
@@ -68,6 +70,7 @@ export function Input({
       readOnly={readOnly}
       required={required}
       autoComplete={autoComplete}
+      list={list}
       aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
       aria-describedby={ariaDescribedBy}

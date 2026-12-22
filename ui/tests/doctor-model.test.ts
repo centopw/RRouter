@@ -10,10 +10,8 @@ import { ContextDoctorCard } from "../src/pages/usage/context-doctor-card.tsx";
 import {
   DOCTOR_INTERVAL_OPTIONS,
   DOCTOR_PRIVACY_NOTE,
-  doctorModeBadge,
   doctorRunErrorToast,
   doctorSeverityTone,
-  doctorSourceBadge,
   formatCooldownSeconds,
   formatDoctorStatusLine,
   formatFindingImpact,
@@ -211,39 +209,7 @@ test("formatLastRunLabel formats missing, running, and completed runs", () => {
   );
 });
 
-test("doctorModeBadge, doctorSourceBadge, and doctorSeverityTone map states cleanly", () => {
-  assert.equal(doctorModeBadge(null), null);
-  assert.equal(doctorModeBadge(sampleDoctor().last_run), null);
-
-  assert.deepEqual(
-    doctorModeBadge({
-      ...sampleDoctor().last_run!,
-      mode: "rules",
-      model: null,
-      error: null,
-    }),
-    {
-      label: "rules only",
-      tone: "neutral",
-      tooltip: "No analysis model configured; ran deterministic rules only.",
-    },
-  );
-
-  assert.deepEqual(
-    doctorModeBadge({
-      ...sampleDoctor().last_run!,
-      mode: "rules",
-      error: "upstream model timed out after 60s",
-    }),
-    {
-      label: "rules only",
-      tone: "warn",
-      tooltip: "upstream model timed out after 60s",
-    },
-  );
-
-  assert.deepEqual(doctorSourceBadge("llm"), { label: "AI", tone: "accent" });
-  assert.deepEqual(doctorSourceBadge("rule"), { label: "rule", tone: "neutral" });
+test("doctorSeverityTone maps severities cleanly", () => {
   assert.equal(doctorSeverityTone("warn"), "warn");
   assert.equal(doctorSeverityTone("high"), "warn");
   assert.equal(doctorSeverityTone("info"), "info");
@@ -335,10 +301,7 @@ test("doctorRunErrorToast formats 409 conflict and 429 cooldown responses", () =
 });
 
 test("ContextDoctorCard renders empty, rules-only, populated, and reader states", () => {
-  assert.equal(
-    DOCTOR_PRIVACY_NOTE,
-    "Sends aggregate metrics only — tool and MCP names, counts, sizes, ratios, cost estimates and your compression settings. Never prompts, messages or tool output.",
-  );
+  assert.match(DOCTOR_PRIVACY_NOTE, /Never prompts, messages or tool output/);
   const neverRunHtml = renderDoctorCard(
     sampleDoctor({
       enabled: false,
@@ -349,24 +312,20 @@ test("ContextDoctorCard renders empty, rules-only, populated, and reader states"
     }),
   );
   assert.match(neverRunHtml, /Context Doctor/);
-  assert.match(neverRunHtml, />Off</);
-  assert.match(neverRunHtml, /No analysis model is set/);
-  assert.match(neverRunHtml, /Choose an analysis model/);
-  assert.match(neverRunHtml, /Context Doctor has not run yet/);
+  assert.match(neverRunHtml, /Off/);
+  assert.match(neverRunHtml, /advice comes from fixed rules/);
+  assert.match(neverRunHtml, /It has not run yet/);
   assert.match(neverRunHtml, /Run now/);
-  assert.match(neverRunHtml, /Preview what is sent/);
+  assert.match(neverRunHtml, /See what is sent/);
   assert.ok(neverRunHtml.includes(DOCTOR_PRIVACY_NOTE));
 
   const populatedHtml = renderDoctorCard(sampleDoctor());
   assert.match(populatedHtml, /anthropic\/claude-haiku-4-5/);
   assert.match(populatedHtml, /Two changes recover most of the wasted context/);
-  assert.match(populatedHtml, /#1/);
   assert.match(populatedHtml, /Remove the unused linear MCP server/);
-  assert.match(populatedHtml, />rule</);
-  assert.match(populatedHtml, />AI</);
+  assert.match(populatedHtml, /Written by the analysis model/);
   assert.match(populatedHtml, /Est\. 2\.64M tokens · cached ≈ \$0\.95 · uncached ≈ \$7\.80/);
-  assert.match(populatedHtml, /Show 1 dismissed/);
-  assert.doesNotMatch(populatedHtml, /Trim github schema size/);
+  assert.match(populatedHtml, /<details[^>]*>.*1.*dismissed.*Trim github schema size/s);
 
   const rulesOnlyHtml = renderDoctorCard(
     sampleDoctor({
@@ -377,15 +336,13 @@ test("ContextDoctorCard renders empty, rules-only, populated, and reader states"
       },
     }),
   );
-  assert.match(rulesOnlyHtml, /rules only/);
-  assert.match(rulesOnlyHtml, /title="model returned invalid JSON"/);
   assert.match(
     rulesOnlyHtml,
-    /The analysis model was not used: model returned invalid JSON\. Showing rule-based findings\./,
+    /The analysis model was not used, so this advice comes from fixed rules: model returned invalid JSON/,
   );
 
   const readerHtml = renderDoctorCard(sampleDoctor(), false);
   assert.match(readerHtml, /Remove the unused linear MCP server/);
-  assert.doesNotMatch(readerHtml, /Preview what is sent/);
+  assert.doesNotMatch(readerHtml, /See what is sent/);
   assert.doesNotMatch(readerHtml, /Dismiss/);
 });

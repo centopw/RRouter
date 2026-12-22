@@ -1,12 +1,13 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { api, type CompressionStats } from "../lib/api";
+import { SqueezeArt } from "../components/hero-art";
+import { KpiTile } from "../components/molecules/KpiTile";
+import { HeroTile, Tile, TileGrid } from "../components/molecules/Tile";
 import { compact, pct } from "../lib/format";
 import { useCompressionStats } from "../lib/queries";
 import {
   AlertBanner,
-  Card,
-  CardHeader,
   ErrorNote,
   PageHeader,
   Segmented,
@@ -34,15 +35,15 @@ const CONTEXT_MODE_LEVELS: ReadonlyArray<{
   label: string;
   hint: string;
 }> = [
-  { id: "gentle", label: "Gentle", hint: "tool results over 16 KB keep the best 8 KB" },
-  { id: "balanced", label: "Balanced", hint: "over 8 KB keep the best 4 KB" },
-  { id: "aggressive", label: "Aggressive", hint: "over 4 KB keep the best 1 KB" },
+  { id: "gentle", label: "Gentle", hint: "Tool results over 16 KB keep the best 8 KB" },
+  { id: "balanced", label: "Balanced", hint: "Tool results over 8 KB keep the best 4 KB" },
+  { id: "aggressive", label: "Aggressive", hint: "Tool results over 4 KB keep the best 1 KB" },
 ];
 
 const LEVELS: ReadonlyArray<{ id: CompressionLevel; label: string; hint: string }> = [
-  { id: "lite", label: "Lite", hint: "grammar intact, filler removed" },
-  { id: "full", label: "Full", hint: "fragments, articles dropped" },
-  { id: "ultra", label: "Ultra", hint: "telegraphic" },
+  { id: "lite", label: "Lite", hint: "Full sentences without filler" },
+  { id: "full", label: "Full", hint: "Short fragments, no articles" },
+  { id: "ultra", label: "Ultra", hint: "As few words as possible" },
 ];
 
 type SavingControl = "rtk" | "context_mode" | "context_mode_level" | "caveman" | "level";
@@ -137,13 +138,10 @@ export default function Compression() {
 
   return (
     <>
-      <PageHeader
-        title="Compression"
-        subtitle="The gateway trims what reaches and leaves the model. Each method runs per request, and its effect shows on that request's log."
-      />
+      <PageHeader title="Compression" />
 
       {settings.isError ? (
-        <div className="mb-4">
+        <div className="mb-2.5">
           <ErrorNote error={settings.error} onRetry={() => void settings.refetch()} />
         </div>
       ) : null}
@@ -157,275 +155,143 @@ export default function Compression() {
         </AlertBanner>
       ) : null}
 
-      <div
-        className="mb-4 flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-2 px-4 py-2.5 font-mono text-caption text-muted"
-        aria-label="Request pipeline order"
-      >
-        <span>guardrails</span>
-        <span aria-hidden className="text-faint">
-          →
-        </span>
-        <span className={rtk ? "text-fg" : undefined}>RTK</span>
-        <span aria-hidden className="text-faint">
-          →
-        </span>
-        <span className={contextMode ? "text-fg" : undefined}>Context Mode</span>
-        <span aria-hidden className="text-faint">
-          →
-        </span>
-        <span className={caveman ? "text-fg" : undefined}>Caveman</span>
-        <span aria-hidden className="text-faint">
-          →
-        </span>
-        <span>provider</span>
-      </div>
-
-      <Card className="mb-4">
-        <CardHeader
-          title="Effect"
-          action={
-            <Segmented
-              options={EFFECT_RANGES.map((option) => ({ id: option.id, label: option.label }))}
-              value={range}
-              onChange={(id) => setRange(id)}
-              ariaLabel="effect time range"
-            />
-          }
+      <TileGrid>
+        <HeroTile
+          tone="mint"
+          title={stats.data ? `${effect.tokensSaved} tokens saved` : "Send fewer tokens"}
+          detail="RRouter shortens long tool results before the model reads them."
+          art={<SqueezeArt />}
         />
-        <div className="px-5 pb-5">
-          <dl className="grid min-h-[2.75rem] grid-cols-2 gap-x-6 gap-y-3 sm:grid-cols-3 lg:grid-cols-5">
-            <div>
-              <dt className="text-caption text-faint">Requests compressed</dt>
-              <dd className="num mt-0.5 text-small text-fg">{effect.requests}</dd>
-            </div>
-            <div>
-              <dt className="text-caption text-faint">RTK</dt>
-              <dd className="num mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-small text-fg">
-                <span>{effect.rtk.range}</span>
-                {effect.rtk.percent ? (
-                  <span className="text-caption text-muted">{effect.rtk.percent}</span>
-                ) : null}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-caption text-faint">Context Mode</dt>
-              <dd className="num mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-small text-fg">
-                <span>{effect.contextMode.range}</span>
-                {effect.contextMode.percent ? (
-                  <span className="text-caption text-muted">{effect.contextMode.percent}</span>
-                ) : null}
-              </dd>
-            </div>
-            <div>
-              <dt className="text-caption text-faint">Est. tokens saved</dt>
-              <dd className="num mt-0.5 text-small text-fg">{effect.tokensSaved}</dd>
-            </div>
-            <div>
-              <dt className="text-caption text-faint">Caveman requests</dt>
-              <dd className="num mt-0.5 text-small text-fg">{effect.cavemanRequests}</dd>
-            </div>
-          </dl>
-          <p className="mt-3 text-caption text-faint">
-            {stats.isError
-              ? "The effect readout could not be loaded; the switches below are unaffected."
-              : "Bytes and tokens here count RTK and Context Mode tool-result text only, never the whole prompt. Tokens are estimated at ~4 bytes per token, not a tokenizer run. Caveman adds a small instruction — its saving is on the reply, so it is counted here, not measured."}
-          </p>
-        </div>
-      </Card>
-
-      <Card>
-        <CardHeader
-          title="RTK"
-          action={<span className="text-caption text-faint">input · tool results</span>}
-        />
-        <div className="flex flex-wrap items-start justify-between gap-4 px-5 pb-5">
-          <div className="max-w-[62ch] space-y-3">
-            <p className="text-small leading-relaxed text-muted">
-              Compresses noisy tool results — git diffs, grep and find matches, build and test
-              logs — before they reach the provider. Structure is kept and repetition dropped;
-              error results are never touched.
-            </p>
-            <p className="text-small leading-relaxed text-muted">
-              A client can bypass it for one request with{" "}
-              <code className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-caption text-fg">
-                x-rrouter-rtk: off
-              </code>
-              .
-            </p>
-          </div>
-          <Toggle
-            checked={rtk}
-            label="RTK compression"
-            disabled={busy}
-            onChange={(next) => void save("rtk", { rtk: next })}
+        <Tile title="Measured over" span="col-span-12 min-[1180px]:col-span-4">
+          <Segmented
+            options={EFFECT_RANGES.map((option) => ({ id: option.id, label: option.label }))}
+            value={range}
+            onChange={(id) => setRange(id)}
+            ariaLabel="effect time range"
           />
-        </div>
-      </Card>
+          <p className="mt-4 text-small text-muted text-pretty">
+            {stats.isError
+              ? "The numbers could not be loaded. The switches below still work."
+              : "Counts tool results only, not whole prompts, at about 4 bytes a token. Shorter replies from Caveman are not included."}
+          </p>
+        </Tile>
+        <KpiTile className="col-span-6 md:col-span-3" value={effect.requests} label="Requests shortened" />
+        <KpiTile className="col-span-6 md:col-span-3" value={effect.rtk.percent?.replace("−", "") ?? "—"} label="Cut by RTK" detail={effect.rtk.range} />
+        <KpiTile className="col-span-6 md:col-span-3" value={effect.contextMode.percent?.replace("−", "") ?? "—"} label="Cut by Context Mode" detail={effect.contextMode.range} />
+        <KpiTile className="col-span-6 md:col-span-3" value={effect.cavemanRequests} label="Caveman requests" />
 
-      <Card className="mt-4">
-        <CardHeader
-          title="Context Mode"
-          action={<span className="text-caption text-faint">input · large tool results</span>}
+        <Method
+          title="RTK"
+          summary="Removes repetition from tool results such as diffs, searches and test logs. Errors are never touched."
+          header="x-rrouter-rtk: off"
+          control={<Toggle checked={rtk} label="RTK compression" disabled={busy} onChange={(next) => void save("rtk", { rtk: next })} />}
         />
-        <div className="flex flex-col gap-4 px-5 pb-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <div className="max-w-[62ch] space-y-3">
-              <p className="text-small leading-relaxed text-muted">
-                Runs after RTK on tool results still over the level's threshold. Keeps the first
-                and last lines plus the lines most related to what the tool was asked for — its
-                command, file path or search pattern, and errors or warnings — up to the level's
-                budget, and adds a one-line note telling the agent how to fetch the full text.
-              </p>
-              <p className="text-small leading-relaxed text-muted">
-                The full text is kept in the gateway's memory for about an hour so the agent can
-                fetch it with the same API key. It is never written to disk or a database, and a
-                restart clears it. The same input always gives the same cut, so prompt caches stay
-                valid.
-              </p>
-              <p className="text-small leading-relaxed text-muted">
-                Never cuts error results, ranged reads (offset, limit, or view_range),
-                cache-pinned blocks, or results under the threshold.
-              </p>
-              <p className="text-small leading-relaxed text-muted">
-                A client can bypass it for one request with{" "}
-                <code className="rounded-md border border-line bg-surface-2 px-1.5 py-0.5 font-mono text-caption text-fg">
-                  x-rrouter-context-mode: off
-                </code>
-                .
-              </p>
-            </div>
+
+        <Method
+          title="Context Mode"
+          summary="Trims very large tool results to the parts that matter for the command, file or search."
+          header="x-rrouter-context-mode: off"
+          control={
             <Toggle
               checked={contextMode}
               label="Context Mode"
               disabled={busy}
               onChange={(next) => void save("context_mode", { context_mode: next })}
             />
-          </div>
-
-          <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-[12rem_1fr] md:items-start">
-            <div>
-              <p className="text-small font-medium text-fg">Level</p>
-              <p className="mt-0.5 text-caption text-faint">
-                {contextMode ? "applies to the next request" : "turn Context Mode on to choose"}
-              </p>
-            </div>
-            <div className="flex flex-col gap-3">
-              <Select
-                ariaLabel="Context Mode level"
-                value={contextModeLevel}
-                onChange={(next) =>
-                  void save("context_mode_level", {
-                    context_mode_level: next as ContextModeLevel,
-                  })
-                }
-                disabled={!contextMode || busy}
-                className="w-[12rem]"
-              >
-                {CONTEXT_MODE_LEVELS.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-              <dl className="grid gap-1 text-caption">
-                {CONTEXT_MODE_LEVELS.map((option) => (
-                  <div key={option.id} className="flex gap-2">
-                    <dt
-                      className={
-                        option.id === contextModeLevel
-                          ? "w-20 shrink-0 text-fg"
-                          : "w-20 shrink-0 text-faint"
-                      }
-                    >
-                      {option.label}
-                    </dt>
-                    <dd className={option.id === contextModeLevel ? "text-muted" : "text-faint"}>
-                      {option.hint}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-
-          <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-[12rem_1fr] md:items-start">
-            <div>
-              <p className="text-small font-medium text-fg">What the model sees</p>
-              <p className="mt-0.5 text-caption text-faint">sample trimmed tool result</p>
-            </div>
-            <pre className="min-w-0 overflow-x-auto whitespace-pre-wrap break-words rounded-[var(--radius-input)] border border-line bg-surface-2 px-3 py-2.5 font-mono text-caption leading-relaxed text-muted">
-              <span className="text-fg">{"running 42 tests\n"}</span>
-              <span className="text-faint">{"[... 212 lines omitted ...]\n"}</span>
-              <span className="text-fg">{"test filters::tests::dedup_keeps_first ... FAILED\n"}</span>
-              <span className="text-faint">
-                {'[context-mode: kept 3912 of 48213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Full text for about an hour: GET /v1/context/3f9c1ad07e4b52c8a6d1f0b39e7c2458?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]'}
-              </span>
-            </pre>
-          </div>
-        </div>
-      </Card>
-
-      <Card className="mt-4">
-        <CardHeader
-          title="Caveman"
-          action={<span className="text-caption text-faint">output · model replies</span>}
-        />
-        <div className="flex flex-col gap-4 px-5 pb-5">
-          <div className="flex flex-wrap items-start justify-between gap-4">
-            <p className="max-w-[62ch] text-small leading-relaxed text-muted">
-              Adds a terse-output style instruction to the system prompt, so replies come back
-              shorter. It never edits code, paths, commands or error text — only the prose around
-              them.
-            </p>
-            <Toggle
-              checked={caveman}
-              label="Caveman compression"
-              disabled={busy}
-              onChange={(next) => void save("caveman", { caveman: next })}
+          }
+          level={
+            <LevelPicker
+              ariaLabel="Context Mode level"
+              options={CONTEXT_MODE_LEVELS}
+              value={contextModeLevel}
+              disabled={!contextMode || busy}
+              onChange={(next) => void save("context_mode_level", { context_mode_level: next })}
             />
-          </div>
+          }
+        />
 
-          <div className="grid gap-4 border-t border-line pt-4 md:grid-cols-[12rem_1fr] md:items-start">
-            <div>
-              <p className="text-small font-medium text-fg">Level</p>
-              <p className="mt-0.5 text-caption text-faint">
-                {caveman ? "applies to the next reply" : "turn Caveman on to choose"}
-              </p>
-            </div>
-            <div className="flex flex-col gap-3">
-              <Select
-                ariaLabel="Caveman level"
-                value={level}
-                onChange={(next) => void save("level", { caveman_level: next as CompressionLevel })}
-                disabled={!caveman || busy}
-                className="w-[12rem]"
-              >
-                {LEVELS.map((option) => (
-                  <option key={option.id} value={option.id}>
-                    {option.label}
-                  </option>
-                ))}
-              </Select>
-              <dl className="grid gap-1 text-caption">
-                {LEVELS.map((option) => (
-                  <div key={option.id} className="flex gap-2">
-                    <dt
-                      className={
-                        option.id === level ? "w-12 shrink-0 text-fg" : "w-12 shrink-0 text-faint"
-                      }
-                    >
-                      {option.label}
-                    </dt>
-                    <dd className={option.id === level ? "text-muted" : "text-faint"}>
-                      {option.hint}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
-            </div>
-          </div>
-        </div>
-      </Card>
+        <Method
+          title="Caveman"
+          summary="Asks the model to reply more briefly. Code, paths, commands and error text stay complete."
+          control={
+            <Toggle checked={caveman} label="Caveman compression" disabled={busy} onChange={(next) => void save("caveman", { caveman: next })} />
+          }
+          level={
+            <LevelPicker
+              ariaLabel="Caveman level"
+              options={LEVELS}
+              value={level}
+              disabled={!caveman || busy}
+              onChange={(next) => void save("level", { caveman_level: next })}
+            />
+          }
+        />
+
+        <Tile title="What the model sees after Context Mode" span="col-span-12 min-[1180px]:col-span-8">
+          <pre className="min-w-0 whitespace-pre-wrap break-words rounded-xl bg-surface-2 px-4 py-3.5 font-mono text-small text-muted">
+            <span className="text-fg">{"running 42 tests\n"}</span>
+            <span>{"[... 212 lines omitted ...]\n"}</span>
+            <span className="text-fg">{"test filters::tests::dedup_keeps_first ... FAILED\n"}</span>
+            <span>
+              {'[context-mode: kept 3912 of 48213 bytes, the parts most relevant to "Bash: cargo test -p rrouter-rtk". Full text for about an hour: GET /v1/context/3f9c1ad07e4b52c8a6d1f0b39e7c2458?q=<words> or ?offset=<line> on this API with the same key. Otherwise re-run the tool with a narrower filter or range.]'}
+            </span>
+          </pre>
+        </Tile>
+        <Tile title="The full text" span="col-span-12 min-[1180px]:col-span-4">
+          <p className="text-body text-pretty">
+            The gateway keeps the full text in memory for about an hour, so the agent can fetch it with the same API key.
+          </p>
+          <p className="mt-3 text-small text-muted text-pretty">
+            It is never written to disk or a database, and a restart clears it. Errors, partial file reads and pinned
+            prompt parts are never cut, and the same input always gives the same cut, so prompt caches keep working.
+          </p>
+        </Tile>
+      </TileGrid>
+    </>
+  );
+}
+
+function Method({ title, summary, header, control, level }: {
+  title: string;
+  summary: string;
+  header?: string;
+  control: ReactNode;
+  level?: ReactNode;
+}) {
+  return (
+    <Tile span="col-span-12 min-[768px]:col-span-6 min-[1180px]:col-span-4">
+      <div className="flex items-start justify-between gap-4">
+        <h2 className="text-heading font-semibold">{title}</h2>
+        {control}
+      </div>
+      <p className="mb-4 mt-1 text-body text-muted text-pretty">{summary}</p>
+      {level}
+      {header ? (
+        <p className="mt-auto pt-4 text-small text-muted">
+          Skip it for one request with <code className="whitespace-nowrap font-mono text-fg">{header}</code>
+        </p>
+      ) : null}
+    </Tile>
+  );
+}
+
+function LevelPicker<T extends string>({ ariaLabel, options, value, disabled, onChange }: {
+  ariaLabel: string;
+  options: ReadonlyArray<{ id: T; label: string; hint: string }>;
+  value: T;
+  disabled: boolean;
+  onChange: (next: T) => void;
+}) {
+  return (
+    <>
+      <Select ariaLabel={ariaLabel} value={value} onChange={(next) => onChange(next as T)} disabled={disabled} className="h-11">
+        {options.map((option) => (
+          <option key={option.id} value={option.id}>
+            {option.label}
+          </option>
+        ))}
+      </Select>
+      <p className="mt-2 text-small text-muted">{options.find((option) => option.id === value)?.hint}</p>
     </>
   );
 }

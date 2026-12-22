@@ -172,7 +172,7 @@ export function Health() {
         <Tile title="Accounts" aside={connectionsAt ? `Checked at ${connectionsAt}` : undefined} span="col-span-12 min-[1180px]:col-span-8">
           <QueryContent query={keepSnapshot(connections)} label="connection state">
             {connections.data?.length ? (
-              <ul className="grid gap-x-8 gap-y-4 md:grid-cols-2">
+              <ul className="grid grid-cols-1 gap-x-8 gap-y-4 md:grid-cols-2">
                 {connections.data.map((connection) => (
                   <li key={connection.id} className="flex min-w-0 items-center gap-3">
                     <ProviderLogo provider={connection.provider} />

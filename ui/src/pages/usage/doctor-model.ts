@@ -2,36 +2,23 @@ import { ApiError } from "../../lib/api";
 import type {
   DoctorFinding,
   DoctorFindingSeverity,
-  DoctorFindingSource,
   DoctorRun,
   DoctorState,
 } from "../../lib/api";
-import type { BadgeTone } from "../../components/ui";
 import { compact } from "../../lib/format";
 import { formatUsdEstimate } from "./context-waste-model";
 
 export const DOCTOR_PRIVACY_NOTE =
-  "Sends aggregate metrics only — tool and MCP names, counts, sizes, ratios, cost estimates and your compression settings. Never prompts, messages or tool output.";
+  "Sends totals only: tool and MCP names, counts, sizes, cost estimates and your compression settings. Never prompts, messages or tool output.";
 
 export const DOCTOR_INTERVAL_OPTIONS = [
-  { value: "0", hours: 0, label: "Manual only" },
-  { value: "6", hours: 6, label: "6h" },
-  { value: "12", hours: 12, label: "12h" },
-  { value: "24", hours: 24, label: "24h" },
-  { value: "72", hours: 72, label: "72h" },
-  { value: "168", hours: 168, label: "168h" },
+  { value: "0", hours: 0, label: "Only when I run it" },
+  { value: "6", hours: 6, label: "6 hours" },
+  { value: "12", hours: 12, label: "12 hours" },
+  { value: "24", hours: 24, label: "24 hours" },
+  { value: "72", hours: 72, label: "72 hours" },
+  { value: "168", hours: 168, label: "7 days" },
 ] as const;
-
-export type DoctorModeBadge = {
-  label: string;
-  tone: BadgeTone;
-  tooltip: string;
-};
-
-export type DoctorSourceBadge = {
-  label: string;
-  tone: BadgeTone;
-};
 
 export type DoctorToastMessage = {
   title: string;
@@ -83,20 +70,6 @@ export function formatLastRunLabel(
   if (lastRun.status === "running") return "Running now";
   const ts = lastRun.finished_at ?? lastRun.started_at;
   return `Last run ${formatRelativePast(ts, nowSecs)}`;
-}
-
-export function doctorModeBadge(lastRun: DoctorRun | null): DoctorModeBadge | null {
-  if (!lastRun || lastRun.mode !== "rules") return null;
-  return {
-    label: "rules only",
-    tone: lastRun.error ? "warn" : "neutral",
-    tooltip: lastRun.error ?? "No analysis model configured; ran deterministic rules only.",
-  };
-}
-
-export function doctorSourceBadge(source: DoctorFindingSource): DoctorSourceBadge {
-  if (source === "llm") return { label: "AI", tone: "accent" };
-  return { label: "rule", tone: "neutral" };
 }
 
 export function doctorSeverityTone(severity: DoctorFindingSeverity): "warn" | "info" {

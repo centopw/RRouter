@@ -15,10 +15,10 @@ export function Disclosure({
   contentClassName?: string;
 }) {
   return (
-    <Accordion.Root type="single" collapsible className={cx("rounded-[var(--radius-surface)] border border-line bg-surface", className)}>
+    <Accordion.Root type="single" collapsible className={cx("overflow-hidden rounded-2xl bg-surface", className)}>
       <Accordion.Item value="content">
         <Accordion.Header>
-          <Accordion.Trigger className="group flex w-full items-center justify-between gap-3 rounded-t-[var(--radius-surface)] px-4 py-2.5 text-left text-small font-medium text-fg transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+          <Accordion.Trigger className="group flex w-full items-center justify-between gap-3 px-[22px] py-4 text-left text-body font-semibold text-fg transition-colors hover:bg-surface-2 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
             {title}
             <CaretDown
               size={13}
@@ -27,8 +27,8 @@ export function Disclosure({
             />
           </Accordion.Trigger>
         </Accordion.Header>
-        <Accordion.Content className="overflow-hidden border-t border-rule data-[state=closed]:hidden">
-          <div className={cx("px-4 py-3", contentClassName)}>{children}</div>
+        <Accordion.Content className="overflow-hidden data-[state=closed]:hidden">
+          <div className={cx("px-[22px] pb-5", contentClassName)}>{children}</div>
         </Accordion.Content>
       </Accordion.Item>
     </Accordion.Root>

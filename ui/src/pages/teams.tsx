@@ -156,7 +156,7 @@ export default function Teams() {
               aria-pressed={current?.id === team.id}
               onClick={() => setSelectedId(team.id)}
               className={cx(
-                "col-span-12 flex min-w-0 flex-col rounded-2xl bg-surface px-[22px] py-5 text-left transition-colors hover:bg-surface-2 md:col-span-6 min-[1180px]:col-span-4",
+                "col-span-12 flex min-w-0 flex-col rounded-2xl bg-surface px-[22px] py-5 text-left transition-colors hover:bg-surface-2 min-[768px]:col-span-6 min-[1180px]:col-span-4",
                 current?.id === team.id && "outline outline-2 -outline-offset-2 outline-accent",
               )}
             >
@@ -355,7 +355,7 @@ function TeamDetail({
       <TileGrid>
 
       <Tile title="Budget" span="col-span-12 min-[1180px]:col-span-6">
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Token budget" hint="Empty or 0 means no limit">
             <Input
               size="lg"
@@ -464,7 +464,7 @@ function TeamDetail({
                 This team has no working account, so requests with its keys fail. Assign at least one.
               </p>
             )}
-            <ul className="grid gap-4">
+            <ul className="grid grid-cols-1 gap-4">
               {assignedConnections.map((c) => (
                 <li key={c.id} className="flex items-center gap-3">
                   <ProviderLogo provider={c.provider} />
@@ -493,7 +493,7 @@ function TeamDetail({
         ) : members.isLoading ? (
           <p role="status" className="text-body text-muted">Loading members…</p>
         ) : members.data?.length ? (
-          <ul className="grid gap-4">
+          <ul className="grid grid-cols-1 gap-4">
             {members.data.map((member) => (
               <li key={member.user_id} className="flex items-center gap-3">
                 <div className="min-w-0 flex-1">

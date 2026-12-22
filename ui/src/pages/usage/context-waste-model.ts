@@ -16,14 +16,6 @@ export const CONTEXT_RANGES = [
 
 export type ContextRangeId = (typeof CONTEXT_RANGES)[number]["id"];
 
-export type ContextHeadline = {
-  requestsAndSessions: string;
-  toolShare: string;
-  avgContext: string;
-  unusedTokens: string;
-  wastedUsd: string;
-};
-
 export type DescribedFinding = {
   key: string;
   fingerprint?: string;
@@ -108,25 +100,6 @@ function groupSubject(group: string, kind: ContextToolGroupKind | undefined): st
   if (kind === "builtin" || group === "builtin") return "Built-in tools";
   if (kind === "namespace") return `Tool namespace ${group}`;
   return `MCP server ${group}`;
-}
-
-export function buildContextHeadline(data?: ContextWaste): ContextHeadline {
-  if (!data) {
-    return {
-      requestsAndSessions: "—",
-      toolShare: "—",
-      avgContext: "—",
-      unusedTokens: "—",
-      wastedUsd: "—",
-    };
-  }
-  return {
-    requestsAndSessions: `${compact(data.requests)} ${plural(data.requests, "req")} · ${compact(data.sessions)} ${plural(data.sessions, "session")}`,
-    toolShare: data.requests > 0 ? pct(data.tool_share_median * 100) : "—",
-    avgContext: data.requests > 0 ? `${compact(data.avg_total_tokens)} tok` : "—",
-    unusedTokens: `${compact(data.unused_group_tokens)} tok`,
-    wastedUsd: `cached ≈ ${formatUsdEstimate(data.est_wasted_usd_cached)} · uncached ≈ ${formatUsdEstimate(data.est_wasted_usd_uncached)}`,
-  };
 }
 
 export function describeFinding(

@@ -133,12 +133,12 @@ test("summarizeEgressPool counts healthy members and distinct egress IPs", () =>
   assert.equal(summary.distinctIps, 4);
   assert.equal(summary.duplicates, 1);
   assert.equal(summary.quarantined, 1);
-  assert.equal(summary.sentence, "6 egresses, 3 healthy, 4 distinct IPs");
+  assert.equal(summary.sentence, "6 relays, 3 working, 4 addresses in use.");
 });
 
 test("summarizeEgressPool phrases singular and empty pools", () => {
-  assert.equal(summarizeEgressPool([], NOW).sentence, "No egresses yet");
-  assert.equal(summarizeEgressPool([member()], NOW).sentence, "1 egress, 1 healthy, 1 distinct IP");
+  assert.equal(summarizeEgressPool([], NOW).sentence, "No relays yet");
+  assert.equal(summarizeEgressPool([member()], NOW).sentence, "1 relay, 1 working, 1 address in use.");
 });
 
 test("egressStatus ranks off > quarantined > unhealthy > unchecked > duplicate > healthy", () => {
@@ -156,11 +156,11 @@ test("egressStatus ranks off > quarantined > unhealthy > unchecked > duplicate >
 });
 
 test("egressUsage renders a meter only when a cap is known", () => {
-  assert.deepEqual(egressUsage(50, 200), { used: 50, max: 200, percent: 25, text: "50 / 200" });
-  assert.equal(egressUsage(null, 200).text, "0 / 200");
+  assert.deepEqual(egressUsage(50, 200), { used: 50, max: 200, percent: 25, text: "50 of 200" });
+  assert.equal(egressUsage(null, 200).text, "0 of 200");
   assert.equal(egressUsage(null, 200).percent, 0);
   assert.equal(egressUsage(300, 200).percent, 100);
-  assert.deepEqual(egressUsage(12, null), { used: 12, max: null, percent: null, text: "12 · no cap" });
+  assert.deepEqual(egressUsage(12, null), { used: 12, max: null, percent: null, text: "12, no limit" });
   assert.equal(egressUsage(null, null).text, "—");
   assert.equal(egressUsage(1, 0).percent, null);
 });

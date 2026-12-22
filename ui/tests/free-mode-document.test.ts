@@ -307,22 +307,23 @@ test("modelStatus classifies working, rate-limited with needs_key, unprobed key-
 test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, and click 2", () => {
   const click0 = parseFreeModeState(fixturePayload());
   const h0 = statusHeadline(click0, false);
-  assert.equal(h0.title, "Free models are off.");
+  assert.equal(h0.title, "Free models are off");
   assert.match(h0.detail, /3 free models found on OpenCode and OpenRouter/);
   const f0 = fallbackPreview(click0);
   assert.equal(f0.warning, false);
-  assert.match(f0.summary, /Turn Free models on/);
+  assert.match(f0.summary, /Turn free models on first/);
 
   const click1: FreeModeState = { ...click0, enabled: true };
   const h1 = statusHeadline(click1, false);
-  assert.equal(h1.title, "Free models are on. 1 of 3 answered the last check.");
-  assert.match(h1.detail, /When paid quota runs out: off/);
+  assert.equal(h1.title, "Free models are on");
+  assert.match(h1.detail, /1 of 3 answered the last test/);
+  assert.match(h1.detail, /do not take over when paid quota runs out/);
   const f1 = fallbackPreview(click1);
   assert.match(f1.summary, /big-pickle first/);
 
   const click2: FreeModeState = { ...click1, fallback_on_quota: true };
   const h2 = statusHeadline(click2, false);
-  assert.match(h2.detail, /retry on a free model/);
+  assert.match(h2.detail, /also take over when paid quota runs out/);
   const f2 = fallbackPreview(click2);
   assert.equal(f2.warning, false);
   assert.match(f2.summary, /429\/402 or an exhausted quota/);
@@ -330,7 +331,7 @@ test("statusHeadline and fallbackPreview accurately reflect click 0, click 1, an
 
   const mismatch = fallbackPreview({ ...click0, fallback_on_quota: true });
   assert.equal(mismatch.warning, true);
-  assert.match(mismatch.summary, /free pool is off/);
+  assert.match(mismatch.summary, /until you turn free models on/);
 });
 
 test("partitionModels separates unusable models into footnote and ranks working fastest first", () => {

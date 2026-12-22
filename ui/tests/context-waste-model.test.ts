@@ -10,7 +10,6 @@ import { ToastProvider } from "../src/components/toast.tsx";
 import { ContextEfficiencyCard } from "../src/pages/usage/context-efficiency-card.tsx";
 import {
   buildClientRows,
-  buildContextHeadline,
   defaultSortDirection,
   describeFinding,
   describeFindings,
@@ -180,39 +179,6 @@ test("formatUsdEstimate formats zero, tiny, and standard dollar estimates cleanl
   assert.equal(formatUsdEstimate(7.8), "$7.80");
 });
 
-test("buildContextHeadline handles missing, empty, and populated snapshots", () => {
-  assert.deepEqual(buildContextHeadline(undefined), {
-    requestsAndSessions: "—",
-    toolShare: "—",
-    avgContext: "—",
-    unusedTokens: "—",
-    wastedUsd: "—",
-  });
-
-  assert.deepEqual(buildContextHeadline(sampleWaste()), {
-    requestsAndSessions: "1.2K reqs · 37 sessions",
-    toolShare: "47.0%",
-    avgContext: "61.2K tok",
-    unusedTokens: "1.83M tok",
-    wastedUsd: "cached ≈ $0.95 · uncached ≈ $7.80",
-  });
-
-  const empty = buildContextHeadline(
-    sampleWaste({
-      requests: 0,
-      sessions: 0,
-      avg_total_tokens: 0,
-      tool_share_median: 0,
-      unused_group_tokens: 0,
-      est_wasted_usd_cached: 0,
-      est_wasted_usd_uncached: 0,
-    }),
-  );
-  assert.equal(empty.toolShare, "—");
-  assert.equal(empty.avgContext, "—");
-  assert.equal(empty.wastedUsd, "cached ≈ $0.00 · uncached ≈ $0.00");
-});
-
 test("describeFindings maps every finding kind to plain-English copy and actions", () => {
   const described = describeFindings(sampleWaste());
   assert.equal(described.length, 4);
@@ -311,7 +277,7 @@ test("ContextEfficiencyCard renders disabled, empty, and populated states", () =
       findings: [],
     }),
   );
-  assert.match(disabledHtml, /Context analytics is turned off/);
+  assert.match(disabledHtml, /Context measurements are off/);
   assert.match(disabledHtml, /href="\/settings\/runtime"/);
 
   const emptyHtml = renderCard(
@@ -324,16 +290,15 @@ test("ContextEfficiencyCard renders disabled, empty, and populated states", () =
       findings: [],
     }),
   );
-  assert.match(emptyHtml, /No context analytics yet for this range/);
-  assert.match(emptyHtml, /appears automatically as chat, messages, and responses traffic flows/);
+  assert.match(emptyHtml, /Nothing measured yet/);
+  assert.match(emptyHtml, /appear here after the next requests/);
 
   const populatedHtml = renderCard(sampleWaste());
-  assert.match(populatedHtml, /Context efficiency/);
-  assert.match(populatedHtml, /cached ≈ \$0\.95 · uncached ≈ \$7\.80/);
-  assert.match(populatedHtml, /Prompt caching cuts dollar cost/);
+  assert.match(populatedHtml, /What fills the context/);
+  assert.match(populatedHtml, /\$7\.80.*\$0\.95 with prompt caching/s);
   assert.match(populatedHtml, /MCP server linear was never called/);
   assert.match(populatedHtml, /href="\/compression"/);
-  assert.match(populatedHtml, />unused</);
+  assert.match(populatedHtml, />Never used</);
   assert.match(populatedHtml, /Built-in tools/);
   assert.match(populatedHtml, /Claude Code/);
   assert.match(populatedHtml, /Codex/);
@@ -349,10 +314,9 @@ test("ContextEfficiencyCard renders disabled, empty, and populated states", () =
   assert.equal(partitioned.dismissed.length, 1);
 
   const dismissedHtml = renderCard(withDismissed);
-  assert.match(dismissedHtml, /Show 1 dismissed/);
-  assert.doesNotMatch(dismissedHtml, /MCP server github carries heavy tool schemas/);
+  assert.match(dismissedHtml, /<details[^>]*>.*1.*dismissed.*MCP server github carries heavy tool schemas/s);
 
   const readerHtml = renderCard(withDismissed, false);
-  assert.match(readerHtml, /Show 1 dismissed/);
+  assert.match(readerHtml, /1.*dismissed/);
   assert.doesNotMatch(readerHtml, />Dismiss</);
 });

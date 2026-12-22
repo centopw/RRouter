@@ -196,3 +196,73 @@ export function TeamArt() {
     </Scene>
   );
 }
+
+export function SqueezeArt() {
+  return (
+    <Scene>
+      {[0, 1, 2, 3, 4].map((row) => (
+        <g key={row} strokeLinecap="round">
+          <path d={`M52,${58 + row * 30}H${[178, 150, 186, 140, 170][row]}`} className={INK} strokeWidth={13} opacity={0.22} />
+          <path d={`M276,${86 + row * 16}h${[52, 40, 56, 34, 48][row]}`} className={INK} strokeWidth={9} />
+        </g>
+      ))}
+      <path d="M212,40V72l22,20v52l-22,20v32" className={INK} strokeWidth={6} strokeLinejoin="round" strokeLinecap="round" />
+      <path d="M340,58v120" className="stroke-tile-plate" strokeWidth={7} strokeLinecap="round" />
+    </Scene>
+  );
+}
+
+export function SearchArt() {
+  return (
+    <Scene>
+      {[52, 104, 156].map((y, index) => (
+        <g key={y}>
+          <rect x={90} y={y - 18} width={210} height={40} rx={13} className="fill-tile-plate" opacity={index === 1 ? 1 : 0.55} />
+          <path d={`M110,${y + 2}h${[96, 74, 110][index]}`} className={INK} strokeWidth={7} strokeLinecap="round" opacity={0.35} />
+        </g>
+      ))}
+      <circle cx={262} cy={108} r={46} className="fill-tile-plate stroke-tile-ink" strokeWidth={13} />
+      <path d="M296,142l34,34" className={INK} strokeWidth={17} strokeLinecap="round" />
+      <path d="M240,98a26,26 0 0 1 20,-14" className={INK} strokeWidth={7} strokeLinecap="round" opacity={0.35} />
+    </Scene>
+  );
+}
+
+export function RankArt() {
+  return (
+    <Scene>
+      {[224, 176, 132, 88].map((width, index) => (
+        <g key={width}>
+          <rect x={106} y={30 + index * 44} width={width} height={34} rx={12} className={index === 0 ? "fill-tile-ink" : "fill-tile-plate"} opacity={1 - index * 0.17} />
+          <circle cx={126} cy={47 + index * 44} r={6} className={index === 0 ? "fill-tile-plate" : "fill-tile-ink"} />
+        </g>
+      ))}
+      <path d="M72,186V46M52,66l20,-22l20,22" className={INK} strokeWidth={8} strokeLinecap="round" strokeLinejoin="round" />
+    </Scene>
+  );
+}
+
+const POINTS = [[112, 164], [146, 142], [130, 186], [206, 62], [236, 84], [250, 48], [288, 150], [318, 170], [306, 124]] as const;
+
+export function VectorArt() {
+  return (
+    <Scene>
+      <path d="M112,164L146,142L130,186ZM206,62L236,84L250,48ZM288,150L318,170L306,124Z" className={INK} strokeWidth={4} opacity={0.35} strokeLinejoin="round" />
+      <path d="M146,142L206,62M236,84L288,150" className={INK} strokeWidth={4} strokeDasharray="0.1 11" strokeLinecap="round" />
+      {POINTS.map(([x, y], index) => (
+        <circle key={x} cx={x} cy={y} r={index % 3 === 0 ? 17 : 12} className={index % 3 === 0 ? "fill-tile-ink" : "fill-tile-plate"} />
+      ))}
+    </Scene>
+  );
+}
+
+export function GiftArt({ on }: { on: boolean }) {
+  return (
+    <Scene>
+      <rect x={156} y={92} width={148} height={112} rx={18} className="fill-tile-plate" opacity={on ? 1 : 0.6} />
+      <rect x={142} y={70} width={176} height={42} rx={14} className="fill-tile-ink" opacity={on ? 1 : 0.45} />
+      <path d="M230,70v134" className={INK} strokeWidth={14} opacity={on ? 1 : 0.45} />
+      <path d="M230,68C196,66 178,44 194,30C212,18 228,44 230,68C232,44 248,18 266,30C282,44 264,66 230,68Z" className={INK} strokeWidth={9} strokeLinejoin="round" opacity={on ? 1 : 0.45} />
+    </Scene>
+  );
+}

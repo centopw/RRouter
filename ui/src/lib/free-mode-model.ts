@@ -590,19 +590,19 @@ export function statusHeadline(
           ? `${usable.length} free model${usable.length === 1 ? "" : "s"} found on ${joinList(providerNames)}.`
           : `${usable.length} free model${usable.length === 1 ? "" : "s"} found.`;
     return {
-      title: "Free models are off.",
-      detail: `${foundLine} Turn on to route ${state.ref} and test which ones answered the last check.`,
+      title: "Free models are off",
+      detail: `${foundLine} Turn them on to use the model name ${state.ref}.`,
       tone: "muted",
     };
   }
 
   const fallbackSentence = state.fallback_on_quota
-    ? "When paid quota runs out: retry on a free model."
-    : "When paid quota runs out: off.";
+    ? "They also take over when paid quota runs out."
+    : "They do not take over when paid quota runs out.";
 
   if (probing) {
     return {
-      title: "Free models are on. Testing enabled models…",
+      title: "Testing free models",
       detail: `Requests to ${state.ref} use them. ${fallbackSentence}`,
       tone: "muted",
     };
@@ -613,31 +613,31 @@ export function statusHeadline(
 
   if (workingCount > 0) {
     return {
-      title: `Free models are on. ${workingCount} of ${enabledCount} answered the last check.`,
-      detail: `Requests to ${state.ref} use them. ${fallbackSentence}`,
+      title: "Free models are on",
+      detail: `${workingCount} of ${enabledCount} answered the last test. ${fallbackSentence}`,
       tone: "pos",
     };
   }
 
   if (testedCount > 0) {
     return {
-      title: `Free models are on. 0 of ${enabledCount} answered the last check.`,
-      detail: `Requests to ${state.ref} will wait for a working model or provider key. ${fallbackSentence}`,
+      title: "No free model answered",
+      detail: `Requests to ${state.ref} fail until one does. Add a provider key or test again. ${fallbackSentence}`,
       tone: "warn",
     };
   }
 
   if (enabledCount === 0) {
     return {
-      title: "Free models are on, but every model is switched off.",
-      detail: `Turn at least one model on below to route ${state.ref}. ${fallbackSentence}`,
+      title: "Every free model is off",
+      detail: `Turn on at least one below to use ${state.ref}. ${fallbackSentence}`,
       tone: "warn",
     };
   }
 
   return {
-    title: `Free models are on. ${enabledCount} enabled, not tested yet.`,
-    detail: `Requests to ${state.ref} use them. ${fallbackSentence}`,
+    title: "Free models are on",
+    detail: `${enabledCount} are on and none was tested yet. ${fallbackSentence}`,
     tone: "muted",
   };
 }
@@ -660,19 +660,19 @@ export function fallbackPreview(state: FreeModeState): {
 } {
   const triggers = triggerPhrase(state.fallback_triggers);
   const next = state.next_fallback_model;
-  const footnote = `Requests that already name ${state.ref} or ${state.ref}/<model> never fall back. If the free pool also fails, RRouter returns the original paid error.`;
+  const footnote = `If the free model fails too, you get the original error. Requests that name ${state.ref} are not affected.`;
 
   if (!state.enabled) {
     if (state.fallback_on_quota) {
       return {
         summary:
-          "Automatic fallback is switched on, but the free pool is off — nothing will fall back until you turn Free models on above.",
+          "This does nothing until you turn free models on above.",
         footnote,
         warning: true,
       };
     }
     return {
-      summary: `Off. Turn Free models on and enable this switch so paid requests that fail with ${triggers} retry once on the free pool instead of failing.`,
+      summary: `Paid requests that fail with ${triggers} would be tried once on a free model. Turn free models on first.`,
       footnote,
       warning: false,
     };
@@ -680,7 +680,7 @@ export function fallbackPreview(state: FreeModeState): {
 
   if (!state.fallback_on_quota) {
     return {
-      summary: `Off. Paid requests that fail with ${triggers} return the error as usual. Turn on to retry them once on the free pool${next ? ` (${next} first)` : ""}.`,
+      summary: `Paid requests that fail with ${triggers} would be tried once on a free model${next ? `, ${next} first` : ""}.`,
       footnote,
       warning: false,
     };
@@ -688,14 +688,14 @@ export function fallbackPreview(state: FreeModeState): {
 
   if (!next) {
     return {
-      summary: `On, but no free model is ready to take traffic right now. Paid requests that fail with ${triggers} will still return their original error until at least one free model is enabled and has access.`,
+      summary: `No free model is ready, so paid requests that fail with ${triggers} still return their error.`,
       footnote,
       warning: true,
     };
   }
 
   return {
-    summary: `A paid request that fails with ${triggers} is retried once on the free pool (${next} first). The response headers and the request log mark it as a free fallback.`,
+    summary: `Paid requests that fail with ${triggers} are tried once on a free model, ${next} first. The request log marks them.`,
     footnote,
     warning: false,
   };

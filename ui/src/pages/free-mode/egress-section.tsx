@@ -1,21 +1,18 @@
 import { useMemo, useState } from "react";
-import { ArrowsClockwise } from "@phosphor-icons/react";
+import { SettingRow } from "../../components/molecules/SettingRow";
+import { Tile } from "../../components/molecules/Tile";
 import {
   Badge,
   Button,
-  Card,
   ConfirmDialog,
   CopyIconButton,
   Dot,
   ErrorNote,
   Field,
-  Heading,
   Input,
-  Meter,
   Modal,
   Select,
   Toggle,
-  cx,
 } from "../../components/ui";
 import { ago, ms, when } from "../../lib/format";
 import { useIsAdmin } from "../../lib/queries";
@@ -42,117 +39,77 @@ import {
   type EgressDeployPlatform,
   type EgressKind,
   type EgressMember,
-  type EgressStatus,
 } from "./hooks";
 
-const STATUS_INK: Record<EgressStatus["tone"], string> = {
-  pos: "text-[var(--color-pos-ink)]",
-  warn: "text-[var(--color-warn-ink)]",
-  neg: "text-[var(--color-neg-ink)]",
-  muted: "text-muted",
-};
-
-function StatusCell({ member }: { member: EgressMember }) {
+function RelayRow({ member, checking, onCheck, onRemove, isAdmin, trustPending, onTrust }: {
+  member: EgressMember;
+  checking: boolean;
+  onCheck: () => void;
+  onRemove: () => void;
+  isAdmin: boolean;
+  trustPending: boolean;
+  onTrust: (trusted: boolean) => void;
+}) {
   const status = egressStatus(member);
   const { health } = member;
+  const facts: Array<[string, string]> = [
+    ["Region", member.region_hint ?? "Any"],
+    ["Address seen by providers", health.egress_ip ? [health.egress_ip, health.colo].filter(Boolean).join(", ") : "Not known yet"],
+    ["Providers", member.platforms.length > 0 ? member.platforms.join(", ") : "Every free provider"],
+    ["Calls", `${member.ok_count} worked, ${member.fail_count} failed`],
+    ["Requests a second", egressUsage(member.rps_now, member.max_rps).text],
+    ["Requests a day", egressUsage(member.rpd_used, member.max_rpd).text],
+  ];
   return (
-    <div className="min-w-0">
-      <div className="flex flex-wrap items-center gap-x-1.5 gap-y-0.5 text-small tnum">
-        <Dot tone={status.tone} className="shrink-0" />
-        <span className={cx("font-medium", STATUS_INK[status.tone])}>{status.label}</span>
-        <Badge size="sm" tone={health.keys ? "pos" : "warn"} title="Key forwarding capability reported by relay health">
-          {health.keys ? "keys" : "no keys"}
-        </Badge>
-        {health.ok && health.latency_ms !== null ? (
-          <>
-            <span aria-hidden className="text-faint">
-              ·
-            </span>
-            <span className="text-muted">{ms(health.latency_ms)}</span>
-          </>
-        ) : null}
-        {health.checked_at !== null && health.checked_at > 0 ? (
-          <>
-            <span aria-hidden className="text-faint">
-              ·
-            </span>
-            <span className="text-caption text-faint" title={when(health.checked_at)}>
-              {ago(health.checked_at)}
-            </span>
-          </>
-        ) : null}
-      </div>
-      {status.detail ? (
-        <p className="mt-1 break-words text-caption leading-relaxed text-muted">{status.detail}</p>
-      ) : null}
-      <p className="mt-0.5 text-caption text-faint tnum">
-        {member.ok_count} ok · {member.fail_count} failed
-      </p>
-    </div>
-  );
-}
-
-function UsageLine({ label, used, max }: { label: string; used: number | null; max: number | null }) {
-  const usage = egressUsage(used, max);
-  return (
-    <div className="flex items-center gap-2 text-caption">
-      <span className="w-8 shrink-0 text-faint">{label}</span>
-      {usage.percent !== null ? (
-        <Meter percent={usage.percent} label={`${label} ${usage.text}`} className="w-16" />
-      ) : null}
-      <span className="tnum text-muted">{usage.text}</span>
-    </div>
-  );
-}
-
-function MemberIdentity({ member }: { member: EgressMember }) {
-  return (
-    <div className="min-w-0">
-      <div className="flex min-w-0 items-center gap-1.5">
-        <span className="truncate font-mono text-small font-medium text-fg">{member.id}</span>
-        <Badge size="sm">{member.kind}</Badge>
-        {member.trusted ? <Badge size="sm" tone="info">trusted</Badge> : null}
-        {member.deploy_provider ? (
-          <Badge size="sm" tone="info" title="Deployed and refreshed by RRouter">
-            {member.deploy_provider}
-          </Badge>
-        ) : null}
-      </div>
-      <div className="mt-0.5 flex min-w-0 items-center gap-1">
-        <span className="truncate font-mono text-caption text-faint" title={member.base_url}>
-          {member.base_url.replace(/^https?:\/\//, "")}
-        </span>
-        <CopyIconButton value={member.base_url} label={`Copy ${member.id} URL`} className="shrink-0" />
-      </div>
-    </div>
-  );
-}
-
-function RegionCell({ member }: { member: EgressMember }) {
-  const { health } = member;
-  return (
-    <div className="min-w-0 text-small">
-      <p className="text-fg">{member.region_hint ?? <span className="text-faint">any</span>}</p>
-      {health.egress_ip ? (
-        <p className="mt-0.5 truncate font-mono text-caption text-faint" title={health.egress_ip}>
-          {health.egress_ip}
-          {health.colo ? ` · ${health.colo}` : ""}
+    <li>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+        <div className="min-w-0 flex-1 basis-[200px]">
+          <p className="flex min-w-0 flex-wrap items-center gap-2 text-body font-medium">
+            <span className="truncate">{member.id}</span>
+            <Badge size="sm">{member.kind}</Badge>
+            {member.deploy_provider ? <Badge size="sm" title="Deployed and refreshed by RRouter">{member.deploy_provider}</Badge> : null}
+          </p>
+          <p className="flex min-w-0 items-center gap-1 text-small text-muted">
+            <span className="truncate font-mono" title={member.base_url}>{member.base_url.replace(/^https?:\/\//, "")}</span>
+            <CopyIconButton value={member.base_url} label={`Copy ${member.id} URL`} className="shrink-0" />
+          </p>
+        </div>
+        <p className="flex items-center gap-2 text-small tnum" title={health.checked_at ? when(health.checked_at) : undefined}>
+          <Dot tone={status.tone} className="shrink-0" />
+          <span className="font-medium first-letter:uppercase">{status.label}</span>
+          <span className="text-muted">
+            {[health.ok && health.latency_ms !== null ? ms(health.latency_ms) : null, health.checked_at ? ago(health.checked_at) : null].filter(Boolean).join(", ")}
+          </span>
         </p>
+        <div className="flex gap-2">
+          <Button variant="secondary" loading={checking} onClick={onCheck} ariaLabel={`Check ${member.id}`} pendingLabel="Checking…">
+            Check
+          </Button>
+          <Button variant="danger" onClick={onRemove} ariaLabel={`Remove ${member.id}`}>
+            Remove
+          </Button>
+        </div>
+      </div>
+      {status.detail ? <p className="mt-2 text-small text-muted">{status.detail}</p> : null}
+      <dl className="mt-3 grid grid-cols-2 gap-x-6 gap-y-3 text-small md:grid-cols-3 xl:grid-cols-6">
+        {facts.map(([term, value]) => (
+          <div key={term} className="min-w-0">
+            <dt className="text-muted">{term}</dt>
+            <dd className="truncate tnum" title={value}>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {isAdmin ? (
+        <div className="mt-3">
+          <SettingRow
+            label="Let it carry my free account keys"
+            detail={health.keys ? "Only turn this on for a relay you run." : "This relay does not say that it can forward keys."}
+          >
+            <Toggle label={`Trust ${member.id} with free account credentials`} checked={member.trusted} disabled={trustPending} onChange={onTrust} />
+          </SettingRow>
+        </div>
       ) : null}
-    </div>
-  );
-}
-
-function PlatformList({ platforms }: { platforms: string[] }) {
-  if (platforms.length === 0) return <span className="text-caption text-faint">every free route</span>;
-  return (
-    <div className="flex flex-wrap gap-1">
-      {platforms.map((platform) => (
-        <span key={platform} className="font-mono text-caption text-muted">
-          {platform}
-        </span>
-      ))}
-    </div>
+    </li>
   );
 }
 
@@ -251,7 +208,7 @@ function ConnectModal({
         <Field label="Upstreams it can reach" optional hint="Comma-separated, e.g. kilo, ovh. Empty means every free route.">
           <Input value={draft.platforms} onChange={(value) => set("platforms", value)} mono placeholder="kilo, ovh" />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Id" optional error={problem("id")}>
             <Input value={draft.id} onChange={(value) => set("id", value)} mono placeholder="cf-edge-a" />
           </Field>
@@ -337,7 +294,7 @@ function DeployModal({ open, onClose }: { open: boolean; onClose: () => void }) 
             placeholder={platform.tokenPlaceholder}
           />
         </Field>
-        <div className="grid gap-4 sm:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <Field label="Project name" optional error={problem("project")}>
             <Input value={draft.project} onChange={(value) => set("project", value)} mono placeholder="rrouter-edge" />
           </Field>
@@ -355,49 +312,6 @@ function DeployModal({ open, onClose }: { open: boolean; onClose: () => void }) 
         {deploy.error ? <ErrorNote error={deploy.error} title="Deploy failed" /> : null}
       </div>
     </Modal>
-  );
-}
-
-function RowActions({
-  member,
-  checking,
-  onCheck,
-  onRemove,
-  isAdmin,
-  trustPending,
-  onTrust,
-}: {
-  member: EgressMember;
-  checking: boolean;
-  onCheck: () => void;
-  onRemove: () => void;
-  isAdmin: boolean;
-  trustPending: boolean;
-  onTrust: (trusted: boolean) => void;
-}) {
-  return (
-    <div className="flex items-center justify-end gap-1">
-      {isAdmin ? (
-        <label className="mr-3 flex items-center gap-2 text-caption text-muted" title="Trusted HTTPS relays that support keys may receive free account credentials">
-          Trust
-          <Toggle size="sm" label={`Trust ${member.id} with free account credentials`} checked={member.trusted} disabled={trustPending} onChange={onTrust} />
-        </label>
-      ) : null}
-      <Button
-        variant="quiet"
-        size="sm"
-        loading={checking}
-        disabled={checking}
-        onClick={onCheck}
-        ariaLabel={`Check ${member.id}`}
-        pendingLabel="Checking…"
-      >
-        Check
-      </Button>
-      <Button variant="quiet" size="sm" onClick={onRemove} ariaLabel={`Remove ${member.id}`}>
-        Remove
-      </Button>
-    </div>
   );
 }
 
@@ -424,168 +338,57 @@ export function EgressSection() {
 
   return (
     <>
-      <Card>
-        <div className="flex flex-col gap-3 px-5 pt-4 pb-3 sm:flex-row sm:items-center sm:justify-between">
-          <div className="min-w-0">
-            <Heading level={3}>Egress pool</Heading>
-            <p className="mt-0.5 text-caption text-faint tnum">
-              {unavailable
-                ? "Not available on this gateway build."
-                : pool.data
-                  ? summary.sentence
-                  : "Free-tier limits apply per egress IP; each relay in a new account or region adds a bucket."}
-              {summary.duplicates > 0 ? ` · ${summary.duplicates} duplicate bucket${summary.duplicates === 1 ? "" : "s"}` : ""}
-              {summary.quarantined > 0 ? ` · ${summary.quarantined} quarantined` : ""}
-            </p>
-          </div>
+      <Tile title="Relays">
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <p className="min-w-0 max-w-[60ch] flex-1 basis-[280px] text-body text-muted text-pretty">
+            {unavailable
+              ? "This gateway build has no relays."
+              : members.length === 0
+                ? "Free calls leave from this gateway's own address. A relay you run sends them from another one. Paid requests never use a relay."
+                : summary.sentence}
+            {summary.duplicates > 0 ? ` ${summary.duplicates} share an address with another relay.` : ""}
+            {summary.quarantined > 0 ? ` ${summary.quarantined} paused after failures.` : ""}
+          </p>
           {!unavailable ? (
-            <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                variant="secondary"
-                size="sm"
-                loading={refreshingAll}
-                disabled={refreshingAll || members.length === 0}
-                onClick={() => health.mutate(undefined)}
-              >
-                {!refreshingAll ? <ArrowsClockwise size={14} aria-hidden /> : null}
-                {refreshingAll ? "Checking…" : "Refresh"}
-              </Button>
-              <Button variant="secondary" size="sm" onClick={() => setConnectOpen(true)}>
-                Connect relay
-              </Button>
-              <Button variant="primary" size="sm" onClick={() => setDeployOpen(true)}>
-                Deploy relay
-              </Button>
+            <div className="flex flex-wrap gap-2">
+              {members.length > 0 ? (
+                <Button variant="secondary" loading={refreshingAll} pendingLabel="Checking…" onClick={() => health.mutate(undefined)}>
+                  Check all
+                </Button>
+              ) : null}
+              <Button variant="secondary" onClick={() => setConnectOpen(true)}>Connect relay</Button>
+              <Button variant="secondary" onClick={() => setDeployOpen(true)}>Deploy relay</Button>
             </div>
           ) : null}
         </div>
-
         {pool.isError && !unavailable ? (
-          <div className="px-5 pb-4">
-            <ErrorNote error={pool.error} title="Could not load the egress pool" onRetry={() => void pool.refetch()} />
-          </div>
+          <ErrorNote className="mt-4" error={pool.error} title="Could not load the relays" onRetry={() => void pool.refetch()} />
         ) : null}
-        {health.error ? (
-          <div className="px-5 pb-4">
-            <ErrorNote error={health.error} title="Health check failed" />
-          </div>
+        {health.error ? <ErrorNote className="mt-4" error={health.error} title="The check failed" /> : null}
+        {trust.error ? <ErrorNote className="mt-4" error={trust.error} title="Could not change what the relay may carry" /> : null}
+        {members.length > 0 ? (
+          <ul className="mt-6 grid grid-cols-1 gap-8">
+            {members.map((member) => (
+              <RelayRow
+                key={member.id}
+                member={member}
+                checking={health.isChecking(member.id)}
+                onCheck={() => health.mutate(member.id)}
+                onRemove={() => setRemoving(member)}
+                isAdmin={isAdmin}
+                trustPending={trust.isPending}
+                onTrust={(trusted) => trust.mutate({ id: member.id, trusted })}
+              />
+            ))}
+          </ul>
         ) : null}
-        {trust.error ? (
-          <div className="px-5 pb-4">
-            <ErrorNote error={trust.error} title="Could not update relay trust" />
-          </div>
-        ) : null}
-
-        {unavailable ? null : pool.isLoading ? (
-          <div className="border-t border-rule px-5 py-6 text-small text-muted">Loading the egress pool…</div>
-        ) : members.length === 0 && pool.data ? (
-          <div className="border-t border-rule px-5 py-6">
-            <p className="text-small text-muted">
-              No relays yet. Free-mode calls leave from this gateway's own IP, so every free route
-              shares one quota bucket. Connect a relay you run, or deploy one to a free Cloudflare,
-              Vercel or Netlify account.
-            </p>
-          </div>
-        ) : members.length > 0 ? (
-          <>
-            <div className="hidden overflow-x-auto border-t border-rule md:block">
-              <table className="w-full border-collapse text-left">
-                <thead>
-                  <tr className="border-b border-rule bg-surface-2 text-caption font-medium text-muted">
-                    <th scope="col" className="py-2.5 pl-5 pr-3">
-                      Relay
-                    </th>
-                    <th scope="col" className="w-36 py-2.5 px-3">
-                      Region · IP
-                    </th>
-                    <th scope="col" className="w-32 py-2.5 px-3">
-                      Upstreams
-                    </th>
-                    <th scope="col" className="py-2.5 px-3">
-                      Health
-                    </th>
-                    <th scope="col" className="w-48 py-2.5 px-3">
-                      Limit · usage
-                    </th>
-                    <th scope="col" className="w-36 py-2.5 pl-3 pr-5 text-right">
-                      <span className="sr-only">Actions</span>
-                    </th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-rule">
-                  {members.map((member) => (
-                    <tr key={member.id} className="align-top transition-colors hover:bg-[var(--color-row-hover)]">
-                      <td className="max-w-[20rem] py-3 pl-5 pr-3">
-                        <MemberIdentity member={member} />
-                      </td>
-                      <td className="py-3 px-3">
-                        <RegionCell member={member} />
-                      </td>
-                      <td className="py-3 px-3">
-                        <PlatformList platforms={member.platforms} />
-                      </td>
-                      <td className="py-3 px-3">
-                        <StatusCell member={member} />
-                      </td>
-                      <td className="py-3 px-3">
-                        <div className="flex flex-col gap-1">
-                          <UsageLine label="rps" used={member.rps_now} max={member.max_rps} />
-                          <UsageLine label="rpd" used={member.rpd_used} max={member.max_rpd} />
-                        </div>
-                      </td>
-                      <td className="py-3 pl-3 pr-5">
-                        <RowActions
-                          member={member}
-                          checking={health.isChecking(member.id)}
-                          onCheck={() => health.mutate(member.id)}
-                          onRemove={() => setRemoving(member)}
-                          isAdmin={isAdmin}
-                          trustPending={trust.isPending}
-                          onTrust={(trusted) => trust.mutate({ id: member.id, trusted })}
-                        />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-
-            <ul className="divide-y divide-rule border-t border-rule md:hidden">
-              {members.map((member) => (
-                <li key={member.id} className="flex flex-col gap-2.5 px-4 py-3.5">
-                  <MemberIdentity member={member} />
-                  <div className="grid grid-cols-2 gap-3">
-                    <RegionCell member={member} />
-                    <PlatformList platforms={member.platforms} />
-                  </div>
-                  <StatusCell member={member} />
-                  <div className="flex flex-col gap-1">
-                    <UsageLine label="rps" used={member.rps_now} max={member.max_rps} />
-                    <UsageLine label="rpd" used={member.rpd_used} max={member.max_rpd} />
-                  </div>
-                  <RowActions
-                    member={member}
-                    checking={health.isChecking(member.id)}
-                    onCheck={() => health.mutate(member.id)}
-                    onRemove={() => setRemoving(member)}
-                    isAdmin={isAdmin}
-                    trustPending={trust.isPending}
-                    onTrust={(trusted) => trust.mutate({ id: member.id, trusted })}
-                  />
-                </li>
-              ))}
-            </ul>
-          </>
-        ) : null}
-
         {!unavailable ? (
-          <p className="border-t border-rule px-5 py-2.5 text-caption leading-relaxed text-faint">
-            Relays carry free-mode traffic only, never paid routes. Keep to free tiers as each
-            platform offers them; platform limits (Cloudflare 100k requests/day, Vercel Hobby
-            non-commercial, Netlify credits) apply per account.
+          <p className="mt-4 text-small text-muted text-pretty">
+            Follow each platform's own terms. Its limits apply per account, for example 100,000 requests a day on
+            Cloudflare's free plan and non-commercial use only on Vercel Hobby.
           </p>
         ) : null}
-      </Card>
+      </Tile>
 
       <ConnectModal open={connectOpen} existing={members} onClose={() => setConnectOpen(false)} />
       <DeployModal open={deployOpen} onClose={() => setDeployOpen(false)} />

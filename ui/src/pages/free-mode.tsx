@@ -1,6 +1,6 @@
 import { useState } from "react";
-import { Card, ErrorNote, PageHeader } from "../components/ui";
-import { KpiTile } from "../components/molecules/KpiTile";
+import { ErrorNote, PageHeader } from "../components/ui";
+import { Tile, TileGrid } from "../components/molecules/Tile";
 import { useFreeMode } from "../lib/queries";
 import { AdvancedSection } from "./free-mode/advanced-section";
 import { EgressSection } from "./free-mode/egress-section";
@@ -64,43 +64,18 @@ export default function FreeMode() {
     patchPool.isPending && patchPool.variables?.fallback_on_quota !== undefined;
 
   return (
-    <div className="flex flex-col gap-5">
+    <>
       <PageHeader title="Free mode" />
 
       {free.isError ? (
-        <ErrorNote error={free.error} onRetry={() => void free.refetch()} />
+        <ErrorNote className="mb-2.5" error={free.error} onRetry={() => void free.refetch()} />
       ) : null}
-
       {actionError ? (
-        <ErrorNote error={actionError} title="Could not update free mode" />
+        <ErrorNote className="mb-2.5" error={actionError} title="Could not update free mode" />
       ) : null}
 
       {state ? (
-        <>
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <KpiTile
-              label="Free models"
-              value={state.summary.total.toLocaleString()}
-              suffix={state.summary.total === 1 ? "model" : "models"}
-              detail={`${state.summary.enabled.toLocaleString()} enabled`}
-            />
-            <KpiTile
-              label="Usable"
-              value={state.summary.usable.toLocaleString()}
-              detail={`${state.summary.working.toLocaleString()} answered the last check`}
-            />
-            <KpiTile
-              label="Unusable"
-              value={state.summary.unusable.toLocaleString()}
-              detail="Missing key or probe failed"
-            />
-            <KpiTile
-              label="Pool"
-              value={state.enabled ? "On" : "Off"}
-              detail={`${state.catalogs.length} catalogs · ${state.ref}`}
-            />
-          </div>
-
+        <TileGrid>
           <StatusHero
             state={state}
             togglingPool={isTogglingPool}
@@ -109,16 +84,9 @@ export default function FreeMode() {
             onTogglePool={handleTogglePool}
             onRefresh={handleRefresh}
           />
-
-          <FallbackCard
-            state={state}
-            busy={isTogglingFallback}
-            onToggleFallback={handleToggleFallback}
-          />
-
+          <FallbackCard state={state} busy={isTogglingFallback} onToggleFallback={handleToggleFallback} />
           <ModelsSection
             models={state.models}
-            loading={false}
             refreshing={refresh.isPending}
             onToggleModel={handleToggleModel}
             isRowTogglePending={toggleModel.isRowPending}
@@ -127,19 +95,15 @@ export default function FreeMode() {
             errorForRow={probeModel.errorForRow}
             onRefresh={handleRefresh}
           />
-
           <EgressSection />
-
           <AdvancedSection
             stored={state}
             onRefetch={async () => (await free.refetch()).data}
           />
-        </>
+        </TileGrid>
       ) : free.isLoading ? (
-        <Card className="px-5 py-6 text-small text-muted">
-          Checking discovered free models…
-        </Card>
+        <Tile><p role="status" className="text-body text-muted">Looking for free models…</p></Tile>
       ) : null}
-    </div>
+    </>
   );
 }

@@ -39,7 +39,7 @@ function ProblemList({ title, problems }: { title: string; problems: string[] })
   return (
     <div
       role="alert"
-      className="rounded-[var(--radius-surface)] border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-3 py-2 text-body text-[var(--color-neg-ink)]"
+      className="rounded-xl bg-[var(--color-neg-tint)] px-3 py-2 text-body text-[var(--color-neg-ink)]"
     >
       <p className="text-small font-medium">{title}</p>
       <ul className="mt-1 list-disc space-y-0.5 pl-5">
@@ -285,17 +285,17 @@ export function AdvancedSection({
   return (
     <>
       <Disclosure
-        title="Advanced: import free-tier accounts and proxies (JSON)"
-        contentClassName="flex flex-col gap-5 px-5 py-4"
+        title="Import accounts from a JSON file"
+        className="col-span-12"
+        contentClassName="flex flex-col gap-5"
       >
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Button variant="secondary" size="sm" onClick={() => fileInput.current?.click()}>
-              Choose .json
+            <Button variant="secondary" onClick={() => fileInput.current?.click()}>
+              Choose file
             </Button>
             <Button
-              variant="quiet"
-              size="sm"
+              variant="secondary"
               onClick={() => {
                 edit(FREE_DOCUMENT_EXAMPLE);
                 setShowProblems(true);
@@ -303,11 +303,11 @@ export function AdvancedSection({
             >
               Load example
             </Button>
-            <Button variant="quiet" size="sm" onClick={() => void runValidate()}>
+            <Button variant="secondary" onClick={() => void runValidate()}>
               Validate
             </Button>
             {draftDirty ? (
-              <span className="text-caption text-[var(--color-warn-ink)]">unsaved</span>
+              <span className="text-caption text-[var(--color-warn-ink)]">Not imported yet</span>
             ) : null}
             <input
               ref={fileInput}
@@ -324,7 +324,7 @@ export function AdvancedSection({
               <span className="text-caption text-faint">from {fileName}</span>
             ) : (
               <span className="ml-auto text-caption text-faint">
-                paste JSON or drop a .json file
+                Paste JSON or drop a .json file
               </span>
             )}
           </div>
@@ -358,7 +358,7 @@ export function AdvancedSection({
           </div>
 
           {dragging ? (
-            <p className="text-caption text-[var(--color-accent-text)]">drop the .json here</p>
+            <p className="text-caption text-[var(--color-accent-text)]">Drop the file here</p>
           ) : null}
 
           {fileError ? <p className="text-small text-[var(--color-neg-ink)]">{fileError}</p> : null}
@@ -399,21 +399,18 @@ export function AdvancedSection({
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <p className="text-caption text-faint">
-              Optional. Use this only to manage pools of free-tier accounts with per-account egress
-              proxies. Secrets stay encrypted on the server.
+              Only needed to manage many accounts at once. Keys are stored encrypted.
             </p>
             <div className="flex items-center gap-2">
               <Button
-                variant="quiet"
-                size="sm"
+                variant="secondary"
                 onClick={revert}
                 disabled={!draftDirty || importDoc.isPending}
               >
                 Revert
               </Button>
               <Button
-                variant="primary"
-                size="sm"
+                variant="secondary"
                 loading={importDoc.isPending}
                 disabled={!canImport}
                 onClick={runImport}
@@ -426,14 +423,13 @@ export function AdvancedSection({
         </div>
 
         {accounts.length > 0 ? (
-          <div className="flex flex-col gap-3 border-t border-rule pt-4">
+          <div className="flex flex-col gap-3 pt-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-small font-medium text-fg tnum">
                 Imported accounts ({accounts.length})
               </p>
               <Button
                 variant="secondary"
-                size="sm"
                 loading={discover.isPending}
                 disabled={discover.isPending}
                 onClick={runDiscover}
@@ -471,7 +467,7 @@ export function AdvancedSection({
             {discovered ? (
               <div
                 role="status"
-                className="rounded-[var(--radius-surface)] border border-line bg-surface-2 px-3 py-2 text-small"
+                className="rounded-xl bg-surface-2 px-3 py-2 text-small"
               >
                 <p className="text-fg">
                   Discovery finished
@@ -525,14 +521,13 @@ export function AdvancedSection({
         ) : null}
 
         {hasImport ? (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rule pt-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
             <p className="text-caption text-muted">
               Clear the imported JSON document and account-discovered rows. Public catalog
               discovery stays intact; stored credentials are not deleted.
             </p>
             <Button
               variant="danger"
-              size="sm"
               disabled={teardown.isPending}
               onClick={() => {
                 teardown.reset();
