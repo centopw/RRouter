@@ -2,6 +2,24 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.49.0 — 2026-12-22
+
+### Features
+
+- feat(compression): let agents fetch the text Context Mode cut ([`ad27e6a`](https://github.com/centopw/RRouter/commit/ad27e6ac7a027dc62c298ed4e92c9a0c8535ab50))
+
+### Refactoring
+
+- refactor(gateway): build AppState through one constructor ([`d62ba91`](https://github.com/centopw/RRouter/commit/d62ba911c963c4df2ff9ea9791f2ee61d54e8fd2))
+- refactor(gateway): give each route topic its own router and keep the auth tiers in lib.rs ([`d5e7559`](https://github.com/centopw/RRouter/commit/d5e7559aa0708d5256c20643e56c46def4303552))
+- refactor(auth): group the sign-in engine and outbound request dressing into modules ([`c6cb95e`](https://github.com/centopw/RRouter/commit/c6cb95ee563c118cab6fad79228179b8e0770546))
+
+### Other Changes
+
+- test(gateway): build the liveness reload state through AppState::new ([`58ff866`](https://github.com/centopw/RRouter/commit/58ff8667053e0c11606b47ff51611cdc1a2b1fda))
+- test(gateway): move the breaker clock instead of faking past failures ([`fbb69d2`](https://github.com/centopw/RRouter/commit/fbb69d297191687d0f310adb4edb07e4359dc0d4))
+- test(gateway): call the shared settings lock directly instead of per-module aliases ([`0003bb4`](https://github.com/centopw/RRouter/commit/0003bb47d54e43f0d8382a317172f852683095b0))
+
 ## 0.48.4 — 2026-12-21
 
 ### Documentation
