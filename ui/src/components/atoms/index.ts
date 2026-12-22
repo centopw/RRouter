@@ -16,6 +16,7 @@ export { Inline } from "./Inline";
 export { control, Input, type ControlSize } from "./Input";
 export { Meter, barFill, barText } from "./Meter";
 export { SectionLabel } from "./SectionLabel";
+export { SearchField } from "./SearchField";
 export { Segmented } from "./Segmented";
 export { Select } from "./Select";
 export { Stack, type StackProps } from "./Stack";

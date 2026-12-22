@@ -59,10 +59,10 @@ export function ProviderLogo({ provider, size = 38, className }: { provider: str
   const brand = PROVIDER_BRANDS[provider];
   return (
     <span
-      className={cx("grid shrink-0 place-items-center overflow-hidden rounded-xl text-tile-ink", !brand && "bg-surface-2", className)}
+      className={cx("grid shrink-0 place-items-center overflow-hidden rounded-xl text-tile-ink", !brand && "bg-tile-plate", className)}
       style={{ width: size, height: size, backgroundColor: brand ? `var(--tile-${brand.tile})` : undefined }}
     >
-      <ProviderIcon provider={provider} size={Math.round(size * (brand ? 0.53 : 0.63))} mono={Boolean(brand)} className="rounded-md" />
+      <ProviderIcon provider={provider} size={Math.round(size * (brand ? 0.53 : 0.63))} mono className="rounded-md" />
     </span>
   );
 }

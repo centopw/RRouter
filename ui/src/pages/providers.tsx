@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
-import { Plus, SlidersHorizontal } from "@phosphor-icons/react";
+import { SlidersHorizontal } from "@phosphor-icons/react";
 import { OAuthDialog } from "../components/oauth-dialog";
 import {
   AlertBanner,
@@ -8,6 +8,7 @@ import {
   ConfirmDialog,
   ErrorNote,
   PageHeader,
+  Segmented,
   Select,
 } from "../components/ui";
 import { type Connection, type OAuthProvider } from "../lib/api";
@@ -22,9 +23,17 @@ import {
   useModels,
   useOAuthProviders,
   useTeams,
+  useUsageByModel,
   useUsageSummaryByConnection,
 } from "../lib/queries";
-import { ProviderInventory, ProvidersKpiRow } from "./providers/account-row";
+import { TileGrid } from "../components/molecules/Tile";
+import { bucketLabel, rangeOf, windowStarts } from "../lib/activity";
+import { swapView } from "../lib/view-transition";
+import type { AccountListContext } from "./providers/account-row";
+import { BusiestProviders, ProvidersHero, ProviderStats } from "./providers/overview";
+import { filterEntries, providerEntries, type ProviderFilter } from "./providers/overview-model";
+import { ProviderList } from "./providers/provider-list";
+import { useCapacity } from "./usage/use-capacity";
 import {
   AddProviderFlow,
   EmptyProviders,
@@ -35,13 +44,17 @@ import { ConnectionDrawer } from "./providers/connection-drawer";
 import {
   buildProviderGroups,
   buildTrafficByConnection,
-  filterProviderGroups,
   providerOptions,
-  summarizeProviders,
   useConnectionMutations,
-  type ProviderFilter,
   type ProviderNotice,
 } from "./providers/types";
+
+const WEEK = rangeOf("7d");
+const FILTERS = [
+  { id: "all", label: "All" },
+  { id: "attention", label: "Needs attention" },
+  { id: "off", label: "Off" },
+] as const;
 
 export default function Providers() {
   const isAdmin = useIsAdmin();
@@ -49,7 +62,7 @@ export default function Providers() {
 
   const teamFilter = params.get("team") ?? params.get("team_id") ?? undefined;
   const inspectId = params.get("inspect");
-  const searchQuery = params.get("q")?.trim() ?? "";
+  const searchQuery = params.get("q") ?? "";
 
   const connections = useConnections(true, teamFilter);
   const providers = useModelProviders();
@@ -62,9 +75,11 @@ export default function Providers() {
   const quotaFailed = isAdmin && (quotas.isError || subscriptions.isError);
   const quotaError = quotas.error ?? subscriptions.error;
   const trafficLoaded = usage24h.status === "success";
-  const trafficFailed = usage24h.isError;
+  const week = useUsageByModel(WEEK.hours, WEEK.bucket, teamFilter);
+  const capacity = useCapacity();
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
 
-  const [filter, setFilter] = useState<ProviderFilter>("connected");
+  const [filter, setFilter] = useState<ProviderFilter>("all");
   const [adding, setAdding] = useState(false);
   const [initialCustomProtocol, setInitialCustomProtocol] = useState<
     "openai" | "anthropic" | null
@@ -110,51 +125,38 @@ export default function Providers() {
     [accounts, providers.data, quotas.data, subscriptions.data],
   );
 
-  const filteredGroups = useMemo(() => {
-    const byState = filterProviderGroups(groups, filter);
-    const needle = searchQuery.toLowerCase();
-    if (!needle) return byState;
-    return byState.filter((group) => {
-      if (
-        group.label.toLowerCase().includes(needle) ||
-        (group.provider?.toLowerCase().includes(needle) ?? false) ||
-        (group.code?.toLowerCase().includes(needle) ?? false)
-      ) {
-        return true;
-      }
-      return group.connections.some((connection) =>
-        [
-          connection.id,
-          connection.name,
-          connection.email,
-          connection.provider,
-          connection.base_url_override,
-        ].some((value) => value?.toLowerCase().includes(needle) ?? false),
-      );
-    });
-  }, [groups, filter, searchQuery]);
+  const days = useMemo(
+    () => windowStarts(WEEK, Math.floor((week.dataUpdatedAt || Date.now()) / 1000)),
+    [week.dataUpdatedAt],
+  );
+  const entries = useMemo(
+    () => providerEntries(groups, capacity.providers, week.data ?? [], days),
+    [groups, capacity.providers, week.data, days],
+  );
 
-  const clearSearchQuery = useCallback(() => {
+  const setSearchQuery = (query: string) => {
     const next = new URLSearchParams(params);
-    next.delete("q");
+    if (query) next.set("q", query);
+    else next.delete("q");
     setParams(next, { replace: true });
-  }, [params, setParams]);
+  };
+
+  const toggleOpen = (key: string) =>
+    setOpen((current) => {
+      const next = new Set(current);
+      if (!next.delete(key)) next.add(key);
+      return next;
+    });
+
+  const showProvider = (key: string) => {
+    setFilter("all");
+    setOpen((current) => new Set(current).add(key));
+    requestAnimationFrame(() => document.getElementById(`provider-${key}`)?.scrollIntoView({ block: "start" }));
+  };
 
   const trafficById = useMemo(
     () => buildTrafficByConnection(usage24h.data),
     [usage24h.data],
-  );
-
-  const summary = useMemo(
-    () =>
-      summarizeProviders(
-        accounts,
-        providers.data,
-        quotas.data,
-        subscriptions.data,
-        usage24h.data,
-      ),
-    [accounts, providers.data, quotas.data, subscriptions.data, usage24h.data],
   );
 
   const quotaById = useMemo(
@@ -189,18 +191,6 @@ export default function Providers() {
     [isAdmin, params, setParams],
   );
 
-  const providerCounts = useMemo(() => {
-    let healthy = 0;
-    let attention = 0;
-    let disabled = 0;
-    for (const group of groups) {
-      if (group.state === "healthy") healthy += 1;
-      else if (group.state === "disabled") disabled += 1;
-      else attention += 1;
-    }
-    return { healthy, attention, disabled, connected: groups.length };
-  }, [groups]);
-
   const inspectHrefFor = useCallback(
     (connectionId: string) => {
       const next = new URLSearchParams(params);
@@ -223,6 +213,11 @@ export default function Providers() {
     () => (inspectId ? (accounts.find((account) => account.id === inspectId) ?? null) : null),
     [inspectId, accounts],
   );
+
+  useEffect(() => {
+    const group = inspected && groups.find((row) => row.connections.some(({ id }) => id === inspected.id));
+    if (group) setOpen((current) => (current.has(group.key) ? current : new Set(current).add(group.key)));
+  }, [inspected, groups]);
 
   const models = useModels(inspected !== null);
   const reenablingView = reenabling ? refusalView(reenabling.refusal) : null;
@@ -248,13 +243,6 @@ export default function Providers() {
   const openAdd = () => {
     setInitialCustomProtocol(null);
     setInitialProvider(null);
-    setAdding(true);
-    setNotice(null);
-  };
-
-  const openApiKeyEndpoint = () => {
-    setInitialProvider(null);
-    setInitialCustomProtocol("openai");
     setAdding(true);
     setNotice(null);
   };
@@ -339,13 +327,42 @@ export default function Providers() {
     display: providers.data?.find((x) => x.id === p.id)?.display ?? p.display,
   }));
 
+  const accountContext: AccountListContext = {
+    providers: providers.data,
+    quotaById,
+    subscriptionById,
+    quotaLoaded,
+    quotaFailed,
+    quotaError,
+    trafficById,
+    trafficLoaded,
+    isAdmin,
+    selectedId: inspected?.id,
+    testingId,
+    testsById,
+    inspectHrefFor,
+    teamName,
+    displayOf,
+    onConfigure: openConfigure,
+    onTest: (id) => test.mutate(id),
+    onToggle: requestToggle,
+    onRemove: (connection) => {
+      remove.reset();
+      setRemoving(connection);
+    },
+    onRetryLimits: () => {
+      void quotas.refetch();
+      void subscriptions.refetch();
+    },
+  };
+
   return (
     <>
       <PageHeader
         title="Providers"
-        subtitle="Upstream accounts this gateway routes through."
         actions={
           <>
+            <Segmented options={FILTERS} value={filter} onChange={(next) => swapView(() => setFilter(next))} ariaLabel="Show providers" />
             {teamList.length > 0 ? (
               <div className="w-[180px]">
                 <Select
@@ -363,16 +380,10 @@ export default function Providers() {
               </div>
             ) : null}
             {isAdmin ? (
-              <>
-                <Button variant="secondary" onClick={() => setCodesOpen(true)}>
-                  <SlidersHorizontal size={14} aria-hidden />
-                  Provider codes
-                </Button>
-                <Button variant="primary" onClick={openAdd}>
-                  <Plus size={14} aria-hidden />
-                  Add provider
-                </Button>
-              </>
+              <Button variant="secondary" onClick={() => setCodesOpen(true)}>
+                <SlidersHorizontal size={16} aria-hidden />
+                Provider codes
+              </Button>
             ) : null}
           </>
         }
@@ -489,78 +500,39 @@ export default function Providers() {
           <EmptyProviders onAdd={isAdmin ? openAdd : null} />
         )
       ) : (
-        <>
-          {!connections.isLoading && accounts.length > 0 ? (
-            <ProvidersKpiRow
-              summary={summary}
-              connectedProviders={providerCounts.connected}
-              healthyProviders={providerCounts.healthy}
-              attentionProviders={providerCounts.attention}
-              disabledProviders={providerCounts.disabled}
-              filter={filter}
-              onFilter={setFilter}
-              trafficLoaded={trafficLoaded}
-              trafficFailed={trafficFailed}
-              onRetryTraffic={() => void usage24h.refetch()}
-              onAddProvider={openAdd}
-              onQuickApiKey={openApiKeyEndpoint}
-            />
-          ) : null}
-          {searchQuery ? (
-            <div className="mb-3 flex flex-wrap items-center gap-2 text-small">
-              <span className="text-faint">Filtered by</span>
-              <Button
-                variant="quiet"
-                size="sm"
-                onClick={clearSearchQuery}
-                ariaLabel={`Clear the ${searchQuery} filter`}
-              >
-                {searchQuery} <span aria-hidden>×</span>
-              </Button>
-            </div>
-          ) : null}
-          <ProviderInventory
-            groups={filteredGroups}
+        <TileGrid>
+          {connections.isLoading ? null : (
+            <>
+              <ProvidersHero entries={entries} onAdd={isAdmin ? openAdd : null} onReview={() => swapView(() => setFilter("attention"))} />
+              <ProviderStats entries={entries} limitsKnown={capacity.knowledge === "ready"} />
+              {filter === "all" && !searchQuery ? (
+                <BusiestProviders
+                  entries={entries}
+                  dayLabels={days.map((day) => bucketLabel(day, WEEK.seconds, Math.floor(Date.now() / 1000)))}
+                  onOpen={showProvider}
+                />
+              ) : null}
+            </>
+          )}
+          <ProviderList
+            entries={filterEntries(entries, filter, searchQuery)}
+            loading={connections.isLoading}
             filter={filter}
-            onFilterChange={setFilter}
-            quotas={quotas.data}
-            subscriptions={subscriptions.data}
-            quotaLoaded={quotaLoaded}
-            quotaFailed={quotaFailed}
-            quotaError={quotaError}
-            onRetryLimits={() => {
-              void quotas.refetch();
-              void subscriptions.refetch();
-            }}
-            trafficById={trafficById}
-            trafficLoaded={trafficLoaded}
-            trafficFailed={trafficFailed}
-            onRetryTraffic={() => void usage24h.refetch()}
+            query={searchQuery}
+            onQuery={setSearchQuery}
+            open={open}
+            onToggle={toggleOpen}
+            context={accountContext}
             providers={providers.data}
             oauth={oauth.data}
-            selectedId={inspected?.id}
-            loading={connections.isLoading}
-            isAdmin={isAdmin}
-            testingId={testingId}
-            testsById={testsById}
-            inspectHrefFor={inspectHrefFor}
-            displayOf={displayOf}
-            teamName={teamName}
-            onConfigure={openConfigure}
             onAdd={(provider) => {
               const next = new URLSearchParams(params);
               next.delete("inspect");
               next.set("add", provider);
               setParams(next, { replace: false });
             }}
-            onTest={(id) => test.mutate(id)}
-            onToggle={requestToggle}
-            onRemove={(c) => {
-              remove.reset();
-              setRemoving(c);
-            }}
           />
-        </>
+        </TileGrid>
       )}
 
       <AddProviderFlow

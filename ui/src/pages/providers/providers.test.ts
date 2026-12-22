@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { filterEntries, providerEntries, providersHeadline, type ProviderFilter } from "./overview-model.ts";
 import { test } from "node:test";
 import type {
   AccountQuotaRow,
@@ -9,7 +10,6 @@ import type {
   UsageSummaryByConnection,
 } from "../../lib/api.ts";
 import {
-  accountNeedsAttention,
   accountSentence,
   accountStatus,
   apiKeyReplacement,
@@ -21,12 +21,10 @@ import {
   unitsProblem,
   unitsToUsdRate,
   usdRateToUnits,
-  filterProviderGroups,
   providerLabel,
   providerOptions,
   providerSentence,
   subscriptionUnavailableText,
-  summarizeProviders,
   until,
 } from "./types.ts";
 import {
@@ -183,7 +181,6 @@ test("ready account nearing a limit (>=70%) reports Warning while staying ready"
   assert.equal(status.ready, true);
   assert.equal(status.label, "Warning");
   assert.equal(status.health, "warning");
-  assert.equal(accountNeedsAttention(conn, status), true);
 
   const [group] = buildProviderGroups([conn], undefined, undefined, [sub]);
   assert.ok(group);
@@ -234,11 +231,6 @@ test("disabled-on-purpose accounts never count against readiness or turn a group
   assert.equal(mixedGroup.expected, 1);
   assert.equal(mixedGroup.state, "healthy");
 
-  const summary = summarizeProviders(mixed);
-  assert.equal(summary.ready, 1);
-  assert.equal(summary.expected, 1);
-  assert.equal(summary.disabled, 1);
-  assert.equal(summary.attention, 0);
 
   const allOff = [
     makeConnection({ id: "c-off-1", provider: "openai", name: "parked", is_active: false }),
@@ -251,7 +243,7 @@ test("disabled-on-purpose accounts never count against readiness or turn a group
   assert.equal(offGroup.state, "disabled");
 });
 
-test("stale last_error with backoff 0 maps to warn Last error status and agrees with Needs attention", () => {
+test("stale last_error with backoff 0 maps to warn Last error status without taking the provider down", () => {
   const accounts = [
     makeConnection({ id: "c-ok", provider: "codex", name: "codex-work" }),
     makeConnection({
@@ -269,31 +261,19 @@ test("stale last_error with backoff 0 maps to warn Last error status and agrees 
   assert.equal(staleStatus.ready, true);
   assert.equal(staleStatus.label, "Last error");
   assert.equal(staleStatus.health, "warning");
-  assert.equal(accountNeedsAttention(accounts[1]!, staleStatus), true);
 
   const okStatus = accountStatus(accounts[0]!);
   assert.equal(okStatus.health, "healthy");
-  assert.equal(accountNeedsAttention(accounts[0]!, okStatus), false);
 
   const groups = buildProviderGroups(accounts);
-  const summary = summarizeProviders(accounts);
-  assert.equal(summary.ready, 2);
-  assert.equal(summary.attention, 1);
-  assert.equal(summary.disabled, 1);
 
   assert.deepEqual(
     groups.map((group) => group.state),
     ["healthy", "healthy", "disabled"],
   );
-  assert.equal(filterProviderGroups(groups, "attention").length, 0);
-  assert.equal(summary.attention, 1);
-
-  const disabledGroups = filterProviderGroups(groups, "disabled");
-  assert.equal(disabledGroups.length, 1);
-  assert.equal(disabledGroups[0]?.connections[0]?.id, "c-off");
 });
 
-test("buildTrafficByConnection and summarizeProviders roll up 24h requests and errors", () => {
+test("buildTrafficByConnection rolls up 24h requests and errors", () => {
   const rows: UsageSummaryByConnection[] = [
     {
       connection_id: "c-1",
@@ -325,9 +305,6 @@ test("buildTrafficByConnection and summarizeProviders roll up 24h requests and e
   const map = buildTrafficByConnection(rows);
   assert.deepEqual(map.get("c-1"), { requests: 920, errors: 3 });
 
-  const summary = summarizeProviders([makeConnection({ id: "c-1", provider: "claude" })], undefined, undefined, undefined, rows);
-  assert.equal(summary.traffic24h.requests, 920);
-  assert.equal(summary.traffic24h.errors, 3);
 });
 
 test("providers exports (until, providerLabel) stay intact", () => {
@@ -350,25 +327,27 @@ test("subscriptionUnavailableText keeps the provider's reason behind the limit l
   );
 });
 
-test("summary filters pick whole provider cards by state, never a subset of accounts", () => {
+test("the Providers page sorts trouble first and filters whole providers", () => {
   const groups = buildProviderGroups([
     makeConnection({ id: "c-ok", provider: "openai", name: "primary" }),
     makeConnection({ id: "c-off", provider: "openai", name: "standby", is_active: false }),
     makeConnection({ id: "c-bad", provider: "claude", name: "broken", backoff_level: 2 }),
     makeConnection({ id: "c-parked", provider: "gemini", name: "parked", is_active: false }),
   ]);
-  assert.equal(filterProviderGroups(groups, "connected").length, 3);
-  const healthy = filterProviderGroups(groups, "healthy");
-  assert.deepEqual(healthy.map((group) => group.key), ["openai"]);
-  assert.equal(healthy[0]?.connections.length, 2);
-  assert.deepEqual(
-    filterProviderGroups(groups, "attention").map((group) => group.key),
-    ["claude"],
-  );
-  assert.deepEqual(
-    filterProviderGroups(groups, "disabled").map((group) => group.key),
-    ["gemini"],
-  );
+  const bucket = (start: number, provider: string, requests: number) => ({
+    start, provider, model: "m", requests, errors: 0, input_tokens: 0, output_tokens: 0,
+    cache_read_tokens: 0, cache_write_tokens: 0, cost_micros: 0, avg_latency_ms: 0,
+  });
+  const entries = providerEntries(groups, [], [bucket(1, "openai", 5), bucket(2, "openai", 7), bucket(9, "openai", 99)], [1, 2]);
+  assert.deepEqual(entries.map(({ key, state }) => [key, state]), [["claude", "out"], ["openai", "ok"], ["gemini", "off"]]);
+  assert.deepEqual([entries[1]!.daily, entries[1]!.requests, entries[1]!.accounts], [[5, 7], 12, 2]);
+  const keys = (filter: ProviderFilter, query = "") => filterEntries(entries, filter, query).map(({ key }) => key);
+  assert.deepEqual(keys("all"), ["claude", "openai", "gemini"]);
+  assert.deepEqual(keys("attention"), ["claude"]);
+  assert.deepEqual(keys("off"), ["gemini"]);
+  assert.deepEqual(keys("all", " STANDBY "), ["openai"]);
+  assert.equal(providersHeadline(entries).tone, "coral");
+  assert.deepEqual(providersHeadline(entries.slice(1)).title, "1 provider ready");
 });
 
 test("providerSentence answers the card in words, with the pressing fact last", () => {

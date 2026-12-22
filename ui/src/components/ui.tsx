@@ -16,6 +16,7 @@ export { Inline } from "./atoms/Inline";
 export { control, Input, type ControlSize } from "./atoms/Input";
 export { Meter, barFill, barText } from "./atoms/Meter";
 export { SectionLabel } from "./atoms/SectionLabel";
+export { SearchField } from "./atoms/SearchField";
 export { Segmented } from "./atoms/Segmented";
 export { Select } from "./atoms/Select";
 export { Stack, type StackProps } from "./atoms/Stack";

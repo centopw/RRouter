@@ -137,6 +137,7 @@
   --tile-blue: #8fb7ff;
   --tile-violet: #d0b0f5;
   --tile-ink: #101a16;
+  --tile-plate: #eef1f1;
 
   --comp-button-radius: var(--radius-control);
   --comp-button-primary-bg: var(--sem-accent);
@@ -281,6 +282,7 @@
   --color-tile-blue: var(--tile-blue);
   --color-tile-violet: var(--tile-violet);
   --color-tile-ink: var(--tile-ink);
+  --color-tile-plate: var(--tile-plate);
 
   /* Aliases usable as bg-bgw-* / text-bgw-* / border-bgw-* */
   --color-bgw-bg: var(--sem-bg);

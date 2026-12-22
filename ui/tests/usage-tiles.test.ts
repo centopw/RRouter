@@ -17,6 +17,7 @@ function account(key: string, provider: string, used: number | null, overrides: 
     accountName: key,
     isActive: true,
     refusal: null,
+    backoffLevel: 0,
     worstWindow: null,
     operatorBars: used === null ? [] : [{ id: "cap", label: "Cap", percent: used, detail: "", resets_at: null, exhausted: used >= 100 }],
     hasLimits: used !== null,
@@ -50,9 +51,12 @@ test("a provider runs low only when all its active accounts do, and out when non
     title: "codex will run out soon",
     detail: "About 9 hours left at this pace, and the limit resets later.",
   });
-  const out = providerCapacity([account("a", "codex", 100), account("b", "codex", 20, { refusal: "account_suspended" }), account("c", "claude", 5)]);
-  assert.equal(out[0]!.state, "out");
-  assert.equal(capacityHeadline(out, "ready", NOW).title, "codex has no capacity left");
+  const spent = providerCapacity([account("a", "codex", 100), account("c", "claude", 5)]);
+  assert.equal(spent[0]!.state, "out");
+  assert.equal(capacityHeadline(spent, "ready", NOW).title, "codex has no capacity left");
+  const refused = providerCapacity([account("a", "codex", 100), account("b", "codex", 20, { refusal: "account_suspended" })]);
+  assert.equal(refused[0]!.state, "out");
+  assert.equal(capacityHeadline(refused, "ready", NOW).title, "codex cannot take requests");
 });
 
 test("the headline never claims room it cannot see", () => {

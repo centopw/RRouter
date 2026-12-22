@@ -14,11 +14,16 @@ export function shortLabel(label: string): string {
   return label.replace(/\s*\([^)]*\)$/, "");
 }
 
+function cannotServe(account: BoardAccount): boolean {
+  return account.status === "exhausted" || account.refusal !== null || account.backoffLevel > 0;
+}
+
 function capacityState(accounts: BoardAccount[]): CapacityState {
   const active = accounts.filter((account) => account.isActive);
   if (active.length === 0) return "off";
-  if (active.every((account) => account.status === "exhausted" || account.refusal !== null)) return "out";
-  if (active.every((account) => account.isAtRisk || account.refusal !== null)) return "low";
+  const serving = active.filter((account) => !cannotServe(account));
+  if (serving.length === 0) return "out";
+  if (serving.every((account) => account.isAtRisk)) return "low";
   return "ok";
 }
 
@@ -67,7 +72,7 @@ export function timeSpan(ms: number): string {
   return `${value} ${unit}${value === 1 ? "" : "s"}`;
 }
 
-function names(providers: ProviderCapacity[]): string {
+export function providerNames(providers: ReadonlyArray<{ label: string }>): string {
   if (providers.length > 2) return `${providers.length} providers`;
   return providers.map((provider) => provider.label).join(" and ");
 }
@@ -94,10 +99,13 @@ export function capacityHeadline(
   const out = providers.filter((provider) => provider.state === "out");
   const low = providers.filter((provider) => provider.state === "low");
   if (out.length > 0) {
+    const spent = out.every(({ accounts }) => accounts.every((account) => !account.isActive || account.status === "exhausted"));
     return {
       tone: "coral",
-      title: `${names(out)} ${out.length > 1 ? "have" : "has"} no capacity left`,
-      detail: low.length > 0 ? `${names(low)} will run out next.` : "Requests there will fail or move to another provider.",
+      title: spent
+        ? `${providerNames(out)} ${out.length > 1 ? "have" : "has"} no capacity left`
+        : `${providerNames(out)} cannot take requests`,
+      detail: low.length > 0 ? `${providerNames(low)} will run out next.` : "Requests there will fail or move to another provider.",
     };
   }
   if (low.length > 0) {
@@ -105,7 +113,7 @@ export function capacityHeadline(
     const lasts = hits.every((hit) => hit !== null) ? Math.max(...hits) - now : null;
     return {
       tone: "amber",
-      title: `${names(low)} will run out soon`,
+      title: `${providerNames(low)} will run out soon`,
       detail:
         low.length === 1 && lasts !== null
           ? `${lasts < 3_600_000 ? "Under an hour" : `About ${timeSpan(lasts)}`} left at this pace, and the limit resets later.`

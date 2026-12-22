@@ -19,8 +19,6 @@ import { refusalView, type RefusalView } from "../../lib/refusal";
 
 export type ProviderNotice = { tone: "pos" | "neg"; text: string };
 
-export type ProviderFilter = "connected" | "healthy" | "attention" | "disabled";
-
 export type ProviderSentence = {
   text: string;
   tone: "pos" | "info" | "warn" | "neg" | "muted";
@@ -147,33 +145,6 @@ export type ProviderGroup = {
   refused: number;
   subscription: { percent: number; resets_at: number | null; reporting: number } | null;
   state: "healthy" | "degraded" | "down" | "disabled";
-};
-
-export type TightestLimitSummary = {
-  connectionId: string;
-  accountName: string;
-  providerLabel: string;
-  windowLabel: string;
-  percent: number;
-  resetsAt: number | null;
-};
-
-export type ProvidersSummary = {
-  total: number;
-  ready: number;
-  enabled: number;
-  disabled: number;
-  refused: number;
-  expected: number;
-  attention: number;
-  severe: number;
-  attentionDetail: string;
-  tightest: TightestLimitSummary | null;
-  traffic24h: {
-    requests: number;
-    errors: number;
-    errorRate: number;
-  };
 };
 
 export function providerOptions(
@@ -743,11 +714,6 @@ export function accountStatus(
   };
 }
 
-export function accountNeedsAttention(_connection: Connection, status: AccountStatus): boolean {
-  if (status.kind === "disabled") return false;
-  return !status.ready || status.health !== "healthy";
-}
-
 export function buildTrafficByConnection(
   rows?: ReadonlyArray<UsageSummaryByConnection>,
 ): Map<string, AccountTraffic24h> {
@@ -763,123 +729,6 @@ export function buildTrafficByConnection(
     }
   }
   return map;
-}
-
-export function filterProviderGroups(
-  groups: ProviderGroup[],
-  filter: ProviderFilter,
-): ProviderGroup[] {
-  const match: Record<ProviderFilter, (group: ProviderGroup) => boolean> = {
-    connected: () => true,
-    healthy: (group) => group.state === "healthy",
-    attention: (group) => group.state === "degraded" || group.state === "down",
-    disabled: (group) => group.state === "disabled",
-  };
-  return groups.filter(match[filter]);
-}
-
-export function summarizeProviders(
-  accounts: Connection[],
-  providers?: ModelProvider[],
-  quotas?: AccountQuotaRow[],
-  subscriptions?: AccountSubscription[],
-  trafficRows?: ReadonlyArray<UsageSummaryByConnection>,
-): ProvidersSummary {
-  const quotaBy = new Map((quotas ?? []).map((row) => [row.connection_id, row]));
-  const subscriptionBy = new Map((subscriptions ?? []).map((row) => [row.connection_id, row]));
-  const providerDisplay = new Map((providers ?? []).map((p) => [p.id, p.display]));
-
-  let ready = 0;
-  let enabled = 0;
-  let disabled = 0;
-  let refused = 0;
-  let attention = 0;
-  let severe = 0;
-  let backoffCount = 0;
-  let exhaustedCount = 0;
-  let noEndpointCount = 0;
-  let warningCount = 0;
-  let staleErrorCount = 0;
-  let tightest: TightestLimitSummary | null = null;
-
-  for (const account of accounts) {
-    const quota = quotaBy.get(account.id);
-    const subscription = subscriptionBy.get(account.id);
-    const status = accountStatus(account, quota, subscription, providers);
-
-    if (status.ready) ready += 1;
-    if (account.is_active) enabled += 1;
-    if (status.kind === "disabled") disabled += 1;
-    if (status.kind === "refusal") refused += 1;
-
-    if (accountNeedsAttention(account, status)) {
-      attention += 1;
-      if (status.kind === "backoff") {
-        backoffCount += 1;
-        severe += 1;
-      } else if (status.kind === "refusal") {
-        severe += 1;
-      } else if (status.kind === "over_quota" || status.kind === "plan_at_limit") {
-        exhaustedCount += 1;
-        severe += 1;
-      } else if (status.kind === "no_endpoint") {
-        noEndpointCount += 1;
-        severe += 1;
-      } else if (status.kind === "warning") {
-        warningCount += 1;
-      } else if (status.kind === "last_error") {
-        staleErrorCount += 1;
-      }
-    }
-
-    if (account.is_active) {
-      const limit = tightestLimitForAccount(quota, subscription);
-      if (limit && (tightest === null || limit.percent > tightest.percent)) {
-        const display = providerDisplay.get(account.provider) ?? providerLabel(account.provider);
-        tightest = {
-          connectionId: account.id,
-          accountName: connectionLabel(account, display),
-          providerLabel: display,
-          windowLabel: limit.label,
-          percent: limit.percent,
-          resetsAt: limit.resetsAt,
-        };
-      }
-    }
-  }
-
-  const reasons: string[] = [];
-  if (backoffCount > 0) reasons.push(`${backoffCount} backoff`);
-  if (refused > 0) reasons.push(`${refused} refused`);
-  if (exhaustedCount > 0) reasons.push(`${exhaustedCount} at limit`);
-  if (noEndpointCount > 0) reasons.push(`${noEndpointCount} no endpoint`);
-  if (warningCount > 0) reasons.push(`${warningCount} limit${warningCount === 1 ? "" : "s"}`);
-  if (staleErrorCount > 0) reasons.push(`${staleErrorCount} error${staleErrorCount === 1 ? "" : "s"}`);
-
-  let requests = 0;
-  let errors = 0;
-  for (const row of trafficRows ?? []) {
-    requests += row.requests;
-    errors += row.errors;
-  }
-
-  return {
-    total: accounts.length,
-    ready,
-    enabled,
-    disabled,
-    refused,
-    expected: accounts.length - disabled,
-    attention,
-    severe,
-    attentionDetail: reasons.length > 0 ? reasons.join(" · ") : "All enabled healthy",
-    tightest,
-    traffic24h: {
-      requests,
-      errors,
-      errorRate: requests > 0 ? (errors / requests) * 100 : 0,
-    },
-  };
 }
 
 export function buildProviderGroups(
