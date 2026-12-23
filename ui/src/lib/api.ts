@@ -178,6 +178,102 @@ export function isEndpointMissing(error: unknown): boolean {
   return error instanceof ApiError && (error.status === 404 || error.status === 405);
 }
 
+export type ResourceScope = "container" | "process";
+
+export type ResourceCpu = {
+  percent_of_limit: number | null;
+  cores_used: number | null;
+  limit_cores: number | null;
+  host_cores: number | null;
+  throttled_percent: number | null;
+};
+
+export type ResourceMemory = {
+  used_bytes: number | null;
+  limit_bytes: number | null;
+  process_rss_bytes: number | null;
+  process_peak_bytes: number | null;
+};
+
+export type ResourceNetwork = {
+  received_bytes_total: number | null;
+  sent_bytes_total: number | null;
+  received_per_sec: number | null;
+  sent_per_sec: number | null;
+};
+
+export type ResourceDiskIo = {
+  read_per_sec: number | null;
+  written_per_sec: number | null;
+};
+
+export type ResourceProcess = {
+  uptime_secs: number | null;
+  threads: number | null;
+  open_files: number | null;
+  open_files_limit: number | null;
+  requests_in_flight: number | null;
+};
+
+export type ResourceDataDir = {
+  path: string | null;
+  used_bytes: number | null;
+  disk_free_bytes: number | null;
+  disk_total_bytes: number | null;
+};
+
+export type ResourceTable = {
+  name: string;
+  bytes: number | null;
+  rows: number | null;
+};
+
+export type ResourceDatabase = {
+  backend: "sqlite" | "postgres" | null;
+  total_bytes: number | null;
+  connections: number | null;
+  max_connections: number | null;
+  tables: ResourceTable[] | null;
+};
+
+export type ResourceStorage = {
+  data_dir: ResourceDataDir | null;
+  database: ResourceDatabase | null;
+};
+
+export type ResourceRedis = {
+  used_memory_bytes: number | null;
+  connected_clients: number | null;
+};
+
+export type ResourceHistoryPoint = {
+  at: number | string | null;
+  cpu_cores: number | null;
+  memory_bytes: number | null;
+  received_per_sec: number | null;
+  sent_per_sec: number | null;
+};
+
+export type ResourceHistoryField = "cpu_cores" | "memory_bytes" | "received_per_sec" | "sent_per_sec";
+
+export type SystemResources = {
+  sampled_at: number | null;
+  interval_secs: number | null;
+  scope: ResourceScope | null;
+  cpu: ResourceCpu | null;
+  memory: ResourceMemory | null;
+  network: ResourceNetwork | null;
+  disk_io: ResourceDiskIo | null;
+  process: ResourceProcess | null;
+  storage: ResourceStorage | null;
+  redis: ResourceRedis | null;
+  history: ResourceHistoryPoint[] | null;
+};
+
+export function getSystemResources(): Promise<SystemResources> {
+  return api.get<SystemResources>("/api/system/resources");
+}
+
 export type KeyScope = "inference" | "admin";
 
 export type KeyModelMap = { from: string; to: string };

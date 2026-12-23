@@ -79,6 +79,8 @@ opentelemetry-otlp = { version = "0.33", default-features = false, features = ["
 tracing-opentelemetry = "0.34"
 argon2 = "0.5"
 jiff = "0.2"
+# Disk-free and clock-tick reads on Linux and macOS: syscalls std does not expose.
+libc = "0.2"
 
 [profile.dev.package.argon2]
 opt-level = 3

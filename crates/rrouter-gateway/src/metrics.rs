@@ -15,6 +15,16 @@ pub const MAX_LABEL_CHARS: usize = 120;
 
 const OVERFLOW: &str = "__other__";
 
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ResourceGauges {
+    pub cpu_cores: Option<f64>,
+    pub memory_used_bytes: Option<u64>,
+    pub memory_limit_bytes: Option<u64>,
+    pub network_received_bytes_total: Option<u64>,
+    pub network_sent_bytes_total: Option<u64>,
+    pub database_bytes: Option<u64>,
+}
+
 #[derive(Debug, Default)]
 struct CacheEvents {
     hits: u64,
@@ -370,12 +380,29 @@ pub fn model_sync_error() {
     MODEL_SYNC_FAILURES.fetch_add(1, Ordering::Relaxed);
 }
 
-pub fn render(version: &str, open_connections: &[(String, bool)]) -> String {
-    lock().render(version, open_connections)
+pub fn render(
+    version: &str,
+    open_connections: &[(String, bool)],
+    resources: &ResourceGauges,
+) -> String {
+    lock().render(version, open_connections, resources)
+}
+
+fn push_gauge<T: std::fmt::Display>(out: &mut String, name: &str, help: &str, value: Option<T>) {
+    let Some(value) = value else {
+        return;
+    };
+    out.push_str(&format!("# HELP {name} {help}\n# TYPE {name} gauge\n"));
+    out.push_str(&format!("{name} {value}\n"));
 }
 
 impl Registry {
-    fn render(&self, version: &str, open_connections: &[(String, bool)]) -> String {
+    fn render(
+        &self,
+        version: &str,
+        open_connections: &[(String, bool)],
+        resources: &ResourceGauges,
+    ) -> String {
         let reg = self;
         let mut out = String::with_capacity(1024 + reg.requests.len() * 96);
 
@@ -504,6 +531,43 @@ impl Registry {
             MODEL_SYNC_PROVIDERS.load(Ordering::Relaxed)
         ));
 
+        push_gauge(
+            &mut out,
+            "rrouter_process_cpu_cores",
+            "CPU cores used over the last sample window, from the cgroup or the process counters.",
+            resources.cpu_cores,
+        );
+        push_gauge(
+            &mut out,
+            "rrouter_memory_used_bytes",
+            "Memory in use by the gateway container or process, inactive file cache excluded.",
+            resources.memory_used_bytes,
+        );
+        push_gauge(
+            &mut out,
+            "rrouter_memory_limit_bytes",
+            "Memory limit of the gateway container; absent when unbounded.",
+            resources.memory_limit_bytes,
+        );
+        push_gauge(
+            &mut out,
+            "rrouter_network_received_bytes_total",
+            "Bytes received on non-loopback interfaces in the gateway's network namespace.",
+            resources.network_received_bytes_total,
+        );
+        push_gauge(
+            &mut out,
+            "rrouter_network_sent_bytes_total",
+            "Bytes sent on non-loopback interfaces in the gateway's network namespace.",
+            resources.network_sent_bytes_total,
+        );
+        push_gauge(
+            &mut out,
+            "rrouter_database_bytes",
+            "Bytes the gateway database occupies, including the SQLite WAL.",
+            resources.database_bytes,
+        );
+
         cache().render(&mut out);
 
         out.push_str("# HELP rrouter_request_duration_seconds End-to-end request latency.\n");
@@ -568,7 +632,7 @@ mod tests {
             200,
             Duration::from_millis(120),
         );
-        let text = render("0.0.1", &[]);
+        let text = render("0.0.1", &[], &ResourceGauges::default());
         let line = text
             .lines()
             .find(|l| l.starts_with("rrouter_requests_total{provider=\"acme\""))
@@ -611,7 +675,7 @@ mod tests {
     fn histogram_buckets_are_cumulative_and_end_at_inf() {
         request_finished("hist", "metrics-unit-model", 200, Duration::from_millis(10));
         request_finished("hist", "metrics-unit-model", 200, Duration::from_secs(3));
-        let text = render("0.0.1", &[]);
+        let text = render("0.0.1", &[], &ResourceGauges::default());
 
         let series = |needle: &str| {
             text.lines()
@@ -658,6 +722,7 @@ mod tests {
         let text = render(
             "9.9.9",
             &[("c-1".to_string(), false), ("c-2".to_string(), true)],
+            &ResourceGauges::default(),
         );
         assert!(
             text.contains(r#"rrouter_breaker_open{connection="c-1"} 0"#),
@@ -705,7 +770,7 @@ mod tests {
         );
         assert_eq!(reg.series_dropped, (5_000 - MAX_MODEL_SERIES) as u64);
 
-        let text = reg.render("0.0.1", &[]);
+        let text = reg.render("0.0.1", &[], &ResourceGauges::default());
         let lines = request_series(&text);
         assert_eq!(lines.len(), MAX_MODEL_SERIES + 1);
         assert!(
@@ -754,7 +819,7 @@ mod tests {
         }
         reg.record_request("acme", "real-model", 200, Duration::from_millis(1));
 
-        let text = reg.render("0.0.1", &[]);
+        let text = reg.render("0.0.1", &[], &ResourceGauges::default());
         assert!(
             text.contains(
                 r#"rrouter_requests_total{provider="acme",model="real-model",status="200"} 2"#
@@ -769,7 +834,7 @@ mod tests {
         let long = "é".repeat(5_000);
         reg.record_request("acme", &long, 200, Duration::from_millis(1));
 
-        let text = reg.render("0.0.1", &[]);
+        let text = reg.render("0.0.1", &[], &ResourceGauges::default());
         let line = request_series(&text)
             .into_iter()
             .next()
@@ -804,14 +869,14 @@ mod tests {
 
         assert_eq!(reg.requests.len(), MAX_REQUEST_SERIES + 1);
         assert_eq!(reg.series_dropped, 100);
-        let text = reg.render("0.0.1", &[]);
+        let text = reg.render("0.0.1", &[], &ResourceGauges::default());
         assert_eq!(series_total(&request_series(&text)), observations as u64);
     }
 
     #[test]
     fn rtk_and_context_mode_counters_stay_separate() {
         let read = |name: &str| {
-            let text = render("0.0.1", &[]);
+            let text = render("0.0.1", &[], &ResourceGauges::default());
             text.lines()
                 .find_map(|l| {
                     l.strip_prefix(&format!("{name} "))?

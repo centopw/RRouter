@@ -54,6 +54,14 @@ test("a section opens the same first accessible page from its index and its navi
   );
 });
 
+test("Resources sits next to Runtime for an admin and out of a member's palette", () => {
+  const tabs = sectionTabs("settings", true).map((tab) => tab.to);
+  assert.equal(tabs[tabs.indexOf("/settings/runtime") + 1], "/settings/resources");
+  assert.ok(!sectionTabs("settings", false).map((tab) => tab.to).includes("/settings/resources"));
+  assert.ok(paletteDestinations(navigationFor(true)).some((entry) => entry.to === "/settings/resources"));
+  assert.ok(!paletteDestinations(navigationFor(false)).some((entry) => entry.to === "/settings/resources"));
+});
+
 test("members can search all their settings and playground pages and go directly to topology", () => {
   const groups = navigationFor(false);
   const leaves = groups.flatMap((group) => group.leaves);

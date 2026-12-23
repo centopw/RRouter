@@ -25,6 +25,7 @@ const SECTIONS = {
   settings: [
     { to: "/settings/general", label: "General", adminOnly: true },
     { to: "/settings/runtime", label: "Runtime", adminOnly: true },
+    { to: "/settings/resources", label: "Resources", adminOnly: true },
     { to: "/settings/profile", label: "Profile" },
     { to: "/settings/appearance", label: "Appearance" },
     { to: "/settings/security", label: "Security" },

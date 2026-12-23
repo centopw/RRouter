@@ -31,6 +31,7 @@ const UsageContext = page(() => import("../pages/usage/context"));
 const SettingsGeneral = page(() => import("../pages/settings/general"));
 const SettingsAppearance = page(() => import("../pages/settings/appearance"));
 const SettingsRuntime = page(() => import("../pages/settings/runtime"));
+const SettingsResources = page(() => import("../pages/settings/resources"));
 const SettingsProfile = page(() => import("../pages/settings/profile"));
 const SettingsSecurity = page(() => import("../pages/settings/security"));
 const SettingsSessions = page(() => import("../pages/settings/sessions"));
@@ -187,6 +188,7 @@ export const router = createBrowserRouter(
                 { path: "general", element: <RequireAdmin><SettingsGeneral /></RequireAdmin> },
                 { path: "appearance", element: <SettingsAppearance /> },
                 { path: "runtime", element: <RequireAdmin><SettingsRuntime /></RequireAdmin> },
+                { path: "resources", element: <RequireAdmin><SettingsResources /></RequireAdmin> },
                 { path: "profile", element: <SettingsProfile /> },
                 { path: "security", element: <SettingsSecurity /> },
                 { path: "sessions", element: <SettingsSessions /> },

@@ -2,6 +2,7 @@ mod doctor;
 mod health;
 mod metrics;
 pub(crate) mod probes;
+mod resources;
 mod settings;
 mod system;
 mod system_logs;
@@ -39,6 +40,7 @@ pub(crate) fn api() -> Router<Arc<AppState>> {
             patch(webhooks::update).delete(webhooks::remove),
         )
         .route("/system", get(system::system))
+        .route("/system/resources", get(resources::resources))
         .route(
             "/system/logs",
             get(system_logs::list)
@@ -57,9 +59,9 @@ pub(crate) fn api() -> Router<Arc<AppState>> {
         .route("/update/check", post(updates::check))
         .route("/update/download", post(updates::download))
         .route("/update/apply", post(updates::apply))
+        .route("/settings/retention", get(settings::retention_status))
         .route(
             "/settings/retention/sweep",
-        .route("/settings/retention", get(settings::retention_status))
             axum::routing::post(settings::sweep_now),
         )
         .route("/update/settings", put(updates::settings))

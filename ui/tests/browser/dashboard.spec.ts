@@ -2,7 +2,7 @@ import { mkdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test, expect } from "./gateway";
 import { seed, swarmShots } from "./readme-fixtures";
-import type { UpdateStatus } from "../../src/lib/api";
+import type { SystemResources, UpdateStatus } from "../../src/lib/api";
 
 const pages = [
   ["activity", "Usage"], ["quickstart", "Quick start"], ["usage", "Usage"],
@@ -15,7 +15,8 @@ const pages = [
   ["routing/topology", "Topology"], ["access/keys", "API keys"], ["access/teams", "Teams"],
   ["access/users", "Users"], ["access/audit", "Audit"], ["system/health", "Health"],
   ["system/logs", "System logs"], ["system/webhooks", "Webhooks"], ["settings/general", "General"],
-  ["settings/runtime", "Runtime"], ["settings/profile", "Profile"], ["settings/appearance", "Appearance"],
+  ["settings/runtime", "Runtime"], ["settings/resources", "Resources"], ["settings/profile", "Profile"],
+  ["settings/appearance", "Appearance"],
   ["settings/security", "Security"], ["settings/sessions", "Sessions"],
 ] as const;
 
@@ -160,6 +161,42 @@ test("Runtime fits phone width after a long deployment command loads", async ({ 
   await operator.setViewportSize({ width: 390, height: 844 });
   await operator.goto("/app/settings/runtime");
   await expect(operator.getByText(command, { exact: true })).toBeVisible();
+  const { mainScroll, mainWidth, documentScroll, viewportWidth } = await operator.locator("main").first().evaluate((main) => ({
+    mainScroll: main.scrollWidth,
+    mainWidth: main.clientWidth,
+    documentScroll: document.documentElement.scrollWidth,
+    viewportWidth: innerWidth,
+  }));
+  expect(mainScroll).toBeLessThanOrEqual(mainWidth + 1);
+  expect(documentScroll).toBeLessThanOrEqual(viewportWidth + 1);
+});
+
+test("Resources fits phone width after the disk warning names a long data directory", async ({ operator }) => {
+  const dataDir = "/srv/rrouter/production/data/" + "0123456789abcdef".repeat(12);
+  await operator.route("**/api/system/resources", async (route) => {
+    const response = await route.fetch();
+    const status: SystemResources = await response.json();
+    await route.fulfill({
+      response,
+      json: {
+        ...status,
+        storage: {
+          ...status.storage,
+          data_dir: {
+            path: dataDir,
+            used_bytes: 40_000_000_000,
+            disk_free_bytes: 1_000_000_000,
+            disk_total_bytes: 100_000_000_000,
+          },
+        },
+      },
+    });
+  });
+
+  await operator.setViewportSize({ width: 390, height: 844 });
+  await operator.goto("/app/settings/resources");
+  await expect(operator.getByText("The filesystem is nearly full")).toBeVisible();
+  await expect(operator.getByText(dataDir, { exact: false }).first()).toBeVisible();
   const { mainScroll, mainWidth, documentScroll, viewportWidth } = await operator.locator("main").first().evaluate((main) => ({
     mainScroll: main.scrollWidth,
     mainWidth: main.clientWidth,

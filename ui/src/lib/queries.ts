@@ -13,6 +13,7 @@ import {
   getAccountUsageHistory,
   getAccountQuotas,
   getQuotaPings,
+  getSystemResources,
   ensurePlaygroundKey,
   getUpdateStatus,
   isEndpointMissing,
@@ -91,6 +92,7 @@ export const qk = {
   health: ["health"] as const,
   ready: ["ready"] as const,
   system: ["system"] as const,
+  systemResources: ["system", "resources"] as const,
   connections: ["connections"] as const,
   accountQuotas: ["accounts", "quotas"] as const,
   accountSubscriptions: ["accounts", "subscriptions"] as const,
@@ -170,6 +172,16 @@ export function useSystem(enabled = true, options?: PollOptions) {
     queryFn: () => api.get<SystemInfo>("/api/system"),
     enabled,
     ...options,
+  });
+}
+
+export function useSystemResources(enabled = true) {
+  return useQuery({
+    queryKey: qk.systemResources,
+    queryFn: getSystemResources,
+    enabled,
+    refetchInterval: 10_000,
+    retry: (count, error) => !isEndpointMissing(error) && count < 1,
   });
 }
 

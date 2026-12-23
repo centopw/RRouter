@@ -381,6 +381,7 @@ fn build_state(config: Config) -> AppState {
             .expect("client"),
         config: rrouter_gateway::config::ConfigSnapshot::from(config),
         started: Instant::now(),
+        resources: Default::default(),
         oauth: rrouter_auth::OAuthFlows::new(),
         counters: Default::default(),
         envelope_drops: Default::default(),
@@ -390,8 +391,8 @@ fn build_state(config: Config) -> AppState {
         proxy_clients: Default::default(),
         rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
-    }
         retention: Default::default(),
+    }
 }
 
 impl Harness {

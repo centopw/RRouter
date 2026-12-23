@@ -36,6 +36,8 @@
     "docs/decisions/0109-provider-site-icons.md",
     "docs/decisions/0110-tiles-dashboard.md",
     "docs/decisions/0111-dashboard-layers.md",
+    "docs/decisions/0112-capture-blocks.md",
+    "docs/decisions/0114-cleanup-runs.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
     "docs/deploy/docker.md",
@@ -1036,6 +1038,18 @@
         "PUT"
       ]
     },
+    "/api/settings/retention": {
+      "handler": "crates/rrouter-gateway/src/routes/operations/settings.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/operations/settings.rs"
+      ],
+      "pages": [
+        "settings/runtime"
+      ],
+      "verbs": [
+        "GET"
+      ]
+    },
     "/api/settings/retention/sweep": {
       "handler": "crates/rrouter-gateway/src/routes/operations/settings.rs",
       "handlers": [
@@ -1088,6 +1102,16 @@
       ],
       "verbs": [
         "DELETE"
+      ]
+    },
+    "/api/system/resources": {
+      "handler": "crates/rrouter-gateway/src/routes/operations/resources.rs",
+      "handlers": [
+        "crates/rrouter-gateway/src/routes/operations/resources.rs"
+      ],
+      "pages": [],
+      "verbs": [
+        "GET"
       ]
     },
     "/api/teams": {
@@ -1629,6 +1653,7 @@
     "useSystem": [
       "/api/system"
     ],
+    "useSystemResources": [],
     "useTeamKeys": [
       "/api/teams/*/keys"
     ],
@@ -1829,6 +1854,7 @@
         "ui/src/lib/queries.ts"
       ],
       "tests": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
         "ui/tests/audit.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/recovery.spec.ts",
@@ -1909,11 +1935,13 @@
       },
       "docs": [
         "docs/API.md",
+        "docs/DEPLOY.md",
         "docs/FREE_MODE.md",
         "docs/GUARDRAILS.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROADMAP.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/deploy/systemd.md"
       ],
       "endpoints": [
         "/api/keys",
@@ -2258,6 +2286,7 @@
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/integration/teams/team_allowlist.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -2591,6 +2620,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -2769,6 +2799,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -2947,6 +2978,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -3005,10 +3037,10 @@
         "ui/src/components/molecules/EmptyState.tsx": 2,
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
-        "ui/src/components/molecules/KpiTile.tsx": 1,
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/molecules/Tile.tsx": 1,
         "ui/src/components/provider-brands.ts": 2,
         "ui/src/components/provider-icon.tsx": 1,
         "ui/src/components/query-content.tsx": 1,
@@ -3024,10 +3056,10 @@
         "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 2,
-        "ui/src/lib/media.ts": 1,
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/combos/combo-name.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3042,7 +3074,8 @@
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
         "docs/decisions/0103-context-doctor.md",
-        "docs/decisions/0107-gateway-module-layers.md"
+        "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -3053,9 +3086,6 @@
           "ui/src/pages/combos/index.tsx"
         ],
         "useCombos": [
-          "ui/src/pages/combos/index.tsx"
-        ],
-        "useMedia": [
           "ui/src/pages/combos/index.tsx"
         ]
       },
@@ -3101,10 +3131,10 @@
         "ui/src/components/molecules/EmptyState.tsx",
         "ui/src/components/molecules/ErrorNote.tsx",
         "ui/src/components/molecules/Field.tsx",
-        "ui/src/components/molecules/KpiTile.tsx",
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/molecules/Tile.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
@@ -3120,10 +3150,10 @@
         "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/media.ts",
         "ui/src/lib/model-name.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
+        "ui/src/pages/combos/combo-name.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -3131,6 +3161,7 @@
         "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "ui/src/pages/models/models.test.ts",
@@ -3181,6 +3212,9 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/molecules/Tile.tsx": 1,
+        "ui/src/components/provider-brands.ts": 2,
+        "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
         "ui/src/components/section-tabs.ts": 3,
@@ -3198,6 +3232,8 @@
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/combos/chain-row.tsx": 1,
+        "ui/src/pages/combos/combo-name.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3277,6 +3313,9 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/molecules/Tile.tsx",
+        "ui/src/components/provider-brands.ts",
+        "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
         "ui/src/components/section-tabs.ts",
@@ -3294,6 +3333,8 @@
         "ui/src/lib/model-name.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
+        "ui/src/pages/combos/chain-row.tsx",
+        "ui/src/pages/combos/combo-name.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -3306,6 +3347,7 @@
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "scripts/e2e_smoke.py",
@@ -3357,6 +3399,9 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/molecules/Tile.tsx": 1,
+        "ui/src/components/provider-brands.ts": 2,
+        "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
         "ui/src/components/section-tabs.ts": 3,
@@ -3374,6 +3419,8 @@
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/combos/chain-row.tsx": 1,
+        "ui/src/pages/combos/combo-name.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3453,6 +3500,9 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/molecules/Tile.tsx",
+        "ui/src/components/provider-brands.ts",
+        "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
         "ui/src/components/section-tabs.ts",
@@ -3470,6 +3520,8 @@
         "ui/src/lib/model-name.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
+        "ui/src/pages/combos/chain-row.tsx",
+        "ui/src/pages/combos/combo-name.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -3482,6 +3534,7 @@
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "scripts/e2e_smoke.py",
@@ -3561,7 +3614,9 @@
         "docs/decisions/0101-context-mode-excerpt-only.md",
         "docs/decisions/0102-context-analytics-without-capture.md",
         "docs/decisions/0103-context-doctor.md",
-        "docs/decisions/0107-gateway-module-layers.md"
+        "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0112-capture-blocks.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "endpoints": [
         "/api/compression/stats",
@@ -3638,13 +3693,14 @@
         "ui/src/pages/settings/gateway-settings.ts"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/guardrails.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
-        "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
+        "crates/rrouter-gateway/tests/integration/ops/retention.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -4011,7 +4067,9 @@
         "docs/decisions/0104-strip-claude-sampling.md",
         "docs/decisions/0105-model-scoped-access-cooldowns.md",
         "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0114-cleanup-runs.md",
         "docs/deploy/EGRESS.md",
+        "docs/deploy/systemd.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -4242,6 +4300,7 @@
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
         "ui/src/components/provider-icon.test.ts",
+        "ui/src/pages/combos/editor.test.ts",
         "ui/src/pages/models/models.test.ts",
         "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
@@ -4474,6 +4533,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
@@ -5124,6 +5184,7 @@
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/integration/teams/team_allowlist.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_breadth.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -5504,6 +5565,8 @@
         "ui/src/components/molecules/Modal.tsx": 2,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/provider-brands.ts": 3,
+        "ui/src/components/provider-icon.tsx": 2,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/route-preview.tsx": 1,
         "ui/src/components/section-tabs.ts": 3,
@@ -5514,7 +5577,7 @@
         "ui/src/components/use-dialog-focus.ts": 3,
         "ui/src/lib/api.ts": 1,
         "ui/src/lib/auth.ts": 2,
-        "ui/src/lib/cx.ts": 2,
+        "ui/src/lib/cx.ts": 3,
         "ui/src/lib/free-mode-document.ts": 4,
         "ui/src/lib/free-mode-model.ts": 3,
         "ui/src/lib/free-mode.ts": 2,
@@ -5602,6 +5665,8 @@
         "ui/src/components/molecules/Modal.tsx",
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/provider-brands.ts",
+        "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/route-preview.tsx",
         "ui/src/components/section-tabs.ts",
@@ -5631,6 +5696,7 @@
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "scripts/e2e_smoke.py",
@@ -6195,6 +6261,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -6374,7 +6441,8 @@
       },
       "docs": [
         "docs/API.md",
-        "docs/COMPRESSION.md"
+        "docs/COMPRESSION.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "endpoints": [
         "/api/settings"
@@ -6439,13 +6507,14 @@
         "ui/src/pages/settings/save-bar.tsx"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/guardrails.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
-        "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
+        "crates/rrouter-gateway/tests/integration/ops/retention.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -6592,6 +6661,150 @@
         "ui/tests/navigation.test.ts"
       ]
     },
+    "settings/resources": {
+      "components": {
+        "ui/src/components/atoms/Badge.tsx": 2,
+        "ui/src/components/atoms/Button.tsx": 2,
+        "ui/src/components/atoms/Checkbox.tsx": 2,
+        "ui/src/components/atoms/CopyButton.tsx": 2,
+        "ui/src/components/atoms/CopyChip.tsx": 2,
+        "ui/src/components/atoms/CopyIconButton.tsx": 2,
+        "ui/src/components/atoms/Divider.tsx": 2,
+        "ui/src/components/atoms/Dot.tsx": 2,
+        "ui/src/components/atoms/FilterChip.tsx": 2,
+        "ui/src/components/atoms/Grid.tsx": 2,
+        "ui/src/components/atoms/Heading.tsx": 2,
+        "ui/src/components/atoms/IconButton.tsx": 2,
+        "ui/src/components/atoms/Inline.tsx": 2,
+        "ui/src/components/atoms/Input.tsx": 2,
+        "ui/src/components/atoms/Meter.tsx": 2,
+        "ui/src/components/atoms/SearchField.tsx": 2,
+        "ui/src/components/atoms/SectionLabel.tsx": 2,
+        "ui/src/components/atoms/Segmented.tsx": 2,
+        "ui/src/components/atoms/Select.tsx": 2,
+        "ui/src/components/atoms/Stack.tsx": 2,
+        "ui/src/components/atoms/StatusPill.tsx": 2,
+        "ui/src/components/atoms/TabStrip.tsx": 2,
+        "ui/src/components/atoms/Text.tsx": 2,
+        "ui/src/components/atoms/Textarea.tsx": 2,
+        "ui/src/components/atoms/Toggle.tsx": 2,
+        "ui/src/components/atoms/layout.ts": 2,
+        "ui/src/components/atoms/typography.ts": 2,
+        "ui/src/components/atoms/useCopy.ts": 2,
+        "ui/src/components/charts.tsx": 1,
+        "ui/src/components/molecules/AlertBanner.tsx": 2,
+        "ui/src/components/molecules/Card.tsx": 2,
+        "ui/src/components/molecules/CardFooter.tsx": 2,
+        "ui/src/components/molecules/CardHeader.tsx": 2,
+        "ui/src/components/molecules/ConfirmDialog.tsx": 2,
+        "ui/src/components/molecules/Disclosure.tsx": 2,
+        "ui/src/components/molecules/EmptyState.tsx": 2,
+        "ui/src/components/molecules/ErrorNote.tsx": 2,
+        "ui/src/components/molecules/Field.tsx": 2,
+        "ui/src/components/molecules/Modal.tsx": 2,
+        "ui/src/components/molecules/PageHeader.tsx": 2,
+        "ui/src/components/molecules/PageLayout.tsx": 2,
+        "ui/src/components/molecules/Tile.tsx": 1,
+        "ui/src/components/provider-brands.ts": 2,
+        "ui/src/components/section-tabs.ts": 3,
+        "ui/src/components/toast.tsx": 3,
+        "ui/src/components/ui.tsx": 1,
+        "ui/src/components/use-dialog-focus.ts": 3,
+        "ui/src/lib/api.ts": 1,
+        "ui/src/lib/auth.ts": 2,
+        "ui/src/lib/cx.ts": 2,
+        "ui/src/lib/format.ts": 2,
+        "ui/src/lib/free-mode-document.ts": 4,
+        "ui/src/lib/free-mode-model.ts": 3,
+        "ui/src/lib/free-mode.ts": 2,
+        "ui/src/lib/http.ts": 2,
+        "ui/src/lib/provider-labels.ts": 4,
+        "ui/src/lib/queries.ts": 1,
+        "ui/src/lib/use-page-visible.ts": 1,
+        "ui/src/pages/settings/resources-model.ts": 1
+      },
+      "docs": [],
+      "endpoints": [],
+      "hooks": {
+        "usePageVisible": [
+          "ui/src/pages/settings/resources.tsx"
+        ],
+        "useSystemResources": [
+          "ui/src/pages/settings/resources.tsx"
+        ]
+      },
+      "nav": "Resources",
+      "page": "ui/src/pages/settings/resources.tsx",
+      "route": "settings/resources",
+      "screenshots": [],
+      "shared": [
+        "ui/src/components/atoms/Badge.tsx",
+        "ui/src/components/atoms/Button.tsx",
+        "ui/src/components/atoms/Checkbox.tsx",
+        "ui/src/components/atoms/CopyButton.tsx",
+        "ui/src/components/atoms/CopyChip.tsx",
+        "ui/src/components/atoms/CopyIconButton.tsx",
+        "ui/src/components/atoms/Divider.tsx",
+        "ui/src/components/atoms/Dot.tsx",
+        "ui/src/components/atoms/FilterChip.tsx",
+        "ui/src/components/atoms/Grid.tsx",
+        "ui/src/components/atoms/Heading.tsx",
+        "ui/src/components/atoms/IconButton.tsx",
+        "ui/src/components/atoms/Inline.tsx",
+        "ui/src/components/atoms/Input.tsx",
+        "ui/src/components/atoms/Meter.tsx",
+        "ui/src/components/atoms/SearchField.tsx",
+        "ui/src/components/atoms/SectionLabel.tsx",
+        "ui/src/components/atoms/Segmented.tsx",
+        "ui/src/components/atoms/Select.tsx",
+        "ui/src/components/atoms/Stack.tsx",
+        "ui/src/components/atoms/StatusPill.tsx",
+        "ui/src/components/atoms/TabStrip.tsx",
+        "ui/src/components/atoms/Text.tsx",
+        "ui/src/components/atoms/Textarea.tsx",
+        "ui/src/components/atoms/Toggle.tsx",
+        "ui/src/components/atoms/layout.ts",
+        "ui/src/components/atoms/typography.ts",
+        "ui/src/components/atoms/useCopy.ts",
+        "ui/src/components/charts.tsx",
+        "ui/src/components/molecules/AlertBanner.tsx",
+        "ui/src/components/molecules/Card.tsx",
+        "ui/src/components/molecules/CardFooter.tsx",
+        "ui/src/components/molecules/CardHeader.tsx",
+        "ui/src/components/molecules/ConfirmDialog.tsx",
+        "ui/src/components/molecules/Disclosure.tsx",
+        "ui/src/components/molecules/EmptyState.tsx",
+        "ui/src/components/molecules/ErrorNote.tsx",
+        "ui/src/components/molecules/Field.tsx",
+        "ui/src/components/molecules/Modal.tsx",
+        "ui/src/components/molecules/PageHeader.tsx",
+        "ui/src/components/molecules/PageLayout.tsx",
+        "ui/src/components/molecules/Tile.tsx",
+        "ui/src/components/provider-brands.ts",
+        "ui/src/components/section-tabs.ts",
+        "ui/src/components/toast.tsx",
+        "ui/src/components/ui.tsx",
+        "ui/src/components/use-dialog-focus.ts",
+        "ui/src/lib/api.ts",
+        "ui/src/lib/auth.ts",
+        "ui/src/lib/cx.ts",
+        "ui/src/lib/format.ts",
+        "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
+        "ui/src/lib/free-mode.ts",
+        "ui/src/lib/http.ts",
+        "ui/src/lib/provider-labels.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/lib/use-page-visible.ts",
+        "ui/src/pages/settings/resources-model.ts"
+      ],
+      "tests": [
+        "ui/src/pages/settings/resources-model.test.ts",
+        "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/operations.spec.ts",
+        "ui/tests/navigation.test.ts"
+      ]
+    },
     "settings/runtime": {
       "components": {
         "ui/src/components/atoms/Badge.tsx": 2,
@@ -6654,12 +6867,16 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/settings/capture-retention.ts": 1,
+        "ui/src/pages/settings/cleanup-status.ts": 1,
         "ui/src/pages/settings/gateway-settings.ts": 1,
         "ui/src/pages/settings/save-bar.tsx": 1
       },
       "docs": [
         "docs/API.md",
-        "docs/COMPRESSION.md"
+        "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "endpoints": [
         "/api/settings",
@@ -6736,19 +6953,22 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
+        "ui/src/pages/settings/capture-retention.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/gateway-settings.ts",
         "ui/src/pages/settings/save-bar.tsx"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/guardrails.rs",
         "crates/rrouter-gateway/tests/integration/auth/keys.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
-        "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
+        "crates/rrouter-gateway/tests/integration/ops/retention.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -6823,7 +7043,8 @@
       },
       "docs": [
         "docs/API.md",
-        "docs/COMPRESSION.md"
+        "docs/COMPRESSION.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "endpoints": [
         "/api/settings"
@@ -6902,13 +7123,14 @@
         "ui/src/pages/settings/save-bar.tsx"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/guardrails.rs",
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/compression.rs",
         "crates/rrouter-gateway/tests/integration/context/context_waste.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
-        "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
         "crates/rrouter-gateway/tests/integration/ops/replay.rs",
+        "crates/rrouter-gateway/tests/integration/ops/retention.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -7141,6 +7363,7 @@
         "docs/SECURITY.md",
         "docs/deploy/docker.md",
         "docs/deploy/helm.md",
+        "docs/deploy/kubernetes.md",
         "docs/deploy/systemd.md",
         "docs/redesign/DESIGN.md"
       ],
@@ -7255,6 +7478,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_breadth.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
@@ -7533,6 +7757,7 @@
         "ui/src/lib/queries.ts"
       ],
       "tests": [
+        "ui/src/pages/providers/providers.test.ts",
         "ui/tests/browser/recovery.spec.ts",
         "ui/tests/http.test.ts"
       ]
@@ -7823,6 +8048,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/oauth_flow.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
@@ -8322,6 +8548,7 @@
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "scripts/model_presets_smoke.py",
@@ -8409,6 +8636,7 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/model-ref.ts": 2,
+        "ui/src/lib/payload-model.ts": 4,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 3,
@@ -8448,6 +8676,7 @@
         "docs/decisions/0100-request-anatomy.md",
         "docs/decisions/0102-context-analytics-without-capture.md",
         "docs/decisions/0103-context-doctor.md",
+        "docs/deploy/systemd.md",
         "docs/redesign/DESIGN.md"
       ],
       "endpoints": [
@@ -8585,6 +8814,7 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/media.ts",
         "ui/src/lib/model-ref.ts",
+        "ui/src/lib/payload-model.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
@@ -8643,6 +8873,9 @@
         "scripts/test-surface-map.sh",
         "ui/src/pages/free-mode/egress.test.ts",
         "ui/src/pages/providers/providers.test.ts",
+        "ui/src/pages/settings/capture-retention.test.ts",
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/resources-model.test.ts",
         "ui/tests/anatomy-model.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/onboarding.spec.ts",
@@ -8667,16 +8900,28 @@
   },
   "settings": {
     "attempts_retention_days": {
-      "docs": [],
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
+      ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
     "audit_retention_days": {
-      "docs": [],
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
+      ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
@@ -8711,7 +8956,11 @@
       ]
     },
     "capture_retention_days": {
-      "docs": [],
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
+      ],
       "handler": [],
       "ui": [
         "ui/src/pages/settings/runtime.tsx"
@@ -8781,6 +9030,8 @@
       ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
@@ -8790,6 +9041,8 @@
       ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
@@ -8809,30 +9062,44 @@
       ]
     },
     "system_log_retention_days": {
-      "docs": [],
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
+      ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     },
     "system_logs": {
       "docs": [
-        "docs/DEPLOY.md",
-        "docs/decisions/0107-gateway-module-layers.md"
+        "docs/API.md",
+        "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "handler": [
         "crates/rrouter-gateway/src/routes/operations/settings.rs"
       ],
-      "ui": []
+      "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
+        "ui/src/pages/settings/runtime.tsx"
+      ]
     },
     "usage_retention_days": {
       "docs": [
+        "docs/API.md",
         "docs/COMPRESSION.md",
         "docs/CONFIG.md",
-        "docs/OBSERVABILITY.md"
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0114-cleanup-runs.md"
       ],
       "handler": [],
       "ui": [
+        "ui/src/pages/settings/cleanup-status.test.ts",
+        "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
     }
@@ -8847,6 +9114,7 @@
     "crates/rrouter-gateway/tests/config_snapshot.rs",
     "crates/rrouter-gateway/tests/egress_deploy.rs",
     "crates/rrouter-gateway/tests/google_cca.rs",
+    "crates/rrouter-gateway/tests/guardrails.rs",
     "crates/rrouter-gateway/tests/ha_postgres_redis.rs",
     "crates/rrouter-gateway/tests/integration/auth/auth_cache.rs",
     "crates/rrouter-gateway/tests/integration/auth/keys.rs",
@@ -8864,7 +9132,6 @@
     "crates/rrouter-gateway/tests/integration/egress/egress_proxy.rs",
     "crates/rrouter-gateway/tests/integration/egress/mod.rs",
     "crates/rrouter-gateway/tests/integration/evals/mod.rs",
-    "crates/rrouter-gateway/tests/integration/guardrails/mod.rs",
     "crates/rrouter-gateway/tests/integration/models/combos.rs",
     "crates/rrouter-gateway/tests/integration/models/connections.rs",
     "crates/rrouter-gateway/tests/integration/models/custom_rows.rs",
@@ -8883,6 +9150,8 @@
     "crates/rrouter-gateway/tests/integration/ops/probes.rs",
     "crates/rrouter-gateway/tests/integration/ops/quota_history.rs",
     "crates/rrouter-gateway/tests/integration/ops/replay.rs",
+    "crates/rrouter-gateway/tests/integration/ops/resources.rs",
+    "crates/rrouter-gateway/tests/integration/ops/retention.rs",
     "crates/rrouter-gateway/tests/integration/ops/updates.rs",
     "crates/rrouter-gateway/tests/integration/providers/files_batches.rs",
     "crates/rrouter-gateway/tests/integration/providers/free_mode.rs",
@@ -8930,6 +9199,7 @@
     "crates/rrouter-store/tests/integration/pg_params.rs",
     "crates/rrouter-store/tests/integration/presets.rs",
     "crates/rrouter-store/tests/integration/read_pool.rs",
+    "crates/rrouter-store/tests/integration/storage_stats.rs",
     "crates/rrouter-store/tests/integration/store/api_keys.rs",
     "crates/rrouter-store/tests/integration/store/cache.rs",
     "crates/rrouter-store/tests/integration/store/catalog.rs",
@@ -8959,9 +9229,14 @@
     "scripts/test-release-tools.sh",
     "scripts/test-surface-map.sh",
     "ui/src/components/provider-icon.test.ts",
+    "ui/src/pages/combos/combo-name.test.ts",
+    "ui/src/pages/combos/editor.test.ts",
     "ui/src/pages/free-mode/egress.test.ts",
     "ui/src/pages/models/models.test.ts",
     "ui/src/pages/providers/providers.test.ts",
+    "ui/src/pages/settings/capture-retention.test.ts",
+    "ui/src/pages/settings/cleanup-status.test.ts",
+    "ui/src/pages/settings/resources-model.test.ts",
     "ui/tests/anatomy-model.test.ts",
     "ui/tests/appearance.test.ts",
     "ui/tests/audit.test.ts",
@@ -9032,6 +9307,7 @@
     "/api/quota-pings",
     "/api/quota-pings/*",
     "/api/route/explain",
+    "/api/system/resources",
     "/api/ui/panels",
     "/api/update",
     "/api/usage/*/replay",
@@ -9051,6 +9327,7 @@
     "register reaches no /api hook (read fine, or the page is static)",
     "settings/appearance reaches no /api hook (read fine, or the page is static)",
     "settings/profile reaches no /api hook (read fine, or the page is static)",
+    "settings/resources reaches no /api hook (read fine, or the page is static)",
     "settings/sessions reaches no /api hook (read fine, or the page is static)",
     "setup/admin reaches no /api hook (read fine, or the page is static)",
     "sign-in reaches no /api hook (read fine, or the page is static)",

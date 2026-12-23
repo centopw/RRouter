@@ -262,6 +262,7 @@ pub struct AppState {
     pub rtk_watermarks: CompressionState,
     pub config: ConfigSnapshot,
     pub started: Instant,
+    pub resources: Arc<crate::resources::Resources>,
     pub oauth: rrouter_auth::OAuthFlows,
     pub counters: KeyCounters,
     pub envelope_drops: EnvelopeDrops,
@@ -269,8 +270,8 @@ pub struct AppState {
     pub provider_icons: crate::provider_icon::ProviderIcons,
     pub concurrency: RwLock<Option<Arc<tokio::sync::Semaphore>>>,
     pub auth: crate::auth::Auth,
-}
     pub retention: crate::maintenance::RetentionGate,
+}
 
 pub struct SlotGuard {
     _local: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -329,6 +330,7 @@ impl AppState {
             rtk_watermarks: CompressionState::default(),
             config,
             started: Instant::now(),
+            resources: Arc::new(crate::resources::Resources::new()),
             oauth: rrouter_auth::OAuthFlows::new(),
             counters: KeyCounters::default(),
             envelope_drops: EnvelopeDrops::default(),
@@ -337,9 +339,9 @@ impl AppState {
             concurrency: RwLock::new(concurrency_for(loaded.max_concurrency)),
             auth,
             http,
+            retention: crate::maintenance::RetentionGate::default(),
         }
     }
-            retention: crate::maintenance::RetentionGate::default(),
 
     pub fn http_for(&self, creds: &Credentials) -> Result<reqwest::Client> {
         if !creds.has_proxy() {

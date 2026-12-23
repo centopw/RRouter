@@ -4,5 +4,6 @@ mod otel;
 mod probes;
 mod quota_history;
 mod replay;
+mod resources;
 mod retention;
 mod updates;

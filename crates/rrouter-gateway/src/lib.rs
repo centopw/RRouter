@@ -29,6 +29,7 @@ pub mod quota_ping;
 pub mod quota_ping_plan;
 pub mod redaction;
 pub mod redis_coord;
+pub mod resources;
 pub mod routes;
 pub mod semantic;
 pub mod settings;
@@ -80,15 +81,16 @@ pub fn auth_header(headers: &HeaderMap) -> Option<String> {
         .filter(|v| !v.is_empty())
 }
 
-pub fn app(state: Arc<AppState>) -> Router {
 pub const DOCS_BASE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs");
 
+pub fn app(state: Arc<AppState>) -> Router {
     spawn_model_sync(&state);
     spawn_free_catalog_sync(&state);
     spawn_provider_usage(&state);
     spawn_quota_ping(&state);
     spawn_doctor(&state);
     state.spawn_egress_health(std::time::Duration::from_secs(5));
+    spawn_resources(&state);
     updates::spawn_daily(&state);
     routes::playground::evals::sweep_orphan_runs(&state);
     routes::operations::probes::sweep_orphan_runs(&state);
@@ -196,6 +198,25 @@ fn spawn_free_catalog_sync(state: &Arc<AppState>) {
         return;
     }
     START.call_once(|| free_mode::spawn_catalog_sync(Arc::clone(state)));
+}
+
+fn spawn_resources(state: &Arc<AppState>) {
+    static START: std::sync::Once = std::sync::Once::new();
+    if tokio::runtime::Handle::try_current().is_err() {
+        return;
+    }
+    START.call_once(|| {
+        let resources = Arc::clone(&state.resources);
+        tokio::spawn(async move {
+            loop {
+                resources.refresh().await;
+                tokio::time::sleep(std::time::Duration::from_secs(
+                    crate::resources::INTERVAL_SECS,
+                ))
+                .await;
+            }
+        });
+    });
 }
 
 fn spawn_provider_usage(state: &Arc<AppState>) {
