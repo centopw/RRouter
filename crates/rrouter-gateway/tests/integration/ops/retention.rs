@@ -328,9 +328,13 @@ async fn a_run_in_progress_refuses_a_second_one() {
     )
     .await;
     assert_eq!(code, StatusCode::CONFLICT, "{body}");
-    assert!(body["error"]
-        .as_str()
-        .is_some_and(|e| e.contains("already in progress")));
+    assert_eq!(body["error"]["code"], json!("retention_running"), "{body}");
+    assert!(
+        body["error"]["message"]
+            .as_str()
+            .is_some_and(|e| e.contains("already in progress")),
+        "{body}"
+    );
     drop(held);
     assert_eq!(status(&gateway).await["active"], json!(false));
     assert_eq!(

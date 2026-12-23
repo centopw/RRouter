@@ -311,7 +311,7 @@ the runs it made can be read back.
 | Query | Answers |
 | --- | --- |
 | `GET /api/settings/retention` | admin only: the five limits in force with the source of each, whether a run is in progress, when the next automatic run is due, and the recorded runs, newest first |
-| `POST /api/settings/retention/sweep` | admin only: run one sweep now and answer its counts; `409` while a run already holds the slot |
+| `POST /api/settings/retention/sweep` | admin only: run one sweep now and answer its counts; `409` while a run already holds the slot, `503` while the gateway shuts down, each with an `error.code` naming the reason |
 
 ```json
 {
@@ -364,10 +364,14 @@ unix seconds, or `null` while a run is in progress.
 `POST /api/settings/retention/sweep` answers the counts a run records — `usage`, `compression`,
 `context`, `doctor`, `attempts`, `captures`, `capture_orphans`, `audit`, `system_logs`, `cache`
 and `sessions` — next to `errors`, the same per-step map a recorded run carries, and is
-audited as `retention_swept`. It answers `409` with `a retention run is already in progress`
-while a run holds the slot in this process, `409` with `another instance holds the retention
-lease and is running the sweep` while another replica runs one (that lease needs Redis, the only
-cross-replica exclusion there is), and `503` with `the gateway is shutting down`.
+audited as `retention_swept`. Refusals carry the admin error object — `error.message`,
+`error.type` and `error.code` — whose code names the reason the run did not start:
+`409` with code `retention_running` and the message `a retention run is already in progress;
+wait for it to finish, its result appears under Settings > Runtime` while a run holds the slot
+in this process; `409` with code `retention_running_elsewhere` and the message `another
+instance is running the cleanup, wait for it` while another replica runs one (that lease needs
+Redis, the only cross-replica exclusion there is); and `503` with code `shutting_down` and the
+message `the gateway is shutting down, try again once it is back`.
 
 ### Compression stats
 

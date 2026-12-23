@@ -69,6 +69,16 @@ pub(super) async fn retention_status(State(state): State<Arc<AppState>>) -> Resp
     }
 }
 
+fn sweep_error(status: StatusCode, code: &'static str, message: &str) -> Response {
+    (
+        status,
+        axum::Json(json!({
+            "error": crate::error::error_object_with(status.as_u16(), message, Some(code)),
+        })),
+    )
+        .into_response()
+}
+
 pub(super) async fn sweep_now(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -78,25 +88,25 @@ pub(super) async fn sweep_now(
         match run_sweep(&state).await {
             Ok(report) => report,
             Err(StartError::Busy) => {
-                return (
+                return sweep_error(
                     StatusCode::CONFLICT,
-                    axum::Json(json!({"error": "a retention run is already in progress"})),
+                    "retention_running",
+                    "a retention run is already in progress; wait for it to finish, its result appears under Settings > Runtime",
                 )
-                    .into_response()
             }
-            Err(StartError::NotLeader) => return (
-                StatusCode::CONFLICT,
-                axum::Json(json!({
-                    "error": "another instance holds the retention lease and is running the sweep"
-                })),
-            )
-                .into_response(),
-            Err(StartError::Stopping) => {
-                return (
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    axum::Json(json!({"error": "the gateway is shutting down"})),
+            Err(StartError::NotLeader) => {
+                return sweep_error(
+                    StatusCode::CONFLICT,
+                    "retention_running_elsewhere",
+                    "another instance is running the cleanup, wait for it",
                 )
-                    .into_response()
+            }
+            Err(StartError::Stopping) => {
+                return sweep_error(
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "shutting_down",
+                    "the gateway is shutting down, try again once it is back",
+                )
             }
         };
     let actor = crate::routes::access::auth::actor(&state, &headers).await;
