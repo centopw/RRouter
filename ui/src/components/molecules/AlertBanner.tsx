@@ -75,7 +75,7 @@ export function AlertBanner({
             <Dot tone={styles.dot} />
             {title}
           </div>
-          <div className="mt-1 text-body text-muted">{children}</div>
+          <div className="mt-1 text-body text-muted [overflow-wrap:anywhere]">{children}</div>
         </div>
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
         {onDismiss ? (
