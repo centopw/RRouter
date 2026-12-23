@@ -378,8 +378,11 @@ impl DeployRequest {
         let raw = self.provider.as_deref().ok_or_else(|| {
             DeployError::Config("deploy needs provider: cloudflare|vercel|netlify".into())
         })?;
-        RelayPlatform::parse(raw)
-            .ok_or_else(|| DeployError::Config(format!("unknown deploy provider {raw:?}")))
+        RelayPlatform::parse(raw).ok_or_else(|| {
+            DeployError::Config(format!(
+                "unknown deploy provider {raw:?}: cloudflare|vercel|netlify"
+            ))
+        })
     }
 
     fn resolve_token(&self) -> Result<Secret, DeployError> {

@@ -45,7 +45,9 @@ pub(crate) async fn resolve_target(
 ) -> Result<Option<Target>, Error> {
     if let Some(provider) = requested {
         if rrouter_auth::registry::get(provider).is_none() {
-            return Err(Error::BadRequest(format!("unknown provider {provider}")));
+            return Err(Error::BadRequest(format!(
+                "unknown provider {provider}; use the owned_by value of a model in GET /v1/models (not \"rrouter\", which marks combos and aliases)"
+            )));
         }
     }
     let connections = state
@@ -235,7 +237,9 @@ pub(crate) fn resource_id<'a>(kind: &str, raw: &'a str) -> Result<&'a str, Error
     if valid {
         Ok(raw)
     } else {
-        Err(Error::BadRequest(format!("invalid {kind} id")))
+        Err(Error::BadRequest(format!(
+            "invalid {kind} id: use 1 to 128 characters from letters, digits, - _ . : (not . or ..)"
+        )))
     }
 }
 

@@ -50,6 +50,12 @@ fn stderr(output: &Output) -> String {
     String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
+fn seed_database(data: &Path) {
+    let store =
+        rrouter_store::Store::open(&data.join("rrouter.db"), None).expect("seed a database");
+    drop(store);
+}
+
 #[test]
 fn an_unknown_argument_is_refused_instead_of_starting_the_server() {
     let data = TempDir::new("unknown-arg");
@@ -75,6 +81,33 @@ fn a_flag_without_its_value_is_refused() {
         stderr(&output).contains("\"--port\""),
         "{}",
         stderr(&output)
+    );
+}
+
+#[test]
+fn a_server_flag_names_the_environment_variable_to_use_instead() {
+    for (flag, expected) in [
+        ("--port", "RROUTER_PORT=8080 rrouter"),
+        ("--port=8080", "RROUTER_PORT=8080 rrouter"),
+        (
+            "--data-dir=/srv/rrouter",
+            "RROUTER_DATA_DIR=/var/lib/rrouter rrouter",
+        ),
+    ] {
+        let output = run(&[flag], &[]);
+        assert_eq!(code(&output), 2, "{flag}: {}", stderr(&output));
+        let message = stderr(&output);
+        assert!(message.contains("unknown argument"), "{flag}: {message}");
+        assert!(
+            message.contains("settings are environment variables"),
+            "{flag}: {message}"
+        );
+        assert!(message.contains(expected), "{flag}: {message}");
+    }
+    let plain = stderr(&run(&["bogus"], &[]));
+    assert!(
+        !plain.contains("settings are environment variables"),
+        "{plain}"
     );
 }
 
@@ -194,6 +227,7 @@ fn admin_help_prints_the_command_list() {
 #[test]
 fn reset_password_for_an_unknown_email_names_the_next_step() {
     let data = TempDir::new("reset-unknown");
+    seed_database(data.path());
     let output = run(
         &["admin", "reset-password", "nobody@example.test"],
         &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
@@ -241,6 +275,7 @@ fn a_postgres_open_failure_names_the_database_and_never_the_password() {
 #[test]
 fn free_mode_import_for_a_missing_file_names_the_argument() {
     let data = TempDir::new("free-mode-missing");
+    seed_database(data.path());
     let missing = data.path().join("nope.json");
     let output = run(
         &["admin", "free-mode", "import", missing.to_str().unwrap()],
@@ -320,6 +355,39 @@ fn a_misspelled_variable_warns_but_check_config_still_passes() {
 }
 
 #[test]
+fn a_remote_host_without_admin_settings_stops_before_the_setup_code() {
+    let data = TempDir::new("remote-host");
+    let folder = data.path().join("data");
+    let output = run(
+        &[],
+        &[
+            ("RROUTER_HOST", "0.0.0.0"),
+            ("RROUTER_DATA_DIR", folder.to_str().unwrap()),
+        ],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = format!("{}{}", stdout(&output), stderr(&output));
+    assert!(message.contains("is not loopback"), "{message}");
+    assert!(message.contains("RROUTER_ALLOW_REMOTE_ADMIN"), "{message}");
+    assert!(!message.contains("Setup code"), "{message}");
+    assert!(
+        !folder.exists(),
+        "the data directory was created at {}",
+        folder.display()
+    );
+}
+
+#[test]
+fn check_config_reports_a_remote_host_without_admin_settings() {
+    let output = run(&["--check-config"], &[("RROUTER_HOST", "0.0.0.0")]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("is not loopback"), "{message}");
+    assert!(message.contains("RROUTER_ALLOW_REMOTE_ADMIN"), "{message}");
+    assert!(message.contains("RROUTER_ADMIN_TOKEN"), "{message}");
+}
+
+#[test]
 fn startup_warns_about_a_misspelled_variable() {
     let data = TempDir::new("typo-startup");
     let blocker = data.path().join("not-a-directory");
@@ -356,6 +424,177 @@ fn an_unusable_data_directory_names_the_path_and_the_variable() {
 }
 
 #[test]
+fn admin_commands_refuse_to_create_a_database_in_a_missing_data_directory() {
+    let parent = TempDir::new("no-db-missing");
+    let data = parent.path().join("none");
+    let backup = parent.path().join("backup.db");
+    let document = parent.path().join("free-mode.json");
+    std::fs::write(&document, "{}").expect("write a free-mode document");
+    let cases: [&[&str]; 5] = [
+        &["admin", "show-setup-code"],
+        &["admin", "reset-password", "nobody@example.test"],
+        &["admin", "backup", backup.to_str().unwrap()],
+        &["admin", "free-mode", "show"],
+        &["admin", "free-mode", "import", document.to_str().unwrap()],
+    ];
+    for args in cases {
+        let output = run(args, &[("RROUTER_DATA_DIR", data.to_str().unwrap())]);
+        assert_eq!(code(&output), 1, "{args:?}: {}", stderr(&output));
+        let message = stderr(&output);
+        let db = data.join("rrouter.db");
+        assert!(
+            message.contains(db.to_str().unwrap()),
+            "the database path must be named: {args:?}: {message}"
+        );
+        assert!(message.contains("RROUTER_DATA_DIR"), "{args:?}: {message}");
+        assert!(
+            message.contains("start `rrouter` first"),
+            "the next step must be named: {args:?}: {message}"
+        );
+        assert!(!data.exists(), "{args:?} created the data directory");
+        assert!(!backup.exists(), "{args:?} wrote a backup");
+    }
+}
+
+#[test]
+fn a_relative_data_directory_is_named_by_its_full_path() {
+    let data = TempDir::new("relative-data-dir");
+    let output = Command::new(env!("CARGO_BIN_EXE_rrouter"))
+        .env_clear()
+        .args(["admin", "show-setup-code"])
+        .current_dir(data.path())
+        .env("RROUTER_DATA_DIR", "./none")
+        .output()
+        .expect("run rrouter");
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let full = data.path().join("none").join("rrouter.db");
+    assert!(
+        stderr(&output).contains(full.to_str().unwrap()),
+        "{}",
+        stderr(&output)
+    );
+    assert!(
+        !data.path().join("none").exists(),
+        "the command created the data directory"
+    );
+}
+
+#[test]
+fn admin_commands_leave_an_empty_data_directory_empty() {
+    let data = TempDir::new("no-db-empty");
+    let output = run(
+        &["admin", "show-setup-code"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let created: Vec<_> = std::fs::read_dir(data.path())
+        .expect("read the data directory")
+        .map(|entry| entry.expect("entry").file_name())
+        .collect();
+    assert!(created.is_empty(), "the command created {created:?}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_unreadable_data_directory_is_not_reported_as_missing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let data = TempDir::new("unreadable-data-dir");
+    seed_database(data.path());
+    let restore = || {
+        std::fs::set_permissions(data.path(), std::fs::Permissions::from_mode(0o755))
+            .expect("restore the data directory mode");
+    };
+    std::fs::set_permissions(data.path(), std::fs::Permissions::from_mode(0o000))
+        .expect("make the data directory unreadable");
+    if std::fs::read_dir(data.path()).is_ok() {
+        restore();
+        return;
+    }
+    let output = run(
+        &["admin", "show-setup-code"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    restore();
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    let db = data.path().join("rrouter.db");
+    assert!(
+        !message.contains("no rrouter database"),
+        "an unreadable folder holds the database, it must not be called missing: {message}"
+    );
+    assert!(message.contains(db.to_str().unwrap()), "{message}");
+    assert!(
+        message.contains("RROUTER_DATA_DIR"),
+        "the open error must name the folder variable: {message}"
+    );
+}
+
+#[test]
+fn an_existing_database_lets_the_admin_commands_run() {
+    let data = TempDir::new("existing-db");
+    seed_database(data.path());
+    let envs = [("RROUTER_DATA_DIR", data.path().to_str().unwrap())];
+
+    let setup = run(&["admin", "show-setup-code"], &envs);
+    assert_eq!(code(&setup), 0, "{}", stderr(&setup));
+    assert!(!stdout(&setup).trim().is_empty(), "a setup code must print");
+
+    let backup = data.path().join("backup.db");
+    let written = run(&["admin", "backup", backup.to_str().unwrap()], &envs);
+    assert_eq!(code(&written), 0, "{}", stderr(&written));
+    assert!(backup.exists(), "{}", stderr(&written));
+
+    let show = run(&["admin", "free-mode", "show"], &envs);
+    assert_eq!(code(&show), 0, "{}", stderr(&show));
+    assert!(
+        stdout(&show).contains("nothing imported"),
+        "{}",
+        stdout(&show)
+    );
+}
+
+#[test]
+fn postgres_problems_name_the_next_action() {
+    let data = TempDir::new("postgres-messages");
+    let dir = data.path().to_str().unwrap();
+    let explicit = run(
+        &["--check-config"],
+        &[
+            ("RROUTER_DATA_DIR", dir),
+            ("RROUTER_STORE_BACKEND", "postgres"),
+        ],
+    );
+    assert_eq!(code(&explicit), 1, "{}", stderr(&explicit));
+    let message = stderr(&explicit);
+    assert!(
+        message.contains("postgres://user:password@host:5432/dbname"),
+        "{message}"
+    );
+    assert!(message.contains("openssl rand -hex 32"), "{message}");
+    assert!(message.contains("RROUTER_MASTER_KEY"), "{message}");
+
+    let implied = run(
+        &["--check-config"],
+        &[
+            ("RROUTER_DATA_DIR", dir),
+            (
+                "RROUTER_DATABASE_URL",
+                "postgres://rrouter:secret@127.0.0.1:1/rrouter",
+            ),
+        ],
+    );
+    assert_eq!(code(&implied), 1, "{}", stderr(&implied));
+    let message = stderr(&implied);
+    assert!(message.contains("RROUTER_MASTER_KEY"), "{message}");
+    assert!(message.contains("openssl rand -hex 32"), "{message}");
+    assert!(
+        !message.contains("RROUTER_STORE_BACKEND"),
+        "the URL selected Postgres, so the text must not claim a backend was set: {message}"
+    );
+}
+
+#[test]
 fn a_taken_port_names_the_address_and_the_next_step() {
     let listener = TcpListener::bind("127.0.0.1:0").expect("bind a test port");
     let port = listener.local_addr().expect("local addr").port();
@@ -371,6 +610,14 @@ fn a_taken_port_names_the_address_and_the_next_step() {
     let message = stderr(&output);
     assert!(message.contains(&format!("127.0.0.1:{port}")), "{message}");
     assert!(message.contains("RROUTER_PORT"), "{message}");
+    assert!(
+        !stdout(&output).contains("Setup code") && !message.contains("Setup code"),
+        "a first start must not print a setup code it cannot honour: {message}"
+    );
+    assert!(
+        !data.path().join("setup-code.txt").exists(),
+        "a first start must not write a setup code it cannot honour"
+    );
     drop(listener);
 }
 

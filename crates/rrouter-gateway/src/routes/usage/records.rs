@@ -131,11 +131,37 @@ fn param<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
+fn whole_number(query: &[(String, String)], key: &str) -> Result<Option<i64>, Error> {
+    let Some(raw) = param(query, key).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    raw.trim()
+        .parse::<i64>()
+        .map(Some)
+        .map_err(|_| Error::BadRequest(format!("{key} must be a whole number: got {raw:?}")))
+}
+
+fn number_in(
+    query: &[(String, String)],
+    key: &str,
+    low: i64,
+    high: i64,
+) -> Result<Option<i64>, Error> {
+    let Some(raw) = param(query, key).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.trim().parse::<i64>() {
+        Ok(value) if (low..=high).contains(&value) => Ok(Some(value)),
+        _ => Err(Error::BadRequest(format!(
+            "{key} must be a whole number from {low} to {high}: got {raw:?}"
+        ))),
+    }
+}
+
 fn parse_filters(state: &AppState, query: &[(String, String)]) -> Result<Filters, Error> {
     let text = |key: &str| param(query, key).filter(|v| !v.is_empty());
-    let since = param(query, "hours")
-        .and_then(|v| v.parse::<i64>().ok())
-        .map(|hours| crate::now_unix() - hours.clamp(1, 24 * 365) * 3600);
+    let since =
+        number_in(query, "hours", 1, 24 * 365)?.map(|hours| crate::now_unix() - hours * 3600);
     let provider = text("provider").map(str::to_string);
     let key_id = match text("key_id") {
         None => None,
@@ -188,12 +214,19 @@ pub(super) async fn list(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
-    let limit = param(&query, "limit")
-        .and_then(|v| v.parse::<usize>().ok())
-        .unwrap_or(DEFAULT_LIMIT)
-        .clamp(1, MAX_LIMIT);
-    let before_ts = param(&query, "before").and_then(|v| v.parse::<i64>().ok());
-    let before_id = param(&query, "before_id").and_then(|v| v.parse::<i64>().ok());
+    let limit = match number_in(&query, "limit", 1, MAX_LIMIT as i64) {
+        Ok(Some(limit)) => limit as usize,
+        Ok(None) => DEFAULT_LIMIT,
+        Err(e) => return admin_error(&e),
+    };
+    let before_ts = match whole_number(&query, "before") {
+        Ok(value) => value,
+        Err(e) => return admin_error(&e),
+    };
+    let before_id = match whole_number(&query, "before_id") {
+        Ok(value) => value,
+        Err(e) => return admin_error(&e),
+    };
     let filters = match parse_filters(&state, &query) {
         Ok(filters) => filters,
         Err(e) => return admin_error(&e),
@@ -535,17 +568,23 @@ pub(super) async fn series(
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
     let param = |key: &str| query.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
-    let hours = param("hours")
-        .and_then(|v| v.parse::<i64>().ok())
-        .unwrap_or(24)
-        .clamp(1, 24 * 365);
-    let bucket_secs = match param("bucket").as_deref() {
+    let hours = match number_in(&query, "hours", 1, 24 * 365) {
+        Ok(Some(hours)) => hours,
+        Ok(None) => 24,
+        Err(e) => return admin_error(&e),
+    };
+    let bucket_secs = match param("bucket").as_deref().filter(|raw| !raw.is_empty()) {
         Some("hour") => 3600,
         Some("day") => 86_400,
         Some("minute") => 60,
         Some("5m") => 300,
-        _ if hours <= 48 => 3600,
-        _ => 86_400,
+        None if hours <= 48 => 3600,
+        None => 86_400,
+        Some(raw) => {
+            return admin_error(&Error::BadRequest(format!(
+                "bucket must be one of 5m, minute, hour or day: got {raw:?}"
+            )))
+        }
     };
     let since = crate::now_unix() - hours * 3600;
     let requested = match param("team_id").filter(|raw| !raw.is_empty()) {
@@ -638,11 +677,18 @@ pub(super) async fn summary(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
-    let since = query
-        .iter()
-        .find(|(k, _)| k == "hours")
-        .and_then(|(_, v)| v.parse::<i64>().ok())
-        .map(|hours| crate::now_unix() - hours.clamp(1, 24 * 365) * 3600);
+    let since = match number_in(&query, "hours", 1, 24 * 365) {
+        Ok(Some(hours)) => Some(crate::now_unix() - hours * 3600),
+        Ok(None) => None,
+        Err(e) => return admin_error(&e),
+    };
+    if let Some(raw) = param(&query, "group_by").filter(|raw| !raw.is_empty()) {
+        if raw != "connection" && UsageDimension::parse(raw).is_none() {
+            return admin_error(&Error::BadRequest(format!(
+                "group_by must be connection, session, end_user or tag: got {raw:?}"
+            )));
+        }
+    }
     let requested = match param(&query, "team_id").filter(|raw| !raw.is_empty()) {
         None => None,
         Some(raw) => match Uuid::parse_str(raw) {
@@ -661,10 +707,11 @@ pub(super) async fn summary(
             Ok(filters) => filters,
             Err(e) => return admin_error(&e),
         };
-        let limit = param(&query, "limit")
-            .and_then(|v| v.parse::<usize>().ok())
-            .unwrap_or(MAX_ATTRIBUTION_ROWS)
-            .clamp(1, MAX_ATTRIBUTION_ROWS);
+        let limit = match number_in(&query, "limit", 1, MAX_ATTRIBUTION_ROWS as i64) {
+            Ok(Some(limit)) => limit as usize,
+            Ok(None) => MAX_ATTRIBUTION_ROWS,
+            Err(e) => return admin_error(&e),
+        };
         let attribution = UsageAttributionQuery {
             since: filters.since,
             until: None,
@@ -797,14 +844,10 @@ pub(super) async fn context_waste(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
-    let hours = match param(&query, "hours").filter(|raw| !raw.is_empty()) {
-        None => CONTEXT_DEFAULT_HOURS,
-        Some(raw) => match raw.parse::<i64>() {
-            Ok(value) => value.clamp(1, CONTEXT_MAX_HOURS),
-            Err(_) => {
-                return admin_error(&Error::BadRequest("hours must be a number".into()));
-            }
-        },
+    let hours = match number_in(&query, "hours", 1, CONTEXT_MAX_HOURS) {
+        Ok(Some(hours)) => hours,
+        Ok(None) => CONTEXT_DEFAULT_HOURS,
+        Err(e) => return admin_error(&e),
     };
     let requested = match param(&query, "team_id").filter(|raw| !raw.is_empty()) {
         None => None,

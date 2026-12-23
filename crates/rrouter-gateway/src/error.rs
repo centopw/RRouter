@@ -8,7 +8,7 @@ pub fn error_kind(status: u16) -> (&'static str, &'static str) {
         400 => ("invalid_request_error", ""),
         401 => ("authentication_error", "invalid_api_key"),
         403 => ("permission_error", ""),
-        404 => ("not_found_error", "model_not_found"),
+        404 => ("not_found_error", ""),
         405 => ("invalid_request_error", ""),
         429 => ("rate_limit_error", "rate_limit_exceeded"),
         529 => ("overloaded_error", "proportional_overload"),
@@ -44,8 +44,11 @@ pub async fn method_not_allowed(req: axum::extract::Request) -> Response {
         .map_or_else(|| req.uri(), |original| &original.0)
         .path()
         .to_string();
-    let method = req.method().clone();
-    let inbound = Dialect::from_path(&path).unwrap_or(Dialect::OpenAiChat);
+    method_not_allowed_body(req.method(), &path)
+}
+
+pub fn method_not_allowed_body(method: &axum::http::Method, path: &str) -> Response {
+    let inbound = Dialect::from_path(path).unwrap_or(Dialect::OpenAiChat);
     let message = format!(
         "HTTP method {method} is not allowed on {path}; the Allow header lists the methods it accepts"
     );
@@ -85,6 +88,9 @@ fn error_code(err: &Error, message: &str) -> Option<&'static str> {
     }
     if err.status() == 400 && message.contains(rrouter_router::CONTEXT_LENGTH_EXCEEDED) {
         return Some(rrouter_router::CONTEXT_LENGTH_EXCEEDED);
+    }
+    if err.status() == 404 {
+        return Some("model_not_found");
     }
     None
 }
@@ -192,7 +198,7 @@ mod tests {
     #[test]
     fn status_maps_kind_and_code() {
         assert_eq!(error_kind(401), ("authentication_error", "invalid_api_key"));
-        assert_eq!(error_kind(404), ("not_found_error", "model_not_found"));
+        assert_eq!(error_kind(404), ("not_found_error", ""));
         assert_eq!(error_kind(429), ("rate_limit_error", "rate_limit_exceeded"));
         assert_eq!(error_kind(503), ("api_error", ""));
         assert_eq!(

@@ -888,8 +888,10 @@ impl Config {
             .raw_set("database_url", "RROUTER_DATABASE_URL")
             .map(|raw| raw.owned())
             .filter(|v| !v.is_empty());
+        let backend_raw = source.raw("store_backend", "RROUTER_STORE_BACKEND");
+        let store_backend_named = backend_raw.is_some();
         let store_backend =
-            match source.raw("store_backend", "RROUTER_STORE_BACKEND") {
+            match backend_raw {
                 None => {
                     if database_url.as_deref().is_some_and(|u| {
                         u.starts_with("postgres://") || u.starts_with("postgresql://")
@@ -908,15 +910,21 @@ impl Config {
         if store_backend == rrouter_store::StoreBackendKind::Postgres {
             if database_url.is_none() {
                 problems.push(
-                    "RROUTER_DATABASE_URL is required when RROUTER_STORE_BACKEND=postgres"
+                    "RROUTER_DATABASE_URL is required when RROUTER_STORE_BACKEND=postgres; set \
+                     it to a URL shaped like postgres://user:password@host:5432/dbname"
                         .to_string(),
                 );
             }
             if master_key.is_none() {
-                problems.push(
-                    "RROUTER_MASTER_KEY is required when RROUTER_STORE_BACKEND=postgres so all replicas share one encryption key"
-                        .to_string(),
-                );
+                let why = if store_backend_named {
+                    "when RROUTER_STORE_BACKEND=postgres"
+                } else {
+                    "because the URL in RROUTER_DATABASE_URL selects Postgres"
+                };
+                problems.push(format!(
+                    "RROUTER_MASTER_KEY is required {why}: every replica must share one \
+                     encryption key; generate one with `openssl rand -hex 32` (64 hex characters)"
+                ));
             }
         }
         let db_max_connections = clamped_var(

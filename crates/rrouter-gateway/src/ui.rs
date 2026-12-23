@@ -2,7 +2,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
-use axum::http::header;
+use axum::http::{header, HeaderValue, Method};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
@@ -113,9 +113,16 @@ fn builtin_missing() -> Response {
 
 pub async fn asset(
     State(state): State<Arc<AppState>>,
+    method: Method,
     UrlPath(path): UrlPath<String>,
     uri: Uri,
 ) -> Response {
+    if matches!(path.split('/').next(), Some("api" | "v1")) {
+        return endpoint_not_found(&path);
+    }
+    if !matches!(method, Method::GET | Method::HEAD) {
+        return not_allowed(&method, uri.path());
+    }
     match path.as_str() {
         "app.js" | "assets/app.js" => {
             return asset_response("text/javascript; charset=utf-8", APP_JS, "no-cache")
@@ -127,17 +134,6 @@ pub async fn asset(
     }
     if let Some(rest) = path.strip_prefix("ext/") {
         return ext_file(&state, rest).await;
-    }
-    if matches!(path.split('/').next(), Some("api" | "v1")) {
-        return (
-            StatusCode::NOT_FOUND,
-            axum::Json(json!({ "error": crate::error::error_object_with(
-                404,
-                &format!("there is no endpoint at /{path}; docs/API.md lists the paths"),
-                Some("endpoint_not_found")
-            ) })),
-        )
-            .into_response();
     }
     if path.starts_with("assets/")
         || path
@@ -155,6 +151,29 @@ pub async fn asset(
         return axum::response::Redirect::temporary(&target).into_response();
     }
     index().await
+}
+
+fn endpoint_not_found(path: &str) -> Response {
+    (
+        StatusCode::NOT_FOUND,
+        axum::Json(json!({ "error": crate::error::error_object_with(
+            404,
+            &format!(
+                "there is no endpoint at /{path}; {docs}/API.md lists the paths",
+                docs = crate::DOCS_BASE_URL
+            ),
+            Some("endpoint_not_found")
+        ) })),
+    )
+        .into_response()
+}
+
+fn not_allowed(method: &Method, path: &str) -> Response {
+    let mut response = crate::error::method_not_allowed_body(method, path);
+    response
+        .headers_mut()
+        .insert(header::ALLOW, HeaderValue::from_static("GET, HEAD"));
+    response
 }
 
 fn asset_response(content_type: &str, body: &'static str, cache: &'static str) -> Response {

@@ -81,6 +81,8 @@ pub fn auth_header(headers: &HeaderMap) -> Option<String> {
 }
 
 pub fn app(state: Arc<AppState>) -> Router {
+pub const DOCS_BASE_URL: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "/blob/main/docs");
+
     spawn_model_sync(&state);
     spawn_free_catalog_sync(&state);
     spawn_provider_usage(&state);
@@ -160,7 +162,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(ops)
         .merge(routes::wire::public())
         .merge(routes::wire::ollama::router())
-        .route("/{*path}", get(ui::asset))
+        .route("/{*path}", axum::routing::any(ui::asset))
         .method_not_allowed_fallback(crate::error::method_not_allowed)
         .nest("/api", api)
         .with_state(Arc::clone(&state))

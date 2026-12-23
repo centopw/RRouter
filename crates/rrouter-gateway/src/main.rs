@@ -7,7 +7,7 @@ use rrouter_gateway::logging::{self, NonBlockingWriter};
 use rrouter_gateway::{
     app,
     config::{Config, Loaded, LogFormat, RoutingSettings},
-    AppState,
+    AppState, DOCS_BASE_URL,
 };
 use rrouter_store::{hash_password, random_token, Store};
 use tracing_subscriber::layer::SubscriberExt;
@@ -81,11 +81,13 @@ environment:
   RROUTER_DATA_DIR  data directory (default ./data)
   RROUTER_CONFIG    JSON config file merged under the environment
 
-docs: docs/CONFIG.md lists every setting; docs/DEPLOY.md covers Docker, Helm and
-systemd. `rrouter admin <command>` without the right arguments prints the
-command list above.
+docs: {docs}/CONFIG.md lists every setting;
+      {docs}/DEPLOY.md covers Docker,
+      Helm and systemd. `rrouter admin <command>` without the right arguments
+      prints the command list above.
 ",
-        version = env!("CARGO_PKG_VERSION")
+        version = env!("CARGO_PKG_VERSION"),
+        docs = DOCS_BASE_URL
     )
 }
 
@@ -107,6 +109,9 @@ fn main() -> ExitCode {
     }
     if let Some(unknown) = args.iter().find(|a| !FLAGS.contains(&a.as_str())) {
         eprintln!("rrouter: unknown argument {unknown:?}");
+        if let Some(example) = setting_flag_hint(unknown) {
+            eprintln!("rrouter: settings are environment variables: {example}");
+        }
         eprintln!(
             "rrouter: run `rrouter --help` for the flags, or `rrouter` with no arguments to start the server"
         );
@@ -160,6 +165,10 @@ fn check_config(loaded: &Loaded) -> ExitCode {
         Some(path) => println!("config file: {}", path.display()),
         None => println!("config file: none (RROUTER_CONFIG is unset)"),
     }
+    if let Some(problem) = remote_admin_problem(&loaded.config) {
+        eprintln!("rrouter: {problem}");
+        return ExitCode::FAILURE;
+    }
     println!("config ok: {env} from the environment, {file} from the file, {defaults} default");
     for name in rrouter_gateway::config::unknown_env_vars() {
         eprintln!("rrouter: warning: {}", unknown_env_message(&name));
@@ -167,9 +176,38 @@ fn check_config(loaded: &Loaded) -> ExitCode {
     ExitCode::SUCCESS
 }
 
+fn remote_admin_problem(config: &Config) -> Option<String> {
+    if !config.host.is_loopback() && !config.allow_remote_admin {
+        return Some(format!(
+            "RROUTER_HOST={} is not loopback but RROUTER_ALLOW_REMOTE_ADMIN is false; \
+             set RROUTER_ALLOW_REMOTE_ADMIN=true and RROUTER_ADMIN_TOKEN=<token> to serve \
+             the admin API remotely, or bind 127.0.0.1",
+            config.host
+        ));
+    }
+    if config.allow_remote_admin && config.admin_token.is_none() {
+        return Some(
+            "RROUTER_ALLOW_REMOTE_ADMIN=true requires RROUTER_ADMIN_TOKEN; remote admin is \
+             authenticated by the token, never by the peer address"
+                .to_string(),
+        );
+    }
+    None
+}
+
+fn setting_flag_hint(argument: &str) -> Option<&'static str> {
+    match argument.split('=').next().unwrap_or_default() {
+        "--port" => Some("RROUTER_PORT=8080 rrouter"),
+        "--host" => Some("RROUTER_HOST=0.0.0.0 rrouter"),
+        "--data-dir" => Some("RROUTER_DATA_DIR=/var/lib/rrouter rrouter"),
+        "--config" => Some("RROUTER_CONFIG=/etc/rrouter/config.json rrouter"),
+        _ => None,
+    }
+}
+
 fn unknown_env_message(name: &str) -> String {
     format!(
-        "{name} is not a setting rrouter knows; check the spelling against `rrouter --help` and docs/CONFIG.md"
+        "{name} is not a setting rrouter knows; check the spelling against `rrouter --help` and {DOCS_BASE_URL}/CONFIG.md"
     )
 }
 
@@ -304,6 +342,10 @@ fn admin(args: &[String]) -> ExitCode {
     };
     let config = loaded.config;
     let ha = loaded.ha;
+    if let Some(problem) = missing_database(&config, &ha) {
+        eprintln!("rrouter: {problem}");
+        return ExitCode::FAILURE;
+    }
     let runtime = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -387,6 +429,25 @@ fn admin(args: &[String]) -> ExitCode {
         AdminCommand::FreeModeImport(path) => free_mode_import(&runtime, &store, path),
         AdminCommand::FreeModeShow => free_mode_show(&runtime, &store),
     }
+}
+
+fn missing_database(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> Option<String> {
+    if ha.store_backend != rrouter_store::StoreBackendKind::Sqlite {
+        return None;
+    }
+    let path = config.db_path();
+    if !matches!(path.try_exists(), Ok(false)) {
+        return None;
+    }
+    let shown = std::path::absolute(&path).unwrap_or(path);
+    Some(format!(
+        "no rrouter database at {}; opening it here would create a new, empty database that is \
+         not the one your rrouter uses, so a setup code or a backup taken from it would be \
+         wrong. Run this command from the folder rrouter was started in, or set \
+         RROUTER_DATA_DIR to that instance's data directory; on a new install, start \
+         `rrouter` first and it creates the database",
+        shown.display()
+    ))
 }
 
 fn store_open_error(
@@ -530,7 +591,8 @@ fn free_mode_import(runtime: &tokio::runtime::Runtime, store: &Store, path: &str
             }
             eprintln!(
                 "rrouter: fix the problems above and re-run; the document format is in \
-                 docs/FREE_MODE.md"
+                 {docs}/FREE_MODE.md",
+                docs = DOCS_BASE_URL
             );
             return ExitCode::FAILURE;
         }
@@ -867,6 +929,9 @@ async fn serve(
     for name in rrouter_gateway::config::unknown_env_vars() {
         tracing::warn!(variable = %name, "{}", unknown_env_message(&name));
     }
+    if let Some(problem) = remote_admin_problem(&config) {
+        return Err(problem);
+    }
     std::fs::create_dir_all(&config.data_dir).map_err(|e| {
         format!(
             "cannot create the data directory {}: {e}; rrouter keeps its database and key \
@@ -876,6 +941,24 @@ async fn serve(
     })?;
     let store =
         open_store(&config, &ha).map_err(|e| store_open_error(&config, ha.store_backend, &e))?;
+    let address = config.socket_addr();
+    let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
+        let next = match e.kind() {
+            std::io::ErrorKind::AddrInUse => {
+                "another process is listening there; stop the other rrouter, or set \
+                 RROUTER_PORT to a free port"
+            }
+            std::io::ErrorKind::PermissionDenied => {
+                "binding that address needs a privileged user; run as root or pick a port \
+                 above 1023 with RROUTER_PORT"
+            }
+            _ => {
+                "check that RROUTER_HOST is an address of this machine and that the port \
+                 is free"
+            }
+        };
+        format!("cannot listen on {address}: {e}; {next}")
+    })?;
     let redis = match ha.redis_url.as_deref() {
         Some(url) => Some(
             rrouter_gateway::redis_coord::RedisCoord::connect(
@@ -967,40 +1050,6 @@ async fn serve(
 
     spawn_config_reload(Arc::clone(&state), log, writer);
 
-    if !config.host.is_loopback() && !config.allow_remote_admin {
-        return Err(format!(
-            "RROUTER_HOST={} is not loopback but RROUTER_ALLOW_REMOTE_ADMIN is false; \
-             set RROUTER_ALLOW_REMOTE_ADMIN=true and RROUTER_ADMIN_TOKEN=<token> to serve \
-             the admin API remotely, or bind 127.0.0.1",
-            config.host
-        ));
-    }
-    if config.allow_remote_admin && config.admin_token.is_none() {
-        return Err(
-            "RROUTER_ALLOW_REMOTE_ADMIN=true requires RROUTER_ADMIN_TOKEN; remote admin is \
-             authenticated by the token, never by the peer address"
-                .to_string(),
-        );
-    }
-
-    let address = config.socket_addr();
-    let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
-        let next = match e.kind() {
-            std::io::ErrorKind::AddrInUse => {
-                "another process is listening there; stop the other rrouter, or set \
-                 RROUTER_PORT to a free port"
-            }
-            std::io::ErrorKind::PermissionDenied => {
-                "binding that address needs a privileged user; run as root or pick a port \
-                 above 1023 with RROUTER_PORT"
-            }
-            _ => {
-                "check that RROUTER_HOST is an address of this machine and that the port \
-                 is free"
-            }
-        };
-        format!("cannot listen on {address}: {e}; {next}")
-    })?;
     tracing::info!(
         "{BANNER} {} listening on http://{}{}",
         env!("CARGO_PKG_VERSION"),
@@ -1024,8 +1073,10 @@ async fn serve(
     );
     let graceful = {
         let stop = Arc::clone(&stop);
+        let running = Arc::clone(&state);
         async move {
             shutdown_signal().await;
+            running.retention.stop();
             let _ = shutdown_tx.send(true);
             stop.notify_one();
             stop.notify_waiters();

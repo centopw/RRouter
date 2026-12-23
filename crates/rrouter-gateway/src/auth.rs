@@ -52,7 +52,9 @@ impl Auth {
         if users_exist {
             auth.retire();
         } else if let Some(code) = auth.code() {
-            tracing::info!("Setup code: {code}");
+            tracing::info!(
+                "Setup code: {code} (open the dashboard at the address below and enter it to create the owner account)"
+            );
         }
         auth
     }

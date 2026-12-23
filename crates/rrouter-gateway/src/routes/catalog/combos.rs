@@ -77,7 +77,9 @@ pub(super) async fn create(State(state): State<Arc<AppState>>, body: Body) -> Re
         .unwrap_or_default();
     if models.is_empty() {
         return admin_error(&rrouter_core::Error::BadRequest(
-            "models must be a non-empty array of model strings".into(),
+            "models must be a non-empty array of model strings, for example \
+             {\"name\":\"fast\",\"models\":[\"anthropic/claude-sonnet-4-5\",\"openai/gpt-5\"]}"
+                .into(),
         ));
     }
     let strategy = match value.get("strategy").and_then(|v| v.as_str()) {

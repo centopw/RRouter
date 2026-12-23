@@ -54,6 +54,14 @@ impl Reply {
             .unwrap_or_default()
             .to_string()
     }
+
+    fn header(&self, name: &str) -> String {
+        self.headers
+            .get(name)
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_string()
+    }
 }
 
 fn require_key_config(config: &mut Config) {
@@ -431,4 +439,292 @@ async fn usability_rate_limit_says_the_limit_and_how_to_wait() {
     assert_eq!(second.code(), "rate_limited");
     assert_guidance(&second.message(), &["1 request per minute", "Retry-After"]);
     assert!(second.headers.contains_key("retry-after"));
+}
+
+#[tokio::test]
+async fn usability_keyed_connection_without_a_key_is_a_400_that_names_the_field() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "openai"}).to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    let message = reply.message();
+    assert_guidance(&message, &["openai", "credentials.api_key"]);
+    assert!(
+        message.contains("{\"provider\":\"openai\""),
+        "message {message:?} shows no example body"
+    );
+
+    for blank in ["", "   "] {
+        let reply = post(
+            &gateway,
+            "/api/connections",
+            &json!({"provider": "openai", "credentials": {"api_key": blank}}).to_string(),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "blank key {blank:?}: {:?}",
+            reply.body
+        );
+    }
+
+    let reply = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "openai", "credentials": {"api_key": "sk-live"}}).to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::CREATED, "{:?}", reply.body);
+    assert_eq!(reply.body["has_api_key"], json!(true));
+}
+
+#[tokio::test]
+async fn usability_providers_without_a_key_still_save() {
+    let gateway = Gateway::new();
+    for provider in ["ollama", "claude", "opencode", "qoder"] {
+        let reply = post(
+            &gateway,
+            "/api/connections",
+            &json!({"provider": provider}).to_string(),
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::CREATED,
+            "{provider}: {:?}",
+            reply.body
+        );
+        assert_eq!(reply.body["provider"], json!(provider));
+    }
+}
+
+#[tokio::test]
+async fn usability_admin_404_does_not_claim_a_model_is_missing() {
+    let gateway = Gateway::new();
+    for path in [
+        "/api/usage/nope/capture",
+        "/api/usage/00000000-0000-0000-0000-000000000000",
+    ] {
+        let reply = send(&gateway, Method::GET, path, None, &[]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "{path}: {:?}",
+            reply.body
+        );
+        assert_eq!(reply.kind(), "not_found_error", "{path}: {:?}", reply.body);
+        assert_ne!(
+            reply.code(),
+            "model_not_found",
+            "{path} blames the model: {:?}",
+            reply.body
+        );
+    }
+
+    let wire = send(&gateway, Method::GET, "/v1/models/nope", None, &[]).await;
+    assert_eq!(wire.status, StatusCode::NOT_FOUND, "{:?}", wire.body);
+    assert_eq!(wire.code(), "model_not_found", "{:?}", wire.body);
+}
+
+#[tokio::test]
+async fn usability_unknown_path_is_a_404_even_when_the_method_is_wrong() {
+    let gateway = Gateway::new();
+    for (method, path) in [
+        (Method::POST, "/api/auth/register"),
+        (Method::POST, "/api/auth/bootstrap"),
+        (Method::DELETE, "/api/combos/none"),
+        (Method::PUT, "/api/nope"),
+        (Method::GET, "/api/nope"),
+        (Method::POST, "/v1/telemetry"),
+    ] {
+        let reply = send(&gateway, method.clone(), path, Some("{}"), &[]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "{method} {path}: {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.code(),
+            "endpoint_not_found",
+            "{method} {path}: {:?}",
+            reply.body
+        );
+        let message = reply.message();
+        assert!(
+            message.contains(path),
+            "{method} {path}: message {message:?} does not name the path"
+        );
+        assert!(
+            message.contains("docs/API.md"),
+            "{method} {path}: message {message:?} points nowhere"
+        );
+    }
+
+    let real = send(&gateway, Method::PUT, "/api/keys", None, &[]).await;
+    assert_method_not_allowed(&real, &["GET", "POST"]);
+}
+
+#[tokio::test]
+async fn usability_static_paths_answer_get_and_head_and_refuse_to_take_a_body() {
+    let gateway = Gateway::new();
+
+    for (path, content_type) in [
+        ("/app.js", "text/javascript; charset=utf-8"),
+        ("/style.css", "text/css; charset=utf-8"),
+    ] {
+        for method in [Method::GET, Method::HEAD] {
+            let reply = send(&gateway, method.clone(), path, None, &[]).await;
+            assert_eq!(reply.status, StatusCode::OK, "{method} {path}");
+            assert_eq!(
+                reply.header("content-type"),
+                content_type,
+                "{method} {path}"
+            );
+        }
+        for method in [Method::POST, Method::PUT, Method::PATCH, Method::DELETE] {
+            let reply = send(&gateway, method.clone(), path, Some("{}"), &[]).await;
+            assert_method_not_allowed(&reply, &["GET", "HEAD"]);
+            assert!(
+                reply.header("location").is_empty(),
+                "{method} {path} was redirected: {:?}",
+                reply.headers
+            );
+        }
+    }
+
+    let page = send(
+        &gateway,
+        Method::POST,
+        "/intro/getting-started",
+        Some("{}"),
+        &[],
+    )
+    .await;
+    assert_method_not_allowed(&page, &["GET", "HEAD"]);
+    assert!(
+        page.header("location").is_empty(),
+        "POST to a page is redirected with its body: {:?}",
+        page.headers
+    );
+
+    let served = send(&gateway, Method::GET, "/intro/getting-started", None, &[]).await;
+    if rrouter_ui::is_built() {
+        assert_eq!(
+            served.status,
+            StatusCode::TEMPORARY_REDIRECT,
+            "{:?}",
+            served.body
+        );
+        assert_eq!(served.header("location"), "/app/intro/getting-started");
+    } else {
+        assert_eq!(served.status, StatusCode::OK, "{:?}", served.body);
+    }
+
+    let ext = send(
+        &gateway,
+        Method::POST,
+        "/ext/acme/panel.js",
+        Some("{}"),
+        &[],
+    )
+    .await;
+    assert_method_not_allowed(&ext, &["GET", "HEAD"]);
+
+    let preflight = send(
+        &gateway,
+        Method::OPTIONS,
+        "/app.js",
+        None,
+        &[("origin", "https://dash.example".to_string())],
+    )
+    .await;
+    assert_eq!(
+        preflight.status,
+        StatusCode::OK,
+        "a browser preflight reached the catch-all: {:?}",
+        preflight.body
+    );
+}
+
+#[tokio::test]
+async fn usability_usage_numbers_out_of_range_or_not_numbers_are_named() {
+    let gateway = Gateway::new();
+    let cases: [(&str, &[&str]); 10] = [
+        ("/api/usage?limit=abc", &["limit", "abc", "1", "1000"]),
+        ("/api/usage?limit=0", &["limit", "0", "1", "1000"]),
+        ("/api/usage?limit=1001", &["limit", "1001", "1", "1000"]),
+        ("/api/usage?before=yesterday", &["before", "yesterday"]),
+        ("/api/usage?before_id=x", &["before_id", "x"]),
+        ("/api/usage?hours=soon", &["hours", "soon", "1", "8760"]),
+        ("/api/usage?hours=0", &["hours", "0", "1", "8760"]),
+        ("/api/usage/series?hours=soon", &["hours", "soon"]),
+        ("/api/usage/summary?group_by=week", &["group_by", "week"]),
+        (
+            "/api/usage/context-waste?hours=0",
+            &["hours", "0", "1", "8760"],
+        ),
+    ];
+    for (path, needles) in cases {
+        let reply = send(&gateway, Method::GET, path, None, &[]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {:?}",
+            reply.body
+        );
+        let message = reply.message();
+        for needle in needles {
+            assert!(
+                message.contains(needle),
+                "{path}: message {message:?} is missing {needle:?}"
+            );
+        }
+    }
+
+    let bucket = send(
+        &gateway,
+        Method::GET,
+        "/api/usage/series?bucket=week",
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(bucket.status, StatusCode::BAD_REQUEST, "{:?}", bucket.body);
+    assert_guidance(&bucket.message(), &["bucket", "week", "hour"]);
+
+    for path in [
+        "/api/usage?limit=&before=&before_id=&hours=",
+        "/api/usage?limit=1000&hours=168",
+        "/api/usage?limit=100&hours=8760&before=1&before_id=1",
+        "/api/usage/series?hours=24&bucket=hour",
+        "/api/usage/summary?hours=168&group_by=connection",
+        "/api/usage/summary?group_by=session&limit=500",
+        "/api/usage/context-waste?hours=168",
+    ] {
+        let reply = send(&gateway, Method::GET, path, None, &[]).await;
+        assert_eq!(reply.status, StatusCode::OK, "{path}: {:?}", reply.body);
+    }
+}
+
+#[tokio::test]
+async fn usability_combo_without_models_shows_an_example() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/combos",
+        &json!({"name": "fast"}).to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    let message = reply.message();
+    assert_guidance(
+        &message,
+        &["non-empty array of model strings", "\"models\":[\""],
+    );
 }

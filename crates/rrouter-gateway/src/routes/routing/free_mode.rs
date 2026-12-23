@@ -221,7 +221,9 @@ pub(super) async fn discover(
                     ));
                 };
                 let Some(provider) = state.provider_by_ref(segment) else {
-                    return admin_error(&Error::BadRequest(format!("unknown provider {segment}")));
+                    return admin_error(&Error::BadRequest(format!(
+                        "unknown provider {segment}; GET /api/models/providers lists the ids you can use"
+                    )));
                 };
                 if !only.contains(&provider) {
                     only.push(provider);

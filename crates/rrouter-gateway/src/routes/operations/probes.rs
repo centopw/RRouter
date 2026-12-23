@@ -27,6 +27,16 @@ pub(super) const SOURCE_PROBE: &str = "probe";
 
 const APPLY_FIELDS: [&str; 5] = ["context", "max_output", "vision", "tools", "reasoning"];
 
+const PROBE_KINDS: [ProbeKind; 7] = [
+    ProbeKind::Context,
+    ProbeKind::Recall,
+    ProbeKind::MaxOutput,
+    ProbeKind::Vision,
+    ProbeKind::Tools,
+    ProbeKind::Reasoning,
+    ProbeKind::Structured,
+];
+
 static RUNNING_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_RUNNING)));
 
@@ -64,12 +74,18 @@ pub(super) async fn start(State(state): State<Arc<AppState>>, body: Body) -> Res
     }
 
     let Some(kinds) = value.get("kinds").and_then(Value::as_array) else {
-        return admin_error(&Error::BadRequest("kinds is required".into()));
+        return admin_error(&Error::BadRequest(format!(
+            "kinds is required: one or more of {}",
+            PROBE_KINDS.map(ProbeKind::as_str).join(", ")
+        )));
     };
     let mut parsed_kinds: Vec<ProbeKind> = Vec::with_capacity(kinds.len());
     for kind in kinds {
         let Some(parsed) = kind.as_str().and_then(ProbeKind::parse) else {
-            return admin_error(&Error::BadRequest(format!("unknown probe kind: {kind}")));
+            return admin_error(&Error::BadRequest(format!(
+                "unknown probe kind: {kind}; expected one of {}",
+                PROBE_KINDS.map(ProbeKind::as_str).join(", ")
+            )));
         };
         if !parsed_kinds.contains(&parsed) {
             parsed_kinds.push(parsed);
@@ -170,12 +186,18 @@ pub(super) async fn apply(
         Err(response) => return *response,
     };
     let Some(fields) = value.get("fields").and_then(Value::as_array) else {
-        return admin_error(&Error::BadRequest("fields is required".into()));
+        return admin_error(&Error::BadRequest(format!(
+            "fields is required: one or more of {}",
+            APPLY_FIELDS.join(", ")
+        )));
     };
     let mut chosen: Vec<&str> = Vec::with_capacity(fields.len());
     for field in fields {
         let Some(name) = field.as_str().filter(|name| APPLY_FIELDS.contains(name)) else {
-            return admin_error(&Error::BadRequest(format!("unknown apply field: {field}")));
+            return admin_error(&Error::BadRequest(format!(
+                "unknown apply field: {field}; expected one of {}",
+                APPLY_FIELDS.join(", ")
+            )));
         };
         if !chosen.contains(&name) {
             chosen.push(name);
@@ -448,5 +470,13 @@ mod tests {
     fn apply_fields_are_the_contract() {
         assert_eq!(APPLY_FIELDS.len(), 5);
         assert!(!APPLY_FIELDS.contains(&"structured"));
+    }
+
+    #[test]
+    fn the_probe_kind_list_is_the_contract() {
+        assert_eq!(
+            PROBE_KINDS.map(ProbeKind::as_str).join(", "),
+            "context, recall, max_output, vision, tools, reasoning, structured"
+        );
     }
 }

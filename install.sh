@@ -20,6 +20,9 @@ INSTALL_DIR="${RROUTER_INSTALL_DIR:-}"
 DRY_RUN="${RROUTER_DRY_RUN:-0}"
 BASE_URL="${RROUTER_BASE_URL:-https://github.com/$REPO/releases}"
 
+checksum_hint="nothing was installed; run the installer again, and if it mismatches twice do not use that file and report it at https://github.com/$REPO/releases"
+extract_hint="nothing was installed; run the installer again, or pick another version with RROUTER_VERSION=vX.Y.Z"
+
 say() { printf '%s\n' "$*"; }
 warn() { printf 'rrouter: %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
@@ -95,16 +98,18 @@ fetch "$url.sha256" "$tmp/$asset.sha256"
 
 # The checksum file names the release asset, so verification works from $tmp.
 if command -v sha256sum >/dev/null 2>&1; then
-  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) || die "checksum mismatch for $asset"
+  (cd "$tmp" && sha256sum -c "$asset.sha256" >/dev/null) \
+    || die "checksum mismatch for $asset: $checksum_hint"
 elif command -v shasum >/dev/null 2>&1; then
-  (cd "$tmp" && shasum -a 256 -c "$asset.sha256" >/dev/null) || die "checksum mismatch for $asset"
+  (cd "$tmp" && shasum -a 256 -c "$asset.sha256" >/dev/null) \
+    || die "checksum mismatch for $asset: $checksum_hint"
 else
   die "no sha256 tool found (need sha256sum or shasum)"
 fi
 
-tar -xzf "$tmp/$asset" -C "$tmp" || die "cannot extract $asset"
+tar -xzf "$tmp/$asset" -C "$tmp" || die "cannot extract $asset: $extract_hint"
 bin="$tmp/${asset%.tar.gz}/rrouter"
-[ -f "$bin" ] || die "archive did not contain a rrouter binary"
+[ -f "$bin" ] || die "archive did not contain a rrouter binary: $extract_hint"
 
 if [ -n "$INSTALL_DIR" ]; then
   dir="$INSTALL_DIR"

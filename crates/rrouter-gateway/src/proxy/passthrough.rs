@@ -651,9 +651,9 @@ async fn transcriptions_inner(
     trace: &RequestTrace,
     caller: &Caller,
 ) -> Result<Response> {
-    let content_type = headers
-        .get(header::CONTENT_TYPE)
-        .ok_or_else(|| Error::BadRequest("missing content-type".into()))?;
+    let content_type = headers.get(header::CONTENT_TYPE).ok_or_else(|| {
+        Error::BadRequest("missing content-type: send multipart/form-data with a boundary".into())
+    })?;
     let is_multipart = content_type
         .to_str()
         .map(|v| v.to_ascii_lowercase().starts_with("multipart/form-data"))

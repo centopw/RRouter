@@ -3,6 +3,7 @@ name = "rrouter-gateway"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
 
 [features]
 # OTLP/HTTP span export. Off by default: the default build has no OpenTelemetry

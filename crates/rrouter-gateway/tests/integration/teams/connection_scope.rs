@@ -331,7 +331,8 @@ async fn a_member_cannot_read_or_probe_another_teams_connection() {
         )
         .await;
     assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
-    assert_eq!(body["error"]["code"], json!("model_not_found"));
+    assert_eq!(body["error"]["code"], json!(""));
+    assert_eq!(body["error"]["type"], json!("not_found_error"));
 
     let (status, body) = h
         .post(

@@ -244,6 +244,17 @@ pub(super) async fn create(
     ) {
         return admin_error(&e);
     }
+    if key_required(&provider, spec)
+        && creds
+            .api_key
+            .as_deref()
+            .is_none_or(|key| key.trim().is_empty())
+    {
+        return admin_error(&Error::BadRequest(format!(
+            "provider {provider} needs an API key and credentials.api_key is missing; send \
+             {{\"provider\":\"{provider}\",\"credentials\":{{\"api_key\":\"<your key>\"}}}}"
+        )));
+    }
     let team_id = match team_field(&value) {
         Ok(team) => team,
         Err(e) => return admin_error(&e),
@@ -807,6 +818,12 @@ fn default_auth_type(spec: &rrouter_auth::ProviderSpec) -> &'static str {
         rrouter_auth::ProviderKind::ApiKey => "api_key",
         rrouter_auth::ProviderKind::Local => "none",
     }
+}
+
+fn key_required(provider: &str, spec: &rrouter_auth::ProviderSpec) -> bool {
+    spec.kind == rrouter_auth::ProviderKind::ApiKey
+        && spec.auth != rrouter_auth::AuthStyle::None
+        && !rrouter_router::free_mode::supports_anonymous_free(provider)
 }
 
 async fn apply_patch(state: &AppState, id: Uuid, value: Value) -> Result<(), Error> {
