@@ -217,16 +217,24 @@ the backoff: it uses the redirect, keeps working, and reports `rate_limited_unti
 v63 stores captured bodies as shared compressed blocks
 ([ADR 0112](decisions/0112-capture-blocks.md)). The change is additive — new tables and nullable
 columns, old columns kept — but the schema version moves to 63, and a 0.50.0 binary refuses to
-start against it:
-`database schema version 63 is newer than this build supports (62); upgrade rrouter`.
+start against it with `database schema version 63 is newer than this build supports (62); upgrade
+rrouter`. Current builds name the database, both versions and the two ways back; a build supporting
+schema 63 meeting a v64 database prints:
+`cannot open the database /var/lib/rrouter/rrouter.db: it is at schema version 64, which is newer
+than this build supports (63), so a newer rrouter has already upgraded it and this build cannot
+read it; start that newer rrouter again, or restore the backup taken before the upgrade:
+https://github.com/centopw/RRouter/blob/main/docs/DEPLOY.md#53-rollback-and-captured-bodies-schema-v63`.
+The Postgres backend prints the same message, naming the database behind `RROUTER_DATABASE_URL`
+instead of a path.
 
-To roll back, restore the backup from §4. If none is at hand, lower the marker and start the
-old binary:
+Restore the backup from §4. Only if the database is at v63 and the old binary supports v62 can you
+use the following fallback without a backup. For every other version pair, keep running the newer
+binary or restore a compatible backup.
 
 ```sh
-# SQLite
+# SQLite: v63 back to v62
 sqlite3 /var/lib/rrouter/rrouter.db 'PRAGMA user_version = 62'
-# Postgres
+# Postgres: v63 back to v62
 psql "$RROUTER_DATABASE_URL" -c 'UPDATE schema_version SET version = 62 WHERE id = 1'
 ```
 

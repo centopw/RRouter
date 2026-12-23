@@ -361,7 +361,7 @@ fn admin(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!(
                 "rrouter: {}",
-                store_open_error(&config, ha.store_backend, &e)
+                store_open_error(&config.db_path(), &config.data_dir, ha.store_backend, &e)
             );
             return ExitCode::FAILURE;
         }
@@ -451,10 +451,26 @@ fn missing_database(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> 
 }
 
 fn store_open_error(
-    config: &Config,
+    db_path: &std::path::Path,
+    data_dir: &std::path::Path,
     backend: rrouter_store::StoreBackendKind,
     problem: &str,
 ) -> String {
+    let database = match backend {
+        rrouter_store::StoreBackendKind::Postgres => {
+            "the Postgres database behind RROUTER_DATABASE_URL".to_string()
+        }
+        rrouter_store::StoreBackendKind::Sqlite => format!("the database {}", db_path.display()),
+    };
+    if let Some((found, supported)) = schema_ahead(problem) {
+        return format!(
+            "cannot open {database}: it is at schema version {found}, which is newer than this \
+             build supports ({supported}), so a newer rrouter has already upgraded it and this \
+             build cannot read it; start that newer rrouter again, or restore the backup taken \
+             before the upgrade: \
+             {DOCS_BASE_URL}/DEPLOY.md#53-rollback-and-captured-bodies-schema-v63"
+        );
+    }
     match backend {
         rrouter_store::StoreBackendKind::Postgres => format!(
             "cannot reach Postgres: {problem}; check RROUTER_DATABASE_URL (not printed here \
@@ -463,10 +479,17 @@ fn store_open_error(
         rrouter_store::StoreBackendKind::Sqlite => format!(
             "cannot open the database {}: {problem}; check that RROUTER_DATA_DIR ({}) exists \
              and is writable by the user running rrouter",
-            config.db_path().display(),
-            config.data_dir.display()
+            db_path.display(),
+            data_dir.display()
         ),
     }
+}
+
+fn schema_ahead(problem: &str) -> Option<(i64, i64)> {
+    let (_, rest) = problem.split_once("database schema version ")?;
+    let (found, rest) = rest.split_once(" is newer than this build supports (")?;
+    let (supported, _) = rest.split_once(')')?;
+    Some((found.trim().parse().ok()?, supported.trim().parse().ok()?))
 }
 
 fn open_store(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> Result<Store, String> {
@@ -939,8 +962,8 @@ async fn serve(
             config.data_dir.display()
         )
     })?;
-    let store =
-        open_store(&config, &ha).map_err(|e| store_open_error(&config, ha.store_backend, &e))?;
+    let store = open_store(&config, &ha)
+        .map_err(|e| store_open_error(&config.db_path(), &config.data_dir, ha.store_backend, &e))?;
     let address = config.socket_addr();
     let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
         let next = match e.kind() {
@@ -1257,5 +1280,49 @@ mod tests {
         .await
         .expect("pre-signaled shutdown must trigger grace period immediately");
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn a_postgres_database_from_a_newer_build_names_the_versions_and_the_way_back() {
+        let message = store_open_error(
+            std::path::Path::new("/var/lib/rrouter/rrouter.db"),
+            std::path::Path::new("/var/lib/rrouter"),
+            rrouter_store::StoreBackendKind::Postgres,
+            "storage failure: database schema version 64 is newer than this build supports \
+             (63); upgrade rrouter",
+        );
+        assert!(message.contains("Postgres"), "{message}");
+        assert!(message.contains("schema version 64"), "{message}");
+        assert!(
+            message.contains("newer than this build supports (63)"),
+            "{message}"
+        );
+        assert!(
+            message.contains("start that newer rrouter again"),
+            "{message}"
+        );
+        assert!(message.contains("restore the backup"), "{message}");
+        assert!(
+            message.contains("DEPLOY.md#53-rollback-and-captured-bodies-schema-v63"),
+            "{message}"
+        );
+        assert!(!message.contains("RROUTER_DATA_DIR"), "{message}");
+        assert!(!message.contains("rrouter.db"), "{message}");
+    }
+
+    #[test]
+    fn an_older_database_keeps_the_settings_advice() {
+        let message = store_open_error(
+            std::path::Path::new("/var/lib/rrouter/rrouter.db"),
+            std::path::Path::new("/var/lib/rrouter"),
+            rrouter_store::StoreBackendKind::Sqlite,
+            "storage failure: unable to open database file",
+        );
+        assert!(message.contains("/var/lib/rrouter/rrouter.db"), "{message}");
+        assert!(message.contains("RROUTER_DATA_DIR"), "{message}");
+        assert!(
+            !message.contains("newer than this build supports"),
+            "{message}"
+        );
     }
 }

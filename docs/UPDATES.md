@@ -21,6 +21,10 @@ does not immediately re-check.
 
 ## Deployment-specific upgrades
 
+Back up the database before upgrading — see [Backups](DEPLOY.md#4-backups). An upgrade moves the
+schema forward, and an older build refuses to start against the newer database; the way back to the
+old binary is [restoring that backup](DEPLOY.md#53-rollback-and-captured-bodies-schema-v63).
+
 | Deployment | Detection | Upgrade |
 | --- | --- | --- |
 | Binary / systemd | default, `INVOCATION_ID` | staged binary replaces the executable and restarts |

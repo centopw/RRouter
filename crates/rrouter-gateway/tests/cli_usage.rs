@@ -273,6 +273,57 @@ fn a_postgres_open_failure_names_the_database_and_never_the_password() {
 }
 
 #[test]
+fn a_database_from_a_newer_build_names_the_versions_and_the_way_back() {
+    let data = TempDir::new("schema-ahead");
+    seed_database(data.path());
+    let db = data.path().join("rrouter.db");
+    let ahead = rrouter_store::SCHEMA_VERSION + 1;
+    {
+        let connection = rusqlite::Connection::open(&db).expect("open the seeded database");
+        connection
+            .execute_batch(&format!("PRAGMA user_version = {ahead}"))
+            .expect("raise the schema version past this build");
+    }
+    let envs = [("RROUTER_DATA_DIR", data.path().to_str().unwrap())];
+    for args in [&[][..], &["admin", "show-setup-code"][..]] {
+        let output = run(args, &envs);
+        assert_eq!(code(&output), 1, "{args:?}: {}", stderr(&output));
+        let message = stderr(&output);
+        assert!(
+            message.contains(&format!("schema version {ahead}")),
+            "{args:?}: {message}"
+        );
+        assert!(
+            message.contains(&format!(
+                "newer than this build supports ({})",
+                rrouter_store::SCHEMA_VERSION
+            )),
+            "{args:?}: {message}"
+        );
+        assert!(
+            message.contains("start that newer rrouter again"),
+            "{args:?}: {message}"
+        );
+        assert!(
+            message.contains("restore the backup"),
+            "{args:?}: {message}"
+        );
+        assert!(
+            message.contains("DEPLOY.md#53-rollback-and-captured-bodies-schema-v63"),
+            "{args:?}: {message}"
+        );
+        assert!(
+            !message.contains("RROUTER_DATA_DIR"),
+            "{args:?}: the writable-directory advice must not appear: {message}"
+        );
+        assert!(
+            !message.contains("is writable"),
+            "{args:?}: the writable-directory advice must not appear: {message}"
+        );
+    }
+}
+
+#[test]
 fn free_mode_import_for_a_missing_file_names_the_argument() {
     let data = TempDir::new("free-mode-missing");
     seed_database(data.path());
