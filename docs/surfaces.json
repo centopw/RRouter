@@ -25,6 +25,9 @@
     "docs/TELEMETRY.md",
     "docs/UPDATES.md",
     "docs/decisions/0001-no-prepaid-credits.md",
+    "docs/decisions/0076-sticky-combo-rotation.md",
+    "docs/decisions/0077-reasoning-effort-translation.md",
+    "docs/decisions/0097-curation.md",
     "docs/decisions/0100-request-anatomy.md",
     "docs/decisions/0101-context-mode-excerpt-only.md",
     "docs/decisions/0102-context-analytics-without-capture.md",
@@ -3080,6 +3083,8 @@
         "docs/README.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
+        "docs/decisions/0076-sticky-combo-rotation.md",
+        "docs/decisions/0097-curation.md",
         "docs/decisions/0103-context-doctor.md",
         "docs/decisions/0107-gateway-module-layers.md",
         "docs/decisions/0114-cleanup-runs.md"
@@ -3247,7 +3252,8 @@
       "docs": [
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -3435,7 +3441,8 @@
       "docs": [
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -4075,6 +4082,7 @@
         "docs/REASONING.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md",
         "docs/decisions/0104-strip-claude-sampling.md",
         "docs/decisions/0105-model-scoped-access-cooldowns.md",
         "docs/decisions/0107-gateway-module-layers.md",
@@ -5016,6 +5024,8 @@
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
         "docs/decisions/0001-no-prepaid-credits.md",
+        "docs/decisions/0076-sticky-combo-rotation.md",
+        "docs/decisions/0077-reasoning-effort-translation.md",
         "docs/decisions/0104-strip-claude-sampling.md",
         "docs/decisions/0107-gateway-module-layers.md",
         "docs/decisions/0109-provider-site-icons.md",
@@ -5296,7 +5306,8 @@
         "docs/API.md",
         "docs/FREE_MODE.md",
         "docs/MODEL_PRESETS.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md"
       ],
       "endpoints": [
         "/api/models",
@@ -5603,7 +5614,8 @@
       "docs": [
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md"
       ],
       "endpoints": [
         "/api/aliases",
@@ -8453,7 +8465,8 @@
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/OBSERVABILITY.md",
-        "docs/ROUTING.md"
+        "docs/ROUTING.md",
+        "docs/decisions/0097-curation.md"
       ],
       "endpoints": [
         "/api/combos",
