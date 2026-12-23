@@ -151,6 +151,8 @@ kubectl set image deploy/rrouter rrouter=ghcr.io/centopw/rrouter:<version>
 kubectl rollout status deploy/rrouter
 ```
 
-Back up first; migrations are forward-only. The gateway cannot replace its own pod image;
-the dashboard shows the exact `kubectl` command instead of a non-working button. See
-[Updates](../UPDATES.md).
+Migrations are forward-only, and the database records the oldest schema a binary may still be,
+so a rollback is setting the image back to the previous tag against the same volume; a backup is
+required only when a release's notes say so. The gateway cannot replace its own pod image; the
+dashboard shows the exact `kubectl` command instead of a non-working button. See
+[Updates](../UPDATES.md) and [Rollback](../DEPLOY.md#53-rollback-and-captured-bodies-schema-v63).

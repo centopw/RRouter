@@ -95,8 +95,11 @@ helm upgrade rrouter deploy/helm/rrouter -n rrouter --reuse-values \
 helm uninstall rrouter -n rrouter
 ```
 
-Back up the PVC before upgrading. The PVC is not deleted by `helm uninstall`; remove it
-deliberately. See [Operations](../DEPLOY.md#4-backups).
+A rollback is `helm upgrade` back to the previous image tag against the same PVC: the database
+records the oldest schema a binary may still be, so nothing needs restoring unless a release's
+notes say "take a backup first". The PVC is not deleted by `helm uninstall`; remove it
+deliberately. See [Operations](../DEPLOY.md#4-backups) and
+[Rollback](../DEPLOY.md#53-rollback-and-captured-bodies-schema-v63).
 
 ## Writable /tmp under a read-only root
 

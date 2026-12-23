@@ -1729,3 +1729,116 @@ fn capture_block_storage_is_smaller_on_postgres() {
         .expect("drop probe");
     db.drop_database();
 }
+
+fn move_sqlite(path: &std::path::Path) {
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store =
+        Store::open(path, Some(TEST_MASTER_KEY.to_string())).expect("open the sqlite source");
+    let credentials = Credentials {
+        api_key: Some("sk-source".into()),
+        ..Default::default()
+    };
+    rt.block_on(store.create_connection("openai", "api_key", credentials, Some("source")))
+        .expect("seed connection");
+}
+
+fn move_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("rrouter-{tag}-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir
+}
+
+#[test]
+fn a_sqlite_source_from_a_newer_build_is_refused_for_the_move() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let dir = move_dir("move-newer-source");
+    let sqlite_path = dir.join("rrouter.db");
+    move_sqlite(&sqlite_path);
+    {
+        let sqlite = rusqlite::Connection::open(&sqlite_path).expect("raw sqlite");
+        sqlite
+            .execute_batch(&format!(
+                "PRAGMA user_version = {}",
+                rrouter_store::SCHEMA_VERSION + 1
+            ))
+            .expect("a newer build raised the version");
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("a newer source must be refused")
+            .to_string();
+    assert!(
+        message.contains(&format!(
+            "newer than this build supports ({})",
+            rrouter_store::SCHEMA_VERSION
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains("run it with the rrouter that upgraded the database"),
+        "{message}"
+    );
+    assert!(
+        message.contains(sqlite_path.to_str().expect("path")),
+        "{message}"
+    );
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("peer");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT count(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("tables")
+        .get(0);
+    assert_eq!(tables, 0, "the target must be untouched");
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_postgres_target_from_a_newer_build_is_refused_for_the_move() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let dir = move_dir("move-newer-target");
+    let sqlite_path = dir.join("rrouter.db");
+    move_sqlite(&sqlite_path);
+    {
+        drop(
+            Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2)
+                .expect("prepare the target"),
+        );
+        let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("peer");
+        peer.execute(
+            "UPDATE schema_version SET version = $1 WHERE id = 1",
+            &[&(rrouter_store::SCHEMA_VERSION + 1)],
+        )
+        .expect("a newer build raised the version");
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("a newer target must be refused")
+            .to_string();
+    assert!(
+        message.contains(&format!(
+            "newer than this build supports ({})",
+            rrouter_store::SCHEMA_VERSION
+        )),
+        "{message}"
+    );
+    assert!(
+        message.contains("the Postgres database behind --postgres or RROUTER_DATABASE_URL"),
+        "{message}"
+    );
+    assert!(
+        message.contains("run it with the rrouter that upgraded the database"),
+        "{message}"
+    );
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}

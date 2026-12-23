@@ -120,6 +120,8 @@ docker run -d --name rrouter \
   ghcr.io/centopw/rrouter:latest
 ```
 
-Migrations run at startup and are forward-only. Back up first; a rollback to an older binary
-against a newer schema is not supported. See [Operations](../DEPLOY.md#4-backups) and
-[Updates](../UPDATES.md).
+Migrations run at startup and are forward-only, and the database records the oldest schema a
+binary may still be, so a rollback is pulling the previous tag and starting it against the same
+volume; a backup is required only when a release's notes say so. See
+[Backups](../DEPLOY.md#4-backups), [Rollback](../DEPLOY.md#53-rollback-and-captured-bodies-schema-v63)
+and [Updates](../UPDATES.md).

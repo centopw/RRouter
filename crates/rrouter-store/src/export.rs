@@ -820,6 +820,18 @@ fn open_sqlite(sqlite_path: &Path) -> MoveResult<Sql> {
     Ok(sqlite)
 }
 
+fn refuse_newer_build(version: i64, database: &str) -> MoveResult<()> {
+    if version <= crate::migrations::SCHEMA_VERSION {
+        return Ok(());
+    }
+    Err(MigrationError(format!(
+        "{database} is at schema version {version}, newer than this build supports ({}); this \
+         command copies only the columns this build knows, so run it with the rrouter that \
+         upgraded the database",
+        crate::migrations::SCHEMA_VERSION
+    )))
+}
+
 fn check_postgres_url(pg_url: &str) -> MoveResult<postgres::Config> {
     pg_url.parse::<postgres::Config>().map_err(|e| {
         MigrationError(format!(
@@ -948,6 +960,18 @@ fn migrate_sqlite_to_postgres_inner(
     let snapshot = sqlite
         .transaction()
         .map_err(|e| MigrationError(format!("cannot read {}: {e}", sqlite_path.display())))?;
+    let version: i64 = snapshot
+        .query_row("PRAGMA user_version", [], |row| row.get(0))
+        .map_err(|e| {
+            MigrationError(format!(
+                "cannot read the schema version of {}: {e}",
+                sqlite_path.display()
+            ))
+        })?;
+    refuse_newer_build(
+        version,
+        &format!("the SQLite database {}", sqlite_path.display()),
+    )?;
     let pg_config = check_postgres_url(pg_url)?;
     let key = master_key
         .map(str::trim)
@@ -957,12 +981,36 @@ fn migrate_sqlite_to_postgres_inner(
     verify_master_key(&snapshot, &cipher, sqlite_path)?;
 
     let mut pg = open_target(pg_config)?;
-    crate::migrations::postgres::migrate(&mut pg).map_err(|e| {
+    crate::migrations::postgres::lock(&mut pg).map_err(|e| {
+        MigrationError(format!(
+            "cannot lock the Postgres schema: {}",
+            store_text(e)
+        ))
+    })?;
+    let report = copy_into_postgres(sqlite_path, &snapshot, &mut pg);
+    crate::migrations::postgres::unlock(&mut pg);
+    report
+}
+
+fn copy_into_postgres(
+    sqlite_path: &Path,
+    snapshot: &rusqlite::Transaction<'_>,
+    pg: &mut postgres::Client,
+) -> MoveResult<MigrationReport> {
+    crate::migrations::postgres::migrate_locked(pg).map_err(|e| {
         MigrationError(format!(
             "cannot prepare the Postgres schema: {}",
             store_text(e)
         ))
     })?;
+    let target_version: i64 = pg
+        .query_one("SELECT version FROM schema_version WHERE id = 1", &[])
+        .map_err(|e| MigrationError(format!("cannot read the Postgres schema version: {e}")))?
+        .get(0);
+    refuse_newer_build(
+        target_version,
+        "the Postgres database behind --postgres or RROUTER_DATABASE_URL",
+    )?;
 
     let mut report = MigrationReport::default();
 

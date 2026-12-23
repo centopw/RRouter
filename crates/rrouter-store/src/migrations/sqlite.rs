@@ -1,11 +1,17 @@
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use rrouter_core::{Error, Result};
 
 use crate::backend::errors::db_err;
 
 use super::backfill::{backfill_canonical_names, backfill_preset_group_slugs, ensure_column};
-use super::SCHEMA_VERSION;
+use super::{compatibility_record, SCHEMA_VERSION};
+
+const COMPATIBILITY_TABLE: &str = "\
+CREATE TABLE IF NOT EXISTS schema_compat (
+  id                INTEGER PRIMARY KEY CHECK (id = 1),
+  oldest_compatible INTEGER NOT NULL
+)";
 
 pub(super) const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
@@ -809,17 +815,69 @@ ALTER TABLE usage ADD COLUMN cache_read_tokens INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE usage ADD COLUMN cache_write_tokens INTEGER NOT NULL DEFAULT 0;
 "#;
 
+pub(super) fn stored_compatibility(conn: &Connection) -> Result<Option<i64>> {
+    let table: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = 'schema_compat'",
+            [],
+            |r| r.get(0),
+        )
+        .map_err(db_err)?;
+    if table == 0 {
+        return Ok(None);
+    }
+    conn.query_row(
+        "SELECT oldest_compatible FROM schema_compat WHERE id = 1",
+        [],
+        |r| r.get(0),
+    )
+    .optional()
+    .map_err(db_err)
+}
+
+fn record_compatibility(conn: &Connection, oldest: i64) -> Result<()> {
+    conn.execute(
+        "INSERT INTO schema_compat (id, oldest_compatible) VALUES (1, ?1) \
+         ON CONFLICT(id) DO UPDATE SET \
+         oldest_compatible = max(oldest_compatible, excluded.oldest_compatible)",
+        [oldest],
+    )
+    .map_err(db_err)?;
+    Ok(())
+}
+
 pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
     let version: i64 = conn
         .query_row("PRAGMA user_version", [], |r| r.get(0))
         .map_err(db_err)?;
+    let stored = stored_compatibility(conn)?;
 
     if version > SCHEMA_VERSION {
-        return Err(Error::Store(format!(
-            "database schema version {version} is newer than this build supports \
-             ({SCHEMA_VERSION}); upgrade rrouter"
-        )));
+        return match stored {
+            Some(oldest) if oldest <= SCHEMA_VERSION => {
+                tracing::warn!(
+                    database_version = version,
+                    supported_version = SCHEMA_VERSION,
+                    oldest_compatible = oldest,
+                    "database schema is newer than this build; opening it because it records \
+                     compatibility back to {oldest}"
+                );
+                Ok(())
+            }
+            Some(oldest) => Err(Error::Store(format!(
+                "database schema version {version} is newer than this build supports \
+                 ({SCHEMA_VERSION}), and it records compatibility only back to {oldest}; \
+                 upgrade rrouter"
+            ))),
+            None => Err(Error::Store(format!(
+                "database schema version {version} is newer than this build supports \
+                 ({SCHEMA_VERSION}), and it carries no compatibility record; upgrade rrouter"
+            ))),
+        };
     }
+
+    let oldest = compatibility_record(stored);
+    conn.execute_batch(COMPATIBILITY_TABLE).map_err(db_err)?;
     for (idx, sql) in MIGRATIONS.iter().enumerate() {
         let target = idx as i64 + 1;
         if version >= target {
@@ -869,8 +927,14 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
             49 => backfill_canonical_names(&tx)?,
             _ => {}
         }
+        record_compatibility(&tx, oldest)?;
         tx.execute_batch(&format!("PRAGMA user_version = {target}"))
             .map_err(db_err)?;
+        tx.commit().map_err(db_err)?;
+    }
+    if stored != Some(oldest) {
+        let tx = conn.transaction().map_err(db_err)?;
+        record_compatibility(&tx, oldest)?;
         tx.commit().map_err(db_err)?;
     }
     Ok(())

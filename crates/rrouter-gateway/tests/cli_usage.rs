@@ -427,8 +427,11 @@ fn a_database_from_a_newer_build_names_the_versions_and_the_way_back() {
     {
         let connection = rusqlite::Connection::open(&db).expect("open the seeded database");
         connection
-            .execute_batch(&format!("PRAGMA user_version = {ahead}"))
-            .expect("raise the schema version past this build");
+            .execute_batch(&format!(
+                "PRAGMA user_version = {ahead}; \
+                 UPDATE schema_compat SET oldest_compatible = {ahead}"
+            ))
+            .expect("an upgrade that recorded this build as too old");
     }
     let envs = [("RROUTER_DATA_DIR", data.path().to_str().unwrap())];
     for args in [&[][..], &["admin", "show-setup-code"][..]] {
@@ -467,6 +470,50 @@ fn a_database_from_a_newer_build_names_the_versions_and_the_way_back() {
             "{args:?}: the writable-directory advice must not appear: {message}"
         );
     }
+}
+
+#[test]
+fn a_database_from_a_newer_build_with_a_compatible_record_is_opened() {
+    let data = TempDir::new("schema-compatible");
+    seed_database(data.path());
+    let db = data.path().join("rrouter.db");
+    let ahead = rrouter_store::SCHEMA_VERSION + 1;
+    {
+        let connection = rusqlite::Connection::open(&db).expect("open the seeded database");
+        connection
+            .execute_batch(&format!("PRAGMA user_version = {ahead}"))
+            .expect("a newer build raised the schema version");
+    }
+    let backup = data.path().join("copy.db");
+    let output = run(
+        &["admin", "backup", backup.to_str().unwrap()],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(backup.exists(), "the backup was written");
+    assert!(
+        !stderr(&output).contains("newer than this build supports"),
+        "{}",
+        stderr(&output)
+    );
+
+    let connection = rusqlite::Connection::open(&db).expect("reopen the database");
+    let version: i64 = connection
+        .query_row("PRAGMA user_version", [], |r| r.get(0))
+        .expect("version");
+    assert_eq!(version, ahead, "opening must not move the version");
+    let record: i64 = connection
+        .query_row(
+            "SELECT oldest_compatible FROM schema_compat WHERE id = 1",
+            [],
+            |r| r.get(0),
+        )
+        .expect("record");
+    assert_eq!(
+        record,
+        rrouter_store::SCHEMA_VERSION,
+        "opening must not touch the record"
+    );
 }
 
 #[test]

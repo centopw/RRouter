@@ -509,9 +509,9 @@ fn store_open_error(
     if let Some((found, supported)) = schema_ahead(problem) {
         return format!(
             "cannot open {database}: it is at schema version {found}, which is newer than this \
-             build supports ({supported}), so a newer rrouter has already upgraded it and this \
-             build cannot read it; start that newer rrouter again, or restore the backup taken \
-             before the upgrade: \
+             build supports ({supported}), and the upgrade that wrote it did not record this \
+             build as compatible, so this build cannot read it; start that newer rrouter again, \
+             or, to go back to this build instead, restore the backup taken before the upgrade: \
              {DOCS_BASE_URL}/DEPLOY.md#53-rollback-and-captured-bodies-schema-v63"
         );
     }

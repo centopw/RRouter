@@ -21,9 +21,11 @@ does not immediately re-check.
 
 ## Deployment-specific upgrades
 
-Back up the database before upgrading — see [Backups](DEPLOY.md#4-backups). An upgrade moves the
-schema forward, and an older build refuses to start against the newer database; the way back to the
-old binary is [restoring that backup](DEPLOY.md#53-rollback-and-captured-bodies-schema-v63).
+An upgrade moves the schema forward but records the oldest schema a binary may still be, so going
+back is starting the previous binary — see [Upgrades](DEPLOY.md#5-upgrades) and
+[Rollback](DEPLOY.md#53-rollback-and-captured-bodies-schema-v63). A [backup](DEPLOY.md#4-backups)
+is required only when a release's notes say "take a backup first", or when this build refuses the
+database; versions up to 0.52.0 always needed one.
 
 | Deployment | Detection | Upgrade |
 | --- | --- | --- |

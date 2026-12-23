@@ -207,13 +207,18 @@ kill "$DRILL_PID"; wait "$DRILL_PID" 2>/dev/null; rm -rf "$DRILL"
 
 ## 5. Upgrades
 
-1. Back up (§4).
-2. Replace the binary (or pull the new image) and restart.
-3. Migrations run automatically at startup and are forward-only; the schema version is
-   `PRAGMA user_version`.
+1. Replace the binary (or pull the new image) and restart.
+2. Migrations run automatically at startup; the schema version is `PRAGMA user_version`, and
+   the database also records the oldest schema a binary may still be
+   ([ADR 0115](decisions/0115-version-record-and-rollback.md)).
 
-A rollback to an older binary against a newer schema is not supported — restore the backup
-instead. Tags are immutable: pin a version and upgrade deliberately.
+Going back is starting the previous binary against the same database. The record decides
+whether that is allowed, and when it is, there is nothing to restore. A backup before an
+upgrade is required only when that release's notes say so — "take a backup first" is how a
+release that raises the oldest compatible schema announces itself — or when this build
+refused the database. Versions up to 0.52.0 have the old rule: they refuse a database newer
+than themselves, so an upgrade made with them needs a backup to go back. Tags are immutable:
+pin a version and upgrade deliberately.
 
 ### 5.1 Tenant-owned provider accounts (schema v26)
 
@@ -272,20 +277,27 @@ the backoff: it uses the redirect, keeps working, and reports `rate_limited_unti
 
 v63 stores captured bodies as shared compressed blocks
 ([ADR 0112](decisions/0112-capture-blocks.md)). The change is additive — new tables and nullable
-columns, old columns kept — but the schema version moves to 63, and a 0.50.0 binary refuses to
-start against it with `database schema version 63 is newer than this build supports (62); upgrade
-rrouter`. Current builds name the database, both versions and the two ways back; a build supporting
-schema 63 meeting a v64 database prints:
+columns, old columns kept — so a build from 0.53.0 on opens a v64 database when that database
+records 63 or lower as the oldest schema it accepts
+([ADR 0115](decisions/0115-version-record-and-rollback.md)). Going back from 0.53.0 is starting
+the previous binary; no version edit and no restore. Versions up to 0.52.0 have the old rule and
+refuse any newer database: a 0.50.0 binary meeting v63 prints
+`database schema version 63 is newer than this build supports (62); upgrade rrouter`, and a build
+supporting 63 meeting a v64 database printed
 `cannot open the database /var/lib/rrouter/rrouter.db: it is at schema version 64, which is newer
 than this build supports (63), so a newer rrouter has already upgraded it and this build cannot
 read it; start that newer rrouter again, or restore the backup taken before the upgrade:
 https://github.com/centopw/RRouter/blob/main/docs/DEPLOY.md#53-rollback-and-captured-bodies-schema-v63`.
-The Postgres backend prints the same message, naming the database behind `RROUTER_DATABASE_URL`
+The Postgres backend printed the same message, naming the database behind `RROUTER_DATABASE_URL`
 instead of a path.
 
-Restore the backup from §4. Only if the database is at v63 and the old binary supports v62 can you
-use the following fallback without a backup. For every other version pair, keep running the newer
-binary or restore a compatible backup.
+Restore a backup from §4 when this build refuses the database, or when the release notes say the
+schema is breaking. For a pair where the newer version predates the record (0.52.0 and earlier) a
+backup is the only way back.
+
+Only for versions up to 0.52.0, and only between v63 and v62, the fallback below is the way back
+without a backup. Never edit the version of a database to get past a refusal: a build that
+refuses it cannot read the columns the newer one wrote.
 
 ```sh
 # SQLite: v63 back to v62

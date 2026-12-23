@@ -870,3 +870,107 @@ fn v24_database_upgrades_with_legacy_rows_shared() {
         assert_eq!(exists, 1, "{table} exists after the upgrade");
     }
 }
+
+fn user_version(conn: &rusqlite::Connection) -> i64 {
+    conn.query_row("PRAGMA user_version", [], |r| r.get(0))
+        .expect("version")
+}
+
+fn compatibility(conn: &rusqlite::Connection) -> Option<i64> {
+    conn.query_row(
+        "SELECT oldest_compatible FROM schema_compat WHERE id = 1",
+        [],
+        |r| r.get(0),
+    )
+    .ok()
+}
+
+#[test]
+fn a_newer_database_with_a_compatible_record_reads_and_writes_at_its_own_version() {
+    let dir = TempDir::new("compat-ahead");
+    let (key_id, connection_id) = {
+        let store = dir.store();
+        let (_, key) = rt()
+            .block_on(store.create_api_key(Some("before the upgrade")))
+            .expect("key");
+        let connection = rt()
+            .block_on(store.create_connection("openai", "api_key", creds("tok"), Some("kept")))
+            .expect("connection");
+        (key.id, connection.id)
+    };
+    {
+        let conn = rusqlite::Connection::open(dir.db()).expect("raw");
+        conn.execute_batch(&format!(
+            "PRAGMA user_version = {}",
+            rrouter_store::SCHEMA_VERSION + 1
+        ))
+        .expect("a newer build raised the version");
+    }
+
+    let store = dir.store();
+    assert!(
+        rt().block_on(store.get_api_key(key_id))
+            .expect("read")
+            .is_some(),
+        "a row written before the upgrade still reads"
+    );
+    assert_eq!(
+        rt().block_on(store.get_connection(connection_id))
+            .expect("read")
+            .expect("the connection still loads")
+            .name
+            .as_deref(),
+        Some("kept")
+    );
+    let (_, fresh) = rt()
+        .block_on(store.create_api_key(Some("after the upgrade")))
+        .expect("write");
+    rt().block_on(store.drain()).expect("drain");
+    assert!(
+        rt().block_on(store.get_api_key(fresh.id))
+            .expect("read back")
+            .is_some(),
+        "a write at the newer version lands"
+    );
+    drop(store);
+
+    let conn = rusqlite::Connection::open(dir.db()).expect("reopen");
+    assert_eq!(
+        user_version(&conn),
+        rrouter_store::SCHEMA_VERSION + 1,
+        "opening must not move the version"
+    );
+    assert_eq!(
+        compatibility(&conn),
+        Some(rrouter_store::SCHEMA_VERSION),
+        "opening must not touch the record"
+    );
+}
+
+#[test]
+fn a_fresh_database_and_an_upgraded_one_both_record_the_oldest_compatible_schema() {
+    let fresh = TempDir::new("compat-fresh");
+    drop(fresh.store());
+    let conn = rusqlite::Connection::open(fresh.db()).expect("reopen");
+    assert_eq!(
+        compatibility(&conn),
+        Some(rrouter_store::SCHEMA_VERSION),
+        "a fresh database records the oldest compatible schema"
+    );
+    assert_eq!(user_version(&conn), rrouter_store::SCHEMA_VERSION);
+
+    let upgraded = TempDir::new("compat-upgraded");
+    drop(upgraded.store());
+    let conn = rusqlite::Connection::open(upgraded.db()).expect("raw");
+    conn.execute_batch("DROP TABLE schema_compat; PRAGMA user_version = 62;")
+        .expect("the old build's database");
+    drop(conn);
+    drop(upgraded.store());
+    let conn = rusqlite::Connection::open(upgraded.db()).expect("reopen");
+    assert_eq!(
+        compatibility(&conn),
+        Some(rrouter_store::SCHEMA_VERSION),
+        "the upgrade writes the record"
+    );
+    assert_eq!(user_version(&conn), rrouter_store::SCHEMA_VERSION);
+}

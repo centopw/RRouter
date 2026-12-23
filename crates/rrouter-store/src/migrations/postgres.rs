@@ -1,15 +1,15 @@
-use postgres::Client;
+use postgres::{Client, GenericClient};
 
 use rrouter_core::{Error, Result};
 
 use crate::backend::errors::pg_err;
 
 use super::backfill::{backfill_canonical_names_pg, backfill_preset_group_slugs_pg};
-use super::SCHEMA_VERSION;
+use super::{compatibility_record, SCHEMA_VERSION};
 
 const MIGRATION_LOCK_KEY: i64 = 7_276_757_465_720;
 
-const PG_MIGRATIONS: &[&str] = &[
+pub(super) const PG_MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
     V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59,
@@ -823,40 +823,84 @@ ALTER TABLE teams ADD COLUMN IF NOT EXISTS allowed_models TEXT;
 "#;
 
 pub(crate) fn migrate(client: &mut Client) -> Result<()> {
-    assert_eq!(PG_MIGRATIONS.len() as i64, SCHEMA_VERSION);
-    client
-        .execute("SELECT pg_advisory_lock($1)", &[&MIGRATION_LOCK_KEY])
-        .map_err(pg_err)?;
+    lock(client)?;
     let res = migrate_locked(client);
-    let _ = client.execute("SELECT pg_advisory_unlock($1)", &[&MIGRATION_LOCK_KEY]);
+    unlock(client);
     res
 }
 
-fn migrate_locked(client: &mut Client) -> Result<()> {
+pub(crate) fn lock(client: &mut Client) -> Result<()> {
+    client
+        .execute("SELECT pg_advisory_lock($1)", &[&MIGRATION_LOCK_KEY])
+        .map_err(pg_err)?;
+    Ok(())
+}
+
+pub(crate) fn unlock(client: &mut Client) {
+    let _ = client.execute("SELECT pg_advisory_unlock($1)", &[&MIGRATION_LOCK_KEY]);
+}
+
+fn record_compatibility<C: GenericClient>(client: &mut C, oldest: i64) -> Result<()> {
+    client
+        .execute(
+            "UPDATE schema_version SET \
+             oldest_compatible = GREATEST(COALESCE(oldest_compatible, 0), $1) WHERE id = 1",
+            &[&oldest],
+        )
+        .map_err(pg_err)?;
+    Ok(())
+}
+
+pub(crate) fn migrate_locked(client: &mut Client) -> Result<()> {
+    assert_eq!(PG_MIGRATIONS.len() as i64, SCHEMA_VERSION);
     client
         .batch_execute(
             "CREATE TABLE IF NOT EXISTS schema_version (
-               id         BIGINT PRIMARY KEY CHECK (id = 1),
-               version    BIGINT NOT NULL,
-               updated_at BIGINT NOT NULL
+               id                BIGINT PRIMARY KEY CHECK (id = 1),
+               version           BIGINT NOT NULL,
+               updated_at        BIGINT NOT NULL,
+               oldest_compatible BIGINT
              );
+             ALTER TABLE schema_version ADD COLUMN IF NOT EXISTS oldest_compatible BIGINT;
              INSERT INTO schema_version (id, version, updated_at)
              VALUES (1, 0, CAST(EXTRACT(EPOCH FROM NOW()) AS BIGINT))
              ON CONFLICT(id) DO NOTHING;",
         )
         .map_err(pg_err)?;
 
-    let version: i64 = client
-        .query_one("SELECT version FROM schema_version WHERE id = 1", &[])
-        .map_err(pg_err)?
-        .get(0);
+    let row = client
+        .query_one(
+            "SELECT version, oldest_compatible FROM schema_version WHERE id = 1",
+            &[],
+        )
+        .map_err(pg_err)?;
+    let version: i64 = row.get(0);
+    let stored: Option<i64> = row.get(1);
 
     if version > SCHEMA_VERSION {
-        return Err(Error::Store(format!(
-            "database schema version {version} is newer than this build supports \
-             ({SCHEMA_VERSION}); upgrade rrouter"
-        )));
+        return match stored {
+            Some(oldest) if oldest <= SCHEMA_VERSION => {
+                tracing::warn!(
+                    database_version = version,
+                    supported_version = SCHEMA_VERSION,
+                    oldest_compatible = oldest,
+                    "database schema is newer than this build; opening it because it records \
+                     compatibility back to {oldest}"
+                );
+                Ok(())
+            }
+            Some(oldest) => Err(Error::Store(format!(
+                "database schema version {version} is newer than this build supports \
+                 ({SCHEMA_VERSION}), and it records compatibility only back to {oldest}; \
+                 upgrade rrouter"
+            ))),
+            None => Err(Error::Store(format!(
+                "database schema version {version} is newer than this build supports \
+                 ({SCHEMA_VERSION}), and it carries no compatibility record; upgrade rrouter"
+            ))),
+        };
     }
+    let oldest = compatibility_record(stored);
 
     for (idx, sql) in PG_MIGRATIONS.iter().enumerate() {
         let target = idx as i64 + 1;
@@ -870,6 +914,7 @@ fn migrate_locked(client: &mut Client) -> Result<()> {
             49 => backfill_canonical_names_pg(&mut tx)?,
             _ => {}
         }
+        record_compatibility(&mut tx, oldest)?;
         tx.execute(
             "UPDATE schema_version SET version = $1, updated_at = CAST(EXTRACT(EPOCH FROM NOW()) AS BIGINT) WHERE id = 1",
             &[&target],
@@ -878,5 +923,8 @@ fn migrate_locked(client: &mut Client) -> Result<()> {
         tx.commit().map_err(pg_err)?;
     }
 
+    if stored != Some(oldest) {
+        record_compatibility(client, oldest)?;
+    }
     Ok(())
 }

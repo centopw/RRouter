@@ -1,7 +1,10 @@
 use rusqlite::Connection;
 
-use super::sqlite::{migrate, MIGRATIONS, V55};
-use super::SCHEMA_VERSION;
+use super::postgres::PG_MIGRATIONS;
+use super::sqlite::{migrate, stored_compatibility, MIGRATIONS, V55};
+use super::{breaking_change, OLDEST_COMPATIBLE_SCHEMA, SCHEMA_VERSION};
+
+const _: () = assert!(OLDEST_COMPATIBLE_SCHEMA <= SCHEMA_VERSION);
 
 #[test]
 fn migrate_is_idempotent_and_versioned() {
@@ -33,6 +36,156 @@ fn newer_schema_is_refused() {
     let mut c = Connection::open_in_memory().expect("open");
     c.execute_batch("PRAGMA user_version = 99").expect("set");
     assert!(migrate(&mut c).is_err());
+}
+
+fn record(c: &Connection) -> Option<i64> {
+    stored_compatibility(c).expect("compatibility record")
+}
+
+fn ahead(c: &mut Connection, stored: Option<i64>) {
+    migrate(c).expect("migrate");
+    c.execute_batch(&format!("PRAGMA user_version = {}", SCHEMA_VERSION + 1))
+        .expect("raise the version");
+    match stored {
+        Some(value) => {
+            c.execute(
+                "UPDATE schema_compat SET oldest_compatible = ?1 WHERE id = 1",
+                [value],
+            )
+            .expect("record");
+        }
+        None => {
+            c.execute_batch("DROP TABLE schema_compat")
+                .expect("drop the record");
+        }
+    }
+}
+
+#[test]
+fn a_fresh_database_records_the_oldest_compatible_schema() {
+    let mut c = Connection::open_in_memory().expect("open");
+    migrate(&mut c).expect("migrate");
+    assert_eq!(record(&c), Some(OLDEST_COMPATIBLE_SCHEMA));
+}
+
+#[test]
+fn a_newer_database_with_a_compatible_record_opens_untouched() {
+    let mut c = Connection::open_in_memory().expect("open");
+    ahead(&mut c, Some(OLDEST_COMPATIBLE_SCHEMA));
+    migrate(&mut c).expect("a database this build can still read opens");
+    assert_eq!(user_version(&c), SCHEMA_VERSION + 1);
+    assert_eq!(record(&c), Some(OLDEST_COMPATIBLE_SCHEMA));
+}
+
+#[test]
+fn a_newer_database_whose_oldest_compatible_schema_is_newer_is_refused() {
+    let mut c = Connection::open_in_memory().expect("open");
+    ahead(&mut c, Some(SCHEMA_VERSION + 1));
+    let error = migrate(&mut c).expect_err("refused");
+    assert!(
+        error.to_string().contains(&format!(
+            "records compatibility only back to {}",
+            SCHEMA_VERSION + 1
+        )),
+        "{error}"
+    );
+    assert_eq!(user_version(&c), SCHEMA_VERSION + 1);
+    assert_eq!(record(&c), Some(SCHEMA_VERSION + 1));
+}
+
+#[test]
+fn a_newer_database_without_a_record_is_refused() {
+    let mut c = Connection::open_in_memory().expect("open");
+    ahead(&mut c, None);
+    let error = migrate(&mut c).expect_err("refused");
+    assert!(
+        error
+            .to_string()
+            .contains("carries no compatibility record"),
+        "{error}"
+    );
+    assert_eq!(user_version(&c), SCHEMA_VERSION + 1);
+}
+
+#[test]
+fn the_compatibility_check_names_what_an_older_build_cannot_read() {
+    for sql in [
+        "DROP TABLE usage;",
+        "DROP TABLE IF EXISTS usage;",
+        "ALTER TABLE usage DROP COLUMN tag;",
+        "ALTER TABLE usage RENAME TO usage_old;",
+        "ALTER TABLE usage RENAME COLUMN tag TO label;",
+        "ALTER TABLE usage ALTER COLUMN tag TYPE BIGINT;",
+        "ALTER TABLE usage ALTER COLUMN tag SET DATA TYPE BIGINT;",
+        "ALTER TABLE usage ADD COLUMN tag TEXT NOT NULL;",
+        "ALTER TABLE usage ADD flag INTEGER NOT NULL;",
+        "ALTER TABLE usage DROP tag;",
+        "ALTER TABLE IF EXISTS usage DROP COLUMN tag;",
+        "ALTER TABLE IF EXISTS usage ADD COLUMN b INTEGER NOT NULL;",
+        "ALTER TABLE ONLY usage ALTER COLUMN tag TYPE BIGINT;",
+        "ALTER TABLE IF EXISTS ONLY usage ADD COLUMN b INTEGER NOT NULL;",
+        "ALTER TABLE usage ADD COLUMN a INTEGER DEFAULT 0, ADD COLUMN b INTEGER NOT NULL;",
+        "ALTER TABLE usage ALTER COLUMN a SET NOT NULL;",
+        "ALTER TABLE usage ADD CONSTRAINT usage_tag_unique UNIQUE (tag);",
+        "ALTER TABLE usage ADD CHECK (tag IS NOT NULL);",
+        "ALTER TABLE usage ADD COLUMN tag TEXT, DROP COLUMN legacy;",
+        "CREATE UNIQUE INDEX idx_usage_tag ON usage(tag);",
+        "CREATE OR REPLACE VIEW usage_view AS SELECT 1;",
+        "CREATE TRIGGER usage_touch AFTER INSERT ON usage BEGIN SELECT 1; END;",
+        "ALTER TABLE usage ADD COLUMN b INTEGER NOT NULL DEFAULT NULL;",
+        "ALTER TABLE usage ADD COLUMN b INTEGER NOT /* required */ NULL;",
+        "DELETE FROM usage;",
+        "DROP INDEX IF EXISTS idx_usage_tag;",
+        "VACUUM usage;",
+        "CREATE TABLE fresh (id INTEGER); \
+         ALTER TABLE usage ADD flag INTEGER NOT NULL;",
+    ] {
+        let reason = breaking_change(sql).expect(sql);
+        assert!(
+            reason.contains("is not known to be safe for an older version"),
+            "{sql}: {reason}"
+        );
+    }
+    let reason = breaking_change("DELETE FROM usage").expect("an unknown statement");
+    assert!(reason.starts_with("DELETE FROM USAGE "), "{reason}");
+    for sql in [
+        "CREATE TABLE fresh (id INTEGER);",
+        "CREATE INDEX IF NOT EXISTS idx_usage_tag ON usage(tag);",
+        "INSERT INTO usage (id) VALUES (1);",
+        "UPDATE usage SET tag = 'x';",
+        "ALTER TABLE usage ADD COLUMN tag TEXT;",
+        "ALTER TABLE usage ADD COLUMN n INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE usage ADD COLUMN type TEXT;",
+        "ALTER TABLE usage ADD COLUMN note TEXT DEFAULT 'a,b';",
+        "ALTER TABLE usage ADD COLUMN a INTEGER DEFAULT 0, ADD COLUMN b INTEGER;",
+        "ALTER TABLE IF EXISTS usage ADD COLUMN tag TEXT;",
+        "ALTER TABLE ONLY usage ADD COLUMN n INTEGER NOT NULL DEFAULT 0;",
+        "ALTER TABLE IF EXISTS ONLY usage ADD COLUMN tag TEXT;",
+        MIGRATIONS[62],
+        PG_MIGRATIONS[62],
+    ] {
+        assert_eq!(breaking_change(sql), None, "{sql}");
+    }
+}
+
+#[test]
+fn no_migration_above_the_compatibility_floor_breaks_older_builds() {
+    for (backend, migrations) in [("sqlite", MIGRATIONS), ("postgres", PG_MIGRATIONS)] {
+        for (index, sql) in migrations.iter().enumerate() {
+            let version = index as i64 + 1;
+            if version <= OLDEST_COMPATIBLE_SCHEMA {
+                continue;
+            }
+            if let Some(reason) = breaking_change(sql) {
+                panic!(
+                    "{backend} migration {version}: {reason}; a build at \
+                     {OLDEST_COMPATIBLE_SCHEMA} cannot read it, so keep the change additive or \
+                     raise OLDEST_COMPATIBLE_SCHEMA to {version} and call it breaking in the \
+                     release notes"
+                );
+            }
+        }
+    }
 }
 
 fn at_version(c: &mut Connection, version: i64) {
@@ -1361,6 +1514,11 @@ fn v57_adds_audit_kind_id_index_and_serves_kind_queries() {
 fn upgrades_from_v62_landing_capture_blocks() {
     let mut c = Connection::open_in_memory().expect("open");
     at_version(&mut c, 62);
+    assert_eq!(
+        record(&c),
+        None,
+        "the old build wrote no compatibility record"
+    );
     c.execute(
         "INSERT INTO request_captures (request_id, ts, request_body, created_at, updated_at) \
          VALUES ('rid', 1, 'plain body', 1, 1)",
@@ -1369,6 +1527,7 @@ fn upgrades_from_v62_landing_capture_blocks() {
     .expect("plain row");
     migrate(&mut c).expect("v63");
     assert_eq!(user_version(&c), SCHEMA_VERSION);
+    assert_eq!(record(&c), Some(OLDEST_COMPATIBLE_SCHEMA));
     assert!(has_table(&c, "capture_blocks"));
     assert!(!has_table(&c, "capture_block_orphans"));
     assert!(!has_column(&c, "capture_blocks", "seen"));
