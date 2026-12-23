@@ -1017,7 +1017,15 @@ impl Attempt<'_> {
             body: format!("upstream returned a non-JSON body: {e}"),
             payload: None,
         })?;
-        rrouter_translate::parse_response(dialect, &value)
+        rrouter_translate::parse_response(dialect, &value).map_err(|e| match e {
+            Error::Translation(message) => Error::Upstream {
+                provider: candidate.provider.clone(),
+                status: 502,
+                body: message,
+                payload: None,
+            },
+            other => other,
+        })
     }
 
     pub(super) async fn open_stream(&self, candidate: Candidate) -> Result<ByteStream> {

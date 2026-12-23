@@ -40,10 +40,10 @@ impl Refusal {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("bad request: {0}")]
+    #[error("{0}")]
     BadRequest(String),
 
-    #[error("unauthorized: {0}")]
+    #[error("{0}")]
     Unauthorized(String),
 
     #[error("not found: {0}")]
@@ -80,7 +80,7 @@ pub enum Error {
     #[error("{message}")]
     AccountRefused { refusal: Refusal, message: String },
 
-    #[error("translation failed: {0}")]
+    #[error("{0}")]
     Translation(String),
 
     #[error("storage failure: {0}")]
@@ -200,6 +200,15 @@ impl Error {
             format!("{head} ({detail})")
         };
         Self::AccountRefused { refusal, message }
+    }
+
+    pub fn missing_model() -> Self {
+        Self::BadRequest(
+            "the request body must include a string \"model\" field naming the model to use, \
+             for example {\"model\": \"provider/model\"}; list the models this key can use with \
+             GET /v1/models"
+                .to_string(),
+        )
     }
 }
 

@@ -30,7 +30,7 @@ const KNOWN_KEYS: &[&str] = &[
 ];
 
 pub fn parse_request(body: &Value) -> Result<ChatRequest> {
-    let model = req_str_field(body, "model", D)?;
+    let model = req_str_field(body, "model")?;
     let mut req = ChatRequest::new(model);
     req.stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     req.max_tokens = opt_u32(body, "max_tokens");
@@ -83,8 +83,16 @@ fn parse_messages(body: &Value) -> Result<Vec<Message>> {
         let role = match req_str(msg, "role") {
             Some("user") => Role::User,
             Some("assistant") => Role::Assistant,
-            Some(other) => return Err(parse_err(D, &format!("unknown role `{other}`"))),
-            None => return Err(parse_err(D, &format!("messages[{i}] has no role"))),
+            Some(other) => {
+                return Err(parse_err(format!(
+                    "messages[{i}] has an unknown role: {other}; roles are user and assistant"
+                )))
+            }
+            None => {
+                return Err(parse_err(format!(
+                    "messages[{i}] must include a string \"role\" field"
+                )))
+            }
         };
         let parts = match msg.get("content") {
             Some(Value::String(s)) => vec![Part::Text(s.clone())],
@@ -443,7 +451,7 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse> {
     let blocks = body
         .get("content")
         .and_then(Value::as_array)
-        .ok_or_else(|| parse_err(D, "response has no content array"))?;
+        .ok_or_else(|| parse_err("the upstream response carried no content array"))?;
     let parts = blocks.iter().map(parse_block).collect();
 
     Ok(ChatResponse {

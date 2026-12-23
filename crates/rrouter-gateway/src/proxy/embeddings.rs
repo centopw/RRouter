@@ -71,7 +71,7 @@ async fn embeddings_inner(
     trace: &RequestTrace,
     caller: Caller,
 ) -> Result<Response> {
-    let mut body: Value = serde_json::from_slice(raw)?;
+    let mut body: Value = crate::error::parse_request_body(raw)?;
     let mut rewritten = None;
     if body.get("model").is_none() {
         if let Some(default) =
@@ -86,7 +86,7 @@ async fn embeddings_inner(
     let requested = body
         .get("model")
         .and_then(Value::as_str)
-        .ok_or_else(|| Error::BadRequest("missing model".into()))?
+        .ok_or_else(Error::missing_model)?
         .to_string();
     let model = state.mapped_model(caller.key_id(), &requested).await?;
     trace.set_model(&model);

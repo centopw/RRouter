@@ -327,6 +327,9 @@ fn validate_route_node(
     Ok(())
 }
 
+const NO_ROUTE_HELP: &str = "; check the spelling, list the models this key can use with \
+                             GET /v1/models, or connect the model's provider in the dashboard";
+
 fn no_route(model: &str, detail: impl Into<String>) -> Error {
     Error::NoRoute {
         model: model.to_string(),
@@ -1311,11 +1314,13 @@ impl Planner {
                 model: model.to_string(),
                 detail: match trail {
                     Some(trail) => format!(
-                        "no connection declares this model and no alias/combo resolves it \
-                         (resolved through {trail})"
+                        "no connected provider offers a model with this name and no alias or \
+                         combo resolves it (resolved through {trail}){NO_ROUTE_HELP}"
                     ),
-                    None => "no connection declares this model and no alias/combo resolves it"
-                        .to_string(),
+                    None => format!(
+                        "no connected provider offers a model with this name and no alias or \
+                         combo resolves it{NO_ROUTE_HELP}"
+                    ),
                 },
             });
         }
@@ -1394,10 +1399,15 @@ impl Planner {
             }
             return Err(Error::NoRoute {
                 model: model.to_string(),
-                detail: format!(
-                    "request policy excluded every provider ({})",
-                    summarize(&excluded)
-                ),
+                detail: if excluded.is_empty() {
+                    format!("no connected provider offers a model with this name{NO_ROUTE_HELP}")
+                } else {
+                    format!(
+                        "every provider that could serve it was excluded by request policy \
+                         ({}); check the key's allowed models and the request's provider policy",
+                        summarize(&excluded)
+                    )
+                },
             });
         }
         let seen_pairs = admitted;
@@ -1596,12 +1606,14 @@ impl Planner {
                 )
             } else if excluded.is_empty() {
                 format!(
-                    "resolved to {target_count} provider/model target(s) but none has an active connection{via}",
+                    "{target_count} provider/model target(s) matched but none has an active \
+                     connection; connect or re-enable an account for it in the dashboard{via}",
                 )
             } else {
                 format!(
-                    "resolved to {target_count} provider/model target(s), none with an active \
-                     connection; excluded by request policy: {}{via}",
+                    "{target_count} provider/model target(s) matched, none with an active \
+                     connection; excluded by request policy: {}; check the key's allowed models \
+                     and the request's provider policy{via}",
                     summarize(&excluded)
                 )
             };
@@ -2612,7 +2624,7 @@ fn summarize(reasons: &[String]) -> String {
     if reasons.len() > MAX {
         format!("{} and {} more", shown.join("; "), reasons.len() - MAX)
     } else if shown.is_empty() {
-        "no candidate was declared".to_string()
+        "no provider/model target matched this model".to_string()
     } else {
         shown.join("; ")
     }

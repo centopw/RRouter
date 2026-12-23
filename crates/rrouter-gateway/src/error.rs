@@ -9,11 +9,47 @@ pub fn error_kind(status: u16) -> (&'static str, &'static str) {
         401 => ("authentication_error", "invalid_api_key"),
         403 => ("permission_error", ""),
         404 => ("not_found_error", "model_not_found"),
+        405 => ("invalid_request_error", ""),
         429 => ("rate_limit_error", "rate_limit_exceeded"),
         529 => ("overloaded_error", "proportional_overload"),
         500..=599 => ("api_error", ""),
         _ => ("api_error", ""),
     }
+}
+
+pub fn parse_request_body(bytes: &[u8]) -> rrouter_core::Result<Value> {
+    if bytes.iter().all(u8::is_ascii_whitespace) {
+        return Err(Error::BadRequest(
+            "the request body is empty; send the JSON object this endpoint expects".to_string(),
+        ));
+    }
+    serde_json::from_slice(bytes).map_err(|err| {
+        Error::BadRequest(format!(
+            "the request body is not valid JSON: {err}; fix the syntax and resend one JSON object"
+        ))
+    })
+}
+
+pub fn unreadable_body(err: &impl std::fmt::Display, limit: usize) -> Error {
+    Error::BadRequest(format!(
+        "the request body could not be read: {err}; this endpoint accepts up to {} MiB",
+        limit / (1024 * 1024)
+    ))
+}
+
+pub async fn method_not_allowed(req: axum::extract::Request) -> Response {
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
+    let inbound = Dialect::from_path(&path).unwrap_or(Dialect::OpenAiChat);
+    let message = format!(
+        "HTTP method {method} is not allowed on {path}; the Allow header lists the methods it accepts"
+    );
+    let obj = error_object(StatusCode::METHOD_NOT_ALLOWED.as_u16(), &message);
+    let body = match inbound {
+        Dialect::AnthropicMessages => json!({ "type": "error", "error": obj }),
+        _ => json!({ "error": obj }),
+    };
+    (StatusCode::METHOD_NOT_ALLOWED, axum::Json(body)).into_response()
 }
 
 pub fn error_object(status: u16, message: &str) -> Value {
@@ -142,7 +178,7 @@ mod tests {
         let a = error_body(Dialect::AnthropicMessages, &err);
         assert_eq!(a["type"], "error");
         assert_eq!(a["error"]["type"], "invalid_request_error");
-        assert_eq!(a["error"]["message"], "bad request: nope");
+        assert_eq!(a["error"]["message"], "nope");
         let o = error_body(Dialect::OpenAiChat, &err);
         assert!(o.get("type").is_none());
         assert_eq!(o["error"]["type"], "invalid_request_error");

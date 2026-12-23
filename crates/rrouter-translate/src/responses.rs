@@ -32,7 +32,7 @@ const KNOWN_KEYS: &[&str] = &[
 ];
 
 pub fn parse_request(body: &Value) -> Result<ChatRequest> {
-    let model = req_str_field(body, "model", D)?;
+    let model = req_str_field(body, "model")?;
     let mut req = ChatRequest::new(model);
     req.stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     req.max_tokens = opt_u32(body, "max_output_tokens");
@@ -47,12 +47,12 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     req.raw_tools = raw_tools.map(|t| (D, t));
     req.tool_choice = body.get("tool_choice").and_then(parse_tool_choice);
     req.reasoning = match body.get("reasoning").filter(|value| !value.is_null()) {
-        Some(value) => super::reasoning::parse_object(value, D)?,
+        Some(value) => super::reasoning::parse_object(value)?,
         None => match body
             .get("reasoning_effort")
             .filter(|value| !value.is_null())
         {
-            Some(value) => super::reasoning::parse_effort_field(value, D)?,
+            Some(value) => super::reasoning::parse_effort_field(value)?,
             None => None,
         },
     };
@@ -164,7 +164,7 @@ fn parse_input(body: &Value) -> Result<(Vec<Message>, NativeInputs)> {
             }
             Ok((out, native))
         }
-        Some(_) => Err(parse_err(D, "`input` must be a string or array")),
+        Some(_) => Err(parse_err("`input` must be a string or an array of items")),
     }
 }
 

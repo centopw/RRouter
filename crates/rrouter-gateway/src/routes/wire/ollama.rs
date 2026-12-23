@@ -66,12 +66,17 @@ fn upstream_failure(status: StatusCode, value: &Value) -> Response {
 async fn read_json(body: Body) -> Result<Value, Box<Response>> {
     let bytes = axum::body::to_bytes(body, REQUEST_LIMIT)
         .await
-        .map_err(|e| Box::new(failure(StatusCode::BAD_REQUEST, format!("body: {e}"))))?;
+        .map_err(|e| {
+            Box::new(failure(
+                StatusCode::BAD_REQUEST,
+                crate::error::unreadable_body(&e, REQUEST_LIMIT).to_string(),
+            ))
+        })?;
     if bytes.is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Box::new(failure(StatusCode::BAD_REQUEST, format!("json: {e}"))))
+    crate::error::parse_request_body(&bytes)
+        .map_err(|e| Box::new(failure(StatusCode::BAD_REQUEST, e.to_string())))
 }
 
 async fn read_response(response: Response) -> Result<(StatusCode, Value), Box<Response>> {

@@ -3822,7 +3822,10 @@ async fn an_admin_key_cannot_call_the_proxy() {
     let (status, _, body) = h.chat(Some(&admin), "gpt-4.1").await;
     assert_eq!(status, StatusCode::FORBIDDEN, "body: {body}");
     assert_eq!(body["error"]["code"], "key_scope");
-    assert_eq!(body["error"]["message"], "admin keys cannot call /v1");
+    assert_eq!(
+        body["error"]["message"],
+        "this is an admin key, not a client key; create a user key in the dashboard under API keys and send it to /v1"
+    );
     assert_eq!(mock.hits(), 0, "the refusal is before any dispatch");
     assert!(
         h.state

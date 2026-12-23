@@ -126,11 +126,11 @@ async fn special_inner(
     trace: &RequestTrace,
     caller: Caller,
 ) -> Result<Response> {
-    let body: Value = serde_json::from_slice(raw)?;
+    let body: Value = crate::error::parse_request_body(raw)?;
     let requested = body
         .get("model")
         .and_then(Value::as_str)
-        .ok_or_else(|| Error::BadRequest("missing model".into()))?
+        .ok_or_else(Error::missing_model)?
         .to_string();
     let model = state.mapped_model(caller.key_id(), &requested).await?;
     trace.set_model(&model);
@@ -378,7 +378,7 @@ async fn passthrough_inner(
         Pass::Voices => voices_inner(state, headers, trace, &caller).await,
         Pass::Transcriptions => transcriptions_inner(state, headers, raw, trace, &caller).await,
         Pass::Images | Pass::Speech => {
-            let body: Value = serde_json::from_slice(raw)?;
+            let body: Value = crate::error::parse_request_body(raw)?;
             let Some(plan) = json_plan(state, headers, &body, kind, trace, &caller).await? else {
                 return Ok(not_implemented(kind.dialect(), kind.unsupported()));
             };
@@ -440,7 +440,7 @@ async fn json_plan(
     let requested = body
         .get("model")
         .and_then(Value::as_str)
-        .ok_or_else(|| Error::BadRequest("missing model".into()))?
+        .ok_or_else(Error::missing_model)?
         .to_string();
     let model = state.mapped_model(caller.key_id(), &requested).await?;
     trace.set_model(&model);
@@ -698,7 +698,9 @@ async fn transcriptions_inner(
                 hint_candidate(state, Pass::Transcriptions, caller.team_id()).await?
             else {
                 return Err(Error::BadRequest(
-                    "missing model and no connected provider serves /v1/audio/transcriptions"
+                    "the request names no model and no connected provider serves \
+                     /v1/audio/transcriptions; connect one in the dashboard, or send a \
+                     \"model\" field naming a transcription model"
                         .into(),
                 ));
             };

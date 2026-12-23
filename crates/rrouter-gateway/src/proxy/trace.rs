@@ -712,8 +712,9 @@ fn classify_unrouted(err: &Error) -> &'static str {
             _ => "upstream",
         },
         Error::NoRoute { detail, .. } => {
-            if detail.contains("no candidate was declared")
+            if detail.contains("no connected provider offers a model")
                 || detail.contains("no connection declares this model")
+                || detail.contains("no provider/model target matched")
             {
                 "unknown_model"
             } else if detail.contains("owns no provider accounts")

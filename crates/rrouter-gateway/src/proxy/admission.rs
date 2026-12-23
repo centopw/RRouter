@@ -93,7 +93,7 @@ pub(super) async fn read_body(
         },
         None => read.await,
     };
-    read.map_err(|e| Error::BadRequest(format!("request body could not be read: {e}")))
+    read.map_err(|e| crate::error::unreadable_body(&e, limit))
 }
 
 pub(super) async fn take_slot(

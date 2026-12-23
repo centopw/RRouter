@@ -394,7 +394,12 @@ async fn send_embedding_once(
             payload: None,
         });
     }
-    let value: Value = serde_json::from_slice(&bytes)?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|e| Error::Upstream {
+        provider: candidate.provider.clone(),
+        status: 502,
+        body: format!("upstream returned a non-JSON body: {e}"),
+        payload: None,
+    })?;
     let vector = value
         .get("data")
         .and_then(Value::as_array)

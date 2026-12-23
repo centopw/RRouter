@@ -1,10 +1,10 @@
-use rrouter_core::{Dialect, Error, Reasoning, Result};
+use rrouter_core::{Error, Reasoning, Result};
 use serde_json::{json, Value};
 
 pub(crate) const EFFORTS: &[&str] = &["max", "xhigh", "high", "medium", "low", "minimal", "none"];
 
-fn parse_err(dialect: Dialect, msg: &str) -> Error {
-    Error::Translation(format!("{dialect}: {msg}"))
+fn parse_err(msg: impl Into<String>) -> Error {
+    Error::Translation(msg.into())
 }
 
 fn off(value: &Value) -> bool {
@@ -63,21 +63,20 @@ pub fn normalize_off_effort(body: &mut Value) {
     }
 }
 
-fn effort(value: &Value, dialect: Dialect) -> Result<Option<String>> {
+fn effort(value: &Value) -> Result<Option<String>> {
     let Some(raw) = value.as_str() else {
-        return Err(parse_err(dialect, "reasoning effort must be a string"));
+        return Err(parse_err("reasoning effort must be a string"));
     };
     let effort = raw.trim().to_lowercase();
     if !EFFORTS.contains(&effort.as_str()) {
-        return Err(parse_err(
-            dialect,
-            &format!("unknown reasoning effort `{raw}`; use {EFFORTS:?}"),
-        ));
+        return Err(parse_err(format!(
+            "unknown reasoning effort `{raw}`; use {EFFORTS:?}"
+        )));
     }
     Ok(Some(effort))
 }
 
-fn positive(value: &Value, dialect: Dialect, field: &str) -> Result<Option<u32>> {
+fn positive(value: &Value, field: &str) -> Result<Option<u32>> {
     match value {
         Value::Null => Ok(None),
         other => other
@@ -85,38 +84,38 @@ fn positive(value: &Value, dialect: Dialect, field: &str) -> Result<Option<u32>>
             .filter(|value| *value > 0)
             .and_then(|value| u32::try_from(value).ok())
             .map(Some)
-            .ok_or_else(|| parse_err(dialect, &format!("{field} must be a positive integer"))),
+            .ok_or_else(|| parse_err(format!("{field} must be a positive integer"))),
     }
 }
 
-pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Reasoning>> {
+pub(crate) fn parse_object(value: &Value) -> Result<Option<Reasoning>> {
     if value.is_null() {
         return Ok(None);
     }
     let Some(object) = value.as_object() else {
-        return Err(parse_err(dialect, "`reasoning` must be an object"));
+        return Err(parse_err("`reasoning` must be an object"));
     };
     let effort = match object.get("effort") {
         None | Some(Value::Null) => None,
         Some(raw) if off(raw) => return Ok(None),
-        Some(raw) => effort(raw, dialect)?,
+        Some(raw) => effort(raw)?,
     };
     let max_tokens = match object.get("max_tokens") {
         None => None,
-        Some(raw) => positive(raw, dialect, "reasoning.max_tokens")?,
+        Some(raw) => positive(raw, "reasoning.max_tokens")?,
     };
     let enabled = match object.get("enabled") {
         None => None,
         Some(raw) => Some(
             raw.as_bool()
-                .ok_or_else(|| parse_err(dialect, "reasoning.enabled must be a boolean"))?,
+                .ok_or_else(|| parse_err("reasoning.enabled must be a boolean"))?,
         ),
     };
     let exclude = match object.get("exclude") {
         None => None,
         Some(raw) => Some(
             raw.as_bool()
-                .ok_or_else(|| parse_err(dialect, "reasoning.exclude must be a boolean"))?,
+                .ok_or_else(|| parse_err("reasoning.exclude must be a boolean"))?,
         ),
     };
     if effort.is_none() && max_tokens.is_none() && enabled.is_none() && exclude.is_none() {
@@ -130,11 +129,11 @@ pub(crate) fn parse_object(value: &Value, dialect: Dialect) -> Result<Option<Rea
     }))
 }
 
-pub(crate) fn parse_effort_field(value: &Value, dialect: Dialect) -> Result<Option<Reasoning>> {
+pub(crate) fn parse_effort_field(value: &Value) -> Result<Option<Reasoning>> {
     if value.is_null() || off(value) {
         return Ok(None);
     }
-    Ok(effort(value, dialect)?.map(|effort| Reasoning {
+    Ok(effort(value)?.map(|effort| Reasoning {
         effort: Some(effort),
         max_tokens: None,
         enabled: None,
@@ -161,12 +160,12 @@ pub(crate) fn parse_anthropic(body: &Value) -> Result<Option<Reasoning>> {
     let max_tokens = thinking
         .and_then(|thinking| thinking.get("budget_tokens"))
         .filter(|value| !value.is_null())
-        .map(|value| positive(value, Dialect::AnthropicMessages, "thinking.budget_tokens"))
+        .map(|value| positive(value, "thinking.budget_tokens"))
         .transpose()?
         .flatten();
     let effort = match native_effort {
         None | Some(Value::Null) => None,
-        Some(raw) => effort(raw, Dialect::AnthropicMessages)?,
+        Some(raw) => effort(raw)?,
     };
     let effort = effort.or_else(|| match (max_tokens, enabled) {
         (Some(budget), _) => Some(effort_for_budget(budget).to_string()),
@@ -360,19 +359,17 @@ mod tests {
 
     #[test]
     fn object_parses_all_four_controls_and_rejects_unknown_effort() {
-        let parsed = parse_object(
-            &json!({"effort":"HIGH","max_tokens":2048,"enabled":true,"exclude":true}),
-            Dialect::OpenAiChat,
-        )
-        .expect("parse")
-        .expect("some");
+        let parsed =
+            parse_object(&json!({"effort":"HIGH","max_tokens":2048,"enabled":true,"exclude":true}))
+                .expect("parse")
+                .expect("some");
         assert_eq!(parsed.effort.as_deref(), Some("high"));
         assert_eq!(parsed.max_tokens, Some(2048));
         assert_eq!(parsed.enabled, Some(true));
         assert_eq!(parsed.exclude, Some(true));
 
-        assert!(parse_object(&json!({"effort":"turbo"}), Dialect::OpenAiChat).is_err());
-        assert!(parse_object(&json!({"max_tokens":0}), Dialect::OpenAiChat).is_err());
+        assert!(parse_object(&json!({"effort":"turbo"})).is_err());
+        assert!(parse_object(&json!({"max_tokens":0})).is_err());
     }
 
     #[test]

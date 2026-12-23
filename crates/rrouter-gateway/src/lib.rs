@@ -127,7 +127,8 @@ pub fn app(state: Arc<AppState>) -> Router {
             require_admin,
         ))
         .merge(api_read)
-        .merge(api_team_admin);
+        .merge(api_team_admin)
+        .method_not_allowed_fallback(crate::error::method_not_allowed);
 
     let auth_api = Router::new()
         .merge(routes::access::auth_api())
@@ -160,6 +161,7 @@ pub fn app(state: Arc<AppState>) -> Router {
         .merge(routes::wire::public())
         .merge(routes::wire::ollama::router())
         .route("/{*path}", get(ui::asset))
+        .method_not_allowed_fallback(crate::error::method_not_allowed)
         .nest("/api", api)
         .with_state(Arc::clone(&state))
         .layer(axum::middleware::from_fn_with_state(state, cors))
@@ -309,7 +311,9 @@ async fn require_team_admin(
                 return admin_forbidden(
                     facts.dialect,
                     "csrf_required",
-                    "the x-rrouter-csrf header is required for this request",
+                    "this request needs the x-rrouter-csrf: 1 header, which stops another \
+                     site from submitting it with your session; the dashboard sends it, a \
+                     script must add it",
                 );
             }
             let Some(team) = team_id_from_path(req.uri().path()) else {
@@ -404,7 +408,9 @@ async fn access(state: &Arc<AppState>, facts: &Probe) -> Result<Access, Box<Resp
                     return Err(Box::new(admin_forbidden(
                         dialect,
                         "csrf_required",
-                        "the x-rrouter-csrf header is required for this request",
+                        "this request needs the x-rrouter-csrf: 1 header, which stops another \
+                         site from submitting it with your session; the dashboard sends it, a \
+                         script must add it",
                     )))
                 }
                 Ok(Some(_)) => return Ok(Access::Admin),

@@ -249,18 +249,22 @@ pub(crate) fn stream_error(provider: &str, payload: &Value) -> Error {
     }
 }
 
-fn parse_err(dialect: Dialect, msg: &str) -> Error {
-    Error::Translation(format!("{dialect}: {msg}"))
+fn parse_err(msg: impl Into<String>) -> Error {
+    Error::Translation(msg.into())
 }
 
 fn req_str<'a>(v: &'a Value, key: &str) -> Option<&'a str> {
     v.get(key).and_then(Value::as_str)
 }
 
-fn req_str_field(v: &Value, key: &str, dialect: Dialect) -> Result<String> {
-    req_str(v, key)
-        .map(str::to_owned)
-        .ok_or_else(|| parse_err(dialect, &format!("missing string field `{key}`")))
+fn req_str_field(v: &Value, key: &str) -> Result<String> {
+    req_str(v, key).map(str::to_owned).ok_or_else(|| {
+        if key == "model" {
+            Error::missing_model()
+        } else {
+            parse_err(format!("the request body needs a string \"{key}\" field"))
+        }
+    })
 }
 
 fn opt_u32(v: &Value, key: &str) -> Option<u32> {
@@ -284,7 +288,9 @@ fn capture_extra(
     req: &mut ChatRequest,
 ) -> Result<()> {
     let Some(fields) = body.as_object() else {
-        return Err(parse_err(dialect, "request body must be a JSON object"));
+        return Err(parse_err(
+            "the request body must be a JSON object, not a bare value or array",
+        ));
     };
     let mut unknown: Map<String, Value> = Map::new();
     for (k, v) in fields {

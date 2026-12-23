@@ -583,9 +583,11 @@ impl AppState {
             }
             return Err(Error::Unauthorized(
                 if presented.is_some() {
-                    "invalid API key"
+                    "the API key in this request is not recognized; check the value, or create \
+                     a new key in the dashboard under API keys"
                 } else {
-                    "missing API key"
+                    "the request carries no API key; send one as `Authorization: Bearer \
+                     sk-rr-…` (or in the `x-api-key` header)"
                 }
                 .to_string(),
             ));
@@ -593,21 +595,27 @@ impl AppState {
         if !key.is_active {
             return Err(Error::Forbidden {
                 code: "api_key_inactive",
-                message: format!("api key {} is disabled", key.id),
+                message: "this API key is disabled; re-enable it in the dashboard under API keys, \
+                          or use another key"
+                    .to_string(),
             });
         }
         if let Some(expires_at) = key.expires_at {
             if crate::now_unix() >= expires_at {
                 return Err(Error::Forbidden {
                     code: "api_key_expired",
-                    message: format!("api key {} expired at {expires_at}", key.id),
+                    message: "this API key has expired; create a new key in the dashboard \
+                              under API keys"
+                        .to_string(),
                 });
             }
         }
         if key.scope == KeyScope::Admin {
             return Err(Error::Forbidden {
                 code: "key_scope",
-                message: "admin keys cannot call /v1".to_string(),
+                message: "this is an admin key, not a client key; create a user key in the \
+                          dashboard under API keys and send it to /v1"
+                    .to_string(),
             });
         }
         if key.kind == KeyKind::Playground && !self.is_playground_request(headers).await {
@@ -814,8 +822,9 @@ impl AppState {
                 return Err(Error::Limited {
                     code: "budget_exhausted",
                     message: format!(
-                        "api key {} has spent {spent} of its {} token budget",
-                        key.id, key.budget_tokens
+                        "this API key has spent {spent} of its {} token budget for this \
+                         window; raise the budget in the dashboard under API keys",
+                        key.budget_tokens
                     ),
                     retry_after_secs: 3600,
                 });
@@ -838,8 +847,8 @@ impl AppState {
                             }
                         };
                         format!(
-                            "api key {} has spent ${} of its ${} budget",
-                            key.id,
+                            "this API key has spent ${} of its ${} budget for this window; \
+                             raise the budget in the dashboard under API keys",
                             money(spent),
                             money(key.budget_micros)
                         )
@@ -899,16 +908,17 @@ impl AppState {
             Err(Cap::Rpm { limit }) => Err(Error::Limited {
                 code: "rate_limited",
                 message: format!(
-                    "api key {} is limited to {limit} requests per minute",
-                    key.id
+                    "this API key is limited to {limit} request{} per minute and the limit is \
+                     spent; retry after the number of seconds in the Retry-After header",
+                    if limit == 1 { "" } else { "s" }
                 ),
                 retry_after_secs: 1,
             }),
             Err(Cap::Tpm { limit, used }) => Err(Error::Limited {
                 code: "rate_limited",
                 message: format!(
-                    "api key {} has used {used} of {limit} tokens per minute",
-                    key.id
+                    "this API key has used {used} of {limit} tokens this minute; retry after \
+                     the number of seconds in the Retry-After header"
                 ),
                 retry_after_secs: 1,
             }),
@@ -1015,7 +1025,10 @@ impl AppState {
             if !matched {
                 return Err(Error::Forbidden {
                     code: "model_not_allowed",
-                    message: format!("api key {} is not allowed to use model {model}", key.id),
+                    message: format!(
+                        "this API key is not allowed to use model {model}; add the model to the \
+                         key's allowed models in the dashboard under API keys"
+                    ),
                 });
             }
         }
@@ -1028,7 +1041,11 @@ impl AppState {
                 if !matched {
                     return Err(Error::Forbidden {
                         code: "team_model_not_allowed",
-                        message: format!("team {} is not allowed to use model {model}", team.name),
+                        message: format!(
+                            "team {} is not allowed to use model {model}; add the model to the \
+                             team's allowed models in the dashboard",
+                            team.name
+                        ),
                     });
                 }
             }

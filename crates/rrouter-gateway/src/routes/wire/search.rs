@@ -53,10 +53,7 @@ pub(super) async fn search(State(state): State<Arc<AppState>>, req: Request) -> 
         Ok(bytes) => bytes,
         Err(e) => {
             return with_request_id(
-                error::error_response(
-                    inbound,
-                    &Error::BadRequest(format!("request body could not be read: {e}")),
-                ),
+                error::error_response(inbound, &crate::error::unreadable_body(&e, MAX_BODY_BYTES)),
                 request_id,
             )
         }
@@ -75,8 +72,7 @@ async fn run(
     started: Instant,
 ) -> rrouter_core::Result<Response> {
     let caller = state.authenticate(headers).await?;
-    let mut body: Value = serde_json::from_slice(raw)
-        .map_err(|e| Error::BadRequest(format!("request body is not JSON: {e}")))?;
+    let mut body: Value = crate::error::parse_request_body(raw)?;
     if body.get("model").is_none() && body.get("provider").is_none() {
         if let Some(default) =
             crate::settings::capability_default(crate::settings::CapabilityDefault::Search)

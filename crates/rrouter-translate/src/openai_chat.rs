@@ -34,7 +34,7 @@ const KNOWN_KEYS: &[&str] = &[
 ];
 
 pub fn parse_request(body: &Value) -> Result<ChatRequest> {
-    let model = req_str_field(body, "model", D)?;
+    let model = req_str_field(body, "model")?;
     let mut req = ChatRequest::new(model);
     req.stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     req.max_tokens = opt_u32(body, "max_tokens").or_else(|| opt_u32(body, "max_completion_tokens"));
@@ -43,12 +43,12 @@ pub fn parse_request(body: &Value) -> Result<ChatRequest> {
     req.stop = body.get("stop").map(parse_stop).unwrap_or_default();
     req.tool_choice = body.get("tool_choice").and_then(parse_openai_tool_choice);
     req.reasoning = match body.get("reasoning").filter(|value| !value.is_null()) {
-        Some(value) => super::reasoning::parse_object(value, D)?,
+        Some(value) => super::reasoning::parse_object(value)?,
         None => match body
             .get("reasoning_effort")
             .filter(|value| !value.is_null())
         {
-            Some(value) => super::reasoning::parse_effort_field(value, D)?,
+            Some(value) => super::reasoning::parse_effort_field(value)?,
             None => None,
         },
     };
@@ -71,13 +71,16 @@ fn parse_messages(body: &Value) -> Result<(Option<String>, Vec<Message>)> {
     let raw = match body.get("messages") {
         None | Some(Value::Null) => return Ok((None, Vec::new())),
         Some(Value::Array(items)) => items,
-        Some(_) => return Err(parse_err(D, "`messages` must be an array")),
+        Some(_) => return Err(parse_err("`messages` must be an array")),
     };
     let mut system: Vec<String> = Vec::new();
     let mut out: Vec<Message> = Vec::with_capacity(raw.len());
     for (i, msg) in raw.iter().enumerate() {
-        let role = req_str(msg, "role")
-            .ok_or_else(|| parse_err(D, &format!("messages[{i}] has no role")))?;
+        let role = req_str(msg, "role").ok_or_else(|| {
+            parse_err(format!(
+                "messages[{i}] must include a string \"role\" field"
+            ))
+        })?;
         let parts = parse_parts(msg, i)?;
         match role {
             "system" | "developer" => {
@@ -102,7 +105,11 @@ fn parse_messages(body: &Value) -> Result<(Option<String>, Vec<Message>)> {
                 role: Role::Tool,
                 parts,
             }),
-            other => return Err(parse_err(D, &format!("unknown role `{other}`"))),
+            other => {
+                return Err(parse_err(format!(
+                    "messages[{i}] has an unknown role: {other}; roles are system, user, assistant and tool"
+                )))
+            }
         }
     }
     let system = if system.is_empty() {
@@ -153,10 +160,9 @@ fn parse_parts(msg: &Value, index: usize) -> Result<Vec<Part>> {
         }
         Some(Value::Null) | None => {}
         Some(_) => {
-            return Err(parse_err(
-                D,
-                &format!("messages[{index}].content must be string or array"),
-            ))
+            return Err(parse_err(format!(
+                "messages[{index}].content must be a string or an array of parts"
+            )))
         }
     }
 
@@ -433,10 +439,10 @@ pub fn parse_response(body: &Value) -> Result<ChatResponse> {
         .get("choices")
         .and_then(Value::as_array)
         .and_then(|c| c.first())
-        .ok_or_else(|| parse_err(D, "response has no choices"))?;
+        .ok_or_else(|| parse_err("the upstream response carried no choices"))?;
     let msg = choice
         .get("message")
-        .ok_or_else(|| parse_err(D, "choice has no message"))?;
+        .ok_or_else(|| parse_err("the upstream response choice carried no message"))?;
 
     let mut parts = Vec::new();
     if let Some(reasoning) = req_str(msg, "reasoning_content").or_else(|| req_str(msg, "reasoning"))

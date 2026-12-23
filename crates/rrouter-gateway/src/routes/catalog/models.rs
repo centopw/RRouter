@@ -471,7 +471,11 @@ pub(crate) async fn get_model(
         )),
         Ok(None) => crate::error::error_response(
             Dialect::OpenAiChat,
-            &Error::NotFound(format!("model {reference} is not available")),
+            &Error::NotFound(format!(
+                "model {reference} is not available to this key; GET /v1/models lists the \
+                 models this key can use, and the model's provider must be connected in the \
+                 dashboard"
+            )),
         ),
         Err(e) => crate::error::error_response(Dialect::OpenAiChat, &e),
     }

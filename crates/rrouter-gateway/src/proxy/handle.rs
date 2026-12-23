@@ -183,7 +183,7 @@ async fn handle(
     } = request_body;
     let mut body: Value = match parsed {
         Some(body) => body,
-        None => serde_json::from_slice(&raw)?,
+        None => crate::error::parse_request_body(&raw)?,
     };
     let mut canonical = rrouter_translate::parse_request(inbound, &body)?;
     let model = state

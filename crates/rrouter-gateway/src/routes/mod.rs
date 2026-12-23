@@ -29,14 +29,14 @@ pub fn ok_json<T: serde::Serialize>(value: T) -> Response {
 }
 
 pub async fn body_json(body: axum::body::Body) -> Result<Value, Box<Response>> {
-    let bytes = axum::body::to_bytes(body, 1024 * 1024)
+    const LIMIT: usize = 1024 * 1024;
+    let bytes = axum::body::to_bytes(body, LIMIT)
         .await
-        .map_err(|e| Box::new(admin_error(&Error::BadRequest(format!("body: {e}")))))?;
+        .map_err(|e| Box::new(admin_error(&crate::error::unreadable_body(&e, LIMIT))))?;
     if bytes.is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_slice(&bytes)
-        .map_err(|e| Box::new(admin_error(&Error::BadRequest(format!("json: {e}")))))
+    crate::error::parse_request_body(&bytes).map_err(|e| Box::new(admin_error(&e)))
 }
 
 pub(crate) fn str_field(value: &Value, key: &str) -> Option<String> {
