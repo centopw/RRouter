@@ -122,3 +122,77 @@ async fn key_default_group_crud_and_admit_enforcement() {
         .await;
     assert_eq!(status, StatusCode::FORBIDDEN, "{denied_body}");
 }
+
+#[tokio::test]
+async fn a_combo_answers_to_its_group_prefix_and_its_bare_name() {
+    let h = harness();
+    let mock = start_mock().await;
+    h.connect("openai", &mock).await;
+    let (status, combo) = h
+        .post(
+            "/api/combos",
+            json!({ "name": "quick", "models": ["openai/gpt-4.1"] }),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{combo}");
+    assert_eq!(combo["reference"], "quick");
+
+    let preset = h
+        .state
+        .store
+        .default_model_preset()
+        .await
+        .expect("preset")
+        .expect("default");
+    let group = |id: &str, name: &str| LayoutGroup {
+        id: id.into(),
+        name: name.into(),
+        slug: Some(name.into()),
+        provider: None,
+        visible: true,
+        access: None,
+    };
+    let layout = LayoutDocument {
+        schema_version: rrouter_store::LAYOUT_SCHEMA_VERSION,
+        auto_include_new: true,
+        groups: vec![group("g-main", "main"), group("g-other", "other")],
+        items: vec![LayoutItem {
+            provider: "rrouter".into(),
+            id: "quick".into(),
+            group: Some("g-main".into()),
+            position: 0,
+            visible: true,
+            last_visible_position: None,
+            hidden_at: None,
+        }],
+    };
+    h.state
+        .store
+        .update_model_preset_layout(preset.id, preset.revision, &layout, "test")
+        .await
+        .expect("save layout");
+
+    let (_, combos) = h.get("/api/combos").await;
+    assert_eq!(combos["data"][0]["reference"], "main/quick", "{combos}");
+
+    for (sent, routed) in [
+        ("main/quick", "quick"),
+        ("quick", "quick"),
+        ("other/quick", "other/quick"),
+        ("main/unknown", "main/unknown"),
+    ] {
+        let mapped = h.state.mapped_model(None, sent).await.expect("mapped");
+        assert_eq!(mapped, routed);
+    }
+    for model in ["main/quick", "quick"] {
+        let (status, body) = h
+            .post(
+                "/v1/chat/completions",
+                json!({ "model": model, "messages": [{"role": "user", "content": "ping"}] }),
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK, "{model}: {body}");
+    }
+    let (status, body) = h.get("/v1/models/main/quick").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}

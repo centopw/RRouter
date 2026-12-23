@@ -690,6 +690,31 @@ impl AppState {
         self.auth.default_preset(self.store.as_ref()).await
     }
 
+    pub(crate) async fn grouped_combo(
+        &self,
+        model: &str,
+        head: &str,
+        rest: &str,
+    ) -> Result<Option<String>> {
+        let preset = self.default_preset().await?;
+        let Some(preset) = preset.as_ref() else {
+            return Ok(None);
+        };
+        let Some((group, _)) = preset.layout.resolve_group_prefix(head) else {
+            return Ok(None);
+        };
+        let config = self.planner.config(&self.store).await?;
+        let Some(combo) = config.combo(&self.store, rest).await? else {
+            return Ok(None);
+        };
+        if preset.layout.group_id_for("rrouter", &combo.name) != group.id
+            || self.resolve_alias(model).await? != model
+        {
+            return Ok(None);
+        }
+        Ok(Some(combo.name.clone()))
+    }
+
     async fn normalize_group_ref(&self, model: &str) -> Result<String> {
         if model == "free"
             || model.starts_with("free:")
@@ -703,6 +728,9 @@ impl AppState {
         };
         if rest.is_empty() || self.provider_by_ref(head).is_some() {
             return Ok(model.to_string());
+        }
+        if let Some(combo) = self.grouped_combo(model, head, rest).await? {
+            return Ok(combo);
         }
         let Some((segment, id)) = rest.split_once('/') else {
             return Ok(model.to_string());

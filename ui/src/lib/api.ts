@@ -431,6 +431,7 @@ export type ComboTier = "subscription" | "paid" | "free";
 
 export type Combo = {
   name: string;
+  reference?: string;
   models: string[];
   strategy?: ComboStrategy;
   router_model?: string | null;

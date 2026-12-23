@@ -494,6 +494,13 @@ async fn routable_model(
     reference: &str,
     caller: &Caller,
 ) -> rrouter_core::Result<Option<RoutedModel>> {
+    let grouped = match reference.split_once('/') {
+        Some((head, rest)) if state.provider_by_ref(head).is_none() => {
+            state.grouped_combo(reference, head, rest).await?
+        }
+        _ => None,
+    };
+    let reference = grouped.as_deref().unwrap_or(reference);
     let (provider, bare) = match reference.split_once('/') {
         Some((prefix, rest)) => match state.provider_by_ref(prefix) {
             Some(provider) => (Some(provider), rest),

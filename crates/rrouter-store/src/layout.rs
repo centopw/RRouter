@@ -267,6 +267,12 @@ impl LayoutDocument {
         Some((group, legacy))
     }
 
+    pub fn combo_reference(&self, combo: &str) -> String {
+        self.group_by_id(&self.group_id_for("rrouter", combo))
+            .and_then(LayoutGroup::effective_slug)
+            .map_or_else(|| combo.to_string(), |slug| format!("{slug}/{combo}"))
+    }
+
     pub fn allows(
         group: &LayoutGroup,
         key: Option<Uuid>,

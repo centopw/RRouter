@@ -51,17 +51,20 @@ export function canonicalRef(
   const id = row.id.trim();
   const provider = row.provider.trim();
   if (!id) return provider;
-  if (provider === "rrouter" || !provider) return id;
+  if (!provider) return id;
 
   const targetGroupId = groupId ?? row.group;
   const group = targetGroupId ? groups?.find((candidate) => candidate.id === targetGroupId) : undefined;
   if (group && !group.provider) {
     const prefix = (group.slug ?? group.name).trim();
     if (prefix) {
+      if (provider === "rrouter") return `${prefix}/${id}`;
       const code = (row.code ?? "").trim() || provider;
       return `${prefix}/${code}/${id}`;
     }
   }
+
+  if (provider === "rrouter") return id;
 
   if (!group && row.reference?.trim()) {
     return row.reference.trim();
@@ -77,9 +80,10 @@ export function alsoMatches(
 ): string[] {
   const id = row.id.trim();
   const provider = row.provider.trim();
-  if (!id || !provider || provider === "rrouter") return [];
+  if (!id || !provider) return [];
 
   const canonical = canonicalRef(row, groups, groupId);
+  if (provider === "rrouter") return canonical === id ? [] : [id];
   const code = (row.code ?? "").trim();
   const targetGroupId = groupId ?? row.group;
   const group = targetGroupId ? groups?.find((candidate) => candidate.id === targetGroupId) : undefined;

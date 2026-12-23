@@ -3128,12 +3128,14 @@
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/combo_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/model-ref.test.ts",
         "ui/tests/navigation.test.ts"
       ]
     },
@@ -3297,6 +3299,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/models/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/model_presets.rs",
@@ -3472,6 +3475,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/models/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/model_presets.rs",
@@ -5620,6 +5624,7 @@
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/models/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/model_presets.rs",
@@ -8311,6 +8316,7 @@
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
         "crates/rrouter-gateway/tests/integration/context/doctor.rs",
         "crates/rrouter-gateway/tests/integration/models/combos.rs",
+        "crates/rrouter-gateway/tests/integration/models/key_defaults.rs",
         "crates/rrouter-gateway/tests/integration/models/listing.rs",
         "crates/rrouter-gateway/tests/integration/models/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/names.rs",

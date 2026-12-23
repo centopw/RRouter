@@ -9,10 +9,15 @@ use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::routes::{admin_error, body_json, ok_json, query_param, str_field};
 use crate::state::AppState;
 
-fn combo_view(c: &rrouter_store::Combo, metadata: &ComboMetadata) -> serde_json::Value {
+fn combo_view(
+    c: &rrouter_store::Combo,
+    metadata: &ComboMetadata,
+    layout: Option<&rrouter_store::LayoutDocument>,
+) -> serde_json::Value {
     json!({
         "id": c.id.to_string(),
         "name": c.name,
+        "reference": layout.map_or_else(|| c.name.clone(), |layout| layout.combo_reference(&c.name)),
         "models": c.models,
         "strategy": c.strategy.as_str(),
         "router_model": c.router_model,
@@ -38,7 +43,7 @@ pub(super) async fn list(State(state): State<Arc<AppState>>) -> Response {
     ok_json(json!({
         "data": combos
             .iter()
-            .map(|combo| combo_view(combo, &combo_meta::combo_metadata(&index, combo)))
+            .map(|combo| combo_view(combo, &combo_meta::combo_metadata(&index, combo), snapshot.layout.as_ref()))
             .collect::<Vec<_>>()
     }))
 }
@@ -125,6 +130,7 @@ pub(super) async fn create(State(state): State<Arc<AppState>>, body: Body) -> Re
                 Ok(snapshot) => ok_json(combo_view(
                     &combo,
                     &combo_meta::combo_metadata(&snapshot.index(), &combo),
+                    snapshot.layout.as_ref(),
                 )),
                 Err(e) => admin_error(&e),
             },

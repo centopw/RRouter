@@ -68,15 +68,16 @@ test("canonicalRef yields group/code/id for custom groups and prefers stable slu
   assert.equal(canonicalRef(row, GROUPS, "g-prod"), "prod/ocg/deepseek-v4");
 });
 
-test("canonicalRef falls back to provider when code is absent and keeps rrouter callables bare", () => {
+test("canonicalRef falls back to provider when code is absent and prefixes grouped combos", () => {
   assert.equal(
     canonicalRef({ provider: "openai", id: "gpt-4o" }, GROUPS, "g-main"),
     "main/openai/gpt-4o",
   );
   assert.equal(
     canonicalRef({ provider: "rrouter", id: "fast-combo" }, GROUPS, "g-main"),
-    "fast-combo",
+    "main/fast-combo",
   );
+  assert.equal(canonicalRef({ provider: "rrouter", id: "fast-combo" }, GROUPS), "fast-combo");
 });
 
 test("alsoMatches returns other accepted spellings without duplicating canonicalRef", () => {
@@ -98,7 +99,9 @@ test("alsoMatches returns other accepted spellings without duplicating canonical
   assert.deepEqual(alsoMatches(openai, GROUPS, "g-main"), ["openai/gpt-4o"]);
   assert.deepEqual(alsoMatches(openai, GROUPS), []);
 
-  assert.deepEqual(alsoMatches({ provider: "rrouter", id: "fast-combo" }, GROUPS, "g-main"), []);
+  assert.deepEqual(alsoMatches({ provider: "rrouter", id: "fast-combo" }, GROUPS, "g-main"), [
+    "fast-combo",
+  ]);
 });
 
 test("findModelRef resolves exact refs, provider/id, code/id, 3-segment group refs, and slash-containing ids", () => {
