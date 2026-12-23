@@ -6,7 +6,7 @@ use rrouter_gateway::auth::Auth;
 use rrouter_gateway::logging::{self, NonBlockingWriter};
 use rrouter_gateway::{
     app,
-    config::{Config, Loaded, LogFormat, RoutingSettings},
+    config::{Config, Loaded, LogFormat, Origin, RoutingSettings},
     AppState, DOCS_BASE_URL,
 };
 use rrouter_store::{hash_password, random_token, Store};
@@ -340,6 +340,7 @@ fn admin(args: &[String]) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    let master_key_origin = loaded.sources.origin("master_key");
     let config = loaded.config;
     let ha = loaded.ha;
     if let Some(problem) = missing_database(&config, &ha) {
@@ -368,9 +369,23 @@ fn admin(args: &[String]) -> ExitCode {
     };
     match command {
         AdminCommand::ShowSetupCode => {
-            let users_exist = runtime.block_on(store.users_exist()).unwrap_or(true);
+            let users_exist = match runtime.block_on(store.users_exist()) {
+                Ok(exists) => exists,
+                Err(e) => {
+                    eprintln!(
+                        "rrouter: cannot tell whether this instance has a user: {e}; the setup \
+                         code is only for a fresh instance, so fix the database before trusting \
+                         any code printed here"
+                    );
+                    return ExitCode::FAILURE;
+                }
+            };
             if users_exist {
-                eprintln!("rrouter: this instance already has a user; the setup code is gone");
+                eprintln!(
+                    "rrouter: this instance already has a user, so the setup code is gone; sign \
+                     in to the dashboard, or set a new password with `rrouter admin \
+                     reset-password <email>`"
+                );
                 return ExitCode::FAILURE;
             }
             let auth = Auth::load(&config.data_dir, false);
@@ -379,7 +394,14 @@ fn admin(args: &[String]) -> ExitCode {
                     println!("{code}");
                     ExitCode::SUCCESS
                 }
-                None => ExitCode::FAILURE,
+                None => {
+                    eprintln!(
+                        "rrouter: this instance has no user and no setup code to print; start \
+                         `rrouter` with this data directory, and it prints a fresh code for the \
+                         dashboard"
+                    );
+                    ExitCode::FAILURE
+                }
             }
         }
         AdminCommand::Backup(path) => {
@@ -387,6 +409,10 @@ fn admin(args: &[String]) -> ExitCode {
             match runtime.block_on(store.backup_to(&path)) {
                 Ok(()) => {
                     println!("Backup written to {}", path.display());
+                    eprintln!(
+                        "rrouter: {}",
+                        master_key_guidance(&config, master_key_origin)
+                    );
                     ExitCode::SUCCESS
                 }
                 Err(e) => {
@@ -399,10 +425,28 @@ fn admin(args: &[String]) -> ExitCode {
             let user = match runtime.block_on(store.user_by_email(email)) {
                 Ok(Some(user)) => user,
                 Ok(None) => {
-                    eprintln!(
-                        "rrouter: no user with email {email}; check the address, or list \
-                         the accounts in the dashboard under Access > Users"
-                    );
+                    eprintln!("rrouter: no user with email {email}");
+                    match runtime.block_on(store.users()) {
+                        Err(e) => {
+                            eprintln!("rrouter: cannot list the accounts on this instance: {e}")
+                        }
+                        Ok(users) if users.is_empty() => eprintln!(
+                            "rrouter: this instance has no accounts yet; start `rrouter` and \
+                             use the setup code it prints to create the first owner account"
+                        ),
+                        Ok(users) => {
+                            eprintln!(
+                                "rrouter: accounts on this instance; run this command again \
+                                 with one of these addresses:"
+                            );
+                            for user in users.iter().take(10) {
+                                eprintln!("  {}", user.email);
+                            }
+                            if users.len() > 10 {
+                                eprintln!("  and {} more", users.len() - 10);
+                            }
+                        }
+                    }
                     return ExitCode::FAILURE;
                 }
                 Err(e) => {
@@ -482,6 +526,29 @@ fn store_open_error(
             db_path.display(),
             data_dir.display()
         ),
+    }
+}
+
+fn master_key_guidance(config: &Config, origin: Option<Origin>) -> String {
+    let restore = format!("restore with the steps in {DOCS_BASE_URL}/DEPLOY.md#4-backups");
+    match origin {
+        Some(Origin::Env) => format!(
+            "keep the value of RROUTER_MASTER_KEY with this backup: it decrypts the provider \
+             credentials inside, and without it they are unrecoverable; {restore}"
+        ),
+        Some(Origin::File) => format!(
+            "keep the master key your RROUTER_CONFIG names with this backup: it decrypts the \
+             provider credentials inside, and without it they are unrecoverable; {restore}"
+        ),
+        _ => {
+            let dir =
+                std::path::absolute(&config.data_dir).unwrap_or_else(|_| config.data_dir.clone());
+            format!(
+                "copy {} with this backup: it decrypts the provider credentials inside, and \
+                 neither file is usable without the other; {restore}",
+                dir.join(rrouter_store::KEY_FILE_NAME).display()
+            )
+        }
     }
 }
 

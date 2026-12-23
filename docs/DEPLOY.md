@@ -120,34 +120,90 @@ chunked correctly by RRouter.
 
 ## 4. Backups
 
-The database is the only state that matters (connections are encrypted with `master.key`;
-API keys are hashes; usage rows are accounting).
+Two things must survive together: the database, and the master key that decrypts the provider
+credentials inside it. `rrouter admin backup` says on stderr which key you have: the file
+`<data dir>/master.key`, or the value of `RROUTER_MASTER_KEY` — then keep the variable and
+leave the key-copying part of each command out.
+
+Snapshot names carry the time, so a second run the same day neither overwrites the first nor
+leaves an older file to be copied out.
+
+Host SQLite:
 
 ```sh
-RROUTER_DATA_DIR=/var/lib/rrouter ./scripts/backup.sh /var/backups/rrouter/$(date -u +%F)
+D=$(date -u +%F-%H%M%S)
+RROUTER_DATA_DIR=/var/lib/rrouter /usr/local/bin/rrouter admin backup /var/backups/rrouter-$D.db && cp /var/lib/rrouter/master.key /var/backups/master-$D.key
 ```
 
-The script uses `sqlite3 "VACUUM INTO"` so the copy is consistent while the gateway runs,
-and writes `SHA256SUMS`. Restore: stop the service, replace `rrouter.db` and `master.key` in
-the data directory, start it. If the deployment uses `RROUTER_MASTER_KEY` instead of the key
-file, the key is not in the snapshot — keep it in the secret store.
+Docker (the snapshot goes to `/tmp`; the chain stops before `docker cp` if it fails):
 
-Losing `master.key` makes stored provider credentials unrecoverable; it is the one file to
-keep safe. Losing the database loses usage history and key hashes only.
+```sh
+D=$(date -u +%F-%H%M%S)
+docker exec rrouter /usr/local/bin/rrouter admin backup /tmp/rrouter-$D.db && docker cp rrouter:/tmp/rrouter-$D.db /var/backups/rrouter-$D.db && docker cp rrouter:/data/master.key /var/backups/master-$D.key
+```
+
+Kubernetes (no `tar` in the image, `ReadWriteOnce` volume: stop, tar in busybox, start):
+
+```sh
+D=$(date -u +%F-%H%M%S)
+kubectl scale deploy/rrouter --replicas=0 && kubectl wait --for=delete pod -l app=rrouter --timeout=180s && kubectl run copy --rm -i -q --restart=Never --image=busybox:1.37 --overrides='{"spec":{"containers":[{"name":"copy","image":"busybox:1.37","command":["tar","-czf","-","-C","/data","."],"volumeMounts":[{"name":"d","mountPath":"/data"}]}],"volumes":[{"name":"d","persistentVolumeClaim":{"claimName":"rrouter-data"}}]}}' > rrouter-$D.tgz; tar -tzf rrouter-$D.tgz >/dev/null && echo "backup complete" || echo "backup incomplete: run it again"; kubectl scale deploy/rrouter --replicas=1
+```
+
+Postgres (the key stays in `RROUTER_MASTER_KEY`; the read proves the dump is complete):
+
+```sh
+D=$(date -u +%F-%H%M%S)
+pg_dump -Fc "$RROUTER_DATABASE_URL" -f rrouter-$D.dump && pg_restore -f /dev/null rrouter-$D.dump
+```
+
+From a source checkout, `scripts/backup.sh <dir>` takes the whole data directory with
+checksums; it is not in the release archive or the image.
+
+### Restore
+
+In this order; every step leaves the previous state recoverable. A Kubernetes snapshot is a
+tar: unpack it into a new directory first (`mkdir k8s-$D && tar -xzf rrouter-$D.tgz -C k8s-$D`)
+and use the `rrouter.db` and `master.key` inside.
+
+1. Check the database opens: `test -s rrouter-$D.db`, then
+   `sqlite3 rrouter-$D.db 'PRAGMA integrity_check'`, which must print `ok` (where `sqlite3` is
+   absent, the size check is what you have). A key file is not needed when the key is
+   `RROUTER_MASTER_KEY`.
+2. Stop the writer and confirm it is gone: `systemctl stop rrouter`, or `docker stop rrouter`,
+   or `kubectl scale deploy/rrouter --replicas=0` then
+   `kubectl wait --for=delete pod -l app=rrouter --timeout=180s`.
+3. Move the current files into a directory that does not exist yet,
+   `/var/lib/rrouter-off-$(date -u +%F-%H%M%S)` — under `/data` in Docker and Kubernetes, from
+   a busybox pod at zero replicas: `rrouter.db`, its `-wal`/`-shm` sidecars and `master.key`,
+   whichever exist. Never delete them.
+4. Copy the snapshot's `rrouter.db` and, when you have one, its `master.key` into the data
+   directory. In Docker and Kubernetes run steps 3–4 in the same pod, then
+   `chown 65532:65532` the files and `chmod 600` the key.
+5. Start and check: `curl -sf http://127.0.0.1:20128/ready` — `200` means the database opened.
+6. To go back: stop, move the new files into a second new directory, and move the step-3
+   directory's files back. Nothing is ever deleted.
+
+Postgres:
+
+1. With the gateway stopped:
+   `pg_restore --single-transaction --clean --if-exists --no-owner -d "$RROUTER_DATABASE_URL" rrouter-$D.dump`
+   — one transaction, so any error rolls back and the current database stays as it was.
+2. Start and check `/ready`; the key in `RROUTER_MASTER_KEY` is unchanged, so rows decrypt.
 
 ### Verify a restore
 
-A backup you have never restored is a guess. Rehearse it on the same host:
+`has_api_key: true` (or `has_access_token: true` for an OAuth account) in the output proves
+the snapshot and the key match.
 
 ```sh
-./scripts/backup.sh /tmp/restore-drill
-mkdir -p /tmp/restore-data && cp /tmp/restore-drill/{rrouter.db,master.key} /tmp/restore-data/
-RROUTER_DATA_DIR=/tmp/restore-data RROUTER_PORT=20131 ./rrouter &
-curl -s localhost:20131/api/connections | head -c 300   # has_access_token must be true
+DRILL=$(mktemp -d) && RROUTER_DATA_DIR=/var/lib/rrouter /usr/local/bin/rrouter admin backup "$DRILL/rrouter.db"
+cp /var/lib/rrouter/master.key "$DRILL/"
+RROUTER_DATA_DIR="$DRILL" RROUTER_HOST=127.0.0.1 RROUTER_PORT=20131 RROUTER_ADMIN_TOKEN=drill /usr/local/bin/rrouter &
+DRILL_PID=$!
+sleep 2
+curl -s -H 'x-admin-token: drill' http://127.0.0.1:20131/api/connections | head -c 300
+kill "$DRILL_PID"; wait "$DRILL_PID" 2>/dev/null; rm -rf "$DRILL"
 ```
-
-That `has_access_token: true` is the proof the snapshot and the key match: the credentials
-decrypted. Stop the drill instance and remove `/tmp/restore-data` afterwards.
 
 ## 5. Upgrades
 

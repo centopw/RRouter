@@ -56,6 +56,26 @@ fn seed_database(data: &Path) {
     drop(store);
 }
 
+fn seed_users(data: &Path, emails: &[&str]) {
+    let store =
+        rrouter_store::Store::open(&data.join("rrouter.db"), None).expect("open the database");
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("runtime");
+    for email in emails {
+        runtime
+            .block_on(store.create_user(
+                "Test",
+                email,
+                "password-hash",
+                rrouter_store::UserRole::Admin,
+                false,
+            ))
+            .expect("create a user");
+    }
+}
+
 #[test]
 fn an_unknown_argument_is_refused_instead_of_starting_the_server() {
     let data = TempDir::new("unknown-arg");
@@ -225,9 +245,9 @@ fn admin_help_prints_the_command_list() {
 }
 
 #[test]
-fn reset_password_for_an_unknown_email_names_the_next_step() {
+fn reset_password_for_an_unknown_email_lists_the_accounts_that_exist() {
     let data = TempDir::new("reset-unknown");
-    seed_database(data.path());
+    seed_users(data.path(), &["owner@example.test", "ops@example.test"]);
     let output = run(
         &["admin", "reset-password", "nobody@example.test"],
         &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
@@ -238,7 +258,133 @@ fn reset_password_for_an_unknown_email_names_the_next_step() {
         message.contains("no user with email nobody@example.test"),
         "{message}"
     );
-    assert!(message.contains("Access > Users"), "{message}");
+    assert!(message.contains("  owner@example.test"), "{message}");
+    assert!(message.contains("  ops@example.test"), "{message}");
+    assert!(message.contains("run this command again"), "{message}");
+}
+
+#[test]
+fn reset_password_lists_at_most_ten_accounts() {
+    let data = TempDir::new("reset-many");
+    let emails: Vec<String> = (0..12).map(|i| format!("user{i}@example.test")).collect();
+    let borrowed: Vec<&str> = emails.iter().map(String::as_str).collect();
+    seed_users(data.path(), &borrowed);
+    let output = run(
+        &["admin", "reset-password", "nobody@example.test"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("and 2 more"), "{message}");
+    assert!(!message.contains("user10@example.test"), "{message}");
+}
+
+#[test]
+fn reset_password_on_a_fresh_instance_points_at_the_setup_code() {
+    let data = TempDir::new("reset-fresh");
+    seed_database(data.path());
+    let output = run(
+        &["admin", "reset-password", "nobody@example.test"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("no accounts yet"), "{message}");
+    assert!(message.contains("setup code"), "{message}");
+}
+
+#[test]
+fn show_setup_code_names_the_way_in_when_a_user_exists() {
+    let data = TempDir::new("setup-taken");
+    seed_users(data.path(), &["owner@example.test"]);
+    let output = run(
+        &["admin", "show-setup-code"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("already has a user"), "{message}");
+    assert!(
+        message.contains("rrouter admin reset-password <email>"),
+        "{message}"
+    );
+}
+
+#[test]
+fn show_setup_code_reports_a_database_it_cannot_read() {
+    let data = TempDir::new("setup-broken");
+    seed_database(data.path());
+    let conn =
+        rusqlite::Connection::open(data.path().join("rrouter.db")).expect("open the database");
+    conn.execute_batch("DROP TABLE users")
+        .expect("break the table");
+    drop(conn);
+    let output = run(
+        &["admin", "show-setup-code"],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(
+        message.contains("cannot tell whether this instance has a user"),
+        "{message}"
+    );
+    assert!(message.contains("no such table"), "{message}");
+}
+
+#[test]
+fn backup_names_the_master_key_file_to_carry_with_it() {
+    let data = TempDir::new("backup-key-file");
+    seed_database(data.path());
+    let backup = data.path().join("snapshot.db");
+    let output = run(
+        &["admin", "backup", backup.to_str().unwrap()],
+        &[("RROUTER_DATA_DIR", data.path().to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    assert!(
+        stdout(&output).contains(&format!("Backup written to {}", backup.display())),
+        "{}",
+        stdout(&output)
+    );
+    let message = stderr(&output);
+    assert!(message.contains("master.key"), "{message}");
+    assert!(
+        message.contains(&data.path().display().to_string()),
+        "{message}"
+    );
+    assert!(message.contains("DEPLOY.md#4-backups"), "{message}");
+    let key = std::fs::read(data.path().join("master.key")).expect("the key file");
+    let hex: String = key.iter().map(|b| format!("{b:02x}")).collect();
+    assert!(!message.contains(&hex), "the key value must never print");
+    assert!(
+        !stdout(&output).contains(&hex),
+        "the key value must never print"
+    );
+}
+
+#[test]
+fn backup_with_the_key_variable_names_it_and_never_prints_its_value() {
+    let data = TempDir::new("backup-env-key");
+    seed_database(data.path());
+    let key = "a1".repeat(32);
+    let backup = data.path().join("snapshot.db");
+    let output = run(
+        &["admin", "backup", backup.to_str().unwrap()],
+        &[
+            ("RROUTER_DATA_DIR", data.path().to_str().unwrap()),
+            ("RROUTER_MASTER_KEY", key.as_str()),
+        ],
+    );
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("RROUTER_MASTER_KEY"), "{message}");
+    assert!(message.contains("keep the value"), "{message}");
+    assert!(!message.contains(&key), "the key value must never print");
+    assert!(
+        !stdout(&output).contains(&key),
+        "the key value must never print"
+    );
 }
 
 #[test]
