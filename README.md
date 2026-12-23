@@ -68,11 +68,11 @@ curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | s
 Pin a release or choose a directory:
 
 ```sh
-RROUTER_VERSION=v0.49.0 RROUTER_INSTALL_DIR="$HOME/bin" \
+RROUTER_VERSION=v0.50.0 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`v0.49.0` is the newest published release.
+`v0.50.0` is the newest published release.
 
 From source: Rust through rustup — the `rust-toolchain` file pins 1.100.1, which rustup
 installs on the first build — plus a C linker (`xcode-select --install` on macOS,

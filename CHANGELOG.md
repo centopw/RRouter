@@ -2,6 +2,58 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.50.0 — 2026-12-23
+
+### Breaking Changes
+
+- fix(api): say what is wrong with a request and what to do next ([`be4ac81`](https://github.com/centopw/RRouter/commit/be4ac8169ca5251533684d8213c17104e08c8e2e))
+  - A malformed or empty JSON body returns `400 invalid_request_error` instead of `502 api_error`.
+  - An upstream reply that is JSON but not a completion returns `502` instead of `400`. It is now retried and counts against the connection, as non-JSON replies already did.
+  - A wrong HTTP method returns a JSON error with the `405` instead of an empty body.
+  - Error messages no longer start with `bad request: `, `unauthorized: ` or `translation failed: `. Match on the status, `type` or `code` instead.
+- feat(cli): reject unknown arguments and explain every startup failure ([`bd65826`](https://github.com/centopw/RRouter/commit/bd65826aba915f7968b4fbb5fb27ea16f2de1e3e))
+  - An unknown argument exits 2 instead of starting the server.
+  - Admin commands with missing or wrong arguments exit 2 instead of 1.
+  - `--healthcheck` and `--ready` exit 1 when `RROUTER_PORT` is invalid, empty or 0, instead of probing port 20128.
+
+### Features
+
+- feat(ui): simplify Combos, Presets, Aliases and Topology ([`d49bce6`](https://github.com/centopw/RRouter/commit/d49bce6d25e4821e23b6f34a4ec65227e948701b))
+- feat(ui): rebuild Compression, Free mode, Search, Rerank, Embeddings, Quick start and Context as tiles ([`2e07dc3`](https://github.com/centopw/RRouter/commit/2e07dc3a990763a386fec2426279866ca040edab))
+- feat(ui): rebuild Teams, Users and Audit as tiles ([`b21b4b3`](https://github.com/centopw/RRouter/commit/b21b4b30960a200c41504805a7768167c1eceddb))
+- feat(ui): rebuild Health, Webhooks and Logs as tiles ([`4649880`](https://github.com/centopw/RRouter/commit/4649880bdc1d264cfa148f61c239d74717fa3a3f))
+- feat(ui): rebuild Settings as tiles and preview the real default accent ([`84fcb0e`](https://github.com/centopw/RRouter/commit/84fcb0e9a0bf13fcf506d0e07585f190923c5f06))
+- feat(ui): rebuild the playground, templates and eval starters as tiles ([`422ecc5`](https://github.com/centopw/RRouter/commit/422ecc59b27408d02e10b6ade3a1b3490d8a8233))
+- feat(ui): bring the remaining pages, logos and labels in line with tiles ([`0160a57`](https://github.com/centopw/RRouter/commit/0160a574d50975c58bb4dac78727c38b763b06c5))
+- feat(ui): rebuild API keys and Models as tiles ([`9768574`](https://github.com/centopw/RRouter/commit/9768574496ce4826fbec2ffae4da8cbd3669dd02))
+- feat(ui): rebuild Providers around who carries traffic and what needs attention ([`c516cfc`](https://github.com/centopw/RRouter/commit/c516cfcaf7d0e5ffdece22236ba6160c20d5f6af))
+- feat(ui): rebuild the shell and Usage page as tiles in dark and light ([`b8231d2`](https://github.com/centopw/RRouter/commit/b8231d2c71afb45ec3871b45910c2c2ea48301d7))
+- feat(ui): draw real provider logos and custom providers' own site icons ([`34c0866`](https://github.com/centopw/RRouter/commit/34c0866ea64607611a1af06a1b76bbd9c027b9de))
+
+### Bug Fixes
+
+- fix(ui): align the Context, Quick start and Compression rows ([`54baa0c`](https://github.com/centopw/RRouter/commit/54baa0cb31abe50a7323a669a6185a2e79f3ad29))
+- fix(ui): keep the playground in one column until two fit ([`9fd144e`](https://github.com/centopw/RRouter/commit/9fd144ed5535b55782fec2288d2bba32703793dd))
+
+### Documentation
+
+- docs: refresh the dashboard screenshots ([`5f88919`](https://github.com/centopw/RRouter/commit/5f889197d88ff71e18508633138d96b6630c7588))
+- docs: walk from install through first start to the first request ([`15d4cc8`](https://github.com/centopw/RRouter/commit/15d4cc8ec55eba306b37bf1e3e3c89a984452363))
+
+### Refactoring
+
+- refactor(ui): share the short clock format ([`532f8b7`](https://github.com/centopw/RRouter/commit/532f8b71c73035adc3ff00c0e92a8406af7d53c3))
+- refactor(ui): point dashboard imports one way and drop code the redesign replaced ([`29aa775`](https://github.com/centopw/RRouter/commit/29aa7757ae01b73714155a5e94b36cb843e9e589))
+
+### Build & CI
+
+- build(ui): rebuild the embedded dashboard ([`1bc2b33`](https://github.com/centopw/RRouter/commit/1bc2b3334a6329d85c21ae5c8e50a02b1c313587))
+
+### Other Changes
+
+- test(ui): match the browser tests to the redesigned pages ([`ee43fef`](https://github.com/centopw/RRouter/commit/ee43fefbaf7a697c80c29e709793a1674eb67094))
+- test: drop a log variable the gateway never read from the smoke scripts ([`b7360a2`](https://github.com/centopw/RRouter/commit/b7360a2e2c0128e6998847842e8ea9a98ae866ad))
+
 ## 0.49.0 — 2026-12-22
 
 ### Features
