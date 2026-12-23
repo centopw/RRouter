@@ -1,4 +1,4 @@
-pub const SCHEMA_VERSION: i64 = 62;
+pub const SCHEMA_VERSION: i64 = 63;
 
 mod backfill;
 pub(crate) mod postgres;

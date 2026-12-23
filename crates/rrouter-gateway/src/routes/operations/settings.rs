@@ -2,9 +2,11 @@ use std::sync::Arc;
 
 use axum::body::Body;
 use axum::extract::State;
-use axum::http::HeaderMap;
-use axum::response::Response;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::{IntoResponse, Response};
+use serde_json::json;
 
+use crate::maintenance::{sweep_now as run_sweep, StartError};
 use crate::routes::{admin_error, body_json, ok_json};
 use crate::state::AppState;
 
@@ -60,12 +62,43 @@ fn patched_keys(patch: &serde_json::Value) -> String {
     }
 }
 
+pub(super) async fn retention_status(State(state): State<Arc<AppState>>) -> Response {
+    match crate::maintenance::retention_status(&state).await {
+        Ok(value) => ok_json(value),
+        Err(e) => admin_error(&e),
+    }
+}
+
 pub(super) async fn sweep_now(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     peer: crate::auth::Peer,
 ) -> Response {
-    let report = crate::maintenance::retention_sweep(&state).await;
+    let report =
+        match run_sweep(&state).await {
+            Ok(report) => report,
+            Err(StartError::Busy) => {
+                return (
+                    StatusCode::CONFLICT,
+                    axum::Json(json!({"error": "a retention run is already in progress"})),
+                )
+                    .into_response()
+            }
+            Err(StartError::NotLeader) => return (
+                StatusCode::CONFLICT,
+                axum::Json(json!({
+                    "error": "another instance holds the retention lease and is running the sweep"
+                })),
+            )
+                .into_response(),
+            Err(StartError::Stopping) => {
+                return (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    axum::Json(json!({"error": "the gateway is shutting down"})),
+                )
+                    .into_response()
+            }
+        };
     let actor = crate::routes::access::auth::actor(&state, &headers).await;
     crate::routes::access::auth::audit(
         &state,
@@ -73,16 +106,17 @@ pub(super) async fn sweep_now(
         Some(&actor),
         &crate::auth::client_ip(&headers, peer.0),
         &format!(
-            "usage {} · attempts {} · captures {} · audit {} · logs {} · cache {} · sessions {}",
+            "usage {} · attempts {} · captures {} · audit {} · logs {} · cache {} · sessions {} · errors {}",
             report.usage,
             report.attempts,
             report.captures,
             report.audit,
             report.system_logs,
             report.cache,
-            report.sessions
+            report.sessions,
+            report.errors.len()
         ),
     )
     .await;
-    ok_json(serde_json::to_value(report).unwrap_or_else(|_| serde_json::json!({})))
+    ok_json(report)
 }

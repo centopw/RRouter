@@ -436,6 +436,7 @@ const TABLES: &[(&str, &[&str], bool)] = &[
         ],
         true,
     ),
+    ("capture_blocks", &["hash", "bytes"], false),
     (
         "request_captures",
         &[
@@ -443,11 +444,15 @@ const TABLES: &[(&str, &[&str], bool)] = &[
             "ts",
             "request_headers",
             "request_body",
+            "request_body_blocks",
             "response_body",
+            "response_body_blocks",
             "request_bytes",
             "response_bytes",
             "request_truncated",
             "response_truncated",
+            "request_anatomy",
+            "request_anatomy_blocks",
             "created_at",
             "updated_at",
         ],
@@ -754,7 +759,7 @@ mod tests {
     fn export_tables_cover_migrations_columns_and_context_analytics() {
         let mut conn = rusqlite::Connection::open_in_memory().expect("sqlite");
         crate::migrations::sqlite::migrate(&mut conn).expect("migrate");
-        for table in ["context_snapshots", "context_tool_groups"] {
+        for table in ["capture_blocks", "context_snapshots", "context_tool_groups"] {
             assert!(
                 TABLES.iter().any(|(name, _, _)| *name == table),
                 "{table} must be exported"

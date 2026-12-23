@@ -1,7 +1,9 @@
-use crate::backend::{DbRow, DbValue};
+use crate::backend::{sql_u64, DbRow, DbValue};
 use crate::db_params;
 use crate::store::writer::{AttemptRecord, UsageRecord};
-use crate::store::{opt_uuid_col, since_filter, team_filter, Store};
+use crate::store::{
+    lock_captures_shared, lock_request, opt_uuid_col, since_filter, team_filter, Store,
+};
 use rrouter_core::Result;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
@@ -773,6 +775,7 @@ impl Store {
         self.write(move |s| -> Result<bool> {
             let mut conn = s.db_conn()?;
             let mut tx = conn.transaction()?;
+            lock_captures_shared(&mut tx)?;
             let request_id: Option<String> = tx.query_optional(
                 "SELECT request_id FROM usage WHERE id = ?1",
                 db_params![id],
@@ -781,7 +784,13 @@ impl Store {
             let Some(request_id) = request_id else {
                 return Ok(false);
             };
-            tx.execute("DELETE FROM usage WHERE id = ?1", db_params![id])?;
+            if !request_id.is_empty() {
+                lock_request(&mut tx, &request_id)?;
+            }
+            let removed = tx.execute("DELETE FROM usage WHERE id = ?1", db_params![id])?;
+            if removed == 0 {
+                return Ok(false);
+            }
             if !request_id.is_empty() {
                 tx.execute(
                     "DELETE FROM attempts WHERE request_id = ?1",
@@ -842,4 +851,238 @@ fn row_to_usage(r: &DbRow<'_>) -> Result<UsageRecord> {
         resolved_ref: r.get(29)?,
         route_trail: r.get(30)?,
     })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompressionEvent {
+    pub ts: i64,
+    pub request_id: Option<Uuid>,
+    pub key_id: Option<Uuid>,
+    pub rtk_before: u64,
+    pub rtk_after: u64,
+    pub caveman: bool,
+    pub context_before: u64,
+    pub context_after: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct CompressionSummary {
+    pub requests: u64,
+    pub rtk_requests: u64,
+    pub rtk_before: u64,
+    pub rtk_after: u64,
+    pub caveman_requests: u64,
+    pub context_requests: u64,
+    pub context_before: u64,
+    pub context_after: u64,
+}
+
+impl Store {
+    pub async fn record_compression(&self, event: &CompressionEvent) -> Result<()> {
+        let event_owned = event.clone();
+        self.write(move |s| -> Result<()> {
+            let event = &event_owned;
+
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "INSERT INTO compression_events \
+                 (ts, request_id, key_id, team_id, rtk_before, rtk_after, caveman, \
+                  context_before, context_after) \
+                 VALUES (?1, ?2, ?3, (SELECT team_id FROM api_keys WHERE id = ?3), ?4, ?5, ?6, ?7, ?8)",
+                db_params![
+                    event.ts,
+                    event.request_id.map(|id| id.to_string()),
+                    event.key_id.map(|id| id.to_string()),
+                    sql_u64(event.rtk_before),
+                    sql_u64(event.rtk_after),
+                    event.caveman as i64,
+                    sql_u64(event.context_before),
+                    sql_u64(event.context_after),
+                ],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
+    pub async fn compression_summary(
+        &self,
+        since: Option<i64>,
+        teams: Option<&[Uuid]>,
+    ) -> Result<CompressionSummary> {
+        let teams_owned = teams.map(Vec::from);
+        self.write(move |s| -> Result<CompressionSummary> {
+            let teams = teams_owned.as_deref();
+
+            let (team_sql, team_args) = team_filter(teams, 2);
+            let mut args: Vec<DbValue> = vec![since.into()];
+            args.extend(team_args);
+            let mut conn = s.db_conn()?;
+            conn.query_row(
+                &format!(
+                    "SELECT count(*), \
+                            CAST(COALESCE(sum(CASE WHEN rtk_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(rtk_before), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(rtk_after), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(caveman), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(CASE WHEN context_before > 0 THEN 1 ELSE 0 END), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_before), 0) AS BIGINT), \
+                            CAST(COALESCE(sum(context_after), 0) AS BIGINT) \
+                     FROM compression_events \
+                     WHERE {} {team_sql}",
+                    since_filter(1)
+                ),
+                &args,
+                |r| {
+                    Ok(CompressionSummary {
+                        requests: r.get_u64(0)?,
+                        rtk_requests: r.get_u64(1)?,
+                        rtk_before: r.get_u64(2)?,
+                        rtk_after: r.get_u64(3)?,
+                        caveman_requests: r.get_u64(4)?,
+                        context_requests: r.get_u64(5)?,
+                        context_before: r.get_u64(6)?,
+                        context_after: r.get_u64(7)?,
+                    })
+                },
+            )
+        })
+        .await
+    }
+}
+
+#[cfg(test)]
+mod compression_tests {
+    use std::future::Future;
+
+    use crate::store::{CompressionEvent, Store};
+    use crate::BudgetWindow;
+    use uuid::Uuid;
+
+    fn block<F: Future>(f: F) -> F::Output {
+        tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("runtime")
+            .block_on(f)
+    }
+
+    fn event(
+        ts: i64,
+        key: Option<Uuid>,
+        before: u64,
+        after: u64,
+        caveman: bool,
+        context_before: u64,
+        context_after: u64,
+    ) -> CompressionEvent {
+        CompressionEvent {
+            ts,
+            request_id: Some(Uuid::new_v4()),
+            key_id: key,
+            rtk_before: before,
+            rtk_after: after,
+            caveman,
+            context_before,
+            context_after,
+        }
+    }
+
+    #[test]
+    fn records_and_sums_compression() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0))).expect("rtk");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman");
+        block(store.record_compression(&event(300, None, 800, 700, true, 0, 0))).expect("both");
+
+        let all = block(store.compression_summary(None, None)).expect("summary");
+        assert_eq!(all.requests, 3);
+        assert_eq!(all.rtk_requests, 2, "only rows where RTK removed something");
+        assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
+        assert_eq!(all.caveman_requests, 2);
+        assert_eq!(all.context_requests, 0);
+        assert_eq!((all.context_before, all.context_after), (0, 0));
+
+        let recent = block(store.compression_summary(Some(200), None)).expect("recent");
+        assert_eq!(recent.requests, 2);
+        assert_eq!(recent.rtk_before, 800);
+
+        let none = block(store.compression_summary(None, Some(&[]))).expect("scoped to none");
+        assert_eq!(none, super::CompressionSummary::default());
+    }
+
+    #[test]
+    fn records_and_sums_context_mode() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.record_compression(&event(100, None, 1000, 400, false, 0, 0)))
+            .expect("rtk only");
+        block(store.record_compression(&event(200, None, 0, 0, true, 0, 0))).expect("caveman only");
+        block(store.record_compression(&event(300, None, 0, 0, false, 5000, 2000)))
+            .expect("context only");
+        block(store.record_compression(&event(400, None, 800, 700, true, 1200, 300)))
+            .expect("all three");
+
+        let all = block(store.compression_summary(None, None)).expect("summary");
+        assert_eq!(all.requests, 4);
+        assert_eq!(all.context_requests, 2, "only rows with context_before > 0");
+        assert_eq!((all.context_before, all.context_after), (6200, 2300));
+        assert_eq!(all.rtk_requests, 2);
+        assert_eq!((all.rtk_before, all.rtk_after), (1800, 1100));
+        assert_eq!(all.caveman_requests, 2);
+
+        let recent = block(store.compression_summary(Some(300), None)).expect("recent");
+        assert_eq!(recent.requests, 2);
+        assert_eq!(recent.context_requests, 2);
+        assert_eq!((recent.context_before, recent.context_after), (6200, 2300));
+    }
+
+    #[test]
+    fn team_comes_from_the_key_at_insert() {
+        let store = Store::open_in_memory().expect("store");
+        let alpha = block(store.create_team("alpha", 0, 0, BudgetWindow::Total)).expect("alpha");
+        let beta = block(store.create_team("beta", 0, 0, BudgetWindow::Total)).expect("beta");
+        let (_, alpha_key) =
+            block(store.create_api_key_in_team(Some("a"), Some(alpha.id))).expect("alpha key");
+        let (_, beta_key) =
+            block(store.create_api_key_in_team(Some("b"), Some(beta.id))).expect("beta key");
+        let (_, global_key) = block(store.create_api_key(Some("g"))).expect("global key");
+
+        block(store.record_compression(&event(100, Some(alpha_key.id), 100, 50, false, 0, 0)))
+            .expect("alpha row");
+        block(store.record_compression(&event(100, Some(beta_key.id), 10, 5, true, 0, 0)))
+            .expect("beta row");
+        block(store.record_compression(&event(100, Some(global_key.id), 1, 1, true, 0, 0)))
+            .expect("unowned row");
+
+        let only_alpha =
+            block(store.compression_summary(None, Some(&[alpha.id]))).expect("alpha scope");
+        assert_eq!(only_alpha.requests, 1);
+        assert_eq!(only_alpha.rtk_before, 100);
+        assert_eq!(only_alpha.caveman_requests, 0);
+
+        let both =
+            block(store.compression_summary(None, Some(&[alpha.id, beta.id]))).expect("both teams");
+        assert_eq!(both.requests, 2);
+        assert_eq!(both.rtk_before, 110);
+        assert_eq!(
+            block(store.compression_summary(None, None))
+                .expect("unscoped")
+                .requests,
+            3,
+            "an unscoped reader sees unowned rows too"
+        );
+    }
+
+    #[test]
+    fn retention_prunes_compression_by_cutoff() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.record_compression(&event(100, None, 10, 5, false, 0, 0))).expect("old");
+        block(store.record_compression(&event(10_000, None, 10, 5, false, 0, 0))).expect("kept");
+        assert_eq!(block(store.prune_compression(500)).expect("prune"), 1);
+        assert_eq!(
+            block(store.compression_summary(None, None))
+                .expect("summary")
+                .requests,
+            1
+        );
+    }
 }

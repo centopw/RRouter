@@ -11,8 +11,15 @@ pub(super) const MIGRATIONS: &[&str] = &[
     V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16, V17, V18, V19, V20, V21,
     V22, V23, V24, V25, V26, V27, V28, V29, V30, V31, V32, V33, V34, V35, V36, V37, V38, V39, V40,
     V41, V42, V43, V44, V45, V46, V47, V48, V49, V50, V51, V52, V53, V54, V55, V56, V57, V58, V59,
-    V60, V61, V62,
+    V60, V61, V62, V63,
 ];
+
+const V63: &str = r#"
+CREATE TABLE IF NOT EXISTS capture_blocks (
+  hash  BLOB PRIMARY KEY,
+  bytes BLOB NOT NULL
+);
+"#;
 
 const V62: &str = r#"
 CREATE TABLE IF NOT EXISTS doctor_schedule (
@@ -833,6 +840,26 @@ pub(crate) fn migrate(conn: &mut Connection) -> Result<()> {
                 "compression_events",
                 "context_after",
                 "ALTER TABLE compression_events ADD COLUMN context_after INTEGER NOT NULL DEFAULT 0;",
+            )?;
+        } else if target == 63 {
+            tx.execute_batch(V63).map_err(db_err)?;
+            ensure_column(
+                &tx,
+                "request_captures",
+                "request_body_blocks",
+                "ALTER TABLE request_captures ADD COLUMN request_body_blocks BLOB;",
+            )?;
+            ensure_column(
+                &tx,
+                "request_captures",
+                "response_body_blocks",
+                "ALTER TABLE request_captures ADD COLUMN response_body_blocks BLOB;",
+            )?;
+            ensure_column(
+                &tx,
+                "request_captures",
+                "request_anatomy_blocks",
+                "ALTER TABLE request_captures ADD COLUMN request_anatomy_blocks BLOB;",
             )?;
         } else {
             tx.execute_batch(sql).map_err(db_err)?;

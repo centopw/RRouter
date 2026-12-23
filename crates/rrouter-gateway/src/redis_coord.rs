@@ -125,6 +125,13 @@ end
 return 0
 "#;
 
+const RELEASE_LEASE_LUA: &str = r#"
+if redis.call('GET', KEYS[1]) == ARGV[1] then
+    return redis.call('DEL', KEYS[1])
+end
+return 0
+"#;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct BreakerEnvelope {
     sender: String,
@@ -673,6 +680,20 @@ impl RedisCoord {
                 tracing::warn!(error = %e, lease = name, "redis leader lease check failed");
                 false
             }
+        }
+    }
+
+    pub async fn release_lease(&self, name: &str) {
+        let key = self.key(&format!("leader:{name}"));
+        let mut conn = self.manager.clone();
+        let script = Script::new(RELEASE_LEASE_LUA);
+        if let Err(e) = script
+            .key(&key)
+            .arg(&self.replica_id)
+            .invoke_async::<i32>(&mut conn)
+            .await
+        {
+            tracing::warn!(error = %e, lease = name, "redis leader lease release failed");
         }
     }
 

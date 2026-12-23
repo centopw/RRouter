@@ -1,5 +1,6 @@
 pub(crate) mod errors;
 pub(crate) mod read_pool;
+pub(crate) mod storage_stats;
 
 use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -209,6 +210,13 @@ macro_rules! db_params {
     ($($x:expr),+ $(,)?) => {
         &[$($crate::backend::DbValue::from($x)),+] as &[$crate::backend::DbValue]
     };
+}
+
+pub(crate) fn placeholders(count: usize) -> String {
+    (1..=count)
+        .map(|i| format!("?{i}"))
+        .collect::<Vec<_>>()
+        .join(", ")
 }
 
 pub(crate) enum DbRow<'a> {

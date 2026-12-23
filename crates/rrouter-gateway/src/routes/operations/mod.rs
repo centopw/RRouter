@@ -59,6 +59,7 @@ pub(crate) fn api() -> Router<Arc<AppState>> {
         .route("/update/apply", post(updates::apply))
         .route(
             "/settings/retention/sweep",
+        .route("/settings/retention", get(settings::retention_status))
             axum::routing::post(settings::sweep_now),
         )
         .route("/update/settings", put(updates::settings))

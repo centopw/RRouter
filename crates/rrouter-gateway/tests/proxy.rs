@@ -391,6 +391,7 @@ fn build_state(config: Config) -> AppState {
         rtk_watermarks: Default::default(),
         auth: rrouter_gateway::auth::Auth::load(&data_dir, false),
     }
+        retention: Default::default(),
 }
 
 impl Harness {

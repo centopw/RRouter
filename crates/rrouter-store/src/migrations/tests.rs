@@ -1356,3 +1356,38 @@ fn v57_adds_audit_kind_id_index_and_serves_kind_queries() {
     migrate(&mut c).expect("idempotent re-migrate");
     assert_eq!(user_version(&c), SCHEMA_VERSION);
 }
+
+#[test]
+fn upgrades_from_v62_landing_capture_blocks() {
+    let mut c = Connection::open_in_memory().expect("open");
+    at_version(&mut c, 62);
+    c.execute(
+        "INSERT INTO request_captures (request_id, ts, request_body, created_at, updated_at) \
+         VALUES ('rid', 1, 'plain body', 1, 1)",
+        [],
+    )
+    .expect("plain row");
+    migrate(&mut c).expect("v63");
+    assert_eq!(user_version(&c), SCHEMA_VERSION);
+    assert!(has_table(&c, "capture_blocks"));
+    assert!(!has_table(&c, "capture_block_orphans"));
+    assert!(!has_column(&c, "capture_blocks", "seen"));
+    for column in [
+        "request_body_blocks",
+        "response_body_blocks",
+        "request_anatomy_blocks",
+    ] {
+        assert!(has_column(&c, "request_captures", column), "{}", column);
+    }
+    let (body, blocks): (String, Option<String>) = c
+        .query_row(
+            "SELECT request_body, request_body_blocks FROM request_captures WHERE request_id = 'rid'",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .expect("plain row survives");
+    assert_eq!(body, "plain body");
+    assert_eq!(blocks, None);
+    migrate(&mut c).expect("idempotent re-migrate");
+    assert_eq!(user_version(&c), SCHEMA_VERSION);
+}

@@ -37,6 +37,8 @@ static GUARDRAIL: RwLock<Option<Arc<GuardrailConfig>>> = RwLock::new(None);
 
 const MAX_GUARDRAIL_URL_CHARS: usize = crate::guardrail::MAX_URL_CHARS;
 
+const UI_KEY: &str = "ui";
+
 pub fn external_guardrail() -> Option<Arc<GuardrailConfig>> {
     GUARDRAIL.read().ok().and_then(|slot| slot.clone())
 }
@@ -496,41 +498,130 @@ const RETENTION_KEYS: &[&str] = &[
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct Retention {
-    pub usage_days: usize,
-    pub attempts_days: usize,
-    pub captures_days: usize,
-    pub audit_days: usize,
-    pub system_logs_days: usize,
+pub enum LimitSource {
+    Settings,
+    Config,
+    Usage,
+    Default,
 }
 
-pub async fn retention(state: &Arc<AppState>) -> Result<Retention> {
-    let stored = read_blob(state).await?.unwrap_or(Value::Null);
-    let usage_days = days_of(&stored, "usage_retention_days")
-        .unwrap_or(state.config.load().usage_retention_days);
-    Ok(Retention {
-        usage_days,
-        attempts_days: days_of(&stored, "attempts_retention_days").unwrap_or(usage_days),
-        captures_days: days_of(&stored, "capture_retention_days").unwrap_or(usage_days),
-        audit_days: days_of(&stored, "audit_retention_days").unwrap_or(usage_days),
-        system_logs_days: days_of(&stored, "system_log_retention_days").unwrap_or(0),
+impl LimitSource {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Config => "config",
+            Self::Usage => "usage",
+            Self::Default => "default",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limit {
+    pub days: usize,
+    pub source: LimitSource,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RetentionLimits {
+    pub usage: Limit,
+    pub attempts: Limit,
+    pub captures: Limit,
+    pub audit: Limit,
+    pub system_logs: Limit,
+}
+
+impl RetentionLimits {
+    pub fn fingerprint(&self) -> String {
+        format!(
+            "{}/{}/{}/{}/{}",
+            self.usage.days,
+            self.attempts.days,
+            self.captures.days,
+            self.audit.days,
+            self.system_logs.days
+        )
+    }
+}
+
+pub async fn retention_limits(state: &Arc<AppState>) -> Result<RetentionLimits> {
+    let stored = match read_blob(state).await? {
+        Some(map) => Value::Object(map),
+        None => Value::Null,
+    };
+    limits_of(&stored, state.config.load().usage_retention_days)
+}
+
+pub(crate) fn limits_of(stored: &Value, configured_usage_days: usize) -> Result<RetentionLimits> {
+    let usage = match days_in_force(stored, "usage_retention_days")? {
+        Some(days) => Limit {
+            days,
+            source: LimitSource::Settings,
+        },
+        None => Limit {
+            days: configured_usage_days.min(MAX_RETENTION_DAYS),
+            source: if configured_usage_days > 0 {
+                LimitSource::Config
+            } else {
+                LimitSource::Default
+            },
+        },
+    };
+    let inherited = |key: &str| -> Result<Limit> {
+        Ok(match days_in_force(stored, key)? {
+            Some(days) => Limit {
+                days,
+                source: LimitSource::Settings,
+            },
+            None => Limit {
+                days: usage.days,
+                source: LimitSource::Usage,
+            },
+        })
+    };
+    Ok(RetentionLimits {
+        usage,
+        attempts: inherited("attempts_retention_days")?,
+        captures: inherited("capture_retention_days")?,
+        audit: inherited("audit_retention_days")?,
+        system_logs: match days_in_force(stored, "system_log_retention_days")? {
+            Some(days) => Limit {
+                days,
+                source: LimitSource::Settings,
+            },
+            None => Limit {
+                days: 0,
+                source: LimitSource::Default,
+            },
+        },
     })
 }
 
-fn days_of(settings: &Value, key: &str) -> Option<usize> {
-    settings.get(key).and_then(Value::as_u64).map(|days| {
-        usize::try_from(days)
-            .unwrap_or(usize::MAX)
-            .min(MAX_RETENTION_DAYS)
-    })
+fn days_in_force(settings: &Value, key: &str) -> Result<Option<usize>> {
+    match settings.get(key) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Number(number)) => match number.as_u64() {
+            Some(days) if days <= MAX_RETENTION_DAYS as u64 => {
+                Ok(Some(usize::try_from(days).unwrap_or(usize::MAX)))
+            }
+            _ => Err(retention_limit_error(key)),
+        },
+        Some(_) => Err(retention_limit_error(key)),
+    }
+}
+
+fn retention_limit_error(key: &str) -> Error {
+    Error::Store(format!(
+        "settings: {key} must be a whole number of days between 0 and {MAX_RETENTION_DAYS}; nothing was deleted by that limit"
+    ))
 }
 
 pub async fn load(state: &Arc<AppState>) -> Result<Value> {
     let mut settings = defaults();
     if let Some(stored) = read_blob(state).await? {
-        if let (Some(base), Some(extra)) = (settings.as_object_mut(), stored.as_object()) {
-            for (k, v) in extra {
-                base.insert(k.clone(), v.clone());
+        if let Some(base) = settings.as_object_mut() {
+            for (k, v) in stored {
+                base.insert(k, v);
             }
         }
     }
@@ -554,10 +645,8 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         return Err(Error::BadRequest("settings must be a JSON object".into()));
     };
     validate(&patch)?;
-    let mut current = match load(state).await? {
-        Value::Object(map) => map,
-        _ => Map::new(),
-    };
+    let mut current = read_blob(state).await?.unwrap_or_default();
+    let was_enabled = doctor_of(&Value::Object(current.clone()))["enabled"] == true;
     if let Some(patch_compression) = patch.get("compression") {
         let Value::Object(patch_compression) = patch_compression else {
             return Err(Error::BadRequest("compression must be an object".into()));
@@ -565,7 +654,6 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         let compression = merge_compression(current.get("compression"), patch_compression);
         current.insert("compression".to_string(), compression);
     }
-    let was_enabled = current.get("doctor").is_some_and(|d| d["enabled"] == true);
     if let Some(patch_doctor) = patch.get("doctor") {
         let Value::Object(patch_doctor) = patch_doctor else {
             return Err(Error::BadRequest("doctor must be an object".into()));
@@ -583,6 +671,7 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
             merge_capability_defaults(current.get("capability_defaults"), patch_defaults);
         current.insert("capability_defaults".to_string(), defaults);
     }
+    let retention_changed = RETENTION_KEYS.iter().any(|key| patch.contains_key(*key));
     for (k, v) in patch {
         if k == "compression"
             || k == "capability_defaults"
@@ -593,11 +682,12 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         }
         current.insert(k, v);
     }
-    let merged = Value::Object(current);
+    let stored = Value::Object(current);
+    write_blob(state, &stored).await?;
+    let merged = load(state).await?;
     if !was_enabled && merged["doctor"]["enabled"] == true {
         state.store.arm_doctor(crate::now_unix(), true).await?;
     }
-    write_blob(state, &merged).await?;
     apply_compression(&merged);
     apply_guardrail(&merged);
     apply_capability_defaults(&merged);
@@ -618,6 +708,9 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         RECORD_AUDIT.store(on, Ordering::Relaxed);
     }
     crate::doctor::wake();
+    if retention_changed {
+        state.retention.wake();
+    }
     Ok(merged)
 }
 
@@ -857,44 +950,62 @@ fn open(state: &AppState) -> Result<rusqlite::Connection> {
     Ok(conn)
 }
 
-async fn read_blob(state: &Arc<AppState>) -> Result<Option<Value>> {
+pub async fn read_store_value(state: &Arc<AppState>, key: &str) -> Result<Option<String>> {
     if state.store.is_postgres() {
-        let raw = state.store.get_kv_setting("ui").await?;
-        return Ok(raw.and_then(|r| serde_json::from_str(&r).ok()));
+        return state.store.get_kv_setting(key).await;
     }
     let state = Arc::clone(state);
+    let key = key.to_string();
     tokio::task::spawn_blocking(move || {
         let conn = open(&state)?;
-        let raw: Option<String> = conn
-            .query_row("SELECT value FROM settings WHERE key = 'ui'", [], |row| {
-                row.get(0)
-            })
-            .optional()
-            .map_err(|e| Error::Store(format!("read settings: {e}")))?;
-        Ok(raw.and_then(|r| serde_json::from_str(&r).ok()))
+        conn.query_row("SELECT value FROM settings WHERE key = ?1", [key], |row| {
+            row.get::<_, String>(0)
+        })
+        .optional()
+        .map_err(|e| Error::Store(format!("read settings: {e}")))
     })
     .await
     .map_err(|e| Error::Store(format!("settings task: {e}")))?
 }
 
-async fn write_blob(state: &Arc<AppState>, value: &Value) -> Result<()> {
-    let raw = serde_json::to_string(value)?;
+pub async fn write_store_value(state: &Arc<AppState>, key: &str, raw: &str) -> Result<()> {
     if state.store.is_postgres() {
-        return state.store.set_kv_setting("ui", &raw).await;
+        return state.store.set_kv_setting(key, raw).await;
     }
     let state = Arc::clone(state);
+    let key = key.to_string();
+    let raw = raw.to_string();
     tokio::task::spawn_blocking(move || {
         let conn = open(&state)?;
         conn.execute(
-            "INSERT INTO settings (key, value) VALUES ('ui', ?1) \
+            "INSERT INTO settings (key, value) VALUES (?1, ?2) \
              ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            [raw],
+            rusqlite::params![key, raw],
         )
         .map_err(|e| Error::Store(format!("write settings: {e}")))?;
         Ok(())
     })
     .await
     .map_err(|e| Error::Store(format!("settings task: {e}")))?
+}
+
+async fn read_blob(state: &Arc<AppState>) -> Result<Option<Map<String, Value>>> {
+    let Some(raw) = read_store_value(state, UI_KEY).await? else {
+        return Ok(None);
+    };
+    match serde_json::from_str::<Value>(&raw) {
+        Ok(Value::Object(map)) => Ok(Some(map)),
+        Ok(_) => Err(Error::Store(
+            "settings: the stored settings must be a JSON object".to_string(),
+        )),
+        Err(e) => Err(Error::Store(format!(
+            "settings: the stored settings are not valid JSON: {e}"
+        ))),
+    }
+}
+
+async fn write_blob(state: &Arc<AppState>, value: &Value) -> Result<()> {
+    write_store_value(state, UI_KEY, &serde_json::to_string(value)?).await
 }
 
 #[cfg(test)]
@@ -930,19 +1041,117 @@ mod tests {
     }
 
     #[test]
-    fn days_follow_usage_until_overridden() {
-        let stored = serde_json::json!({"attempts_retention_days": 7});
-        assert_eq!(days_of(&stored, "attempts_retention_days"), Some(7));
-        assert_eq!(days_of(&stored, "capture_retention_days"), None);
+    fn limits_name_their_source() {
+        let configured = limits_of(&Value::Null, 30).expect("config limits");
         assert_eq!(
-            days_of(&json!({"usage_retention_days": 0}), "usage_retention_days"),
-            Some(0)
+            configured.usage,
+            Limit {
+                days: 30,
+                source: LimitSource::Config
+            }
         );
-        let capped = serde_json::json!({"usage_retention_days": 999_999});
         assert_eq!(
-            days_of(&capped, "usage_retention_days"),
-            Some(MAX_RETENTION_DAYS),
-            "a stored value above the ceiling is read at the ceiling (validation only admits legal writes)"
+            configured.attempts,
+            Limit {
+                days: 30,
+                source: LimitSource::Usage
+            }
+        );
+        assert_eq!(
+            configured.system_logs,
+            Limit {
+                days: 0,
+                source: LimitSource::Default
+            }
+        );
+
+        let stored = json!({"usage_retention_days": 7, "attempts_retention_days": 3});
+        let overridden = limits_of(&stored, 30).expect("stored limits");
+        assert_eq!(
+            overridden.usage,
+            Limit {
+                days: 7,
+                source: LimitSource::Settings
+            }
+        );
+        assert_eq!(
+            overridden.attempts,
+            Limit {
+                days: 3,
+                source: LimitSource::Settings
+            }
+        );
+        assert_eq!(
+            overridden.captures,
+            Limit {
+                days: 7,
+                source: LimitSource::Usage
+            }
+        );
+        assert_eq!(
+            overridden.audit,
+            Limit {
+                days: 7,
+                source: LimitSource::Usage
+            }
+        );
+
+        let unset = limits_of(&json!({"usage_retention_days": null}), 0).expect("null inherits");
+        assert_eq!(
+            unset.usage,
+            Limit {
+                days: 0,
+                source: LimitSource::Default
+            }
+        );
+        assert_eq!(
+            unset.audit,
+            Limit {
+                days: 0,
+                source: LimitSource::Usage
+            }
+        );
+        assert_eq!(
+            limits_of(&json!({"usage_retention_days": 0}), 30)
+                .expect("zero is a limit")
+                .usage,
+            Limit {
+                days: 0,
+                source: LimitSource::Settings
+            }
+        );
+    }
+
+    #[test]
+    fn malformed_limits_fail_closed() {
+        for stored in [
+            json!({"usage_retention_days": "never"}),
+            json!({"audit_retention_days": -1}),
+            json!({"capture_retention_days": 1.5}),
+            json!({"attempts_retention_days": MAX_RETENTION_DAYS + 1}),
+            json!({"system_log_retention_days": [30]}),
+        ] {
+            let error = limits_of(&stored, 30).expect_err("a malformed limit must not resolve");
+            assert!(
+                error.to_string().contains("whole number of days"),
+                "{stored}: {error}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_fingerprint_moves_only_with_the_limits() {
+        let thirty = limits_of(&json!({"usage_retention_days": 30}), 0).expect("limits");
+        let ten = limits_of(&json!({"usage_retention_days": 10}), 0).expect("limits");
+        assert_ne!(thirty.fingerprint(), ten.fingerprint());
+        assert_eq!(
+            thirty.fingerprint(),
+            limits_of(
+                &json!({"usage_retention_days": 30, "system_logs": true}),
+                90
+            )
+            .expect("limits")
+            .fingerprint()
         );
     }
 

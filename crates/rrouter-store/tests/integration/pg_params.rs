@@ -12,6 +12,101 @@ fn pg_url() -> Option<String> {
         .filter(|v| !v.trim().is_empty())
 }
 
+struct PgTest {
+    url: String,
+    database: String,
+    admin: String,
+}
+
+impl PgTest {
+    fn new() -> Option<Self> {
+        std::thread::spawn(Self::create).join().ok().flatten()
+    }
+
+    fn create() -> Option<Self> {
+        let admin = pg_url()?;
+        let database = format!("rrouter_t_{}", Uuid::new_v4().simple());
+        let mut client = postgres::Client::connect(&admin, postgres::NoTls).ok()?;
+        client
+            .batch_execute(&format!("CREATE DATABASE {database}"))
+            .ok()?;
+        let url = match admin.rfind('/') {
+            Some(idx) => format!("{}/{database}", &admin[..idx]),
+            None => admin.clone(),
+        };
+        Some(Self {
+            url,
+            database,
+            admin,
+        })
+    }
+
+    fn drop_database(self) {
+        let _ = std::thread::spawn(move || Self::drop_now(&self)).join();
+    }
+
+    fn drop_now(&self) {
+        let Ok(mut client) = postgres::Client::connect(&self.admin, postgres::NoTls) else {
+            return;
+        };
+        let _ = client.batch_execute(&format!(
+            "DROP DATABASE IF EXISTS {} WITH (FORCE)",
+            self.database
+        ));
+    }
+}
+
+fn pg_test() -> Option<PgTest> {
+    PgTest::new()
+}
+
+fn exact_prefix(bytes: usize, seed: u64) -> String {
+    let mut text = varied_prefix(bytes, seed);
+    text.truncate(bytes);
+    text
+}
+
+fn varied_prefix(bytes: usize, seed: u64) -> String {
+    let mut text = String::with_capacity(bytes + 32);
+    let mut state: u64 = seed.max(1);
+    while text.len() < bytes {
+        state = state
+            .wrapping_mul(6_364_136_223_846_793_005)
+            .wrapping_add(1_442_695_040_888_963_407);
+        text.push_str(&format!("{:016x}", state.wrapping_mul(31)));
+        if state.is_multiple_of(5) {
+            text.push('\n');
+        }
+    }
+    text
+}
+
+fn advisory_key_parts(key: i64) -> (u32, u32) {
+    ((key >> 32) as u32, (key & 0xffff_ffff) as u32)
+}
+
+fn blocked_waiters(peer: &mut postgres::Client, key: i64) -> i64 {
+    let (classid, objid) = advisory_key_parts(key);
+    peer.query_one(
+        "SELECT COUNT(*) FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 \
+           AND classid = $1 AND objid = $2 AND NOT granted \
+           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())",
+        &[&classid, &objid],
+    )
+    .expect("pg_locks")
+    .get(0)
+}
+
+fn wait_until_blocked(peer: &mut postgres::Client, key: i64, at_least: i64) -> bool {
+    const TURNS: usize = 5_000;
+    for _ in 0..TURNS {
+        if blocked_waiters(peer, key) >= at_least {
+            return true;
+        }
+    }
+    false
+}
+
 fn usage_row(ts: i64, session: Option<&str>, user: Option<&str>, tag: Option<&str>) -> UsageRecord {
     UsageRecord {
         ts,
@@ -66,11 +161,11 @@ async fn cleanup(store: &Store, request_ids: &[Uuid], key_id: Uuid, team_id: Uui
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn usage_and_audit_queries_bind_nullable_filters_on_postgres() {
-    let Some(url) = pg_url() else {
+    let Some(db) = pg_test() else {
         return;
     };
     let store =
-        Store::open_postgres(&url, Some(TEST_MASTER_KEY.to_string()), 4).expect("open postgres");
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("open postgres");
     let tag = format!("pg-params-{}", Uuid::new_v4());
     let team = store
         .create_team(
@@ -288,4 +383,908 @@ async fn usage_and_audit_queries_bind_nullable_filters_on_postgres() {
     assert_eq!(captured.request_anatomy.as_deref(), Some(anatomy));
 
     cleanup(&store, &request_ids, key.id, team.id).await;
+    db.drop_database();
+}
+
+#[test]
+fn block_key_list_chunks_a_reference_list() {
+    let mut refs = Vec::new();
+    refs.extend_from_slice(&[1u8; 16]);
+    refs.extend_from_slice(&[2u8; 16]);
+    assert_eq!(block_keys(&refs), vec![vec![1u8; 16], vec![2u8; 16]]);
+}
+
+fn block_keys(refs: &[u8]) -> Vec<Vec<u8>> {
+    refs.chunks(16).map(<[u8]>::to_vec).collect()
+}
+
+#[test]
+fn capture_blocks_round_trip_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("open postgres");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let nonce = Uuid::new_v4();
+    let prefix = format!("{nonce}").repeat(1500);
+    let body = format!("{prefix}{nonce}\"call\":1");
+    let anatomy = format!("{{\"total\":1}}{nonce}{}", "e".repeat(9000));
+    let response = format!("data: {nonce}\n\n{}", "r".repeat(20_000));
+    let ts = 1_700_000_000;
+
+    let deleted = Uuid::new_v4();
+    let kept = Uuid::new_v4();
+    let unique = Uuid::new_v4();
+    rt.block_on(async {
+        for rid in [deleted, kept] {
+            store
+                .record_capture_request(
+                    rid,
+                    ts,
+                    Some("{\"authorization\":\"[redacted]\"}"),
+                    &body,
+                    body.len() as u64,
+                    false,
+                    Some(&anatomy),
+                )
+                .await
+                .expect("request half");
+            store
+                .record_capture_response(rid, &response, response.len() as u64, false)
+                .await
+                .expect("response half");
+        }
+        let unique_body = format!("aa{}", "€".repeat(9000));
+        store
+            .record_capture_request(
+                unique,
+                ts,
+                None,
+                &unique_body,
+                unique_body.len() as u64,
+                false,
+                None,
+            )
+            .await
+            .expect("unique capture");
+    });
+
+    let captured = rt
+        .block_on(store.capture_by_request(kept))
+        .expect("read capture")
+        .expect("capture row");
+    assert_eq!(captured.request_body, body);
+    assert_eq!(captured.response_body.as_deref(), Some(response.as_str()));
+    assert_eq!(captured.request_anatomy.as_deref(), Some(anatomy.as_str()));
+    let unique_read = rt
+        .block_on(store.capture_by_request(unique))
+        .expect("read unique")
+        .expect("unique row");
+    assert_eq!(unique_read.request_body, format!("aa{}", "€".repeat(9000)));
+
+    let mut lists: Vec<Vec<u8>> = Vec::new();
+    for rid in [deleted, kept] {
+        let row = peer
+            .query_one(
+                "SELECT request_body_blocks, response_body_blocks, request_anatomy_blocks \
+                 FROM request_captures WHERE request_id = $1",
+                &[&rid.to_string()],
+            )
+            .expect("block lists");
+        for idx in 0..3 {
+            if let Some(list) = row.get::<_, Option<Vec<u8>>>(idx) {
+                lists.push(list);
+            }
+        }
+    }
+    let mut hashes: Vec<Vec<u8>> = lists.iter().flat_map(|list| block_keys(list)).collect();
+    hashes.sort_unstable();
+    hashes.dedup();
+    let block_bytes: i64 = peer
+        .query_one(
+            "SELECT COALESCE(SUM(length(bytes)), 0) FROM capture_blocks \
+             WHERE hash = ANY($1::bytea[])",
+            &[&hashes],
+        )
+        .expect("block bytes")
+        .get(0);
+    let stored = block_bytes as usize + lists.iter().map(Vec::len).sum::<usize>();
+    let plain = 2 * (body.len() + anatomy.len() + response.len());
+    assert!(
+        stored * 4 <= plain,
+        "stored {stored} of {plain} plain bytes"
+    );
+
+    let unique_hashes = block_keys(
+        &peer
+            .query_one(
+                "SELECT request_body_blocks FROM request_captures WHERE request_id = $1",
+                &[&unique.to_string()],
+            )
+            .expect("unique refs")
+            .get::<_, Vec<u8>>(0),
+    );
+
+    rt.block_on(async {
+        for rid in [deleted, unique] {
+            let mut row = usage_row(ts, None, None, Some("pg-capture-blocks"));
+            row.request_id = Some(rid);
+            store.record_usage(&row).await.expect("usage");
+        }
+        store.drain().await.expect("drain");
+        for rid in [deleted, unique] {
+            let id = store
+                .usage_by_request(rid)
+                .await
+                .expect("usage read")
+                .expect("usage row")
+                .id
+                .expect("id");
+            assert!(store.delete_usage(id).await.expect("delete usage"));
+        }
+        store.capture_sweep(None).await.expect("sweep");
+    });
+
+    let kept_again = rt
+        .block_on(store.capture_by_request(kept))
+        .expect("read kept capture")
+        .expect("kept capture survives cleanup");
+    assert_eq!(kept_again.request_body, body);
+    let kept_hashes = block_keys(
+        &peer
+            .query_one(
+                "SELECT request_body_blocks FROM request_captures WHERE request_id = $1",
+                &[&kept.to_string()],
+            )
+            .expect("kept refs")
+            .get::<_, Vec<u8>>(0),
+    );
+    let mut distinct = kept_hashes.clone();
+    distinct.sort_unstable();
+    distinct.dedup();
+    let present: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM capture_blocks WHERE hash = ANY($1::bytea[])",
+            &[&kept_hashes],
+        )
+        .expect("kept blocks")
+        .get(0);
+    assert_eq!(present as usize, distinct.len());
+    let gone: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM capture_blocks WHERE hash = ANY($1::bytea[])",
+            &[&unique_hashes],
+        )
+        .expect("unique blocks")
+        .get(0);
+    assert_eq!(gone, 0, "orphaned blocks are removed");
+
+    rt.block_on(async {
+        if let Ok(Some(record)) = store.usage_by_request(kept).await {
+            if let Some(id) = record.id {
+                let _ = store.delete_usage(id).await;
+            }
+        }
+        store.capture_sweep(None).await.expect("final sweep");
+    });
+    db.drop_database();
+}
+
+#[test]
+fn captures_survive_the_sqlite_to_postgres_export() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-export-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+
+    let rid = Uuid::new_v4();
+    let body = format!("{rid}\"call\":1{}", "{\"role\":\"system\"}\n".repeat(800));
+    let response = format!("data: {rid}\n\n{}", "r".repeat(9000));
+    let anatomy = format!("{{\"total\":2}}{rid}{}", "e".repeat(5000));
+    {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        rt.block_on(async {
+            sqlite
+                .record_capture_request(
+                    rid,
+                    1_700_000_000,
+                    Some("{\"authorization\":\"[redacted]\"}"),
+                    &body,
+                    body.len() as u64,
+                    false,
+                    Some(&anatomy),
+                )
+                .await
+                .expect("request half");
+            sqlite
+                .record_capture_response(rid, &response, response.len() as u64, false)
+                .await
+                .expect("response half");
+            sqlite.drain().await.expect("drain");
+        });
+    }
+
+    rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+        .expect("export to postgres");
+
+    let pg = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("pg open");
+    let captured = rt
+        .block_on(pg.capture_by_request(rid))
+        .expect("read capture")
+        .expect("capture row");
+    assert_eq!(captured.request_body, body);
+    assert_eq!(captured.response_body.as_deref(), Some(response.as_str()));
+    assert_eq!(captured.request_anatomy.as_deref(), Some(anatomy.as_str()));
+    assert_eq!(
+        captured.request_headers.as_deref(),
+        Some("{\"authorization\":\"[redacted]\"}")
+    );
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    peer.execute(
+        "DELETE FROM request_captures WHERE request_id = $1",
+        &[&rid.to_string()],
+    )
+    .expect("cleanup capture");
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn conversion_keeps_a_response_that_lands_first_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("open postgres");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let rid = Uuid::new_v4();
+    let ts: i64 = 1_700_000_100;
+    let body = format!("{rid}\"call\":9{}", "{\"role\":\"system\"}\n".repeat(400));
+    let response = format!("data: {rid}\n\n{}", "r".repeat(9_000));
+    peer.execute(
+        "INSERT INTO request_captures (request_id, ts, request_body, created_at, updated_at) \
+         VALUES ($1, $2, $3, $2, $2)",
+        &[&rid.to_string(), &ts, &body],
+    )
+    .expect("plain row");
+    rt.block_on(async {
+        store
+            .record_capture_response(rid, &response, response.len() as u64, false)
+            .await
+            .expect("response lands before the conversion");
+    });
+    let mut converted = 0usize;
+    while rt
+        .block_on(store.convert_capture_blocks(10))
+        .expect("convert")
+        > 0
+    {
+        converted += 1;
+    }
+    assert!(converted > 0);
+    let captured = rt
+        .block_on(store.capture_by_request(rid))
+        .expect("read")
+        .expect("row");
+    assert_eq!(captured.request_body, body);
+    assert_eq!(captured.response_body.as_deref(), Some(response.as_str()));
+    let refs: Option<Vec<u8>> = peer
+        .query_one(
+            "SELECT request_body_blocks FROM request_captures WHERE request_id = $1",
+            &[&rid.to_string()],
+        )
+        .expect("refs")
+        .get(0);
+    assert!(
+        refs.is_some_and(|refs| !refs.is_empty()),
+        "the request half was converted from its text"
+    );
+    peer.execute(
+        "DELETE FROM request_captures WHERE request_id = $1",
+        &[&rid.to_string()],
+    )
+    .expect("cleanup capture");
+    db.drop_database();
+}
+
+#[test]
+fn a_shared_block_follows_the_last_capture_that_uses_it_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let writer =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("writer store");
+    let sweeper =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("sweeper store");
+
+    let nonce = Uuid::new_v4();
+    let body = format!(
+        "{nonce}\"shared\":1{}",
+        "{\"role\":\"system\"}\n".repeat(800)
+    );
+    let ts: i64 = 1_700_000_000;
+    let a = Uuid::new_v4();
+    let b = Uuid::new_v4();
+    for rid in [a, b] {
+        rt.block_on(async {
+            let mut row = usage_row(ts, None, None, Some("pg-shared-block"));
+            row.request_id = Some(rid);
+            writer.record_usage(&row).await.expect("usage");
+            writer.drain().await.expect("drain");
+            writer
+                .record_capture_request(rid, ts, None, &body, body.len() as u64, false, None)
+                .await
+                .expect("capture");
+        });
+    }
+    let id_of = |rid: Uuid| {
+        rt.block_on(writer.usage_by_request(rid))
+            .expect("usage read")
+            .expect("row")
+            .id
+            .expect("id")
+    };
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let blocks: i64 = peer
+        .query_one("SELECT COUNT(*) FROM capture_blocks", &[])
+        .expect("blocks")
+        .get(0);
+    assert!(blocks > 0);
+
+    assert!(rt
+        .block_on(writer.delete_usage(id_of(a)))
+        .expect("delete a"));
+    assert_eq!(
+        rt.block_on(sweeper.capture_sweep(None))
+            .expect("sweep")
+            .blocks,
+        0,
+        "b still uses every block a shared"
+    );
+    let captured = rt
+        .block_on(writer.capture_by_request(b))
+        .expect("read")
+        .expect("kept capture");
+    assert_eq!(captured.request_body, body);
+
+    assert!(rt
+        .block_on(writer.delete_usage(id_of(b)))
+        .expect("delete b"));
+    assert_eq!(
+        rt.block_on(sweeper.capture_sweep(None))
+            .expect("sweep")
+            .blocks,
+        blocks as usize,
+        "with both captures gone the shared blocks go"
+    );
+    let left: i64 = peer
+        .query_one("SELECT COUNT(*) FROM capture_blocks", &[])
+        .expect("blocks after")
+        .get(0);
+    assert_eq!(left, 0);
+    db.drop_database();
+}
+
+#[test]
+fn a_writer_and_a_sweep_take_turns_behind_the_capture_lock_on_postgres() {
+    const CAPTURE_LOCK: i64 = 7_276_757_465_722;
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let writer =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("writer store");
+    let sweeper =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("sweeper store");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let ts: i64 = 1_700_000_000;
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(800)
+    );
+    peer.batch_execute("BEGIN").expect("begin");
+    peer.query("SELECT pg_advisory_xact_lock($1)", &[&CAPTURE_LOCK])
+        .expect("hold the capture lock");
+
+    let rid = Uuid::new_v4();
+    let length = body.len() as u64;
+    let (swept, written, both_blocked) = std::thread::scope(|scope| {
+        let sweep = scope.spawn(|| rt.block_on(sweeper.capture_sweep(None)));
+        let write = scope.spawn(|| {
+            rt.block_on(writer.record_capture_request(rid, ts, None, &body, length, false, None))
+        });
+        let blocked = wait_until_blocked(&mut peer, CAPTURE_LOCK, 2);
+        peer.batch_execute("COMMIT").expect("release the lock");
+        (
+            sweep.join().expect("sweep thread"),
+            write.join().expect("writer thread"),
+            blocked,
+        )
+    });
+    assert!(
+        both_blocked,
+        "the sweep and the capture write both wait on the capture lock"
+    );
+    assert_eq!(swept.expect("sweep").blocks, 0, "nothing was unreferenced");
+    written.expect("write");
+
+    let captured = rt
+        .block_on(writer.capture_by_request(rid))
+        .expect("read")
+        .expect("row");
+    assert_eq!(captured.request_body, body);
+    assert_eq!(
+        rt.block_on(sweeper.capture_sweep(None))
+            .expect("sweep")
+            .blocks,
+        0,
+        "the blocks of the capture that waited are referenced"
+    );
+    let left: i64 = peer
+        .query_one("SELECT COUNT(*) FROM capture_blocks", &[])
+        .expect("blocks")
+        .get(0);
+    assert!(left > 0);
+    db.drop_database();
+}
+
+#[test]
+fn a_conversion_after_a_sweep_restores_the_blocks_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("store");
+    let sweeper =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("sweeper store");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let ts: i64 = 1_700_000_000;
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+    let deleted = Uuid::new_v4();
+    let plain = Uuid::new_v4();
+    rt.block_on(async {
+        let mut row = usage_row(ts, None, None, Some("pg-turns"));
+        row.request_id = Some(deleted);
+        store.record_usage(&row).await.expect("usage");
+        store.drain().await.expect("drain");
+        store
+            .record_capture_request(deleted, ts, None, &body, body.len() as u64, false, None)
+            .await
+            .expect("capture");
+    });
+    let id = rt
+        .block_on(store.usage_by_request(deleted))
+        .expect("usage read")
+        .expect("row")
+        .id
+        .expect("id");
+    assert!(rt.block_on(store.delete_usage(id)).expect("delete"));
+    peer.execute(
+        "INSERT INTO request_captures (request_id, ts, request_body, created_at, updated_at) \
+         VALUES ($1, $2, $3, $2, $2)",
+        &[&plain.to_string(), &ts, &body],
+    )
+    .expect("plain row");
+
+    assert!(
+        rt.block_on(sweeper.capture_sweep(None))
+            .expect("sweep")
+            .blocks
+            > 0,
+        "the sweep wins this order"
+    );
+    assert_eq!(
+        rt.block_on(store.convert_capture_blocks(10))
+            .expect("convert"),
+        1
+    );
+    assert_eq!(
+        rt.block_on(sweeper.capture_sweep(None))
+            .expect("sweep")
+            .blocks,
+        0,
+        "the converted capture references what it stores"
+    );
+    let captured = rt
+        .block_on(store.capture_by_request(plain))
+        .expect("read")
+        .expect("row");
+    assert_eq!(captured.request_body, body);
+    db.drop_database();
+}
+
+#[test]
+fn a_delete_and_a_write_of_one_capture_never_deadlock_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let writer =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("writer");
+    let deleter =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("deleter");
+    let ts: i64 = 1_700_000_800;
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+
+    for round in 0..25 {
+        let rid = Uuid::new_v4();
+        rt.block_on(async {
+            let mut row = usage_row(ts, None, None, Some("pg-turns"));
+            row.request_id = Some(rid);
+            writer.record_usage(&row).await.expect("usage");
+            writer.drain().await.expect("drain");
+            writer
+                .record_capture_request(rid, ts, None, &body, body.len() as u64, false, None)
+                .await
+                .expect("capture");
+        });
+        let id = rt
+            .block_on(writer.usage_by_request(rid))
+            .expect("usage read")
+            .expect("row")
+            .id
+            .expect("id");
+        let (responded, deleted) = std::thread::scope(|scope| {
+            let respond = scope.spawn(|| {
+                rt.block_on(writer.record_capture_response(rid, &body, body.len() as u64, false))
+            });
+            let delete = scope.spawn(|| rt.block_on(deleter.delete_usage(id)));
+            (
+                respond.join().expect("writer thread"),
+                delete.join().expect("deleter thread"),
+            )
+        });
+        responded.unwrap_or_else(|e| panic!("round {round}: the late response failed: {e}"));
+        deleted.unwrap_or_else(|e| panic!("round {round}: the delete failed: {e}"));
+    }
+    db.drop_database();
+}
+
+#[test]
+fn a_row_deleted_while_the_converter_waits_leaves_no_blocks_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    use sha2::{Digest, Sha256};
+
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("store");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let ts: i64 = 1_700_000_000;
+    let rid = Uuid::new_v4();
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+    peer.execute(
+        "INSERT INTO request_captures (request_id, ts, request_body, created_at, updated_at) \
+         VALUES ($1, $2, $3, $2, $2)",
+        &[&rid.to_string(), &ts, &body],
+    )
+    .expect("plain row");
+
+    let digest = Sha256::digest(rid.to_string().as_bytes());
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    let key = (1_i64 << 48) | (i64::from_be_bytes(head) & ((1_i64 << 48) - 1));
+    peer.batch_execute("BEGIN").expect("begin");
+    peer.query("SELECT pg_advisory_xact_lock($1)", &[&key])
+        .expect("hold the row lock");
+
+    let (converted, blocked) = std::thread::scope(|scope| {
+        let convert = scope.spawn(|| rt.block_on(store.convert_capture_blocks(5)));
+        let blocked = wait_until_blocked(&mut peer, key, 1);
+        peer.execute(
+            "DELETE FROM request_captures WHERE request_id = $1",
+            &[&rid.to_string()],
+        )
+        .expect("delete the row");
+        peer.batch_execute("COMMIT").expect("release the row lock");
+        (convert.join().expect("converter thread"), blocked)
+    });
+    assert!(
+        blocked,
+        "the converter waits for the row lock before it re-reads the row"
+    );
+    assert_eq!(
+        converted.expect("convert"),
+        0,
+        "a row that is gone is not converted"
+    );
+    let blocks: i64 = peer
+        .query_one("SELECT COUNT(*) FROM capture_blocks", &[])
+        .expect("blocks")
+        .get(0);
+    assert_eq!(blocks, 0, "no block is stored for a row that vanished");
+    db.drop_database();
+}
+
+#[test]
+fn prune_and_a_write_take_turns_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let writer =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("writer");
+    let pruner =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("pruner");
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+    let ts: i64 = 1_700_000_600;
+    let cutoff = ts + 100;
+    let write = |rid: Uuid, at: i64| {
+        rt.block_on(writer.record_capture_request(
+            rid,
+            at,
+            None,
+            &body,
+            body.len() as u64,
+            false,
+            None,
+        ))
+        .expect("capture");
+    };
+
+    let first = Uuid::new_v4();
+    write(first, ts);
+    let swept = rt
+        .block_on(pruner.capture_sweep(Some(cutoff)))
+        .expect("sweep");
+    assert_eq!(swept.captures, 1, "the capture older than the cutoff goes");
+    assert!(swept.blocks > 0, "its blocks go in the same transaction");
+    let second = Uuid::new_v4();
+    write(second, ts + 200);
+    let captured = rt
+        .block_on(writer.capture_by_request(second))
+        .expect("read")
+        .expect("row");
+    assert_eq!(captured.request_body, body);
+
+    let third = Uuid::new_v4();
+    write(third, cutoff + 300);
+    let swept = rt
+        .block_on(pruner.capture_sweep(Some(cutoff)))
+        .expect("sweep");
+    assert_eq!(
+        swept.captures, 0,
+        "a capture written at or after the cutoff is kept"
+    );
+    assert_eq!(swept.blocks, 0, "and its blocks stay");
+    let captured = rt
+        .block_on(writer.capture_by_request(third))
+        .expect("read")
+        .expect("row");
+    assert_eq!(captured.request_body, body);
+    db.drop_database();
+}
+
+#[test]
+fn capture_writes_do_not_starve_the_pool_behind_the_sweep_on_postgres() {
+    const CAPTURE_LOCK: i64 = 7_276_757_465_722;
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("store");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    peer.batch_execute("BEGIN").expect("begin");
+    peer.query("SELECT pg_advisory_xact_lock($1)", &[&CAPTURE_LOCK])
+        .expect("hold the capture lock");
+
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+    let ids: Vec<Uuid> = (0..10).map(|_| Uuid::new_v4()).collect();
+    let length = body.len() as u64;
+    let ts: i64 = 1_700_000_000;
+    let (writers, waiting, read_finished) = std::thread::scope(|scope| {
+        let handles: Vec<_> = ids
+            .iter()
+            .map(|id| {
+                let store = &store;
+                let body = body.as_str();
+                let rt = &rt;
+                scope.spawn(move || {
+                    rt.block_on(
+                        store.record_capture_request(*id, ts, None, body, length, false, None),
+                    )
+                })
+            })
+            .collect();
+
+        let waiting = wait_until_blocked(&mut peer, CAPTURE_LOCK, 1);
+
+        let reader = {
+            let store = &store;
+            let rt = &rt;
+            scope.spawn(move || rt.block_on(store.get_kv_setting("probe")))
+        };
+        let mut read_finished = false;
+        for _ in 0..5_000 {
+            if reader.is_finished() {
+                read_finished = true;
+                break;
+            }
+            blocked_waiters(&mut peer, CAPTURE_LOCK);
+        }
+
+        peer.batch_execute("COMMIT").expect("release the lock");
+        let read = reader.join().expect("reader thread");
+        let writers: Vec<_> = handles
+            .into_iter()
+            .map(|handle| handle.join().expect("writer thread"))
+            .collect();
+        read.expect("the ordinary read");
+        (writers, waiting, read_finished)
+    });
+
+    assert!(waiting, "no capture write reached the lock");
+    assert!(
+        read_finished,
+        "an ordinary read must get a connection while capture writes wait"
+    );
+    for result in writers {
+        result.expect("the capture stored after the lock was released");
+    }
+    for id in &ids {
+        let captured = rt
+            .block_on(store.capture_by_request(*id))
+            .expect("read")
+            .expect("capture");
+        assert_eq!(captured.request_body, body);
+    }
+    db.drop_database();
+}
+
+#[test]
+fn an_old_timestamp_writer_keeps_its_blocks_through_the_sweep_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("store");
+    let sweeper =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("sweeper");
+    let old_ts: i64 = 1_700_000_000;
+    let cutoff: i64 = 1_500_000_000;
+    let body = format!(
+        "{}{}",
+        Uuid::new_v4(),
+        "{\"role\":\"system\"}\n".repeat(2000)
+    );
+    for round in 0..20 {
+        let rid = Uuid::new_v4();
+        let length = body.len() as u64;
+        let (written, swept) = std::thread::scope(|scope| {
+            let write = scope.spawn(|| {
+                rt.block_on(
+                    store.record_capture_request(rid, old_ts, None, &body, length, false, None),
+                )
+            });
+            let sweep = scope.spawn(|| rt.block_on(sweeper.capture_sweep(Some(cutoff))));
+            (
+                write.join().expect("writer thread"),
+                sweep.join().expect("sweep thread"),
+            )
+        });
+        written.expect("the old timestamp write");
+        swept.expect("the sweep");
+        let captured = rt
+            .block_on(store.capture_by_request(rid))
+            .expect("read")
+            .expect("row");
+        assert_eq!(
+            captured.request_body, body,
+            "round {round}: a write with an old ts keeps its blocks through the sweep"
+        );
+    }
+    db.drop_database();
+}
+
+#[test]
+fn capture_block_storage_is_smaller_on_postgres() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let store =
+        Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("open postgres");
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+
+    let captures = 200;
+    let ts: i64 = 1_710_000_000;
+    let shared = exact_prefix(56 * 1024, 0x51ed_270b);
+    let bodies: Vec<String> = (0..captures)
+        .map(|i| format!("{shared}{}", exact_prefix(8 * 1024, i + 1)))
+        .collect();
+    for (i, body) in bodies.iter().enumerate() {
+        rt.block_on(store.record_capture_request(
+            Uuid::new_v4(),
+            ts,
+            None,
+            body,
+            body.len() as u64,
+            false,
+            None,
+        ))
+        .expect("capture");
+        assert_eq!(body.len(), 64 * 1024, "{i}");
+    }
+    rt.block_on(store.drain()).expect("drain");
+
+    peer.batch_execute(
+        "DROP TABLE IF EXISTS capture_plain_probe; \
+         CREATE TABLE capture_plain_probe ( \
+           request_id TEXT PRIMARY KEY, ts BIGINT NOT NULL, request_body TEXT NOT NULL);",
+    )
+    .expect("probe table");
+    for (i, body) in bodies.iter().enumerate() {
+        peer.execute(
+            "INSERT INTO capture_plain_probe (request_id, ts, request_body) VALUES ($1, $2, $3)",
+            &[&format!("probe-{i}"), &ts, body],
+        )
+        .expect("probe row");
+    }
+    for table in ["request_captures", "capture_blocks", "capture_plain_probe"] {
+        peer.simple_query(&format!("VACUUM FULL {table}"))
+            .expect("vacuum");
+    }
+
+    let blocked: i64 = peer
+        .query_one(
+            "SELECT pg_total_relation_size('request_captures') \
+                  + pg_total_relation_size('capture_blocks')",
+            &[],
+        )
+        .expect("sizes")
+        .get(0);
+    let plain: i64 = peer
+        .query_one("SELECT pg_total_relation_size('capture_plain_probe')", &[])
+        .expect("probe size")
+        .get(0);
+    println!(
+        "capture_block_storage_is_smaller_on_postgres: {captures} captures of 64 KiB (56 KiB \
+         shared start) cost {blocked} B with blocks against {plain} B plain, {}x, after VACUUM FULL \
+         on both sides (request_captures + capture_blocks + indexes + toast)",
+        plain / blocked.max(1)
+    );
+    assert!(
+        blocked * 3 < plain,
+        "blocks {blocked} B against plain {plain} B"
+    );
+
+    peer.execute("DROP TABLE capture_plain_probe", &[])
+        .expect("drop probe");
+    db.drop_database();
 }

@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use rrouter_core::{Error, Result};
 
-use crate::backend::{DbRow, DbValue};
+use crate::backend::{placeholders, DbRow, DbValue};
 use crate::db_params;
 use crate::store::Store;
 
@@ -516,7 +516,7 @@ impl Store {
                     |r| Ok((r.get::<String>(0)?, r.get::<i64>(1)?)),
                 )?,
                 Some(ids) => {
-                    let holes = in_placeholders(ids.len());
+                    let holes = placeholders(ids.len());
                     let sql = format!(
                         "SELECT suite_id, count(*) FROM eval_cases \
                          WHERE suite_id IN ({holes}) GROUP BY suite_id"
@@ -806,7 +806,7 @@ impl Store {
             return Ok(HashMap::new());
         }
         self.read(move |_s, conn| -> Result<HashMap<Uuid, usize>> {
-            let holes = in_placeholders(ids.len());
+            let holes = placeholders(ids.len());
             let sql = format!(
                 "SELECT run_id, count(*) FROM eval_results \
                  WHERE run_id IN ({holes}) GROUP BY run_id"
@@ -835,11 +835,4 @@ fn dedup_uuids(ids: &[Uuid]) -> Vec<Uuid> {
         }
     }
     out
-}
-
-fn in_placeholders(count: usize) -> String {
-    (1..=count)
-        .map(|n| format!("?{n}"))
-        .collect::<Vec<_>>()
-        .join(", ")
 }

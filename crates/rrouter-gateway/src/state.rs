@@ -270,6 +270,7 @@ pub struct AppState {
     pub concurrency: RwLock<Option<Arc<tokio::sync::Semaphore>>>,
     pub auth: crate::auth::Auth,
 }
+    pub retention: crate::maintenance::RetentionGate,
 
 pub struct SlotGuard {
     _local: Option<tokio::sync::OwnedSemaphorePermit>,
@@ -338,6 +339,7 @@ impl AppState {
             http,
         }
     }
+            retention: crate::maintenance::RetentionGate::default(),
 
     pub fn http_for(&self, creds: &Credentials) -> Result<reqwest::Client> {
         if !creds.has_proxy() {

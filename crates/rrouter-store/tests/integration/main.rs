@@ -5,5 +5,6 @@ mod free_mode;
 mod pg_params;
 mod presets;
 mod read_pool;
+mod storage_stats;
 mod store;
 mod webhooks;

@@ -2540,6 +2540,7 @@ dependencies = [
  "argon2",
  "base64 0.22.1",
  "hex",
+ "flate2",
  "postgres",
  "rand 0.8.8",
  "rrouter-auth",

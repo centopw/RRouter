@@ -19,16 +19,41 @@ import { uptime } from "../../lib/format";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
 import {
   SUGGESTED_CAPTURE_DAYS,
-  effectiveCaptureRetention,
+  effectiveCapture,
   retentionHeadline,
   retentionOrigin,
   retentionWarning,
   saveNotice,
+  type CaptureRetention,
 } from "./capture-retention";
+import {
+  MAX_RETENTION_DAYS,
+  RETENTION_STATUS_KEY,
+  captureCleanupLine,
+  dayError,
+  draftDiffers,
+  draftFrom,
+  dueLine,
+  errorText,
+  lastRunLine,
+  latestRun,
+  limitLine,
+  parseDays,
+  patchFrom,
+  relative,
+  removedText,
+  sameDays,
+  sweepOutcome,
+  tookText,
+  useRetentionStatus,
+  type LimitKind,
+  type RetentionDraft,
+  type RetentionStatus,
+  type StoredRetention,
+  type SweepReport,
+} from "./cleanup-status";
 import { CaptureArt, HistoryArt, PulseArt } from "../../components/hero-art";
 import { SaveBar } from "./save-bar";
-
-const MAX_RETENTION_DAYS = 3650;
 
 type RuntimeTab = "system" | "capture" | "history";
 
@@ -46,51 +71,10 @@ type CaptureSettings = {
   context_analytics?: boolean;
 };
 
-type HistorySettings = {
-  record_attempts?: boolean;
-  record_audit?: boolean;
-  usage_retention_days?: number | null;
-  attempts_retention_days?: number | null;
-  audit_retention_days?: number | null;
-  system_log_retention_days?: number | null;
-};
-
-type RetentionDraft = {
-  record_attempts: boolean;
-  record_audit: boolean;
-  usage_retention_days: string;
-  attempts_retention_days: string;
-  audit_retention_days: string;
-  system_log_retention_days: string;
-};
+type HistorySettings = StoredRetention;
 
 function asText(value: number | null | undefined): string {
   return typeof value === "number" ? String(value) : "";
-}
-
-function draftFrom(stored: HistorySettings): RetentionDraft {
-  return {
-    record_attempts: stored.record_attempts ?? true,
-    record_audit: stored.record_audit ?? true,
-    usage_retention_days: asText(stored.usage_retention_days) || "0",
-    attempts_retention_days: asText(stored.attempts_retention_days),
-    audit_retention_days: asText(stored.audit_retention_days),
-    system_log_retention_days: asText(stored.system_log_retention_days),
-  };
-}
-
-function parseDays(value: string): number | null | "invalid" {
-  const trimmed = value.trim();
-  if (trimmed === "") return null;
-  if (!/^\d+$/.test(trimmed)) return "invalid";
-  const days = Number(trimmed);
-  return days <= MAX_RETENTION_DAYS ? days : "invalid";
-}
-
-function dayError(value: string): string | undefined {
-  return parseDays(value) === "invalid"
-    ? `Use a whole number of days from 0 to ${MAX_RETENTION_DAYS}.`
-    : undefined;
 }
 
 function describeDays(days: number | null): string {
@@ -98,45 +82,10 @@ function describeDays(days: number | null): string {
   return days === 0 ? "kept until deleted by hand" : `kept ${days} days`;
 }
 
-function sameDays(left: string, right: string): boolean {
-  const a = parseDays(left);
-  const b = parseDays(right);
-  if (a === "invalid" || b === "invalid") return left.trim() === right.trim();
-  return a === b;
-}
-
-function draftDiffers(left: RetentionDraft, right: RetentionDraft): boolean {
-  return (
-    left.record_attempts !== right.record_attempts ||
-    left.record_audit !== right.record_audit ||
-    !sameDays(left.usage_retention_days, right.usage_retention_days) ||
-    !sameDays(left.attempts_retention_days, right.attempts_retention_days) ||
-    !sameDays(left.audit_retention_days, right.audit_retention_days) ||
-    !sameDays(left.system_log_retention_days, right.system_log_retention_days)
-  );
-}
-
-function patchFrom(draft: RetentionDraft): HistorySettings | null {
-  const usage = parseDays(draft.usage_retention_days);
-  const attempts = parseDays(draft.attempts_retention_days);
-  const audit = parseDays(draft.audit_retention_days);
-  const logs = parseDays(draft.system_log_retention_days);
-  if (usage === "invalid" || attempts === "invalid" || audit === "invalid" || logs === "invalid") {
-    return null;
-  }
-  return {
-    record_attempts: draft.record_attempts,
-    record_audit: draft.record_audit,
-    usage_retention_days: usage,
-    attempts_retention_days: attempts,
-    audit_retention_days: audit,
-    system_log_retention_days: logs,
-  };
-}
-
 export default function RuntimeSettings() {
   const system = useSystem();
   const settings = useGatewaySettings();
+  const status = useRetentionStatus();
   const client = useQueryClient();
   const [tab, setTab] = useState<RuntimeTab>("system");
 
@@ -198,13 +147,16 @@ export default function RuntimeSettings() {
   }
 
   const captureDaysError = dayError(captureRetention);
-  const retention = effectiveCaptureRetention(blob?.capture_retention_days, blob?.usage_retention_days);
-  const foreverWarning = retentionWarning(retention, captureOn);
+  const nowSec = Math.floor(Date.now() / 1000);
+  const statusState: SettingsState =
+    status.data !== undefined ? "ready" : status.isError ? "error" : "loading";
+  const retention = status.data ? effectiveCapture(status.data.limits.captures) : null;
+  const foreverWarning = retention ? retentionWarning(retention, captureOn) : null;
   const draftDays = parseDays(captureRetention);
-  const draftRetention = effectiveCaptureRetention(
-    typeof draftDays === "number" ? draftDays : null,
-    blob?.usage_retention_days,
-  );
+  const draftRetention: CaptureRetention | null =
+    typeof draftDays === "number" ? effectiveCapture({ days: draftDays, source: "settings" }) : null;
+  const inForce = (kind: LimitKind): string | undefined =>
+    status.data ? `In force: ${limitLine(status.data.limits[kind])}` : undefined;
   const dayErrors = draft
     ? {
         usage: dayError(draft.usage_retention_days),
@@ -321,8 +273,8 @@ export default function RuntimeSettings() {
   };
 
   const saveRetention = async () => {
-    if (!draft) return;
-    const patch = patchFrom(draft);
+    if (!draft || !baseline) return;
+    const patch = patchFrom(draft, baseline);
     if (!patch) return;
     setSavingRetention(true);
     setRetentionError(null);
@@ -348,13 +300,15 @@ export default function RuntimeSettings() {
     setSweepNote(null);
     setSweepError(null);
     try {
-      const report = await api.post<Record<string, number>>("/api/settings/retention/sweep");
-      const dropped = Object.entries(report)
-        .filter(([, n]) => n > 0)
-        .map(([name, n]) => `${name} ${n}`)
-        .join(" · ");
-      setSweepNote(dropped ? `removed ${dropped}` : "nothing was past its cutoff");
+      const report = await api.post<SweepReport>("/api/settings/retention/sweep");
+      const outcome = sweepOutcome(report);
+      setSweepNote(
+        outcome.errors.length > 0
+          ? `${outcome.removed}. Not finished: ${outcome.errors.join("; ")}.`
+          : outcome.removed,
+      );
       await client.invalidateQueries({ queryKey: GATEWAY_SETTINGS_KEY });
+      await client.invalidateQueries({ queryKey: RETENTION_STATUS_KEY });
     } catch (e) {
       setSweepError(e);
     } finally {
@@ -416,7 +370,7 @@ export default function RuntimeSettings() {
               settingsState !== "ready"
                 ? settingsState === "error" ? "Its state is unknown until settings load." : "Reading settings…"
                 : captureOn
-                  ? `Every prompt and reply is written to this gateway's database. ${retentionHeadline(retention)}.`
+                  ? `Every prompt and reply is written to this gateway's database. ${retention ? retentionHeadline(retention) : "How long they are kept is unknown."}`
                   : "Prompts and replies are not stored on this gateway."
             }
             art={<CaptureArt on={captureOn} />}
@@ -477,9 +431,9 @@ export default function RuntimeSettings() {
           <Tile title="How long captures are kept" span="col-span-12 md:col-span-7">
             <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
               <p className="text-lead font-semibold">
-                {settingsState !== "ready"
+                {retention === null
                   ? "Unknown"
-                  : captureDaysDirty
+                  : captureDaysDirty && draftRetention !== null
                     ? `Now: ${retentionHeadline(retention)}`
                     : retentionHeadline(retention)}
               </p>
@@ -488,11 +442,13 @@ export default function RuntimeSettings() {
               ) : null}
             </div>
             <p className="mt-1 max-w-[56ch] text-small text-muted text-pretty">
-              {settingsState === "ready"
+              {retention !== null
                 ? retentionOrigin(retention)
-                : "Retention is unknown until settings load."}
+                : statusState === "error"
+                  ? "How long captures are kept is unknown: the clean-up status did not load."
+                  : "Reading what the gateway keeps…"}
             </p>
-            {settingsState === "ready" && foreverWarning && !(captureDaysDirty && draftRetention.days !== null) ? (
+            {foreverWarning && !(captureDaysDirty && draftRetention !== null) ? (
               <div
                 role="alert"
                 className="mt-4 rounded-xl bg-[var(--color-warn-tint)] px-4 py-3 text-small text-[var(--color-warn-ink)]"
@@ -527,9 +483,16 @@ export default function RuntimeSettings() {
                 />
               </Field>
               <p className="text-small text-muted text-pretty sm:pt-1">
-                {settingsState === "ready" && captureDaysError === undefined ? saveNotice(draftRetention) : null}
+                {draftRetention !== null && captureDaysError === undefined ? saveNotice(draftRetention) : null}
               </p>
             </div>
+            <p className="mt-4 text-small text-muted text-pretty">
+              {statusState === "ready" && status.data
+                ? `${captureCleanupLine(status.data, nowSec)}.`
+                : statusState === "error"
+                  ? "The last clean-up is unknown: its status did not load."
+                  : null}
+            </p>
           </Tile>
           <SaveBar
             status={
@@ -570,11 +533,16 @@ export default function RuntimeSettings() {
           <HeroTile
             tone="amber"
             title="Stored history"
-            detail="Old records are deleted once a day, after the number of days you choose."
+            detail="Old records are deleted about once a day, and a due run starts within five minutes."
             art={<HistoryArt />}
           >
-            <button type="button" className={HERO_PRIMARY} disabled={sweepBusy} onClick={() => void sweepNow()}>
-              {sweepBusy ? "Cleaning up…" : "Clean up now"}
+            <button
+              type="button"
+              className={HERO_PRIMARY}
+              disabled={sweepBusy || status.data?.active === true}
+              onClick={() => void sweepNow()}
+            >
+              {sweepBusy || status.data?.active === true ? "Cleaning up…" : "Clean up now"}
             </button>
           </HeroTile>
           <Tile title="Choosing days" span="col-span-12 min-[1180px]:col-span-4">
@@ -589,11 +557,23 @@ export default function RuntimeSettings() {
               <p role="status" aria-live="polite" className="mt-auto pt-3 text-body font-medium first-letter:uppercase">{sweepNote}</p>
             ) : null}
           </Tile>
+          <Tile title="Clean-up" span="col-span-12 min-[1180px]:col-span-8">
+            {statusState === "ready" && status.data ? (
+              <CleanupFacts status={status.data} nowSec={nowSec} />
+            ) : (
+              <p className="text-body text-muted">
+                {statusState === "error"
+                  ? "Clean-up status did not load, so the last run and the next one are unknown."
+                  : "Reading clean-up status…"}
+              </p>
+            )}
+          </Tile>
           {settingsState === "ready" && draft && dayErrors ? (
             <>
               <RetentionTile
                 what="Usage, cost and quota"
                 detail="Budgets, quotas and the Usage page read it, so it is always recorded."
+                effective={inForce("usage")}
                 value={draft.usage_retention_days}
                 error={dayErrors.usage}
                 onChange={(v) => setDraft({ ...draft, usage_retention_days: v })}
@@ -601,6 +581,7 @@ export default function RuntimeSettings() {
               <RetentionTile
                 what="Attempts"
                 detail="Each try at a provider, with its model, result and time. Used by the request inspector."
+                effective={inForce("attempts")}
                 toggle={{
                   on: draft.record_attempts,
                   label: "record attempts",
@@ -613,6 +594,7 @@ export default function RuntimeSettings() {
               <RetentionTile
                 what="Audit log"
                 detail="Sign-ins and changes made by admins, and the webhooks they send."
+                effective={inForce("audit")}
                 toggle={{
                   on: draft.record_audit,
                   label: "record audit events",
@@ -625,6 +607,7 @@ export default function RuntimeSettings() {
               <RetentionTile
                 what="System logs"
                 detail="Kept in memory. Turn them on or off from the Logs page."
+                effective={inForce("system_logs")}
                 value={draft.system_log_retention_days}
                 error={dayErrors.logs}
                 onChange={(v) => setDraft({ ...draft, system_log_retention_days: v })}
@@ -681,12 +664,69 @@ function Fact({ label, value }: { label: string; value: string }) {
   );
 }
 
+function CleanupFacts({ status, nowSec }: { status: RetentionStatus; nowSec: number }) {
+  const last = latestRun(status.runs);
+  const failures = last ? errorText(last.errors) : [];
+  const history = status.runs.slice(0, 5);
+  return (
+    <div className="grid min-w-0 gap-3">
+      <div>
+        <p className="text-lead font-semibold">
+          {status.active ? "Running now" : dueLine(status.next_due_at, nowSec)}
+        </p>
+        <p className="mt-1 text-small text-muted">
+          {status.active && last
+            ? `Started ${relative(last.started_at, nowSec)}.`
+            : `${lastRunLine(last, nowSec)}.`}
+        </p>
+      </div>
+      {last && !status.active ? (
+        <p className="text-small">
+          <span className="font-semibold">{removedText(last.removed)}</span>
+          <span className="text-muted"> in the last run.</span>
+        </p>
+      ) : null}
+      {last && failures.length > 0 ? (
+        <div
+          role="alert"
+          className="rounded-xl bg-[var(--color-warn-tint)] px-3.5 py-3 text-small text-[var(--color-warn-ink)]"
+        >
+          <p className="font-semibold">The last run could not finish every step.</p>
+          <ul className="mt-1 grid gap-1">
+            {failures.map((line) => (
+              <li key={line}>{line}</li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+      {history.length > 1 ? (
+        <ul className="grid gap-1.5 border-t border-line pt-3 text-small text-muted">
+          {history.map((entry) => (
+            <li
+              key={`${entry.started_at}-${entry.trigger}`}
+              className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-3"
+            >
+              <span className="whitespace-nowrap">
+                {relative(entry.started_at, nowSec)} · {entry.trigger === "manual" ? "by hand" : "automatic"}
+              </span>
+              <span className="min-w-0 text-pretty sm:truncate sm:text-right">
+                {removedText(entry.removed)} · {tookText(entry)}
+              </span>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+    </div>
+  );
+}
+
 function RetentionTile({
   what,
   detail,
   toggle,
   value,
   error,
+  effective,
   onChange,
 }: {
   what: string;
@@ -694,6 +734,7 @@ function RetentionTile({
   toggle?: { on: boolean; label: string; onChange: (on: boolean) => void };
   value: string;
   error?: string;
+  effective?: string;
   onChange: (value: string) => void;
 }) {
   const detailId = useId();
@@ -705,7 +746,12 @@ function RetentionTile({
           <Toggle checked={toggle.on} label={toggle.label} aria-describedby={detailId} onChange={toggle.onChange} />
         ) : null}
       </div>
-      <p id={detailId} className="mb-4 mt-1.5 text-small text-muted text-pretty">{detail}</p>
+      <p id={detailId} className="mt-1.5 text-small text-muted text-pretty">{detail}</p>
+      {effective ? (
+        <p className="mt-1 mb-4 text-small font-medium text-pretty">{effective}</p>
+      ) : (
+        <span className="mb-4 block h-0" aria-hidden="true" />
+      )}
       <Field label="Days to keep" error={error} className="mt-auto">
         <Input
           type="number"

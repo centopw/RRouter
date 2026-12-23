@@ -1,6 +1,7 @@
 use crate::backend::errors::db_err;
 use crate::backend::read_pool::ReadPool;
-use crate::backend::{ConnGuard, DbValue, PgPool, StoreBackendKind};
+use crate::backend::storage_stats::StorageStats;
+use crate::backend::{ConnGuard, DbTx, DbValue, PgPool, StoreBackendKind};
 use crate::db_params;
 use crate::migrations::{postgres, sqlite};
 use crate::store::api_keys::API_KEY_SECRET_HEX_LEN;
@@ -9,6 +10,7 @@ use crate::store::writer::{AttemptRecord, UsageRecord, Writer, WRITER_QUEUE};
 use rrouter_auth::{CredentialStore, Credentials};
 use rrouter_core::{Error, Result};
 use rusqlite::{params, Connection as Sql};
+use sha2::{Digest, Sha256};
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -30,7 +32,7 @@ pub use cache::{
     cache_key, CacheEntry, SemanticCacheCandidate, SemanticCacheEntry, SemanticCacheHit,
     SemanticCacheScope, SEMANTIC_BODY_FORMAT_CANONICAL,
 };
-pub use captures::{CaptureRecord, CompressionEvent, CompressionSummary};
+pub use captures::{CaptureRecord, CaptureSweep};
 pub use combos::{Combo, ComboStrategy, ComboTier, MAX_COMBO_ROUTER_MODEL};
 pub use connections::{Connection, ConnectionScope, MAX_CONNECTION_NAME};
 pub use context::{
@@ -43,8 +45,9 @@ pub use models::{FreeModeConfig, FreeModel, ModelAlias, ModelCost, ModelRow};
 pub use providers::{LegacyCustomEndpoint, ProviderProfile};
 pub use templates::{PromptTemplate, PromptTemplateVersion};
 pub use usage::{
-    StatusFilter, UsageAttributionQuery, UsageAttributionSummary, UsageBucket, UsageDimension,
-    UsageModelBucket, UsageQuery, UsageSummary, UsageSummaryByConnection, MAX_ATTRIBUTION_ROWS,
+    CompressionEvent, CompressionSummary, StatusFilter, UsageAttributionQuery,
+    UsageAttributionSummary, UsageBucket, UsageDimension, UsageModelBucket, UsageQuery,
+    UsageSummary, UsageSummaryByConnection, MAX_ATTRIBUTION_ROWS,
 };
 
 mod api_keys;
@@ -83,7 +86,10 @@ pub struct Store {
     read_queries: Arc<AtomicU64>,
     write_queries: Arc<AtomicU64>,
     semantic_puts: Arc<AtomicU64>,
+    capture_writes: Arc<tokio::sync::Semaphore>,
 }
+
+const CAPTURE_WRITE_PERMITS: usize = 2;
 
 impl std::fmt::Debug for Store {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -94,6 +100,13 @@ impl std::fmt::Debug for Store {
 }
 
 impl Store {
+    pub(crate) async fn capture_write_permit(&self) -> Result<tokio::sync::SemaphorePermit<'_>> {
+        self.capture_writes
+            .acquire()
+            .await
+            .map_err(|_| Error::Store("capture write gate is closed".into()))
+    }
+
     pub(crate) async fn write<T, F>(&self, f: F) -> Result<T>
     where
         T: Send + 'static,
@@ -189,6 +202,7 @@ impl Store {
             read_queries: Arc::new(AtomicU64::new(0)),
             write_queries: Arc::new(AtomicU64::new(0)),
             semantic_puts: Arc::new(AtomicU64::new(0)),
+            capture_writes: Arc::new(tokio::sync::Semaphore::new(CAPTURE_WRITE_PERMITS)),
         })
     }
 
@@ -215,6 +229,7 @@ impl Store {
             read_queries: Arc::new(AtomicU64::new(0)),
             write_queries: Arc::new(AtomicU64::new(0)),
             semantic_puts: Arc::new(AtomicU64::new(0)),
+            capture_writes: Arc::new(tokio::sync::Semaphore::new(CAPTURE_WRITE_PERMITS)),
         }
     }
 
@@ -283,6 +298,25 @@ impl Store {
 
     pub fn write_query_count(&self) -> u64 {
         self.write_queries.load(Ordering::Relaxed)
+    }
+
+    pub async fn storage_stats(&self) -> Result<StorageStats> {
+        if self.is_postgres() {
+            self.read(move |_s, conn| crate::backend::storage_stats::postgres(conn))
+                .await
+        } else {
+            let wal = self.sqlite_wal_path();
+            let connections = Some(self.read_pool_size() as u64 + 1);
+            self.read(move |_s, conn| crate::backend::storage_stats::sqlite(conn, wal, connections))
+                .await
+        }
+    }
+
+    fn sqlite_wal_path(&self) -> Option<std::path::PathBuf> {
+        let path = self.conn().path().map(std::path::PathBuf::from)?;
+        let mut name = path.file_name()?.to_os_string();
+        name.push("-wal");
+        Some(path.with_file_name(name))
     }
 
     pub fn lock_writer_for_test(&self) -> impl Drop + '_ {
@@ -433,6 +467,43 @@ pub(crate) fn now() -> i64 {
         .unwrap_or(0)
 }
 
+pub(crate) const CAPTURE_LOCK: i64 = 7_276_757_465_722;
+const ID_LOCK_BASE: i64 = 1 << 48;
+
+pub(crate) fn lock_captures_shared(tx: &mut DbTx<'_>) -> Result<()> {
+    lock_key(tx, "pg_advisory_xact_lock_shared")
+}
+
+pub(crate) fn lock_captures_exclusive(tx: &mut DbTx<'_>) -> Result<()> {
+    lock_key(tx, "pg_advisory_xact_lock")
+}
+
+pub(crate) fn lock_request(tx: &mut DbTx<'_>, request_id: &str) -> Result<()> {
+    if !tx.is_postgres() {
+        return Ok(());
+    }
+    let digest = Sha256::digest(request_id.as_bytes());
+    let mut head = [0u8; 8];
+    head.copy_from_slice(&digest[..8]);
+    let key = ID_LOCK_BASE | (i64::from_be_bytes(head) & (ID_LOCK_BASE - 1));
+    tx.query_all("SELECT pg_advisory_xact_lock(?1)", db_params![key], |_r| {
+        Ok(())
+    })?;
+    Ok(())
+}
+
+fn lock_key(tx: &mut DbTx<'_>, function: &str) -> Result<()> {
+    if !tx.is_postgres() {
+        return Ok(());
+    }
+    tx.query_all(
+        &format!("SELECT {function}(?1)"),
+        db_params![CAPTURE_LOCK],
+        |_r| Ok(()),
+    )?;
+    Ok(())
+}
+
 fn data_dir_for(path: &Path) -> Result<PathBuf> {
     path.parent()
         .filter(|p| !p.as_os_str().is_empty())
@@ -567,11 +638,6 @@ impl Store {
 
     pub async fn prune_attempts(&self, cutoff: i64) -> Result<usize> {
         self.prune_chunked("attempts", "id", cutoff).await
-    }
-
-    pub async fn prune_captures(&self, cutoff: i64) -> Result<usize> {
-        self.prune_chunked("request_captures", "request_id", cutoff)
-            .await
     }
 
     pub async fn prune_compression(&self, cutoff: i64) -> Result<usize> {
