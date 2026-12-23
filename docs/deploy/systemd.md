@@ -41,6 +41,8 @@ from loopback.
      curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | sh
      ```
 
+     The Linux builds need glibc; on Alpine (musl), take Docker or build from source.
+
    - or build it first with `cargo build --release` (same section of the README), then:
 
      ```sh

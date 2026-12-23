@@ -27,6 +27,27 @@ say() { printf '%s\n' "$*"; }
 warn() { printf 'rrouter: %s\n' "$*" >&2; }
 die() { warn "$*"; exit 1; }
 
+# The release binaries link glibc; Alpine and other musl systems fail to start
+# them, and the shell's only clue is a bare "not found".
+has_glibc() {
+  if command -v ldd >/dev/null 2>&1; then
+    case "$(ldd --version 2>&1)" in
+      *musl*) return 1 ;;
+      *GLIBC* | *glibc* | *"GNU C Library"* | *"GNU libc"*) return 0 ;;
+    esac
+  fi
+  for loader in \
+    /lib64/ld-linux-x86-64.so.2 \
+    /lib/x86_64-linux-gnu/ld-linux-x86-64.so.2 \
+    /lib/ld-linux-aarch64.so.1 \
+    /lib/aarch64-linux-gnu/ld-linux-aarch64.so.1; do
+    if [ -e "$loader" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
 tmp=$(mktemp -d 2>/dev/null || mktemp -d -t rrouter)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
@@ -126,17 +147,33 @@ mkdir -p "$dir" 2>/dev/null \
 [ -w "$dir" ] || die "cannot write to $dir: pick a writable directory with RROUTER_INSTALL_DIR"
 dest="$dir/rrouter"
 
+# A unique staging name in the destination directory: overlapping installers
+# each verify their own file, and none can delete another's.
+new=$(mktemp "$dir/.rrouter.XXXXXX") \
+  || die "cannot create a staging file in $dir: pick a writable directory with RROUTER_INSTALL_DIR"
+
+trap 'rm -rf "$tmp"; rm -f "$new"' EXIT HUP INT TERM
+
 if command -v install >/dev/null 2>&1; then
-  install -m 0755 "$bin" "$dest" || die "cannot write $dest: $dir is not writable"
+  install -m 0755 "$bin" "$new" || die "cannot write $new: $dir is not writable"
 else
-  { cp "$bin" "$dest" && chmod 0755 "$dest"; } || die "cannot write $dest: $dir is not writable"
+  { cp "$bin" "$new" && chmod 0755 "$new"; } || die "cannot write $new: $dir is not writable"
 fi
+
+# Stage beside the target and run it before moving it over a working install:
+# a release that cannot start must leave the previous program in place.
+if ! version=$("$new" --version 2>&1); then
+  rm -f "$new"
+  if [ "$os" = linux ] && ! has_glibc; then
+    die "the new rrouter cannot run: the release needs glibc, and this system has none (Alpine and other musl distributions) - nothing was installed, any existing rrouter is untouched; take Docker or build from source: https://github.com/$REPO/blob/main/docs/deploy/docker.md"
+  fi
+  die "the new rrouter cannot run: $version - nothing was installed, any existing rrouter is untouched; take Docker or build from source: https://github.com/$REPO/blob/main/docs/deploy/docker.md"
+fi
+
+mv -f "$new" "$dest" || die "cannot write $dest: $dir is not writable"
 
 say "installed $dest"
-
-if "$dest" --version >/dev/null 2>&1; then
-  say "version: $("$dest" --version)"
-fi
+say "version: $version"
 
 case ":$PATH:" in
   *":$dir:"*) ;;

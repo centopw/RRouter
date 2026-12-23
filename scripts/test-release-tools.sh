@@ -114,6 +114,68 @@ rm -f "$REL/rrouter-linux-amd64.tar.gz.sbom.cdx.json"
 if verify >/dev/null 2>&1; then fail "a release without an SBOM passed"; fi
 pass "missing SBOM refused"
 
+step "installer refuses a release it cannot run"
+INSTREL="$TMP/installrel/download/v0.0.0-test"
+case "$(uname -s)" in
+  Linux) host_os=linux ;;
+  Darwin) host_os=darwin ;;
+  *) host_os=linux ;;
+esac
+case "$(uname -m)" in
+  x86_64 | amd64) host_arch=amd64 ;;
+  arm64 | aarch64) host_arch=arm64 ;;
+  *) host_arch=amd64 ;;
+esac
+host_asset="rrouter-$host_os-$host_arch.tar.gz"
+host_top="${host_asset%.tar.gz}"
+mkdir -p "$INSTREL" "$TMP/installbin" "$TMP/newsrc/$host_top"
+printf '#!/bin/sh\necho "rrouter 0.0.0-old"\n' >"$TMP/installbin/rrouter"
+chmod 0755 "$TMP/installbin/rrouter"
+printf 'another installer\n' >"$TMP/installbin/rrouter.new"
+stage_installer_release() {
+  tar -C "$TMP/newsrc" -czf "$INSTREL/$host_asset" "$host_top"
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$INSTREL" && sha256sum "$host_asset" >"$host_asset.sha256")
+  else
+    (cd "$INSTREL" && shasum -a 256 "$host_asset" >"$host_asset.sha256")
+  fi
+}
+no_staging_files() {
+  [ -z "$(find "$TMP/installbin" -maxdepth 1 -name '.rrouter.*' -print)" ] \
+    || fail "a staging file was left in $TMP/installbin"
+}
+printf '#!/bin/sh\necho "rrouter: built against a newer libc" >&2\nexit 1\n' \
+  >"$TMP/newsrc/$host_top/rrouter"
+chmod 0755 "$TMP/newsrc/$host_top/rrouter"
+stage_installer_release
+
+out=$(RROUTER_VERSION=v0.0.0-test RROUTER_INSTALL_DIR="$TMP/installbin" \
+  RROUTER_BASE_URL="file://$TMP/installrel" sh install.sh 2>&1) \
+  && fail "the installer exited 0 for a program that cannot run"
+printf '%s' "$out" | grep -q 'cannot run' \
+  || fail "the installer did not say the new program cannot run: $out"
+printf '%s' "$out" | grep -q 'docs/deploy/docker.md' \
+  || fail "the installer did not point at Docker or a source build: $out"
+[ "$("$TMP/installbin/rrouter" --version)" = "rrouter 0.0.0-old" ] \
+  || fail "the failed install replaced the working program"
+[ "$(cat "$TMP/installbin/rrouter.new" 2>/dev/null)" = "another installer" ] \
+  || fail "the failed install deleted another installer's rrouter.new"
+no_staging_files
+pass "non-zero exit, the reason, the previous program intact"
+
+printf '#!/bin/sh\necho "rrouter 0.0.0-new"\n' >"$TMP/newsrc/$host_top/rrouter"
+chmod 0755 "$TMP/newsrc/$host_top/rrouter"
+stage_installer_release
+RROUTER_VERSION=v0.0.0-test RROUTER_INSTALL_DIR="$TMP/installbin" \
+  RROUTER_BASE_URL="file://$TMP/installrel" sh install.sh >/dev/null \
+  || fail "the installer refused a program that runs"
+[ "$("$TMP/installbin/rrouter" --version)" = "rrouter 0.0.0-new" ] \
+  || fail "a working release did not replace the old program"
+[ "$(cat "$TMP/installbin/rrouter.new" 2>/dev/null)" = "another installer" ] \
+  || fail "a successful install deleted another installer's rrouter.new"
+no_staging_files
+pass "a working release is moved into place, no staging file left"
+
 step "release metadata: one version source"
 RELROOT="$TMP/relroot"
 mkdir -p "$RELROOT/scripts" "$RELROOT/deploy/helm/rrouter" "$RELROOT/docs/deploy"

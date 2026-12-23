@@ -74,6 +74,8 @@ RROUTER_VERSION=v0.51.1 RROUTER_INSTALL_DIR="$HOME/bin" \
 
 `v0.51.1` is the newest published release.
 
+The Linux builds need glibc; on Alpine (musl), take Docker or build from source.
+
 From source: Rust through rustup — the `rust-toolchain` file pins 1.100.1, which rustup
 installs on the first build — plus a C linker (`xcode-select --install` on macOS,
 `build-essential` on Debian/Ubuntu). Node is not needed: the committed `ui/dist` is
@@ -123,14 +125,16 @@ Any `id` in the response is a valid `model`. A `codex/...` id needs a connected 
 account, so start with an id from a provider you connected. Send a request:
 
 ```sh
-export ANTHROPIC_BASE_URL=http://127.0.0.1:20128
-export ANTHROPIC_AUTH_TOKEN=sk-rr-...
-
 curl -s http://127.0.0.1:20128/v1/chat/completions \
   -H "Authorization: Bearer sk-rr-..." \
   -H "Content-Type: application/json" \
   -d '{"model":"<id from /v1/models>","messages":[{"role":"user","content":"ping"}]}'
+
+export ANTHROPIC_BASE_URL=http://127.0.0.1:20128
+export ANTHROPIC_AUTH_TOKEN=sk-rr-...
 ```
+
+Those two variables point Claude Code and other Anthropic SDK clients at RRouter.
 
 The same traffic works on `/v1/messages` and `/v1/responses`; the model string decides
 where it goes, not the protocol. A request for `free` (or `free/<model>`) routes across the
