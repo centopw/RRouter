@@ -2,6 +2,25 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.53.0 — 2026-12-23
+
+### Breaking Changes
+
+- fix(cli): refuse a Postgres migration when the master key is wrong ([`0dcaeae`](https://github.com/centopw/RRouter/commit/0dcaeaedc92d888780ab8979e7930068aae56b83))
+  - `rrouter admin migrate-to-postgres` exits non-zero when a stored provider credential does not open with the given master key. Before, it reported success and left RRouter unable to use those accounts. The message names the accounts and where the right key is.
+  - Nothing is written to Postgres before every credential has been checked.
+
+### Features
+
+- feat(store): let an older build open a database it can still use ([`defdd81`](https://github.com/centopw/RRouter/commit/defdd81a463ecb45dd818d99ace8456b437d702d))
+  - Upgrading needs no backup unless the release notes say "take a backup first". This release does not need one: the database version is unchanged.
+  - To go back, start the previous version. This works from 0.53.0 to 0.52.0 and 0.51.x.
+  - Versions up to 0.52.0 still refuse a database with a newer version number, so a later release that changes it can only go back as far as 0.53.0.
+
+### Other Changes
+
+- test(release): run the previous release on an upgraded database ([`fbc3530`](https://github.com/centopw/RRouter/commit/fbc3530bbc005f06d24f4ebcaf4dee480dd1663b))
+
 ## 0.52.0 — 2026-12-23
 
 ### Breaking Changes
