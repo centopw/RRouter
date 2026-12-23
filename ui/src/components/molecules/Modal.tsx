@@ -41,12 +41,15 @@ export function Modal({
   footer,
   width = "md",
   description,
+  headerNav,
+  headerActions,
   variant = "drawer",
   modal = true,
   restoreFocus = true,
   dirty = false,
   onEscapeKeyDown,
   bodyClassName,
+  titleClassName,
 }: {
   title: string;
   open: boolean;
@@ -55,13 +58,16 @@ export function Modal({
   subHeader?: ReactNode;
   footer?: ReactNode | ((api: ModalFooterApi) => ReactNode);
   width?: ModalWidth;
-  description?: string;
+  description?: ReactNode;
+  headerNav?: ReactNode;
+  headerActions?: ReactNode;
   variant?: "drawer" | "dialog";
   modal?: boolean;
   restoreFocus?: boolean;
   dirty?: boolean;
   onEscapeKeyDown?: (event: KeyboardEvent) => void;
   bodyClassName?: string;
+  titleClassName?: string;
 }) {
   const [confirmingDiscard, setConfirmingDiscard] = useState(false);
   useEffect(() => {
@@ -127,25 +133,65 @@ export function Modal({
                   ),
             )}
           >
-            <header className="flex items-start justify-between gap-4 border-b border-line px-5 py-4 min-[560px]:px-6">
-              <div className="min-w-0">
+            <header
+              className={cx(
+                "grid items-start gap-x-3 gap-y-1 border-b border-line px-5 py-4 min-[560px]:px-6",
+                headerNav && headerActions
+                  ? "grid-cols-[minmax(0,1fr)_auto_auto] min-[820px]:grid-cols-[minmax(0,1fr)_auto_auto_auto]"
+                  : headerNav || headerActions
+                    ? "grid-cols-[minmax(0,1fr)_auto_auto]"
+                    : "grid-cols-[minmax(0,1fr)_auto]",
+              )}
+            >
+              <div className="col-start-1 row-start-1 min-w-0">
                 <Dialog.Title asChild>
-                  <Heading level={2} className="leading-tight">
+                  <Heading level={2} className={cx("leading-tight", titleClassName)}>
                     {title}
                   </Heading>
                 </Dialog.Title>
-                {description ? (
-                  <Dialog.Description asChild>
-                    <Text as="p" tone="muted" className="mt-1 leading-relaxed">
-                      {description}
-                    </Text>
-                  </Dialog.Description>
-                ) : (
-                  <Dialog.Description className="sr-only">{title}</Dialog.Description>
-                )}
+                {description ? null : <Dialog.Description className="sr-only">{title}</Dialog.Description>}
               </div>
+              {description ? (
+                <Dialog.Description asChild>
+                  <Text
+                    as="p"
+                    tone="muted"
+                    className={cx(
+                      "row-start-2 min-w-0 leading-relaxed",
+                      headerNav || headerActions ? "col-span-full min-[820px]:col-span-1" : "col-start-1",
+                    )}
+                  >
+                    {description}
+                  </Text>
+                </Dialog.Description>
+              ) : null}
+              {headerNav ? (
+                <div className="col-start-2 row-start-1 flex items-center gap-1 min-[820px]:row-end-3 min-[820px]:self-center">
+                  {headerNav}
+                </div>
+              ) : null}
+              {headerActions ? (
+                <div
+                  className={cx(
+                    "col-span-full row-start-3 flex flex-wrap items-center gap-1 min-[820px]:col-span-1 min-[820px]:row-start-1 min-[820px]:row-end-3 min-[820px]:flex-nowrap min-[820px]:self-center",
+                    headerNav ? "min-[820px]:col-start-3" : "min-[820px]:col-start-2",
+                  )}
+                >
+                  {headerActions}
+                </div>
+              ) : null}
               <Dialog.Close asChild>
-                <IconButton label="Close" className="-mr-1">
+                <IconButton
+                  label="Close"
+                  className={cx(
+                    "-mr-1 row-start-1",
+                    headerNav && headerActions
+                      ? "col-start-3 min-[820px]:col-start-4 min-[820px]:row-end-3 min-[820px]:self-center"
+                      : headerNav || headerActions
+                        ? "col-start-3"
+                        : "col-start-2",
+                  )}
+                >
                   <X size={16} aria-hidden />
                 </IconButton>
               </Dialog.Close>

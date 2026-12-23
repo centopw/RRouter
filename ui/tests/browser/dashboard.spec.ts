@@ -214,7 +214,9 @@ test("the old Requests route lands on the overview log without attribution", asy
   await expect(operator.getByRole("heading", { name: /Attribution/ })).toHaveCount(0);
 });
 
-test("the overview request log pages, opens the inspector, and leaves the shell usable", async ({ operator }) => {
+test("the overview request log pages, opens the inspector, and leaves the shell usable", async ({
+  operator,
+}) => {
   const done = await seed(operator);
   try {
     await operator.goto("/app/usage/overview");
@@ -223,13 +225,138 @@ test("the overview request log pages, opens the inspector, and leaves the shell 
     await operator.getByRole("button", { name: "Next page" }).filter({ visible: true }).click();
     await expect(operator.getByText(/11–16 of 16 requests/).filter({ visible: true })).toBeVisible();
 
-    await operator.locator("#requests tbody tr").first().click();
-    await expect(operator.getByRole("dialog")).toBeVisible();
+    const row = operator.locator("#requests tbody tr").first();
+    await row.click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    await operator.mouse.click(8, 320);
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toBeFocused();
+
     const nav = operator.locator("aside").getByRole("link", { name: "Models", exact: true });
     await expect(nav).toBeVisible();
     await nav.click();
     await expect(operator).toHaveURL(/\/app\/models$/);
-    await expect(operator.getByRole("dialog")).toHaveCount(0);
+  } finally {
+    await done();
+  }
+});
+
+test("Escape and the close button shut the inspector and return focus to its row", async ({
+  operator,
+}) => {
+  const done = await seed(operator);
+  try {
+    await operator.goto("/app/usage/overview");
+    const row = operator.locator("#requests tbody tr").first();
+    await row.click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    await operator.keyboard.press("Escape");
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toBeFocused();
+
+    await row.click();
+    await expect(dialog).toBeVisible();
+    await dialog.getByRole("button", { name: "Close" }).click();
+    await expect(dialog).toHaveCount(0);
+    await expect(row).toBeFocused();
+  } finally {
+    await done();
+  }
+});
+
+test("the arrow keys step through requests and keep the open tab", async ({ operator }) => {
+  const done = await seed(operator);
+  try {
+    await operator.goto("/app/usage/overview");
+    await operator.locator("#requests tbody tr").first().click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+    const pager = dialog.getByText(/^\d+ of \d+$/).first();
+    await expect(pager).toHaveText(/^1 of /);
+
+    const details = dialog.getByRole("tab", { name: "Details" });
+    await details.click();
+    await expect(details).toHaveAttribute("aria-selected", "true");
+
+    await operator.keyboard.press("ArrowRight");
+    await expect(pager).toHaveText(/^2 of /);
+    await expect(dialog.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+
+    await operator.keyboard.press("ArrowLeft");
+    await expect(pager).toHaveText(/^1 of /);
+    await expect(dialog.getByRole("tab", { name: "Details" })).toHaveAttribute("aria-selected", "true");
+  } finally {
+    await done();
+  }
+});
+
+test("a replay result stays with the request it replayed", async ({ operator }) => {
+  test.setTimeout(120_000);
+  const done = await seed(operator);
+  try {
+    await operator.request.put("/api/settings", {
+      data: { capture_bodies: true },
+      headers: { "x-rrouter-csrf": "1" },
+    });
+    const keyResponse = await operator.request.post("/api/keys", {
+      data: { name: "Replay fixture" },
+      headers: { "x-rrouter-csrf": "1" },
+    });
+    const key = (await keyResponse.json()) as { key: string };
+    const sent = await operator.request.post("/v1/chat/completions", {
+      headers: { authorization: `Bearer ${key.key}` },
+      data: { model: "openai/gpt-4.1", messages: [{ role: "user", content: "Hello" }] },
+    });
+    expect(sent.status()).toBe(200);
+
+    await operator.goto("/app/usage/overview");
+    await expect(operator.getByText(/1–10 of 17 requests/).filter({ visible: true })).toBeVisible();
+    await operator.locator("#requests tbody tr").first().click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    await dialog.getByRole("tab", { name: "Replay" }).click();
+    await dialog.getByLabel("Replay target model", { exact: false }).click();
+    await dialog.getByRole("option", { name: /gpt-5\.6-luna/ }).first().click();
+    await dialog.getByRole("button", { name: "Replay", exact: true }).click();
+    await expect(dialog.getByText(/^new request /)).toBeVisible();
+
+    await operator.keyboard.press("ArrowRight");
+    await expect(dialog.getByText(/^2 of \d+$/).first()).toBeVisible();
+    await expect(dialog.getByRole("tab", { name: "Replay" })).toHaveAttribute("aria-selected", "true");
+    await expect(dialog.getByText(/^new request /)).toHaveCount(0);
+    await expect(dialog.getByRole("button", { name: "Replay", exact: true })).toBeDisabled();
+  } finally {
+    await done();
+  }
+});
+
+test("a long model id wraps in the phone header instead of covering the paging controls", async ({
+  operator,
+}) => {
+  const done = await seed(operator);
+  try {
+    await operator.setViewportSize({ width: 390, height: 844 });
+    await operator.goto("/app/usage/overview");
+    const row = operator
+      .locator('ul[aria-label="request log"] li')
+      .filter({ hasText: "claude-sonnet-4-5" })
+      .first();
+    await row.locator("button").first().click();
+    const dialog = operator.getByRole("dialog");
+    await expect(dialog).toBeVisible();
+
+    const title = await dialog.getByRole("heading").first().boundingBox();
+    const next = await dialog.getByRole("button", { name: "Next request" }).boundingBox();
+    if (!title || !next) throw new Error("the phone header did not lay out");
+    expect(title.x + title.width, "the title never reaches the paging arrows").toBeLessThanOrEqual(
+      next.x,
+    );
+    expect(title.width).toBeGreaterThan(100);
   } finally {
     await done();
   }
@@ -349,7 +476,7 @@ test("the request inspector renders a structured payload with a context breakdow
     await systemToggle.scrollIntoViewIfNeeded();
     await operator.screenshot({ path: join(swarmShots, "payload-view-structured.png") });
 
-    await dialog.getByRole("tab", { name: "Response Body" }).click();
+    await dialog.getByRole("tab", { name: "Response", exact: true }).click();
     await expect(dialog.getByText("Hello from the gateway.").first()).toBeVisible();
   } finally {
     await done();
@@ -366,8 +493,15 @@ test("the request inspector keeps the phone header visible", async ({ operator }
     await expect(dialog).toBeVisible();
     const box = await dialog.boundingBox();
     expect(box?.width).toBe(390);
-    expect(box?.y).toBe(56);
-    await expect(operator.getByRole("link", { name: "RRouter" })).toBeVisible();
+    expect(box?.y).toBe(0);
+
+    const header = dialog.locator("header");
+    await expect(header.getByRole("heading").first()).toBeVisible();
+    await expect(header.getByText(/^\d+ of \d+$/)).toBeVisible();
+    await expect(header.getByRole("button", { name: "Next request" })).toBeVisible();
+    await expect(header.getByRole("button", { name: "Close" })).toBeVisible();
+    const headerBox = await header.boundingBox();
+    expect(headerBox?.height, "the phone header stays three rows").toBeLessThan(200);
   } finally {
     await done();
   }

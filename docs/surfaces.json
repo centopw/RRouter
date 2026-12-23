@@ -1326,9 +1326,7 @@
       "handlers": [
         "crates/rrouter-gateway/src/routes/usage/records.rs"
       ],
-      "pages": [
-        "usage/overview"
-      ],
+      "pages": [],
       "verbs": [
         "GET"
       ]
@@ -4316,6 +4314,7 @@
         "ui/tests/navigation.test.ts",
         "ui/tests/onboarding.test.ts",
         "ui/tests/provider-currency.test.ts",
+        "ui/tests/request-inspector.test.ts",
         "ui/tests/usage-board.test.ts",
         "ui/tests/usage-tiles.test.ts"
       ]
@@ -8564,7 +8563,8 @@
         "ui/tests/http.test.ts",
         "ui/tests/model-probe.test.ts",
         "ui/tests/model-ref.test.ts",
-        "ui/tests/navigation.test.ts"
+        "ui/tests/navigation.test.ts",
+        "ui/tests/request-inspector.test.ts"
       ]
     },
     "usage/overview": {
@@ -8598,11 +8598,9 @@
         "ui/src/components/atoms/typography.ts": 2,
         "ui/src/components/atoms/useCopy.ts": 2,
         "ui/src/components/brand-mark.tsx": 3,
-        "ui/src/components/capture-viewer.tsx": 4,
         "ui/src/components/charts.tsx": 1,
         "ui/src/components/gateway-lines.tsx": 2,
         "ui/src/components/hover-preview.tsx": 3,
-        "ui/src/components/model-select.tsx": 4,
         "ui/src/components/molecules/AlertBanner.tsx": 2,
         "ui/src/components/molecules/Card.tsx": 2,
         "ui/src/components/molecules/CardFooter.tsx": 2,
@@ -8613,15 +8611,20 @@
         "ui/src/components/molecules/ErrorNote.tsx": 2,
         "ui/src/components/molecules/Field.tsx": 2,
         "ui/src/components/molecules/HealthBadge.tsx": 2,
-        "ui/src/components/molecules/Modal.tsx": 2,
+        "ui/src/components/molecules/Modal.tsx": 4,
         "ui/src/components/molecules/PageHeader.tsx": 2,
         "ui/src/components/molecules/PageLayout.tsx": 2,
         "ui/src/components/molecules/Tile.tsx": 1,
-        "ui/src/components/payload-inspector.tsx": 4,
         "ui/src/components/provider-brands.ts": 4,
         "ui/src/components/provider-icon.tsx": 3,
         "ui/src/components/query-content.tsx": 1,
         "ui/src/components/request-inspector-drawer.tsx": 3,
+        "ui/src/components/request-inspector/copy-action.tsx": 4,
+        "ui/src/components/request-inspector/hero.tsx": 4,
+        "ui/src/components/request-inspector/panel-model.ts": 4,
+        "ui/src/components/request-inspector/path.tsx": 4,
+        "ui/src/components/request-inspector/payloads.tsx": 4,
+        "ui/src/components/request-inspector/timing.tsx": 4,
         "ui/src/components/section-tabs.ts": 3,
         "ui/src/components/table.tsx": 3,
         "ui/src/components/toast.tsx": 3,
@@ -8637,7 +8640,6 @@
         "ui/src/lib/free-mode.ts": 2,
         "ui/src/lib/http.ts": 3,
         "ui/src/lib/model-ref.ts": 2,
-        "ui/src/lib/payload-model.ts": 4,
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/lib/refusal.ts": 3,
@@ -8674,7 +8676,6 @@
         "docs/OBSERVABILITY.md",
         "docs/ROADMAP.md",
         "docs/ROUTING.md",
-        "docs/decisions/0100-request-anatomy.md",
         "docs/decisions/0102-context-analytics-without-capture.md",
         "docs/decisions/0103-context-doctor.md",
         "docs/deploy/systemd.md",
@@ -8688,7 +8689,6 @@
         "/api/models/providers",
         "/api/usage",
         "/api/usage/*",
-        "/api/usage/*/capture",
         "/api/usage/series"
       ],
       "hooks": {
@@ -8718,12 +8718,6 @@
         ],
         "useModels": [
           "ui/src/pages/usage/request-log-card.tsx"
-        ],
-        "useReducedMotion": [
-          "ui/src/components/model-select.tsx"
-        ],
-        "useRequestCapture": [
-          "ui/src/components/capture-viewer.tsx"
         ],
         "useUrlFilterState": [
           "ui/src/pages/usage.tsx"
@@ -8775,11 +8769,9 @@
         "ui/src/components/atoms/typography.ts",
         "ui/src/components/atoms/useCopy.ts",
         "ui/src/components/brand-mark.tsx",
-        "ui/src/components/capture-viewer.tsx",
         "ui/src/components/charts.tsx",
         "ui/src/components/gateway-lines.tsx",
         "ui/src/components/hover-preview.tsx",
-        "ui/src/components/model-select.tsx",
         "ui/src/components/molecules/AlertBanner.tsx",
         "ui/src/components/molecules/Card.tsx",
         "ui/src/components/molecules/CardFooter.tsx",
@@ -8794,11 +8786,16 @@
         "ui/src/components/molecules/PageHeader.tsx",
         "ui/src/components/molecules/PageLayout.tsx",
         "ui/src/components/molecules/Tile.tsx",
-        "ui/src/components/payload-inspector.tsx",
         "ui/src/components/provider-brands.ts",
         "ui/src/components/provider-icon.tsx",
         "ui/src/components/query-content.tsx",
         "ui/src/components/request-inspector-drawer.tsx",
+        "ui/src/components/request-inspector/copy-action.tsx",
+        "ui/src/components/request-inspector/hero.tsx",
+        "ui/src/components/request-inspector/panel-model.ts",
+        "ui/src/components/request-inspector/path.tsx",
+        "ui/src/components/request-inspector/payloads.tsx",
+        "ui/src/components/request-inspector/timing.tsx",
         "ui/src/components/section-tabs.ts",
         "ui/src/components/table.tsx",
         "ui/src/components/toast.tsx",
@@ -8813,9 +8810,7 @@
         "ui/src/lib/free-mode-model.ts",
         "ui/src/lib/free-mode.ts",
         "ui/src/lib/http.ts",
-        "ui/src/lib/media.ts",
         "ui/src/lib/model-ref.ts",
-        "ui/src/lib/payload-model.ts",
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/lib/refusal.ts",
@@ -9311,6 +9306,7 @@
     "/api/system/resources",
     "/api/ui/panels",
     "/api/update",
+    "/api/usage/*/capture",
     "/api/usage/*/replay",
     "/api/usage/context-waste",
     "/api/usage/export.csv",
