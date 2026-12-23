@@ -90,7 +90,7 @@ let the browser hold the token.
 
 ```sh
 helm upgrade rrouter deploy/helm/rrouter -n rrouter --reuse-values \
-  --set image.tag=0.51.1
+  --set image.tag=0.52.0
 
 helm uninstall rrouter -n rrouter
 ```

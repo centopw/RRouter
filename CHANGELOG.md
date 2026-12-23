@@ -2,6 +2,27 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.52.0 — 2026-12-23
+
+### Breaking Changes
+
+- fix(api): tell clients when /v1 is missing from their base URL ([`db0b3ee`](https://github.com/centopw/RRouter/commit/db0b3eeec733d96b75bf40871c352c023ef96fac))
+  - Requests other than `GET` and `HEAD` to a path RRouter does not serve return `404 endpoint_not_found` instead of `405`. A wrong method on a real endpoint still returns `405`.
+  - No database change since 0.51.1. Coming from 0.50.0 or older, read the 0.51.1 notes and back up the database first.
+
+### Features
+
+- feat(ui): rebuild the request details panel ([`ae40807`](https://github.com/centopw/RRouter/commit/ae40807ebf117ba489c168247fce1efb9bd69505))
+  - Repeated tries are grouped, and the Details tab keeps every one with its time.
+
+### Bug Fixes
+
+- fix(cli): say that a backup needs the master key and help people who are locked out ([`62fd7aa`](https://github.com/centopw/RRouter/commit/62fd7aa7908cd3d85dde9824ad61431123529643))
+  - `rrouter admin backup` prints the same line on stdout as before and adds the key to keep on stderr.
+- fix(install): check that the new program runs before replacing the old one ([`c89a348`](https://github.com/centopw/RRouter/commit/c89a3482ebd396fe52ac261238d086dd2a7294cf))
+  - On systems without glibc, such as Alpine, the installer now fails with the reason instead of reporting success.
+- fix(cli): say how to go back when a newer RRouter upgraded the database ([`bfe687d`](https://github.com/centopw/RRouter/commit/bfe687d97cc6f7e9605ff8c8077dda01a4fa20eb))
+
 ## 0.51.1 — 2026-12-23
 
 0.51.0 was tagged but never published, because a lint check failed on Linux. This release contains all of it.
