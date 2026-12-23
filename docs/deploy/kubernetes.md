@@ -74,7 +74,9 @@ helm upgrade --install rrouter deploy/helm/rrouter \
 When `store.backend=postgres` and `replicaCount > 1`, the chart automatically switches to
 `RollingUpdate` (`maxUnavailable: 0, maxSurge: 1`) and creates a `PodDisruptionBudget`.
 
-To migrate an existing SQLite database into Postgres before switching:
+To migrate an existing SQLite database into Postgres before switching, stop the instance that
+writes that SQLite file first — scale the old Deployment to zero, or run the command against a
+copy of `/data` — then migrate:
 
 ```sh
 rrouter admin migrate-to-postgres \
@@ -84,7 +86,17 @@ rrouter admin migrate-to-postgres \
 ```
 
 `--master-key` must be the key the SQLite data was encrypted with, not a new one: the copied
-credentials are unreadable under any other key.
+credentials are unreadable under any other key. The command checks the SQLite file, then the
+URL, then the key, and before it writes anything to Postgres it opens every stored credential
+in the SQLite file with that key. A key that does not open the rows already there stops the
+move with a non-zero exit and an untouched Postgres, instead of a migration that only fails
+once RRouter answers `credential decryption failed`; the check and the copy share one SQLite
+snapshot, and a refusal says how many of how many do not open, names at most ten of those rows
+by name or id, and, when only some fail, that reconnecting or deleting those accounts in the
+old instance lets the move continue. The first line,
+`Migrated <n> table(s) (<m> rows) from <path> to Postgres`, is on stdout; the next steps —
+switch the chart to `store.backend=postgres` with the same URL and the same key, and keep the
+SQLite volume until the move is checked — are on stderr.
 
 ## Admin authentication
 

@@ -825,3 +825,220 @@ fn free_port() -> u16 {
         .expect("local addr")
         .port()
 }
+
+const MIGRATE_KEY: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn migrate(args: &[&str]) -> Output {
+    run(
+        &{
+            let mut full = vec!["admin", "migrate-to-postgres"];
+            full.extend_from_slice(args);
+            full
+        },
+        &[],
+    )
+}
+
+#[test]
+fn migrate_without_a_master_key_names_the_original_key_and_its_file() {
+    let data = TempDir::new("migrate-no-key");
+    seed_database(data.path());
+    let db = data.path().join("rrouter.db");
+    let output = migrate(&[
+        "--sqlite",
+        db.to_str().unwrap(),
+        "--postgres",
+        "postgres://someone:secret-password@127.0.0.1:1/rrouter",
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("must be the original key"), "{message}");
+    assert!(message.contains("master.key"), "{message}");
+    assert!(
+        message.contains(&format!(
+            "od -An -v -tx1 < '{}'",
+            data.path().join("master.key").display()
+        )),
+        "{message}"
+    );
+    assert!(
+        !message.contains("readable across all replicas"),
+        "{message}"
+    );
+    assert!(!message.contains("storage failure"), "{message}");
+    assert!(!message.contains("secret-password"), "{message}");
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+}
+
+#[test]
+fn migrate_checks_the_sqlite_file_before_the_master_key() {
+    let data = TempDir::new("migrate-no-file");
+    let missing = data.path().join("rrouter.db");
+    let output = migrate(&[
+        "--sqlite",
+        missing.to_str().unwrap(),
+        "--postgres",
+        "postgres://someone:secret-password@127.0.0.1:1/rrouter",
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("does not exist"), "{message}");
+    assert!(message.contains(missing.to_str().unwrap()), "{message}");
+    assert!(message.contains("--sqlite"), "{message}");
+    assert!(!message.contains("RROUTER_MASTER_KEY"), "{message}");
+    assert!(!message.contains("storage failure"), "{message}");
+}
+
+#[test]
+fn migrate_checks_the_postgres_url_before_the_master_key() {
+    let data = TempDir::new("migrate-bad-url");
+    seed_database(data.path());
+    let db = data.path().join("rrouter.db");
+    let output = migrate(&[
+        "--sqlite",
+        db.to_str().unwrap(),
+        "--postgres",
+        "postgres://someone:secret-password@127.0.0.1:not-a-port/rrouter",
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("is not a valid Postgres URL"), "{message}");
+    assert!(
+        message.contains("postgres://user:password@host:5432/database"),
+        "{message}"
+    );
+    assert!(!message.contains("RROUTER_MASTER_KEY"), "{message}");
+    assert!(!message.contains("storage failure"), "{message}");
+    assert!(!message.contains("secret-password"), "{message}");
+}
+
+#[test]
+fn migrate_refuses_a_file_that_is_not_a_database() {
+    let data = TempDir::new("migrate-not-a-db");
+    let db = data.path().join("rrouter.db");
+    std::fs::write(&db, "x".repeat(200)).expect("write a file that is not a database");
+    let output = migrate(&[
+        "--sqlite",
+        db.to_str().unwrap(),
+        "--postgres",
+        "postgres://someone:secret-password@127.0.0.1:1/rrouter",
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(
+        message.contains("cannot use") && message.contains("as a SQLite database"),
+        "{message}"
+    );
+    assert!(message.contains(db.to_str().unwrap()), "{message}");
+    assert!(message.contains("--sqlite"), "{message}");
+    assert!(!message.contains("storage failure"), "{message}");
+    assert!(!message.contains("secret-password"), "{message}");
+}
+
+#[test]
+fn migrate_reports_an_unreachable_postgres_without_the_url() {
+    let data = TempDir::new("migrate-unreachable");
+    seed_database(data.path());
+    let db = data.path().join("rrouter.db");
+    let port = free_port();
+    let output = migrate(&[
+        "--sqlite",
+        db.to_str().unwrap(),
+        "--postgres",
+        &format!("postgres://someone:secret-password@127.0.0.1:{port}/rrouter"),
+        "--master-key",
+        MIGRATE_KEY,
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("cannot connect to Postgres"), "{message}");
+    assert!(
+        message.contains("postgres://user:password@host:5432/database"),
+        "{message}"
+    );
+    assert!(!message.contains("storage failure"), "{message}");
+    assert!(!message.contains("secret-password"), "{message}");
+    assert!(stdout(&output).is_empty(), "{}", stdout(&output));
+}
+
+#[test]
+fn migrate_never_echoes_a_secret_from_an_unknown_argument() {
+    let output = migrate(&[
+        "--sqlite",
+        "/nonexistent/rrouter.db",
+        "--postgres=postgres://someone:secret-password@127.0.0.1:5432/rrouter",
+        "--master-key=secret-key-hex",
+    ]);
+    assert_eq!(code(&output), 2, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("unknown argument"), "{message}");
+    assert!(
+        message.contains("usage: rrouter admin migrate-to-postgres"),
+        "{message}"
+    );
+    assert!(!message.contains("secret-password"), "{message}");
+    assert!(!message.contains("secret-key-hex"), "{message}");
+    assert!(!message.contains("postgres://"), "{message}");
+}
+
+#[test]
+fn the_master_key_hint_runs_with_a_path_that_has_a_space_and_an_apostrophe() {
+    let data = TempDir::new("migrate-od-quote");
+    let folder = data.path().join("move dir's");
+    std::fs::create_dir_all(&folder).expect("folder");
+    let db = folder.join("rrouter.db");
+    std::fs::write(&db, "").expect("empty database file");
+    let key: [u8; 32] = std::array::from_fn(|index| index as u8);
+    std::fs::write(folder.join("master.key"), key).expect("key file");
+
+    let output = migrate(&[
+        "--sqlite",
+        db.to_str().unwrap(),
+        "--postgres",
+        "postgres://someone:secret-password@127.0.0.1:1/rrouter",
+    ]);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("move dir's/master.key"), "{message}");
+    let hint = message
+        .lines()
+        .find(|line| line.trim_start().starts_with("--master-key \""))
+        .map(str::trim)
+        .expect("the od hint line");
+    assert!(hint.contains("od -An -v -tx1 < '"), "{hint}");
+    assert!(hint.contains("'\\''"), "{hint}");
+    assert!(!hint.contains("secret-password"), "{hint}");
+
+    let expected: String = key.iter().map(|byte| format!("{byte:02x}")).collect();
+    let evaluated = Command::new("sh")
+        .arg("-c")
+        .arg(format!("set -- {hint}; printf '%s' \"$2\""))
+        .output()
+        .expect("run the printed command");
+    assert_eq!(
+        String::from_utf8_lossy(&evaluated.stdout),
+        expected,
+        "{}",
+        String::from_utf8_lossy(&evaluated.stderr)
+    );
+}
+
+#[test]
+fn a_positional_argument_is_named_by_position_and_never_by_its_text() {
+    let output = migrate(&[
+        "--sqlite",
+        "/nonexistent/rrouter.db",
+        "postgres://someone:dummy@localhost/db?sslmode=require",
+    ]);
+    assert_eq!(code(&output), 2, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(
+        message.contains("an argument in position 3 was not expected"),
+        "{message}"
+    );
+    assert!(!message.contains("dummy"), "{message}");
+    assert!(!message.contains("someone"), "{message}");
+    assert!(!message.contains("sslmode"), "{message}");
+    assert!(!message.contains("localhost"), "{message}");
+    assert!(!message.contains("postgres://"), "{message}");
+}

@@ -146,6 +146,21 @@ rrouter
   leaves them unreadable. A deployment that never set `RROUTER_MASTER_KEY` has that key in
   `<data_dir>/master.key` as 32 raw bytes; pass it in hex:
   `--master-key "$(od -An -v -tx1 <data_dir>/master.key | tr -d ' \n')"`.
+- Stop the instance that is using the SQLite file before the move, so nothing writes to it
+  while it is copied. The command checks in this order: the SQLite file, the Postgres URL,
+  then the key. Before it connects to Postgres it opens every stored credential in the SQLite
+  file with the key you passed, so a key that does not decrypt the rows already there stops
+  with a non-zero exit and nothing written to Postgres, instead of a move that only fails
+  later when RRouter answers `credential decryption failed`. The check and the copy read one
+  SQLite snapshot, so a row cannot change between them. A refusal reads
+  `<n> of <m> credentials do not open with this key` and names the affected accounts by name or
+  id, at most ten, never their contents: with every value failing the key is wrong; with only
+  some failing those rows are damaged or were saved with another key, and reconnecting or
+  deleting those accounts in the old instance lets the move continue. Its first line,
+  `Migrated <n> table(s) (<m> rows) from <path> to Postgres`, is on stdout for scripts; the
+  next steps — start with `RROUTER_STORE_BACKEND=postgres`, the same URL and the same key,
+  and keep the SQLite folder until the move is checked — are on stderr. A second run that
+  copies no rows says so and leaves the rows already in Postgres as they are.
 
 Redis, worked example:
 

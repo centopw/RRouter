@@ -1,14 +1,14 @@
 use std::collections::BTreeMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use postgres::types::ToSql;
 use rusqlite::{Connection as Sql, OpenFlags};
+use uuid::Uuid;
 
-use rrouter_core::{Error, Result};
+use rrouter_core::Error;
 
-use crate::backend::errors::{db_err, pg_err};
-use crate::backend::{connect_pg, DbValue};
-use crate::store::credentials::Cipher;
+use crate::backend::DbValue;
+use crate::store::credentials::{Cipher, KEY_FILE_NAME};
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MigrationReport {
@@ -614,42 +614,355 @@ const TABLES: &[(&str, &[&str], bool)] = &[
     ("data_migrations", &["name", "applied_at"], false),
 ];
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationError(String);
+
+impl std::fmt::Display for MigrationError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for MigrationError {}
+
+type MoveResult<T> = std::result::Result<T, MigrationError>;
+
+const SEALED_BYTES_BEFORE_BODY: usize = 12 + 16;
+
+const SEALED_COLUMNS: &[(&str, &str)] = &[("connections", "data"), ("api_keys", "sealed_secret")];
+
 pub fn migrate_sqlite_to_postgres(
     sqlite_path: &Path,
     pg_url: &str,
     master_key: Option<&str>,
-) -> Result<MigrationReport> {
+) -> MoveResult<MigrationReport> {
     let sqlite_owned = sqlite_path.to_path_buf();
     let pg_owned = pg_url.to_string();
     let key_owned = master_key.map(str::to_owned);
     crate::backend::run_outside_tokio(move || {
-        migrate_sqlite_to_postgres_inner(&sqlite_owned, &pg_owned, key_owned.as_deref())
+        Ok(migrate_sqlite_to_postgres_inner(
+            &sqlite_owned,
+            &pg_owned,
+            key_owned.as_deref(),
+        ))
     })
+    .map_err(|e| MigrationError(store_text(e)))?
+}
+
+fn store_text(e: Error) -> String {
+    match e {
+        Error::Store(text) => text,
+        other => other.to_string(),
+    }
+}
+
+const SOURCE_HINT: &str =
+    "--sqlite must point at the rrouter.db file of the instance you are moving";
+
+const ACCESS_HINT: &str =
+    "--sqlite must point at the rrouter.db file of the instance you are moving, readable and \
+     writable by this user";
+
+fn key_file(sqlite_path: &Path) -> PathBuf {
+    sqlite_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(KEY_FILE_NAME)
+}
+
+fn shell_quoted(text: &str) -> String {
+    format!("'{}'", text.replace('\'', "'\\''"))
+}
+
+fn od_hint(key_file: &Path) -> String {
+    format!(
+        "--master-key \"$(od -An -v -tx1 < {} | tr -d ' \\n')\"",
+        shell_quoted(&key_file.display().to_string())
+    )
+}
+
+fn missing_key(sqlite_path: &Path) -> MigrationError {
+    let path = key_file(sqlite_path);
+    let where_it_is = if path.exists() {
+        format!(
+            "That instance kept its key in {}; pass it in hex:\n  {}",
+            path.display(),
+            od_hint(&path)
+        )
+    } else {
+        format!(
+            "Use the RROUTER_MASTER_KEY that instance ran with; if it never set one, its key is \
+             the 32 raw bytes in {}, in hex:\n  {}",
+            path.display(),
+            od_hint(&path)
+        )
+    };
+    MigrationError(format!(
+        "RROUTER_MASTER_KEY (or --master-key) is required and must be the original key the \
+         SQLite instance ran with, not a new one: the credentials being copied are encrypted \
+         with it. {where_it_is}"
+    ))
+}
+
+fn unreadable_key(reason: String) -> MigrationError {
+    MigrationError(format!(
+        "RROUTER_MASTER_KEY (or --master-key) is not usable: {reason}. It must be the 64 hex \
+         characters of the key the SQLite instance ran with"
+    ))
+}
+
+const WRONG_KEY: &str = "does not open with this key";
+
+fn credential_label(table: &str, name: Option<&str>, id: &str) -> String {
+    let kind = if table == "api_keys" {
+        "api key"
+    } else {
+        "connection"
+    };
+    match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => format!("{kind} {name:?} ({id})"),
+        None => format!("{kind} {id}"),
+    }
+}
+
+const NAMED_LIMIT: usize = 10;
+
+fn credential_failure(
+    sqlite_path: &Path,
+    total: usize,
+    failures: Vec<(String, &'static str)>,
+) -> MigrationError {
+    let mut lines = vec![format!(
+        "{} of {total} credentials do not open with this key ({}):",
+        failures.len(),
+        sqlite_path.display()
+    )];
+    for (label, reason) in failures.iter().take(NAMED_LIMIT) {
+        lines.push(format!("  - {label}: {reason}"));
+    }
+    if failures.len() > NAMED_LIMIT {
+        lines.push(format!("  ... and {} more", failures.len() - NAMED_LIMIT));
+    }
+    let key_is_wrong =
+        failures.len() == total && failures.iter().all(|(_, reason)| *reason == WRONG_KEY);
+    if key_is_wrong {
+        let path = key_file(sqlite_path);
+        lines.push(format!(
+            "the key is wrong: use the key the SQLite instance ran with, its RROUTER_MASTER_KEY \
+             or {} in hex:",
+            path.display()
+        ));
+        lines.push(format!("  {}", od_hint(&path)));
+    } else {
+        lines.push(
+            "these are damaged or were saved with another key; reconnecting or deleting those \
+             accounts in the old instance lets the move continue"
+                .to_string(),
+        );
+    }
+    MigrationError(lines.join("\n"))
+}
+
+fn open_failure(sqlite_path: &Path, e: &rusqlite::Error) -> MigrationError {
+    let not_a_database = matches!(
+        e,
+        rusqlite::Error::SqliteFailure(failure, _)
+            if failure.code == rusqlite::ErrorCode::NotADatabase
+    );
+    if not_a_database {
+        return MigrationError(format!(
+            "cannot use {} as a SQLite database: {e}; {SOURCE_HINT}",
+            sqlite_path.display()
+        ));
+    }
+    MigrationError(format!(
+        "cannot open the SQLite database {}: {e}; {ACCESS_HINT}",
+        sqlite_path.display()
+    ))
+}
+
+fn open_sqlite(sqlite_path: &Path) -> MoveResult<Sql> {
+    match std::fs::metadata(sqlite_path) {
+        Ok(meta) if meta.is_file() => {}
+        Ok(_) => {
+            return Err(MigrationError(format!(
+                "{} is not a file; {SOURCE_HINT}",
+                sqlite_path.display()
+            )))
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            return Err(MigrationError(format!(
+                "the SQLite database {} does not exist; {SOURCE_HINT}",
+                sqlite_path.display()
+            )))
+        }
+        Err(e) => {
+            return Err(MigrationError(format!(
+                "cannot read {}: {e}; {ACCESS_HINT}",
+                sqlite_path.display()
+            )))
+        }
+    }
+    let mut sqlite = Sql::open_with_flags(sqlite_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
+        .map_err(|e| open_failure(sqlite_path, &e))?;
+    sqlite
+        .query_row("SELECT COUNT(*) FROM sqlite_master", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .map_err(|e| open_failure(sqlite_path, &e))?;
+    crate::migrations::sqlite::migrate(&mut sqlite).map_err(|e| {
+        MigrationError(format!(
+            "cannot read {}: {}; {SOURCE_HINT}",
+            sqlite_path.display(),
+            store_text(e)
+        ))
+    })?;
+    Ok(sqlite)
+}
+
+fn check_postgres_url(pg_url: &str) -> MoveResult<postgres::Config> {
+    pg_url.parse::<postgres::Config>().map_err(|e| {
+        MigrationError(format!(
+            "--postgres or RROUTER_DATABASE_URL is not a valid Postgres URL: {e}; expected \
+             postgres://user:password@host:5432/database"
+        ))
+    })
+}
+
+fn connect_reason(e: &postgres::Error) -> &'static str {
+    if let Some(db) = e.as_db_error() {
+        return match db.code().code() {
+            "28P01" | "28000" => "the server rejected the user or the password",
+            "3D000" => "the database in the URL does not exist",
+            _ => "the server answered with an error",
+        };
+    }
+    let text = e.to_string();
+    if text.contains("TLS") {
+        return "the TLS handshake failed";
+    }
+    if text.contains("authentication") {
+        return "the server rejected the user or the password";
+    }
+    let mut cause = std::error::Error::source(e);
+    while let Some(inner) = cause {
+        if let Some(io) = inner.downcast_ref::<std::io::Error>() {
+            return match io.kind() {
+                std::io::ErrorKind::ConnectionRefused => "the server refused the connection",
+                std::io::ErrorKind::TimedOut => "the server did not answer in time",
+                std::io::ErrorKind::NotFound => "the host in the URL does not resolve",
+                _ => "the connection to the server failed",
+            };
+        }
+        cause = inner.source();
+    }
+    "the connection to the server failed"
+}
+
+fn open_target(mut config: postgres::Config) -> MoveResult<postgres::Client> {
+    config.connect_timeout(std::time::Duration::from_secs(10));
+    config.connect(postgres::NoTls).map_err(|e| {
+        MigrationError(format!(
+            "cannot connect to Postgres: {}; --postgres or RROUTER_DATABASE_URL must be \
+             postgres://user:password@host:5432/database and the server must be reachable from \
+             this machine",
+            connect_reason(&e)
+        ))
+    })
+}
+
+fn value_failure(
+    value: &rusqlite::types::ValueRef<'_>,
+    id: &str,
+    cipher: &Cipher,
+) -> Option<&'static str> {
+    let rusqlite::types::ValueRef::Blob(blob) = value else {
+        return Some("not stored as a binary sealed value");
+    };
+    if blob.len() < SEALED_BYTES_BEFORE_BODY {
+        return Some("too short to hold a sealed value");
+    }
+    let Ok(uuid) = Uuid::parse_str(id) else {
+        return Some("keyed by an id that is not a UUID, so it cannot be authenticated");
+    };
+    if cipher.open(uuid.as_bytes(), blob).is_err() {
+        return Some(WRONG_KEY);
+    }
+    None
+}
+
+fn verify_master_key(sqlite: &Sql, cipher: &Cipher, sqlite_path: &Path) -> MoveResult<()> {
+    let mut total = 0usize;
+    let mut failures: Vec<(String, &'static str)> = Vec::new();
+    for &(table, column) in SEALED_COLUMNS {
+        let mut statement = sqlite
+            .prepare(&format!(
+                "SELECT id, name, {column} FROM {table} WHERE {column} IS NOT NULL"
+            ))
+            .map_err(|e| read_failure(sqlite_path, table, e))?;
+        let mut rows = statement
+            .query([])
+            .map_err(|e| read_failure(sqlite_path, table, e))?;
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| read_failure(sqlite_path, table, e))?
+        {
+            total += 1;
+            let id: String = row
+                .get(0)
+                .map_err(|e| read_failure(sqlite_path, table, e))?;
+            let name: Option<String> = row
+                .get(1)
+                .map_err(|e| read_failure(sqlite_path, table, e))?;
+            let value = row
+                .get_ref(2)
+                .map_err(|e| read_failure(sqlite_path, table, e))?;
+            if let Some(reason) = value_failure(&value, &id, cipher) {
+                failures.push((credential_label(table, name.as_deref(), &id), reason));
+            }
+        }
+    }
+    if failures.is_empty() {
+        return Ok(());
+    }
+    Err(credential_failure(sqlite_path, total, failures))
+}
+
+fn read_failure(sqlite_path: &Path, table: &str, e: rusqlite::Error) -> MigrationError {
+    MigrationError(format!(
+        "cannot read {table} from the SQLite database {}: {e}",
+        sqlite_path.display()
+    ))
+}
+
+fn write_failure(table: &str, e: postgres::Error) -> MigrationError {
+    MigrationError(format!("cannot write {table} into Postgres: {e}"))
 }
 
 fn migrate_sqlite_to_postgres_inner(
     sqlite_path: &Path,
     pg_url: &str,
     master_key: Option<&str>,
-) -> Result<MigrationReport> {
+) -> MoveResult<MigrationReport> {
+    let mut sqlite = open_sqlite(sqlite_path)?;
+    let snapshot = sqlite
+        .transaction()
+        .map_err(|e| MigrationError(format!("cannot read {}: {e}", sqlite_path.display())))?;
+    let pg_config = check_postgres_url(pg_url)?;
     let key = master_key
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .ok_or_else(|| {
-            Error::Store(
-                "RROUTER_MASTER_KEY is required when migrating to Postgres so encrypted \
-                 credentials remain readable across all replicas"
-                    .into(),
-            )
-        })?;
-    let _cipher = Cipher::from_hex(key)?;
+        .ok_or_else(|| missing_key(sqlite_path))?;
+    let cipher = Cipher::from_hex(key).map_err(|e| unreadable_key(store_text(e)))?;
+    verify_master_key(&snapshot, &cipher, sqlite_path)?;
 
-    let mut sqlite = Sql::open_with_flags(sqlite_path, OpenFlags::SQLITE_OPEN_READ_WRITE)
-        .map_err(|e| Error::Store(format!("open sqlite {}: {e}", sqlite_path.display())))?;
-    crate::migrations::sqlite::migrate(&mut sqlite)?;
-
-    let mut pg = connect_pg(pg_url)?;
-    crate::migrations::postgres::migrate(&mut pg)?;
+    let mut pg = open_target(pg_config)?;
+    crate::migrations::postgres::migrate(&mut pg).map_err(|e| {
+        MigrationError(format!(
+            "cannot prepare the Postgres schema: {}",
+            store_text(e)
+        ))
+    })?;
 
     let mut report = MigrationReport::default();
 
@@ -672,17 +985,25 @@ fn migrate_sqlite_to_postgres_inner(
             placeholders.join(", ")
         );
 
-        let mut stmt = sqlite
+        let mut stmt = snapshot
             .prepare(&format!("SELECT {select_cols} FROM {table}"))
-            .map_err(db_err)?;
-        let mut rows = stmt.query([]).map_err(db_err)?;
+            .map_err(|e| read_failure(sqlite_path, table, e))?;
+        let mut rows = stmt
+            .query([])
+            .map_err(|e| read_failure(sqlite_path, table, e))?;
 
-        let mut tx = pg.transaction().map_err(pg_err)?;
+        let mut tx = pg.transaction().map_err(|e| write_failure(table, e))?;
         let mut inserted = 0usize;
-        while let Some(row) = rows.next().map_err(db_err)? {
+        while let Some(row) = rows
+            .next()
+            .map_err(|e| read_failure(sqlite_path, table, e))?
+        {
             let mut values = Vec::with_capacity(columns.len());
             for idx in 0..columns.len() {
-                let val = match row.get_ref(idx).map_err(db_err)? {
+                let val = match row
+                    .get_ref(idx)
+                    .map_err(|e| read_failure(sqlite_path, table, e))?
+                {
                     rusqlite::types::ValueRef::Null => DbValue::Null,
                     rusqlite::types::ValueRef::Integer(n) => DbValue::Int(n),
                     rusqlite::types::ValueRef::Real(f) => DbValue::Real(f),
@@ -697,7 +1018,7 @@ fn migrate_sqlite_to_postgres_inner(
                 values.iter().map(|v| v as &(dyn ToSql + Sync)).collect();
             let count = tx
                 .execute(insert_sql.as_str(), refs.as_slice())
-                .map_err(pg_err)?;
+                .map_err(|e| write_failure(table, e))?;
             inserted += count as usize;
         }
 
@@ -707,10 +1028,11 @@ fn migrate_sqlite_to_postgres_inner(
                  COALESCE((SELECT MAX(id) FROM {table}), 1), \
                  (SELECT COUNT(*) > 0 FROM {table}))"
             );
-            tx.execute(seq_sql.as_str(), &[]).map_err(pg_err)?;
+            tx.execute(seq_sql.as_str(), &[])
+                .map_err(|e| write_failure(table, e))?;
         }
 
-        tx.commit().map_err(pg_err)?;
+        tx.commit().map_err(|e| write_failure(table, e))?;
         report.tables.insert(table.to_string(), inserted);
         report.total_rows += inserted;
     }
@@ -723,7 +1045,9 @@ fn migrate_sqlite_to_postgres_inner(
             {
                 if let Ok(mut stmt) = settings_sql.prepare("SELECT key, value FROM settings") {
                     if let Ok(mut rows) = stmt.query([]) {
-                        let mut tx = pg.transaction().map_err(pg_err)?;
+                        let mut tx = pg
+                            .transaction()
+                            .map_err(|e| write_failure("kv_settings", e))?;
                         let mut count = 0usize;
                         while let Ok(Some(row)) = rows.next() {
                             if let (Ok(k), Ok(v)) =
@@ -735,11 +1059,11 @@ fn migrate_sqlite_to_postgres_inner(
                                          ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value",
                                         &[&k, &v],
                                     )
-                                    .map_err(pg_err)?;
+                                    .map_err(|e| write_failure("kv_settings", e))?;
                                 count += n as usize;
                             }
                         }
-                        tx.commit().map_err(pg_err)?;
+                        tx.commit().map_err(|e| write_failure("kv_settings", e))?;
                         report.tables.insert("kv_settings".to_string(), count);
                         report.total_rows += count;
                     }

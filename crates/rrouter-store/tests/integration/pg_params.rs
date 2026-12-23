@@ -1,6 +1,6 @@
 use rrouter_store::{
-    AuditCategory, BudgetWindow, StatusFilter, Store, UsageAttributionQuery, UsageDimension,
-    UsageQuery, UsageRecord,
+    AuditCategory, BudgetWindow, Credentials, StatusFilter, Store, UsageAttributionQuery,
+    UsageDimension, UsageQuery, UsageRecord,
 };
 use uuid::Uuid;
 
@@ -633,6 +633,447 @@ fn captures_survive_the_sqlite_to_postgres_export() {
         &[&rid.to_string()],
     )
     .expect("cleanup capture");
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_wrong_master_key_is_refused_before_postgres_is_touched() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-wrong-key-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        let credentials = Credentials {
+            api_key: Some("sk-guarded-by-the-key".into()),
+            ..Default::default()
+        };
+        rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some("guarded")))
+            .expect("seed connection");
+    }
+
+    let wrong = "ab".repeat(32);
+    assert_ne!(wrong, TEST_MASTER_KEY);
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(wrong.as_str()))
+            .expect_err("a wrong key must be refused")
+            .to_string();
+    assert!(
+        message.contains("1 of 1 credentials do not open with this key"),
+        "{message}"
+    );
+    assert!(message.contains("the key is wrong"), "{message}");
+    assert!(
+        message.contains(sqlite_path.to_str().expect("path")),
+        "{message}"
+    );
+    assert!(message.contains("master.key"), "{message}");
+    assert!(message.contains("od -An -v -tx1"), "{message}");
+    assert!(!message.contains("storage failure"), "{message}");
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("count tables")
+        .get(0);
+    assert_eq!(tables, 0, "a refused key leaves Postgres untouched");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_credential_whose_bytes_do_not_authenticate_stops_the_move() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-prefix-key-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let id = {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        let credentials = Credentials {
+            api_key: Some("sk-prefix-probe".into()),
+            ..Default::default()
+        };
+        rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some("probe")))
+            .expect("seed connection")
+            .id
+    };
+    {
+        let sqlite = rusqlite::Connection::open(&sqlite_path).expect("open the sqlite file");
+        let mut blob: Vec<u8> = sqlite
+            .query_row(
+                "SELECT data FROM connections WHERE id = ?1",
+                rusqlite::params![id.to_string()],
+                |row| row.get(0),
+            )
+            .expect("read the sealed blob");
+        blob[0] = b'{';
+        sqlite
+            .execute(
+                "UPDATE connections SET data = ?1 WHERE id = ?2",
+                rusqlite::params![blob, id.to_string()],
+            )
+            .expect("rewrite the first byte");
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("a value that does not authenticate must not be skipped")
+            .to_string();
+    assert!(
+        message.contains("1 of 1 credentials do not open with this key"),
+        "{message}"
+    );
+    assert!(message.contains("the key is wrong"), "{message}");
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("count tables")
+        .get(0);
+    assert_eq!(tables, 0, "nothing is written to Postgres");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn one_damaged_credential_among_good_ones_is_named_with_the_counts() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-damaged-row-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let (_, damaged) = {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        let create = |name: &str| {
+            let credentials = Credentials {
+                api_key: Some(format!("sk-{name}")),
+                ..Default::default()
+            };
+            rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some(name)))
+                .expect("seed connection")
+                .id
+        };
+        (create("kept"), create("broken"))
+    };
+    {
+        let sqlite = rusqlite::Connection::open(&sqlite_path).expect("open the sqlite file");
+        let mut blob: Vec<u8> = sqlite
+            .query_row(
+                "SELECT data FROM connections WHERE id = ?1",
+                rusqlite::params![damaged.to_string()],
+                |row| row.get(0),
+            )
+            .expect("read the sealed blob");
+        blob[1] ^= 0xff;
+        sqlite
+            .execute(
+                "UPDATE connections SET data = ?1 WHERE id = ?2",
+                rusqlite::params![blob, damaged.to_string()],
+            )
+            .expect("damage the second credential");
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("a row that does not open must stop the move")
+            .to_string();
+    assert!(
+        message.contains("1 of 2 credentials do not open with this key"),
+        "{message}"
+    );
+    assert!(message.contains("\"broken\""), "{message}");
+    assert!(message.contains(&damaged.to_string()), "{message}");
+    assert!(
+        message.contains("these are damaged or were saved with another key"),
+        "{message}"
+    );
+    assert!(
+        message.contains(
+            "reconnecting or deleting those accounts in the old instance lets the move continue"
+        ),
+        "{message}"
+    );
+    assert!(!message.contains("the key is wrong"), "{message}");
+    assert!(!message.contains("\"kept\""), "{message}");
+    assert!(!message.contains("od -An -v -tx1"), "{message}");
+    assert!(!message.contains("sk-kept"), "{message}");
+    assert!(!message.contains("sk-broken"), "{message}");
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("count tables")
+        .get(0);
+    assert_eq!(tables, 0, "nothing is written to Postgres");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn at_most_ten_rows_are_named_in_the_refusal() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-many-damaged-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        for index in 0..12 {
+            let name = format!("damaged-{index:02}");
+            let credentials = Credentials {
+                api_key: Some(format!("sk-{name}")),
+                ..Default::default()
+            };
+            rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some(&name)))
+                .expect("seed connection");
+        }
+    }
+    {
+        let sqlite = rusqlite::Connection::open(&sqlite_path).expect("open the sqlite file");
+        let mut statement = sqlite
+            .prepare("SELECT id, data FROM connections")
+            .expect("prepare the read");
+        let mut rows = statement.query([]).expect("read the credentials");
+        let mut blobs: Vec<(String, Vec<u8>)> = Vec::new();
+        while let Some(row) = rows.next().expect("row") {
+            let id: String = row.get(0).expect("id");
+            let mut blob: Vec<u8> = row.get(1).expect("blob");
+            blob[1] ^= 0xff;
+            blobs.push((id, blob));
+        }
+        drop(rows);
+        drop(statement);
+        for (id, blob) in blobs {
+            sqlite
+                .execute(
+                    "UPDATE connections SET data = ?1 WHERE id = ?2",
+                    rusqlite::params![blob, id],
+                )
+                .expect("damage the credential");
+        }
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("damaged rows must stop the move")
+            .to_string();
+    assert!(
+        message.contains("12 of 12 credentials do not open with this key"),
+        "{message}"
+    );
+    assert_eq!(
+        message.matches("  - connection ").count(),
+        10,
+        "at most ten rows are named: {message}"
+    );
+    assert!(message.contains("... and 2 more"), "{message}");
+    assert!(message.contains("the key is wrong"), "{message}");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_credential_too_short_to_check_is_named_instead_of_being_skipped() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-short-blob-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let id = {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        let credentials = Credentials {
+            api_key: Some("sk-short-probe".into()),
+            ..Default::default()
+        };
+        rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some("probe")))
+            .expect("seed connection")
+            .id
+    };
+    {
+        let sqlite = rusqlite::Connection::open(&sqlite_path).expect("open the sqlite file");
+        sqlite
+            .execute(
+                "UPDATE connections SET data = ?1 WHERE id = ?2",
+                rusqlite::params![vec![0u8; 4], id.to_string()],
+            )
+            .expect("shorten the sealed blob");
+    }
+
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect_err("a value the key cannot check must not be skipped")
+            .to_string();
+    assert!(
+        message.contains("too short to hold a sealed value"),
+        "{message}"
+    );
+    assert!(message.contains(&id.to_string()), "{message}");
+    assert!(
+        message.contains("these are damaged or were saved with another key"),
+        "{message}"
+    );
+    assert!(!message.contains("the key is wrong"), "{message}");
+    assert!(!message.contains("storage failure"), "{message}");
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("count tables")
+        .get(0);
+    assert_eq!(tables, 0, "nothing is written to Postgres");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_wrong_key_is_refused_for_a_system_key_only_source() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-system-key-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        rt.block_on(sqlite.ensure_system_api_key(rrouter_store::KeyKind::Playground, "Playground"))
+            .expect("seed the sealed system key");
+    }
+
+    let wrong = "ab".repeat(32);
+    let message =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(wrong.as_str()))
+            .expect_err("the sealed system key must be checked too")
+            .to_string();
+    assert!(
+        message.contains("1 of 1 credentials do not open with this key"),
+        "{message}"
+    );
+    assert!(message.contains("api key \"Playground\""), "{message}");
+    assert!(message.contains("the key is wrong"), "{message}");
+
+    let mut peer = postgres::Client::connect(&db.url, postgres::NoTls).expect("raw postgres");
+    let tables: i64 = peer
+        .query_one(
+            "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
+            &[],
+        )
+        .expect("count tables")
+        .get(0);
+    assert_eq!(tables, 0, "nothing is written to Postgres");
+
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn the_original_master_key_copies_an_encrypted_credential() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-right-key-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let id = {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        let credentials = Credentials {
+            api_key: Some("sk-opened-by-the-key".into()),
+            ..Default::default()
+        };
+        rt.block_on(sqlite.create_connection("openai", "api_key", credentials, Some("kept")))
+            .expect("seed connection")
+            .id
+    };
+
+    rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+        .expect("the original key migrates");
+
+    let pg = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 2).expect("pg open");
+    let migrated = rt
+        .block_on(pg.get_connection(id))
+        .expect("read migrated connection")
+        .expect("migrated connection exists");
+    assert_eq!(
+        migrated.credentials.api_key.as_deref(),
+        Some("sk-opened-by-the-key")
+    );
+
+    rt.block_on(pg.delete_connection(id)).expect("cleanup");
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
+fn a_database_without_encrypted_rows_moves_with_any_valid_key() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-no-creds-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let alias = format!("mig-no-creds-{}", Uuid::new_v4());
+    {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        rt.block_on(sqlite.upsert_alias(&alias, "openai/gpt-4o"))
+            .expect("seed alias");
+    }
+
+    let other = "ab".repeat(32);
+    let report =
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(other.as_str()))
+            .expect("no encrypted rows means no key check");
+    assert!(report.total_rows >= 1, "{report:?}");
+
+    let pg = Store::open_postgres(&db.url, Some(other), 2).expect("pg open");
+    let aliases = rt.block_on(pg.list_aliases()).expect("list aliases");
+    assert!(
+        aliases
+            .iter()
+            .any(|row| row.alias == alias && row.target == "openai/gpt-4o"),
+        "the alias moved"
+    );
+
+    rt.block_on(pg.delete_alias(&alias)).expect("cleanup");
     std::fs::remove_dir_all(&dir).ok();
     db.drop_database();
 }

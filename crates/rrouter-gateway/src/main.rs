@@ -576,6 +576,13 @@ fn open_store(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> Result
     }
 }
 
+fn flag_name(argument: &str) -> Option<&str> {
+    let name = argument.split_once('=').map_or(argument, |(name, _)| name);
+    let body = name.strip_prefix("--")?;
+    let named = !body.is_empty() && body.chars().all(|c| c.is_ascii_alphabetic() || c == '-');
+    named.then_some(name)
+}
+
 fn admin_migrate_to_postgres(args: &[String]) -> ExitCode {
     let mut sqlite_path: Option<String> = None;
     let mut postgres_url: Option<String> = None;
@@ -598,7 +605,21 @@ fn admin_migrate_to_postgres(args: &[String]) -> ExitCode {
                 i += 2;
             }
             other => {
-                eprintln!("rrouter: unknown argument {other:?}");
+                match flag_name(other) {
+                    Some(name) => {
+                        eprintln!("rrouter: unknown argument {name}");
+                        if other.contains('=') {
+                            eprintln!(
+                                "--postgres and --master-key take their value after a space, \
+                                 not after an equals sign"
+                            );
+                        }
+                    }
+                    None => eprintln!(
+                        "rrouter: an argument in position {} was not expected",
+                        i + 1
+                    ),
+                }
                 eprintln!(
                     "usage: rrouter admin migrate-to-postgres --sqlite <path> --postgres <url> [--master-key <key>]"
                 );
@@ -636,6 +657,23 @@ fn admin_migrate_to_postgres(args: &[String]) -> ExitCode {
                 report.total_rows,
                 sqlite_path
             );
+            let data_dir = std::path::Path::new(&sqlite_path)
+                .parent()
+                .map(|dir| dir.display().to_string())
+                .filter(|dir| !dir.is_empty())
+                .unwrap_or_else(|| ".".to_string());
+            eprintln!(
+                "rrouter: stop the instance that is using {sqlite_path} before switching, then \
+                 start the gateway with RROUTER_STORE_BACKEND=postgres, RROUTER_DATABASE_URL and \
+                 RROUTER_MASTER_KEY set to this same Postgres URL and this same key, and keep \
+                 the SQLite folder {data_dir} until you have checked the move"
+            );
+            if report.total_rows == 0 {
+                eprintln!(
+                    "rrouter: no rows were copied: any rows already in Postgres were left as \
+                     they are"
+                );
+            }
             ExitCode::SUCCESS
         }
         Err(e) => {
