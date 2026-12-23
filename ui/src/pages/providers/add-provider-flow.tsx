@@ -6,7 +6,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ArrowLeft, ArrowRight, CheckCircle, WarningCircle } from "@phosphor-icons/react";
 import { Heading } from "../../components/atoms";
 import { ProbeDialog } from "../../components/model-probe";
-import { ProviderIcon, providerBrand } from "../../components/provider-icon";
+import { ProviderIcon, ProviderLogo } from "../../components/provider-icon";
 import {
   Badge,
   Button,
@@ -17,10 +17,12 @@ import {
   Field,
   Input,
   Modal,
+  Segmented,
   Select,
 } from "../../components/ui";
 import {
   api,
+  ApiError,
   type Connection,
   type Model,
   type ModelProvider,
@@ -36,6 +38,8 @@ import {
   protocolLabel,
   providerMeta,
   publishedDefaultUrl,
+  suggestProviderCode,
+  takenProviderSegments,
   useInvalidateProviders,
   type ConnectionTestResult,
 } from "./types";
@@ -129,15 +133,50 @@ export function ProviderCodesModal({
 
 type AddStep = "pick" | "credential" | "result";
 
-type PickerCategory = "all" | "oauth" | "key" | "custom";
+type PickerCategory = "all" | "signin" | "key" | "custom";
 
 type DraftFields = {
   name: string;
   team: string;
   baseUrl: string;
+  code: string;
+  codeEdited: boolean;
+  providerId: string;
+  providerCode: string;
+  providerDisplay: string;
+  providerBaseUrl: string;
+  providerStuck: boolean;
 };
 
-const EMPTY_DRAFT: DraftFields = { name: "", team: "", baseUrl: "" };
+const EMPTY_DRAFT: DraftFields = {
+  name: "",
+  team: "",
+  baseUrl: "",
+  code: "",
+  codeEdited: false,
+  providerId: "",
+  providerCode: "",
+  providerDisplay: "",
+  providerBaseUrl: "",
+  providerStuck: false,
+};
+
+export type HeldProvider = {
+  providerId: string;
+  providerCode: string;
+  providerDisplay: string;
+  providerBaseUrl: string;
+};
+
+export function customProviderPlan(
+  held: HeldProvider,
+  next: { name: string; baseUrl: string },
+): "create" | "reuse" | "blocked" {
+  if (held.providerId === "") return "create";
+  const sameName = held.providerDisplay === next.name.trim();
+  const sameUrl = held.providerBaseUrl === next.baseUrl.trim();
+  return sameName && sameUrl ? "reuse" : "blocked";
+}
 
 export function probeTargetsFor(
   models: Model[] | undefined,
@@ -254,13 +293,31 @@ export function AddProviderFlow({
   );
 
   const removeAndRetry = useMutation({
-    mutationFn: (id: string) => api.del<{ deleted: boolean }>(`/api/connections/${id}`),
+    mutationFn: async (id: string) => {
+      try {
+        await api.del(`/api/connections/${id}`);
+      } catch (error) {
+        if (!(error instanceof ApiError) || error.status !== 404) throw error;
+      }
+      if (draft.providerId === "") return;
+      await api.del(`/api/models/providers/${encodeURIComponent(draft.providerId)}`);
+    },
     onSuccess: () => {
       probeRunId.current += 1;
       setCreated(null);
       setProbeResult(null);
       setProbeBusy(false);
       setRemoveError(null);
+      if (draft.providerId !== "") {
+        setDraft((current) => ({
+          ...current,
+          providerId: "",
+          providerCode: "",
+          providerDisplay: "",
+          providerBaseUrl: "",
+          providerStuck: false,
+        }));
+      }
       invalidate();
       setStep("credential");
     },
@@ -324,7 +381,7 @@ export function AddProviderFlow({
       }
       open={open}
       variant="dialog"
-      width={step === "pick" ? "xl" : "md"}
+      width={step === "pick" ? "2xl" : "md"}
       description={
         step === "pick"
           ? "Sign in to a subscription, paste an API key, or point the gateway at your own endpoint."
@@ -380,54 +437,24 @@ export function AddProviderFlow({
       }
       subHeader={
         step === "pick" ? (
-          <div className="flex flex-col">
+          <div className="flex flex-col gap-2.5">
             <SearchField
               value={query}
               onChange={setQuery}
               label="Search providers"
               placeholder="Search providers…"
             />
-
-            <div
-              role="group"
-              aria-label="Filter provider category"
-              className="mt-3 flex flex-wrap items-center gap-1.5"
-            >
-              {(
-                [
-                  { id: "all", label: "All", count: signIn.length + keyMatches.length + 2 },
-                  { id: "oauth", label: "OAuth Sign-in", count: signIn.length },
-                  { id: "key", label: "API Key", count: keyMatches.length },
-                  { id: "custom", label: "Custom Endpoint", count: 2 },
-                ] as const
-              ).map((tab) => {
-                const active = category === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => setCategory(tab.id)}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-small font-medium transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] ${
-                      active
-                        ? "bg-bgw-primary-soft text-bgw-primary"
-                        : "text-bgw-muted hover:bg-bgw-elevated hover:text-bgw-ink"
-                    }`}
-                  >
-                    {tab.label}
-                    <span
-                      className={`rounded-full px-1.5 py-0.5 text-caption tnum ${
-                        active
-                          ? "bg-bgw-primary text-bgw-on-primary"
-                          : "bg-bgw-subtle text-bgw-muted"
-                      }`}
-                    >
-                      {tab.count}
-                    </span>
-                  </button>
-                );
-              })}
-            </div>
+            <Segmented<PickerCategory>
+              options={[
+                { id: "all", label: "All" },
+                { id: "signin", label: "Sign in" },
+                { id: "key", label: "API key" },
+                { id: "custom", label: "Your endpoint" },
+              ]}
+              value={category}
+              onChange={setCategory}
+              ariaLabel="Filter providers by way in"
+            />
           </div>
         ) : null
       }
@@ -436,9 +463,9 @@ export function AddProviderFlow({
         <div className="flex flex-col gap-6">
           <div className="flex flex-col gap-6">
             {noMatch ? (
-              <div className="flex flex-col items-start gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-4 py-6">
-                <p className="text-body text-bgw-muted">
-                  No provider matches <span className="text-bgw-ink">“{query.trim()}”</span>.
+              <div className="flex flex-col items-start gap-2 rounded-2xl bg-surface-2 px-4 py-6">
+                <p className="text-body text-muted">
+                  No provider matches <span className="text-fg">“{query.trim()}”</span>.
                 </p>
                 <Button variant="quiet" size="sm" onClick={() => setQuery("")}>
                   Clear search
@@ -446,29 +473,62 @@ export function AddProviderFlow({
               </div>
             ) : (
               <>
-                {category !== "custom" ? (
-                  <section className="flex flex-col gap-3">
-                    <SectionHeading title="OAuth sign-in" caption="Subscription or account sign-in" />
+                {category === "all" || category === "custom" ? (
+                  <section className="flex flex-col gap-2">
+                    <SectionHeading
+                      title="Your own endpoint"
+                      caption="Any server you run — Ollama, vLLM, LiteLLM, a proxy"
+                    />
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {(
+                        [
+                          {
+                            protocol: "openai",
+                            title: "OpenAI-compatible",
+                            line: "Chat completions: Ollama, vLLM, LiteLLM",
+                          },
+                          {
+                            protocol: "anthropic",
+                            title: "Anthropic Messages",
+                            line: "Messages format: a proxy or a local server",
+                          },
+                        ] as const
+                      ).map((item) => (
+                        <ProviderCard
+                          key={item.protocol}
+                          provider=""
+                          title={item.title}
+                          line={item.line}
+                          scope="none"
+                          onClick={() => choose(item.protocol, item.protocol)}
+                        />
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+
+                {category === "all" || category === "signin" ? (
+                  <section className="flex flex-col gap-2">
+                    <SectionHeading title="Sign in" caption="Use a plan or account you already have" />
                     {signIn.length === 0 ? (
-                      <p className="px-1 text-body text-bgw-muted">No sign-in provider matches.</p>
+                      <p className="px-1 text-body text-muted">No sign-in provider matches.</p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
                         {signIn.map((provider) => {
                           const spec = providers.find((row) => row.id === provider.id);
                           return (
                             <ProviderCard
                               key={provider.id}
-                              id={provider.id}
+                              provider={provider.id}
                               title={provider.display}
-                              auth={provider.flow === "device_code" ? "Device code" : "OAuth"}
-                              meta={
+                              line={
                                 provider.id === "openrouter"
-                                  ? "Browser sign-in · creates an API key"
+                                  ? "Sign in, or paste an API key"
                                   : isAntigravity(provider.id)
-                                    ? "Google Cloud Code Assist"
+                                    ? "Sign in with Google Code Assist"
                                     : provider.flow === "device_code"
-                                      ? "Device code sign-in"
-                                      : "Browser sign-in"
+                                      ? "Sign in with a device code"
+                                      : "Sign in through your browser"
                               }
                               scope={spec?.scope ?? "none"}
                               onClick={() => onChooseOAuth(provider)}
@@ -480,22 +540,21 @@ export function AddProviderFlow({
                   </section>
                 ) : null}
 
-                {category !== "oauth" ? (
-                  <section className="flex flex-col gap-3">
-                    <SectionHeading title="API key" caption="Paste a key from the provider console" />
+                {category === "all" || category === "key" ? (
+                  <section className="flex flex-col gap-2">
+                    <SectionHeading title="API key" caption="A key from the provider's own console" />
                     {keyMatches.length === 0 ? (
-                      <p className="px-1 text-body text-bgw-muted">No API-key provider matches.</p>
+                      <p className="px-1 text-body text-muted">No API-key provider matches.</p>
                     ) : (
-                      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 md:grid-cols-3">
                         {keyMatches.map((provider) => (
                           <ProviderCard
                             key={provider.id}
-                            id={provider.id}
+                            provider={provider.id}
                             title={provider.display}
-                            auth="API key"
-                            meta={
+                            line={
                               provider.kind === "oauth"
-                                ? "API key, or sign in above"
+                                ? "Paste a key, or sign in"
                                 : providerMeta(provider)
                             }
                             scope={provider.scope}
@@ -506,50 +565,14 @@ export function AddProviderFlow({
                     )}
                   </section>
                 ) : null}
-
-                {category === "all" || category === "custom" ? (
-                  <section className="flex flex-col gap-3">
-                    <SectionHeading
-                      title="Custom endpoint"
-                      caption="Ollama · vLLM · LiteLLM · self-hosted"
-                    />
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {(
-                        [
-                          {
-                            protocol: "openai",
-                            title: "OpenAI-compatible",
-                            body: "Any chat-completions API",
-                          },
-                          {
-                            protocol: "anthropic",
-                            title: "Anthropic Messages",
-                            body: "Any messages API",
-                          },
-                        ] as const
-                      ).map((item) => (
-                        <ProviderCard
-                          key={item.protocol}
-                          id={item.protocol}
-                          title={item.title}
-                          auth="Endpoint"
-                          meta={item.body}
-                          scope="none"
-                          endpoint
-                          onClick={() => choose(item.protocol, item.protocol)}
-                        />
-                      ))}
-                    </div>
-                  </section>
-                ) : null}
               </>
             )}
           </div>
 
-          <p className="text-caption leading-relaxed text-bgw-muted">
+          <p className="text-caption leading-relaxed text-muted">
             Missing a provider?{" "}
             <a
-              className="text-bgw-ink underline underline-offset-2 hover:text-bgw-primary"
+              className="text-fg underline underline-offset-2 hover:text-muted"
               href="https://github.com/centopw/RRouter/issues/new?template=provider-api.yml"
               target="_blank"
               rel="noreferrer"
@@ -558,7 +581,7 @@ export function AddProviderFlow({
             </a>{" "}
             ·{" "}
             <a
-              className="text-bgw-ink underline underline-offset-2 hover:text-bgw-primary"
+              className="text-fg underline underline-offset-2 hover:text-muted"
               href="https://github.com/centopw/RRouter/issues/new?template=provider-oauth.yml"
               target="_blank"
               rel="noreferrer"
@@ -575,6 +598,7 @@ export function AddProviderFlow({
           {keyProvider === "opencode" ? <OpenCodeGuide onCloseDialog={onClose} /> : null}
           <ApiKeyForm
             providers={keyProviders}
+            allProviders={providers}
             fixedProvider={keyProvider}
             customProtocol={customProtocol}
             draft={draft}
@@ -628,15 +652,19 @@ function AddTestResultPanel({
   if (busy || !result) {
     return (
       <div className="flex flex-col gap-3" role="status" aria-live="polite">
-        <div className="flex items-center gap-3 rounded-lg border border-line bg-surface-2 px-4 py-3.5">
-          <ProviderIcon provider={connection.provider} size={24} />
+        <div className="flex items-center gap-3.5 rounded-2xl bg-surface-2 px-4 py-4">
+          <ProviderLogo provider={connection.provider} size={44} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-body font-medium text-fg">{accountName}</p>
+            <p className="truncate text-body font-semibold text-fg">{accountName}</p>
             <p className="mt-0.5 flex items-center gap-1.5 text-caption text-muted">
               <Dot tone="muted" />
-              <span>Account saved — running a live test request…</span>
+              <span>Saved. Sending one live test request…</span>
             </p>
           </div>
+          <span
+            aria-hidden
+            className="size-5 shrink-0 animate-spin rounded-full border-2 border-surface-3 border-t-fg"
+          />
         </div>
       </div>
     );
@@ -645,19 +673,23 @@ function AddTestResultPanel({
   if (result.ok) {
     return (
       <div className="flex flex-col gap-3" role="status" aria-live="polite">
-        <div className="flex items-center gap-3 rounded-lg border border-[var(--color-pos-line)] bg-[var(--color-pos-tint)] px-4 py-3.5">
-          <ProviderIcon provider={connection.provider} size={26} />
+        <div className="flex items-center gap-3.5 rounded-2xl bg-[var(--color-pos-tint)] px-4 py-4">
+          <ProviderLogo provider={connection.provider} size={44} />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-body font-medium text-fg">{accountName}</p>
-            <p className="mt-0.5 text-caption text-[var(--color-pos-ink)] tnum">
-              Works · HTTP {result.status} · {ms(result.latency_ms)}
+            <p className="truncate text-body font-semibold text-fg">{accountName}</p>
+            <p className="mt-0.5 flex flex-wrap items-center gap-x-1.5 text-caption text-[var(--color-pos-ink)] tnum">
+              <span className="font-semibold">Connected</span>
+              <span aria-hidden>·</span>
+              <span>answers in {ms(result.latency_ms)}</span>
+              <span aria-hidden>·</span>
+              <span>HTTP {result.status}</span>
             </p>
           </div>
-          <CheckCircle size={22} aria-hidden className="shrink-0 text-[var(--color-pos)]" />
+          <CheckCircle size={26} aria-hidden className="shrink-0 text-[var(--color-pos)]" />
         </div>
-        <p className="text-caption leading-relaxed text-faint">
-          Requests can route through this account now. Credentials stay encrypted on the gateway
-          and are never returned by the API.
+        <p className="text-caption leading-relaxed text-muted">
+          Requests can route through this account now. The key stays encrypted on the gateway and
+          is never returned by the API.
           {onTestModels ? (
             <>
               {" "}
@@ -665,11 +697,11 @@ function AddTestResultPanel({
               <button
                 type="button"
                 onClick={onTestModels}
-                className="text-muted underline underline-offset-2 hover:text-fg"
+                className="text-fg underline underline-offset-2 hover:text-muted"
               >
                 test its models
               </button>{" "}
-              to measure real context, output and capabilities — skip it and finish anytime.
+              to measure context, output and tool support — or skip it and finish.
             </>
           ) : null}
         </p>
@@ -679,15 +711,14 @@ function AddTestResultPanel({
 
   return (
     <div className="flex flex-col gap-3" role="alert">
-      <div className="flex items-start gap-3 rounded-lg border border-[var(--color-neg-line)] bg-[var(--color-neg-tint)] px-4 py-3.5">
-        <WarningCircle
-          size={20}
-          aria-hidden
-          className="mt-0.5 shrink-0 text-[var(--color-neg)]"
-        />
+      <div className="flex items-start gap-3.5 rounded-2xl bg-[var(--color-neg-tint)] px-4 py-4">
+        <ProviderLogo provider={connection.provider} size={44} />
         <div className="min-w-0 flex-1">
-          <p className="text-body font-medium text-[var(--color-neg-ink)]">
-            Saved, but the live test failed{result.status ? ` · HTTP ${result.status}` : ""}
+          <p className="text-body font-semibold text-[var(--color-neg-ink)]">
+            Test failed{result.status ? ` · HTTP ${result.status}` : ""}
+          </p>
+          <p className="mt-0.5 text-caption text-[var(--color-neg-ink)]">
+            The account is saved, but a live request did not answer.
           </p>
           {result.error ? (
             <p className="mt-1 break-words font-mono text-caption text-[var(--color-neg-ink)]">
@@ -695,10 +726,15 @@ function AddTestResultPanel({
             </p>
           ) : null}
         </div>
+        <WarningCircle
+          size={24}
+          aria-hidden
+          className="shrink-0 text-[var(--color-neg)]"
+        />
       </div>
       <p className="text-caption leading-relaxed text-muted">
-        The account was saved so the gateway could probe it. Remove and re-enter the key if there
-        was a typo, retry the test, or keep it and adjust its endpoint later.
+        Remove and re-enter the key if it has a typo, retry the test, or keep the account and fix
+        its address later.
       </p>
       {removeError ? <ErrorNote error={removeError} /> : null}
     </div>
@@ -707,63 +743,48 @@ function AddTestResultPanel({
 
 function SectionHeading({ title, caption }: { title: string; caption: string }) {
   return (
-    <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-      <h3 className="text-small font-semibold text-bgw-ink">{title}</h3>
-      <span className="text-caption text-bgw-muted">{caption}</span>
+    <div className="flex flex-col gap-0.5 px-0.5">
+      <h3 className="text-body font-semibold text-fg">{title}</h3>
+      <span className="text-caption text-muted">{caption}</span>
     </div>
   );
 }
 
 function ProviderCard({
-  id,
+  provider,
   title,
-  meta,
-  auth,
+  line,
   scope,
-  endpoint = false,
   onClick,
 }: {
-  id: string;
+  provider: string;
   title: string;
-  meta: string;
-  auth: string;
+  line: string;
   scope: ModelProvider["scope"];
-  endpoint?: boolean;
   onClick: () => void;
 }) {
-  const tint = endpoint ? "var(--color-muted)" : (providerBrand(id).cssColor ?? providerBrand(id).color);
   return (
     <button
       type="button"
       onClick={onClick}
-      className="group flex h-full w-full items-center gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3.5 text-left transition-colors hover:border-bgw-primary hover:bg-bgw-surface focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+      className="group flex h-full w-full items-center gap-3 rounded-2xl bg-surface-2 p-3 text-left transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
     >
-      <span
-        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border"
-        style={{ backgroundColor: `color-mix(in srgb, ${tint} 12%, transparent)` }}
-      >
-        <ProviderIcon provider={endpoint ? "" : id} size={20} />
-      </span>
+      <ProviderLogo provider={provider} size={38} />
       <span className="min-w-0 flex-1">
         <span className="flex min-w-0 items-center gap-1.5">
-          <span className="truncate text-body font-semibold text-bgw-ink">{title}</span>
+          <span className="truncate text-body font-semibold text-fg">{title}</span>
           {scope === "none" ? null : (
-            <Badge tone="pos" shape="pill" size="md" className="shrink-0">
+            <Badge tone="pos" shape="pill" size="sm" className="shrink-0">
               {scope === "team" ? "Connected · team" : "Connected"}
             </Badge>
           )}
         </span>
-        <span className="mt-1 flex min-w-0 items-center gap-1.5">
-          <span className="shrink-0 rounded-full border border-bgw-border px-1.5 py-0.5 text-caption font-medium text-bgw-muted">
-            {auth}
-          </span>
-          <span className="truncate text-caption text-bgw-muted">{meta}</span>
-        </span>
+        <span className="mt-0.5 block truncate text-caption text-muted">{line}</span>
       </span>
       <ArrowRight
-        size={16}
+        size={15}
         aria-hidden
-        className="shrink-0 text-bgw-muted transition-colors group-hover:text-bgw-primary"
+        className="shrink-0 text-muted transition-colors group-hover:text-fg"
       />
     </button>
   );
@@ -830,8 +851,6 @@ function OpenCodeGuide({ onCloseDialog }: { onCloseDialog: () => void }) {
   );
 }
 
-type KeptProvider = { id: string; display: string; code: string };
-
 export function customProviderBody(input: {
   name: string;
   code: string;
@@ -863,6 +882,7 @@ export function customProviderConnectionBody(input: {
 
 function ApiKeyForm({
   providers,
+  allProviders,
   fixedProvider,
   customProtocol,
   draft,
@@ -871,6 +891,7 @@ function ApiKeyForm({
   onSaved,
 }: {
   providers: ModelProvider[];
+  allProviders: ModelProvider[];
   fixedProvider: string | null;
   customProtocol: "openai" | "anthropic" | null;
   draft: DraftFields;
@@ -884,9 +905,7 @@ function ApiKeyForm({
   const [provider, setProvider] = useState(fixedProvider ?? providers[0]?.id ?? "");
   const [key, setKey] = useState("");
   const [overrideOpen, setOverrideOpen] = useState(false);
-  const [code, setCode] = useState("");
   const [error, setError] = useState<unknown>(null);
-  const [keptProvider, setKeptProvider] = useState<KeptProvider | null>(null);
 
   useEffect(() => {
     if (fixedProvider) setProvider(fixedProvider);
@@ -895,11 +914,6 @@ function ApiKeyForm({
   const isCustom = customProtocol !== null;
   const selected = providers.find((p) => p.id === (fixedProvider ?? provider));
   const selectedId = selected?.id ?? "";
-  useEffect(() => {
-    setCode(isCustom ? "" : (providers.find((p) => p.id === selectedId)?.code ?? ""));
-    setKeptProvider(null);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedId, isCustom]);
 
   const fixedDisplay = selected?.display;
   const requiresBaseUrl = selected?.requires_base_url_override === true;
@@ -909,17 +923,29 @@ function ApiKeyForm({
   const publishedDefault = publishedDefaultUrl(selected);
   const effectiveUrl = draft.baseUrl.trim() !== "" ? draft.baseUrl.trim() : publishedDefault;
   const providerName = draft.name.trim();
-  const selfId = isCustom ? (keptProvider?.id ?? null) : (selected?.id ?? null);
-  const codeIssue = codeProblemFor(code, providers, selfId);
+  const selfId = isCustom ? (draft.providerId || null) : (selected?.id ?? null);
+  const takenCodes = takenProviderSegments(allProviders, selfId);
+  const code = draft.codeEdited
+    ? draft.code
+    : isCustom
+      ? suggestProviderCode(draft.name, takenCodes)
+      : (selected?.code ?? "");
+  const codeIssue = codeProblemFor(code, allProviders, selfId);
   const codeChanged = !isCustom && selected !== undefined && code.trim() !== (selected.code ?? "");
   const needsName = isCustom && providerName === "";
   const needsBaseUrl = isCustom && draft.baseUrl.trim() === "";
+  const plan = customProviderPlan(draft, { name: providerName, baseUrl: draft.baseUrl });
 
   const save = useMutation({
     mutationFn: async (): Promise<Connection> => {
       if (customProtocol !== null) {
-        let row = keptProvider;
-        if (row === null) {
+        let held: HeldProvider = {
+          providerId: draft.providerId,
+          providerCode: draft.providerCode,
+          providerDisplay: draft.providerDisplay,
+          providerBaseUrl: draft.providerBaseUrl,
+        };
+        if (plan === "create") {
           const created = await api.post<ModelProvider>(
             "/api/models/providers",
             customProviderBody({
@@ -929,21 +955,26 @@ function ApiKeyForm({
               dialect: customProtocol,
             }),
           );
-          row = { id: created.id, display: created.display ?? providerName, code: code.trim() };
-          setKeptProvider(row);
-        } else if (code.trim() !== row.code) {
+          held = {
+            providerId: created.id,
+            providerCode: code.trim(),
+            providerDisplay: created.display ?? providerName,
+            providerBaseUrl: draft.baseUrl.trim(),
+          };
+          onDraftChange({ ...draft, ...held, providerStuck: false });
+        } else if (code.trim() !== held.providerCode) {
           await api.patch<ModelProvider>(
-            `/api/models/providers/${encodeURIComponent(row.id)}`,
+            `/api/models/providers/${encodeURIComponent(held.providerId)}`,
             { code: code.trim() },
           );
-          row = { ...row, code: code.trim() };
-          setKeptProvider(row);
+          held = { ...held, providerCode: code.trim() };
+          onDraftChange({ ...draft, ...held });
         }
         try {
           return await api.post<Connection>(
             "/api/connections",
             customProviderConnectionBody({
-              providerId: row.id,
+              providerId: held.providerId,
               name: providerName,
               apiKey: key,
               teamId: draft.team,
@@ -951,9 +982,17 @@ function ApiKeyForm({
           );
         } catch (failure) {
           try {
-            await api.del(`/api/models/providers/${encodeURIComponent(row.id)}`);
-            setKeptProvider(null);
+            await api.del(`/api/models/providers/${encodeURIComponent(held.providerId)}`);
+            onDraftChange({
+              ...draft,
+              providerId: "",
+              providerCode: "",
+              providerDisplay: "",
+              providerBaseUrl: "",
+              providerStuck: false,
+            });
           } catch {
+            onDraftChange({ ...draft, ...held, providerStuck: true });
           }
           throw failure;
         }
@@ -977,7 +1016,7 @@ function ApiKeyForm({
     },
     onSuccess: (conn) => {
       setKey("");
-      setKeptProvider(null);
+      if (draft.providerStuck) onDraftChange({ ...draft, providerStuck: false });
       invalidate();
       onSaved(conn, isCustom ? providerName : (fixedDisplay ?? conn.provider));
     },
@@ -991,7 +1030,22 @@ function ApiKeyForm({
     !needsBaseUrl &&
     baseProblem === null &&
     codeIssue === null &&
+    plan !== "blocked" &&
     !save.isPending;
+
+  const missing: string[] = [];
+  if (provider === "") missing.push("a provider");
+  if (needsName) missing.push("a name");
+  if (needsBaseUrl) missing.push("an address");
+  if (key === "") missing.push("an API key");
+  if (isCustom) {
+    if (codeIssue !== null && providerName !== "") {
+      missing.push(code.trim() === "" ? "a provider code" : "a valid provider code");
+    }
+  } else if (codeIssue !== null) {
+    missing.push("a valid provider code");
+  }
+  if (baseProblem !== null && !needsBaseUrl) missing.push("a valid address");
 
   return (
     <form
@@ -1002,36 +1056,24 @@ function ApiKeyForm({
         save.mutate();
       }}
     >
-      <div className="flex items-center gap-3 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
+      <div className="flex items-center gap-2.5">
         <button
           type="button"
           onClick={onBack}
           disabled={save.isPending}
           aria-label="Back to providers"
-          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-bgw-border bg-bgw-surface text-bgw-muted transition-colors hover:bg-bgw-subtle hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:opacity-50"
+          className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-surface-2 text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:opacity-50"
         >
           <ArrowLeft size={16} aria-hidden />
         </button>
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-bgw-border bg-bgw-subtle">
-          <ProviderIcon
-            provider={isCustom ? "" : selectedId}
-            size={20}
-          />
-        </span>
-        <span className="min-w-0 flex-1">
-          <span className="block truncate text-body font-semibold text-bgw-ink">
-            {isCustom
-              ? providerName || "Custom endpoint"
-              : (fixedDisplay ?? selected?.display ?? "Provider")}
-          </span>
-          <span className="block truncate text-caption text-bgw-muted">
-            {isCustom
-              ? `${protocol} wire shape`
-              : selected?.kind === "oauth"
-                ? "API key, or sign in from the provider list"
-                : "API key account"}
-          </span>
-        </span>
+        <ProviderLogo provider={isCustom ? "" : selectedId} size={38} />
+        <p className="min-w-0 text-caption leading-relaxed text-muted">
+          {isCustom
+            ? "Any server that speaks this protocol; the gateway adds the rest."
+            : selected?.kind === "oauth"
+              ? "Paste a key, or sign in from the provider list instead."
+              : "Paste the key this account will use."}
+        </p>
       </div>
 
       {fixedProvider === null ? (
@@ -1050,25 +1092,10 @@ function ApiKeyForm({
           </Select>
         </Field>
       ) : fixedProvider === "opencode" ? (
-        <p className="rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption leading-relaxed text-bgw-muted">
+        <p className="rounded-xl bg-surface-2 px-3 py-2 text-caption leading-relaxed text-muted">
           OpenCode Console key for pay-as-you-go or Go. Free models live under Free mode.
         </p>
       ) : null}
-
-      <Field label="API key" hint="Stored encrypted; tested immediately after saving.">
-        <Input
-          value={key}
-          onChange={(next) => {
-            setKey(next);
-            setError(null);
-          }}
-          type="password"
-          placeholder="sk-…"
-          ariaLabel="api key"
-          className="h-10 rounded-xl"
-          autoFocus
-        />
-      </Field>
 
       {isCustom ? (
         <Field
@@ -1077,21 +1104,25 @@ function ApiKeyForm({
         >
           <Input
             value={draft.name}
-            onChange={(name) => onDraftChange({ ...draft, name })}
+            onChange={(name) => {
+              onDraftChange({ ...draft, name });
+              setError(null);
+            }}
             placeholder="Acme Gateway"
             ariaLabel="provider name"
-            className="h-10 rounded-xl"
+            className="h-11 rounded-xl"
+            autoFocus
           />
         </Field>
       ) : null}
 
       {isCustom || requiresBaseUrl ? (
         <Field
-          label={requiresBaseUrl ? "Resource base URL" : "Base URL"}
+          label={isCustom ? "Address" : "Resource base URL"}
           hint={
             requiresBaseUrl
               ? `Your deployment's endpoint, for example ${example}. The gateway keeps the provider's API path.`
-              : "Endpoint root that serves this protocol."
+              : "Root of the API this endpoint serves."
           }
           error={baseProblem ?? undefined}
         >
@@ -1104,7 +1135,48 @@ function ApiKeyForm({
             placeholder={requiresBaseUrl ? example : "https://api.example.com/v1"}
             ariaLabel="base url"
             mono
-            className="h-10 rounded-xl"
+            className="h-11 rounded-xl"
+          />
+        </Field>
+      ) : null}
+
+      <Field label="API key" hint="Stored encrypted; tested straight after saving.">
+        <Input
+          value={key}
+          onChange={(next) => {
+            setKey(next);
+            setError(null);
+          }}
+          type="password"
+          placeholder="sk-…"
+          ariaLabel="api key"
+          className="h-11 rounded-xl"
+          autoFocus={!isCustom}
+        />
+      </Field>
+
+      {isCustom ? (
+        <Field
+          label="Provider code"
+          hint={
+            <>
+              The short name this endpoint answers to in model refs, such as{" "}
+              <span className="font-mono text-fg">main/{code.trim() || "acme"}/model-name</span>.
+              Filled in from the name; change it if you prefer.
+            </>
+          }
+          error={code.trim() === "" ? undefined : (codeIssue ?? undefined)}
+        >
+          <Input
+            value={code}
+            onChange={(next) => {
+              onDraftChange({ ...draft, code: next, codeEdited: true });
+              setError(null);
+            }}
+            placeholder="acme"
+            ariaLabel="provider code"
+            mono
+            className="h-11 rounded-xl"
           />
         </Field>
       ) : null}
@@ -1142,113 +1214,117 @@ function ApiKeyForm({
         </Field>
       ) : null}
 
-      <details className="group rounded-xl border border-bgw-border bg-bgw-elevated">
-        <summary className="flex cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-3 py-2.5 text-small font-medium text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
-          <span>Advanced</span>
-          <span className="text-caption font-normal text-bgw-muted">
-            {isCustom ? "provider code" : "endpoint · provider code"}
-          </span>
-        </summary>
-        <div className="flex flex-col gap-3 border-t border-bgw-border px-3 py-3">
-          {!isCustom && !requiresBaseUrl ? (
-            <div className="flex min-w-0 flex-col gap-1">
-              <span className="text-caption font-semibold text-ink-soft">
-                Endpoint this account calls
-              </span>
-              <span className="break-all font-mono text-small text-fg">
-                {effectiveUrl ?? <span className="text-faint">endpoint not published</span>}
-              </span>
-              <span className="text-caption text-faint">
-                {draft.baseUrl.trim() !== ""
-                  ? "This account's override"
-                  : publishedDefault
-                    ? "The provider's published endpoint"
-                    : "The gateway uses its compiled route for this provider."}
-              </span>
-              {overrideOpen || draft.baseUrl.trim() !== "" ? (
-                <div className="mt-2">
-                  <Field
-                    label="Base URL override"
-                    optional
-                    hint="For a self-hosted or proxy endpoint."
-                    error={baseProblem ?? undefined}
+      {isCustom ? null : (
+        <details className="group rounded-2xl bg-surface-2">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2.5 text-small font-medium text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
+            <span>Advanced</span>
+            <span className="text-caption font-normal text-muted">endpoint · provider code</span>
+          </summary>
+          <div className="flex flex-col gap-3 px-3 pb-3">
+            {!requiresBaseUrl ? (
+              <div className="flex min-w-0 flex-col gap-1">
+                <span className="text-caption font-semibold text-ink-soft">
+                  Endpoint this account calls
+                </span>
+                <span className="break-all font-mono text-small text-fg">
+                  {effectiveUrl ?? <span className="text-faint">endpoint not published</span>}
+                </span>
+                <span className="text-caption text-faint">
+                  {draft.baseUrl.trim() !== ""
+                    ? "This account's override"
+                    : publishedDefault
+                      ? "The provider's published endpoint"
+                      : "The gateway uses its compiled route for this provider."}
+                </span>
+                {overrideOpen || draft.baseUrl.trim() !== "" ? (
+                  <div className="mt-2">
+                    <Field
+                      label="Base URL override"
+                      optional
+                      hint="For a self-hosted or proxy endpoint."
+                      error={baseProblem ?? undefined}
+                    >
+                      <Input
+                        value={draft.baseUrl}
+                        onChange={(baseUrl) => {
+                          onDraftChange({ ...draft, baseUrl });
+                          setError(null);
+                        }}
+                        placeholder="https://api.example.com/v1"
+                        ariaLabel="base url override"
+                        mono
+                        className="h-10 rounded-xl"
+                      />
+                    </Field>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setOverrideOpen(true)}
+                    className="mt-0.5 self-start text-caption text-muted underline underline-offset-2 hover:text-fg"
                   >
-                    <Input
-                      value={draft.baseUrl}
-                      onChange={(baseUrl) => {
-                        onDraftChange({ ...draft, baseUrl });
-                        setError(null);
-                      }}
-                      placeholder="https://api.example.com/v1"
-                      ariaLabel="base url override"
-                      mono
-                      className="h-10 rounded-xl"
-                    />
-                  </Field>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => setOverrideOpen(true)}
-                  className="mt-0.5 self-start text-caption text-muted underline underline-offset-2 hover:text-fg"
-                >
-                  Customise for this account
-                </button>
-              )}
-            </div>
-          ) : null}
+                    Customise for this account
+                  </button>
+                )}
+              </div>
+            ) : null}
 
-          <div
-            className={
-              !isCustom && !requiresBaseUrl
-                ? "flex flex-col gap-2 border-t border-line pt-3"
-                : "flex flex-col gap-2"
-            }
-          >
-            <Field
-              label="Provider code"
-              hint={
-                isCustom
-                  ? `Required — the segment ${providerName || "this endpoint"} uses in group/code/model`
-                  : `The ${selected?.display ?? "provider"} segment in group/code/model`
+            <div
+              className={
+                requiresBaseUrl
+                  ? "flex flex-col gap-2"
+                  : "flex flex-col gap-2 border-t border-line pt-3"
               }
             >
-              <Input
-                value={code}
-                invalid={Boolean(codeIssue) && (code.trim() !== "" || !isCustom)}
-                onChange={(next) => {
-                  setCode(next);
-                  setError(null);
-                }}
-                placeholder={isCustom ? "acme" : (selected?.code ?? "code")}
-                ariaLabel="provider code"
-                disabled={!selected}
-                mono
-                className="h-10 max-w-[180px] rounded-xl"
-              />
-            </Field>
-            <p className="text-caption text-faint">
-              lowercase a–z, 0–9, “-”, “_” or “.” · 1–16 characters · unique across providers.
-              Changing it changes every ref built from this provider.
-            </p>
-            {codeIssue && (code.trim() !== "" || !isCustom) ? (
-              <span role="alert" className="text-caption text-neg">
-                {codeIssue}
-              </span>
-            ) : null}
+              <Field
+                label="Provider code"
+                hint={`The ${selected?.display ?? "provider"} segment in model refs like main/${code.trim() || "code"}/model-name`}
+              >
+                <Input
+                  value={code}
+                  invalid={Boolean(codeIssue) && code.trim() !== ""}
+                  onChange={(next) => {
+                    onDraftChange({ ...draft, code: next, codeEdited: true });
+                    setError(null);
+                  }}
+                  placeholder={selected?.code ?? "code"}
+                  ariaLabel="provider code"
+                  disabled={!selected}
+                  mono
+                  className="h-10 max-w-[180px] rounded-xl"
+                />
+              </Field>
+              <p className="text-caption text-faint">
+                lowercase a–z, 0–9, “-”, “_” or “.” · 1–16 characters · unique across providers.
+                Changing it changes every ref built from this provider.
+              </p>
+              {codeIssue && code.trim() !== "" ? (
+                <span role="alert" className="text-caption text-neg">
+                  {codeIssue}
+                </span>
+              ) : null}
+            </div>
           </div>
-        </div>
-      </details>
+        </details>
+      )}
 
       {error ? <ErrorNote error={error} /> : null}
-      {isCustom && keptProvider ? (
-        <p className="text-caption leading-relaxed text-faint">
-          “{keptProvider.display}” was created but its account could not be saved. Saving again
-          reuses that provider, so no duplicate appears.
+      {isCustom && draft.providerStuck ? (
+        <p className="text-caption leading-relaxed text-[var(--color-neg-ink)]" role="status">
+          “{draft.providerDisplay}” was created but its account could not be saved, and it could
+          not be removed.{" "}
+          {plan === "blocked"
+            ? "Its name or address changed since, so delete it under Provider codes before adding this endpoint again."
+            : "Saving again with the same name and address reuses that provider."}
         </p>
       ) : null}
 
-      <div className="flex items-center justify-end gap-2 border-t border-bgw-border pt-4">
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-line pt-4">
+        <p className="min-w-0 text-caption text-muted" role="status">
+          {!save.isPending && missing.length > 0
+            ? `Still needed: ${missing.join(", ")}.`
+            : null}
+        </p>
         <Button type="submit" variant="primary" loading={save.isPending} disabled={!ready}>
           {isCustom ? "Add endpoint and test" : "Save and test"}
         </Button>
@@ -1269,6 +1345,7 @@ export function ProviderCodesCard({
   const [draft, setDraft] = useState("");
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [codeEdited, setCodeEdited] = useState(false);
   const [creating, setCreating] = useState(false);
   const [form, setForm] = useState({
     name: "",
@@ -1298,6 +1375,7 @@ export function ProviderCodesCard({
       }),
     onSuccess: () => {
       setCreating(false);
+      setCodeEdited(false);
       setForm({ name: "", code: "", base_url: "", dialect: "openai" });
       setError(null);
       invalidate();
@@ -1315,6 +1393,7 @@ export function ProviderCodesCard({
   });
 
   const createReady = form.name.trim() !== "" && form.base_url.trim() !== "" && !create.isPending;
+  const takenCodes = takenProviderSegments(providers, null);
   const newProviderButton = (
     <Button variant="quiet" onClick={() => setCreating((open) => !open)}>
       {creating ? "Cancel" : "New provider"}
@@ -1353,15 +1432,24 @@ export function ProviderCodesCard({
               <Field label="Name" hint="Shown in every provider list">
                 <Input
                   value={form.name}
-                  onChange={(name) => setForm((f) => ({ ...f, name }))}
+                  onChange={(name) =>
+                    setForm((f) => ({
+                      ...f,
+                      name,
+                      ...(codeEdited ? {} : { code: suggestProviderCode(name, takenCodes) }),
+                    }))
+                  }
                   placeholder="Acme Gateway"
                   ariaLabel="provider name"
                 />
               </Field>
-              <Field label="Code" hint="Optional; derived from the name">
+              <Field label="Code" hint="Optional; filled in from the name">
                 <Input
                   value={form.code}
-                  onChange={(code) => setForm((f) => ({ ...f, code }))}
+                  onChange={(code) => {
+                    setCodeEdited(true);
+                    setForm((f) => ({ ...f, code }));
+                  }}
                   placeholder="acme"
                   ariaLabel="provider code"
                   mono
@@ -1376,7 +1464,7 @@ export function ProviderCodesCard({
                   mono
                 />
               </Field>
-              <Field label="Protocol" hint="The wire shape the endpoint speaks">
+              <Field label="Protocol" hint="What the endpoint speaks">
                 <Select
                   value={form.dialect}
                   onChange={(dialect) =>

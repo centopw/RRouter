@@ -6,8 +6,21 @@ clients can call a Codex account, OpenAI clients get OpenAI-shaped streams back)
 
 First-run setup lists sign-in methods reported by the gateway and accepts provider API
 keys. Choose an existing active account to reuse it, or open **View all provider options**
-for the full catalog. When a provider runs on a different deployment, enter its full
-inference endpoint under **Advanced** in the API-key form.
+for the full catalog.
+
+The Add a provider dialog offers three ways in: sign in to a subscription, paste an API
+key, or point the gateway at your own endpoint. A provider that runs on a different
+deployment takes its full inference endpoint in the **Resource base URL** field of the
+API-key form; any other provider takes an override under **Advanced**. A custom endpoint
+is added from **Your own endpoint** (OpenAI-compatible or Anthropic Messages): its name
+fills in a provider code as it is typed — lowercase a–z, 0–9, `-`, `_` and `.`, at most 16
+characters, and free of every other provider's id and code, sign-in providers included (a
+name like `Ollama` yields `ollama-2`, since `ollama` is that provider's id) — and that code
+is the segment model refs use, for example `main/acme/model-name`. Editing the code by hand
+stops the automatic fill. A failed test offers **Remove and re-enter**, which deletes the
+account and the endpoint provider the dialog created, then returns with the name, address,
+team and code as typed — the next save sends those values. If that provider cannot be
+deleted, the dialog says so and refuses to save until its name and address are put back.
 
 | Id | Display | Auth | Native | Model list | Notes |
 | --- | --- | --- | --- | --- | --- |

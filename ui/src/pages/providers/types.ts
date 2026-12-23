@@ -283,8 +283,47 @@ export function codeProblemFor(
   if (!/^[a-z0-9._-]+$/.test(text)) return "lowercase a–z, 0–9, “-”, “_” or “.” only";
   if (text.startsWith(".")) return "cannot start with “.”";
   if (text === "rrouter") return "“rrouter” is reserved";
-  const taken = providers.find((p) => p.id !== selfId && p.code === text);
-  return taken ? `already the code of ${taken.display}` : null;
+  const taken = providers.find((p) => p.id !== selfId && (p.id === text || p.code === text));
+  if (!taken) return null;
+  return taken.id === text ? `already the id of ${taken.display}` : `already the code of ${taken.display}`;
+}
+
+export function takenProviderSegments(
+  providers: readonly ModelProvider[],
+  selfId: string | null,
+): string[] {
+  return providers
+    .filter((provider) => provider.id !== selfId)
+    .flatMap((provider) => [provider.id, provider.code]);
+}
+
+const CODE_MAX = 16;
+const CODE_FALLBACK = "endpoint";
+
+function codeSlug(name: string): string {
+  return name
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9._-]+/g, "-")
+    .replace(/^[^a-z0-9]+/, "")
+    .replace(/[-._]{2,}/g, "-")
+    .slice(0, CODE_MAX)
+    .replace(/[-._]+$/, "");
+}
+
+export function suggestProviderCode(name: string, taken: readonly string[]): string {
+  if (name.trim() === "") return "";
+  const base = codeSlug(name) || CODE_FALLBACK;
+  const used = new Set(taken.map((code) => code.trim().toLowerCase()));
+  if (base !== "rrouter" && !used.has(base)) return base;
+  for (let n = 2; n < 100; n += 1) {
+    const suffix = `-${n}`;
+    const head = base.slice(0, CODE_MAX - suffix.length).replace(/[-._]+$/, "") || CODE_FALLBACK;
+    const candidate = `${head}${suffix}`;
+    if (candidate !== "rrouter" && !used.has(candidate)) return candidate;
+  }
+  return base;
 }
 
 export const CURRENCY_PRESETS: ReadonlyArray<{ code: string; units: number }> = [
@@ -398,22 +437,26 @@ export function countProblem(value: string): string | null {
   return /^\d+$/.test(text) && Number.isSafeInteger(Number(text)) ? null : "whole number only";
 }
 
+const META_DIALECTS: Record<string, string> = {
+  openai_chat: "Chat completions",
+  openai_responses: "Responses API",
+  anthropic_messages: "Messages API",
+  openai_embeddings: "Embeddings",
+  google_code_assist: "Code Assist",
+  qoder_agent: "Qoder agent",
+};
+
 export function providerMeta(provider: ModelProvider): string {
   const parts: string[] = [];
-  const dialect =
-    provider.compaction === "openai_responses"
-      ? "Responses"
-      : provider.compaction === "anthropic_messages"
-        ? "Messages"
-        : provider.dialect
-          ? (DIALECT_LABELS[provider.dialect] ?? provider.dialect)
-          : "API key";
-  parts.push(dialect);
-  if (provider.kind === "local") parts.push("local");
-  if (provider.compaction === "openai_responses") parts.push("server compact");
-  else if (provider.compaction === "anthropic_messages") parts.push("compaction beta");
-  if (provider.requires_base_url_override) parts.push("custom URL required");
-  if (!provider.listed) parts.push("manual models");
+  if (provider.compaction === "openai_responses") parts.push("Responses API");
+  else if (provider.compaction === "anthropic_messages") parts.push("Messages API");
+  else if (provider.dialect) {
+    parts.push(META_DIALECTS[provider.dialect] ?? DIALECT_LABELS[provider.dialect] ?? provider.dialect);
+  } else parts.push("API key only");
+  if (provider.requires_base_url_override) parts.push("needs your URL");
+  else if (provider.kind === "local") parts.push("runs on this machine");
+  else if (provider.compaction) parts.push("trims long chats");
+  else if (!provider.listed) parts.push("models by hand");
   return parts.join(" · ");
 }
 

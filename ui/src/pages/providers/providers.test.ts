@@ -25,12 +25,16 @@ import {
   usdRateToUnits,
   providerOptions,
   providerSentence,
+  suggestProviderCode,
   subscriptionUnavailableText,
+  takenProviderSegments,
 } from "./types.ts";
 import {
   customProviderBody,
   customProviderConnectionBody,
+  customProviderPlan,
   probeTargetsFor,
+  type HeldProvider,
 } from "./add-provider-flow.tsx";
 
 function makeConnection(overrides: Partial<Connection> = {}): Connection {
@@ -469,6 +473,100 @@ test("provider codes reject syntax, reserved words and another provider's code",
   assert.equal(codeProblemFor("fl", providers, "openai"), "already the code of Freellm");
   assert.equal(codeProblemFor("fl", providers, "freellm"), null);
   assert.equal(codeProblemFor("oai2", providers, "openai"), null);
+});
+
+test("a code that matches another provider's id or a sign-in provider's code is refused", () => {
+  const ollamaSpec: ModelProvider = {
+    id: "ollama",
+    display: "Ollama",
+    code: "oll",
+    kind: "local",
+    has_connection: true,
+    scope: "global",
+    listed: true,
+    requires_base_url_override: false,
+    base_url_example: null,
+  };
+  const claudeSpec: ModelProvider = {
+    id: "claude",
+    display: "Claude",
+    code: "claude-code",
+    kind: "oauth",
+    has_connection: true,
+    scope: "global",
+    listed: true,
+    requires_base_url_override: false,
+    base_url_example: null,
+  };
+  const providers = [ollamaSpec, claudeSpec, openaiSpec];
+  assert.equal(codeProblemFor("ollama", providers, null), "already the id of Ollama");
+  assert.equal(codeProblemFor("ollama", providers, "ollama"), null);
+  assert.equal(codeProblemFor("claude-code", providers, null), "already the code of Claude");
+  assert.equal(codeProblemFor("claude", providers, null), "already the id of Claude");
+
+  const taken = takenProviderSegments(providers, null);
+  assert.deepEqual(taken.sort(), ["claude", "claude-code", "oai", "oll", "ollama", "openai"]);
+  assert.equal(suggestProviderCode("Ollama", taken), "ollama-2");
+  assert.equal(suggestProviderCode("OpenAI", taken), "openai-2");
+  assert.equal(suggestProviderCode("Claude", taken), "claude-2");
+  assert.deepEqual(takenProviderSegments(providers, "ollama"), [
+    "claude",
+    "claude-code",
+    "openai",
+    "oai",
+  ]);
+});
+
+test("a custom endpoint reuses the provider it created only while its name and address hold", () => {
+  const held: HeldProvider = {
+    providerId: "mock-p1",
+    providerCode: "mymock",
+    providerDisplay: "Fake Mock",
+    providerBaseUrl: "https://api.example.com/v1",
+  };
+  assert.equal(
+    customProviderPlan({ ...held, providerId: "" }, { name: "Fake Mock", baseUrl: "https://api.example.com/v1" }),
+    "create",
+  );
+  assert.equal(
+    customProviderPlan(held, { name: "  Fake Mock ", baseUrl: " https://api.example.com/v1  " }),
+    "reuse",
+  );
+  assert.equal(
+    customProviderPlan(held, { name: "Fake Renamed", baseUrl: "https://api.example.com/v1" }),
+    "blocked",
+  );
+  assert.equal(
+    customProviderPlan(held, { name: "Fake Mock", baseUrl: "https://api.example.com:10/v1" }),
+    "blocked",
+  );
+});
+
+test("suggestProviderCode derives a valid, unique code from the provider name", () => {
+  assert.equal(suggestProviderCode("", []), "");
+  assert.equal(suggestProviderCode("   ", []), "");
+  assert.equal(suggestProviderCode("Acme Gateway", []), "acme-gateway");
+  assert.equal(suggestProviderCode("  Acme   Gateway  ", []), "acme-gateway");
+  assert.equal(suggestProviderCode("München AI", []), "munchen-ai");
+  assert.equal(suggestProviderCode(".hidden", []), "hidden");
+  assert.equal(suggestProviderCode("Acme Gateway", ["acme-gateway"]), "acme-gateway-2");
+  assert.equal(
+    suggestProviderCode("Acme Gateway", ["acme-gateway", "acme-gateway-2"]),
+    "acme-gateway-3",
+  );
+  assert.equal(suggestProviderCode("模型网关", []), "endpoint");
+  assert.equal(suggestProviderCode("模型网关", ["endpoint"]), "endpoint-2");
+  assert.equal(suggestProviderCode("rrouter", []), "rrouter-2");
+  assert.equal(suggestProviderCode("x".repeat(40), []), "x".repeat(16));
+
+  const long = suggestProviderCode("Acme Gateway International", []);
+  assert.equal(long, "acme-gateway-int");
+  assert.equal(long.length <= 16, true);
+  assert.equal(suggestProviderCode("Acme Gateway International", [long]), "acme-gateway-i-2");
+
+  const providers: ModelProvider[] = [{ ...openaiSpec, code: "acme-gateway" }];
+  const derived = suggestProviderCode("Acme Gateway", providers.map((provider) => provider.code));
+  assert.equal(codeProblemFor(derived, providers, null), null);
 });
 
 test("a card offers only the add flows this build supports, and key replacement trims", () => {
