@@ -19,7 +19,7 @@ use super::layer::{Raw, Source};
 use super::parse::{
     access_log_setting, bool_var, budget_diversion_model_setting, budget_diversion_percent_setting,
     canary_setting, clamp_attempts, clamp_cache_entries, clamp_cache_ttl, clamped_var,
-    headroom_hysteresis_setting, secs_var, secs_var_allow_zero, session_header_setting,
+    headroom_hysteresis_setting, parse_port, secs_var, secs_var_allow_zero, session_header_setting,
     strategy_setting, threshold_setting, usize_var, var,
 };
 
@@ -533,16 +533,23 @@ impl Config {
 
         let port = match source.raw("port", "RROUTER_PORT") {
             None => DEFAULT_PORT,
-            Some(raw) => raw
-                .number(&mut problems, "is not a port number")
-                .unwrap_or(0),
+            Some(raw) => match parse_port(raw.text()) {
+                Ok(port) => port,
+                Err(problem) => {
+                    problems.push(format!("{} {problem}", raw.describe()));
+                    DEFAULT_PORT
+                }
+            },
         };
         let host = match source.raw("host", "RROUTER_HOST") {
             None => DEFAULT_HOST
                 .parse()
                 .unwrap_or(std::net::Ipv4Addr::LOCALHOST.into()),
             Some(raw) => raw
-                .number(&mut problems, "is not an IP address")
+                .number(
+                    &mut problems,
+                    "is not an IP address; use one this machine owns, such as 127.0.0.1 or ::1",
+                )
                 .unwrap_or_else(|| std::net::Ipv4Addr::LOCALHOST.into()),
         };
         let data_dir = source

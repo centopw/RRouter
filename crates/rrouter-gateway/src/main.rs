@@ -17,34 +17,106 @@ use tracing_subscriber::Layer as _;
 
 const BANNER: &str = "rrouter";
 
+const FLAGS: &[&str] = &[
+    "--check-config",
+    "--healthcheck",
+    "--help",
+    "--print-config",
+    "--ready",
+    "--version",
+    "-h",
+    "-V",
+];
+
+const ADMIN_USAGE: &str = "usage: rrouter admin <command>
+  show-setup-code                     print the first-run setup code
+  reset-password <email>              set a new random password for that account
+  backup <file>                       write a consistent backup, then exit
+  free-mode import <file>             validate and apply a free-mode document
+  free-mode show                      print what free mode imported
+  migrate-to-postgres --sqlite <path> --postgres <url> [--master-key <key>]
+                                      copy a SQLite database into Postgres";
+
+fn usage_error(message: &str) -> ExitCode {
+    eprintln!("rrouter: {message}");
+    eprintln!("{ADMIN_USAGE}");
+    ExitCode::from(2)
+}
+
+fn help_text() -> String {
+    format!(
+        "rrouter {version} — one endpoint for every model
+
+usage:  rrouter                        start the server (no arguments)
+        rrouter --check-config         validate the environment and config file
+        rrouter --print-config         print the effective configuration
+        rrouter --healthcheck          probe the running server's /health
+        rrouter --ready                probe the running server's /ready
+        rrouter admin <command> ...    local administration, see below
+
+Started with no arguments, rrouter serves on http://127.0.0.1:20128 and keeps its
+SQLite database, key material and dashboard state in ./data. Every setting is an
+environment variable; a JSON file named by RROUTER_CONFIG is merged underneath
+them. An unknown argument exits 2.
+
+flags:
+  -h, --help          print this help and exit
+  -V, --version       print the version and exit
+      --check-config  validate the environment and config file, exit 0 or 1
+      --print-config  print the effective configuration without secrets
+      --healthcheck   GET /health and exit 0 when it answers 200
+      --ready         GET /ready (reads the store) and exit 0 when it answers 200
+
+admin commands:
+  admin show-setup-code                    print the first-run setup code
+  admin reset-password <email>             set a new random password
+  admin backup <file>                      write a consistent backup
+  admin free-mode import <file>            apply a free-mode document
+  admin free-mode show                     print what free mode imported
+  admin migrate-to-postgres --sqlite <path> --postgres <url> [--master-key <key>]
+
+environment:
+  RROUTER_HOST      address to bind (default 127.0.0.1)
+  RROUTER_PORT      port to bind (default 20128; 0 picks a free port)
+  RROUTER_DATA_DIR  data directory (default ./data)
+  RROUTER_CONFIG    JSON config file merged under the environment
+
+docs: docs/CONFIG.md lists every setting; docs/DEPLOY.md covers Docker, Helm and
+systemd. `rrouter admin <command>` without the right arguments prints the
+command list above.
+",
+        version = env!("CARGO_PKG_VERSION")
+    )
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().map(String::as_str) == Some("admin") {
+        return admin(&args[1..]);
+    }
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
+    {
+        println!("{}", help_text());
+        return ExitCode::SUCCESS;
+    }
     if args.iter().any(|a| a == "--version" || a == "-V") {
         println!("rrouter {}", env!("CARGO_PKG_VERSION"));
         return ExitCode::SUCCESS;
     }
-    if args.iter().any(|a| a == "--help" || a == "-h") {
-        println!(
-            "usage: rrouter [--version] [--print-config] [--check-config] \
-             [--healthcheck|--ready]\n\n\
-             Every option is an environment variable, plus the optional JSON file named\n\
-             by RROUTER_CONFIG. `--check-config` validates that merge and exits 0/1;\n\
-             `--print-config` prints the effective, secrets-free configuration.\n\n\
-             usage: rrouter admin show-setup-code | reset-password <email> | backup <file> |\n\
-             free-mode <import <file>|show> | migrate-to-postgres --sqlite <file> --postgres <url>\n\
-             `admin free-mode import` validates a free-mode document and applies it to a\n\
-             stopped instance; `admin free-mode show` prints what is imported."
+    if let Some(unknown) = args.iter().find(|a| !FLAGS.contains(&a.as_str())) {
+        eprintln!("rrouter: unknown argument {unknown:?}");
+        eprintln!(
+            "rrouter: run `rrouter --help` for the flags, or `rrouter` with no arguments to start the server"
         );
-        return ExitCode::SUCCESS;
+        return ExitCode::from(2);
     }
     if args.iter().any(|a| a == "--healthcheck") {
         return healthcheck();
     }
     if args.iter().any(|a| a == "--ready") {
         return readycheck();
-    }
-    if args.first().map(String::as_str) == Some("admin") {
-        return admin(&args[1..]);
     }
 
     let loaded = match Config::load_env() {
@@ -89,7 +161,16 @@ fn check_config(loaded: &Loaded) -> ExitCode {
         None => println!("config file: none (RROUTER_CONFIG is unset)"),
     }
     println!("config ok: {env} from the environment, {file} from the file, {defaults} default");
+    for name in rrouter_gateway::config::unknown_env_vars() {
+        eprintln!("rrouter: warning: {}", unknown_env_message(&name));
+    }
     ExitCode::SUCCESS
+}
+
+fn unknown_env_message(name: &str) -> String {
+    format!(
+        "{name} is not a setting rrouter knows; check the spelling against `rrouter --help` and docs/CONFIG.md"
+    )
 }
 
 fn healthcheck() -> ExitCode {
@@ -101,29 +182,119 @@ fn readycheck() -> ExitCode {
 }
 
 fn probe_env(path: &str) -> ExitCode {
-    let host = std::env::var("RROUTER_HOST").unwrap_or_else(|_| "127.0.0.1".into());
+    let host = std::env::var("RROUTER_HOST")
+        .ok()
+        .filter(|host| !host.trim().is_empty())
+        .unwrap_or_else(|| rrouter_gateway::config::DEFAULT_HOST.to_string());
     let host = if host == "0.0.0.0" || host == "::" {
         "127.0.0.1".to_string()
     } else {
         host
     };
-    let port = std::env::var("RROUTER_PORT")
-        .ok()
-        .and_then(|p| p.parse::<u16>().ok())
-        .unwrap_or(20128);
+    let port = match std::env::var("RROUTER_PORT") {
+        Ok(raw) => match rrouter_gateway::config::parse_port(&raw) {
+            Ok(port) => port,
+            Err(problem) => {
+                eprintln!("rrouter: invalid configuration: RROUTER_PORT={raw:?} {problem}");
+                return ExitCode::FAILURE;
+            }
+        },
+        Err(_) => rrouter_gateway::config::DEFAULT_PORT,
+    };
+    if port == 0 {
+        eprintln!(
+            "rrouter: invalid configuration: RROUTER_PORT=0 asks the server to pick a free \
+             port, so a probe cannot guess it; set RROUTER_PORT to the port the server bound"
+        );
+        return ExitCode::FAILURE;
+    }
+    let target = if host.contains(':') {
+        format!("http://[{host}]:{port}{path}")
+    } else {
+        format!("http://{host}:{port}{path}")
+    };
     match probe_health(&host, port, path) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("rrouter: probe {path}: {e}");
+            eprintln!("rrouter: probe failed: {target}: {e}");
+            eprintln!(
+                "rrouter: start rrouter with `rrouter` or point the probe at a running \
+                 instance with RROUTER_HOST and RROUTER_PORT"
+            );
             ExitCode::FAILURE
         }
     }
 }
 
+enum AdminCommand<'a> {
+    ShowSetupCode,
+    ResetPassword(&'a str),
+    Backup(&'a str),
+    FreeModeImport(&'a str),
+    FreeModeShow,
+}
+
+fn parse_admin(args: &[String]) -> Result<AdminCommand<'_>, String> {
+    match args {
+        [] => Err("admin needs a subcommand".to_string()),
+        [command, rest @ ..] if command == "show-setup-code" => match rest {
+            [] => Ok(AdminCommand::ShowSetupCode),
+            _ => Err("admin show-setup-code takes no arguments".to_string()),
+        },
+        [command, rest @ ..] if command == "reset-password" => match rest {
+            [email] => Ok(AdminCommand::ResetPassword(email)),
+            [] => Err(
+                "admin reset-password needs an email address: `rrouter admin reset-password <email>`"
+                    .to_string(),
+            ),
+            _ => Err("admin reset-password takes exactly one email address".to_string()),
+        },
+        [command, rest @ ..] if command == "backup" => match rest {
+            [file] => Ok(AdminCommand::Backup(file)),
+            [] => Err(
+                "admin backup needs a file path: `rrouter admin backup <file>`".to_string(),
+            ),
+            _ => Err("admin backup takes exactly one file path".to_string()),
+        },
+        [command, rest @ ..] if command == "free-mode" => match rest {
+            [action, file] if action == "import" => Ok(AdminCommand::FreeModeImport(file)),
+            [action] if action == "show" => Ok(AdminCommand::FreeModeShow),
+            [action] if action == "import" => Err(
+                "admin free-mode import needs a file path: `rrouter admin free-mode import <file>`"
+                    .to_string(),
+            ),
+            [] => Err("admin free-mode needs `import <file>` or `show`".to_string()),
+            [action, ..] if action == "show" => {
+                Err("admin free-mode show takes no arguments".to_string())
+            }
+            [action, ..] if action == "import" => {
+                Err("admin free-mode import takes exactly one file path".to_string())
+            }
+            [action, ..] => Err(format!(
+                "unknown admin free-mode subcommand {action:?}; use `import <file>` or `show`"
+            )),
+        },
+        [command, ..] => Err(format!(
+            "unknown admin subcommand {command:?}; run `rrouter admin --help` for the list"
+        )),
+    }
+}
+
 fn admin(args: &[String]) -> ExitCode {
+    if args
+        .iter()
+        .any(|a| matches!(a.as_str(), "--help" | "-h" | "help"))
+    {
+        println!("{ADMIN_USAGE}");
+        return ExitCode::SUCCESS;
+    }
     if args.first().map(String::as_str) == Some("migrate-to-postgres") {
         return admin_migrate_to_postgres(&args[1..]);
     }
+    let command = match parse_admin(args) {
+        Ok(command) => command,
+        Err(message) => return usage_error(&message),
+    };
     let loaded = match Config::load_env() {
         Ok(loaded) => loaded,
         Err(problem) => {
@@ -146,12 +317,15 @@ fn admin(args: &[String]) -> ExitCode {
     let store = match open_store(&config, &ha) {
         Ok(store) => store,
         Err(e) => {
-            eprintln!("rrouter: open store: {e}");
+            eprintln!(
+                "rrouter: {}",
+                store_open_error(&config, ha.store_backend, &e)
+            );
             return ExitCode::FAILURE;
         }
     };
-    match args {
-        [command] if command == "show-setup-code" => {
+    match command {
+        AdminCommand::ShowSetupCode => {
             let users_exist = runtime.block_on(store.users_exist()).unwrap_or(true);
             if users_exist {
                 eprintln!("rrouter: this instance already has a user; the setup code is gone");
@@ -166,7 +340,7 @@ fn admin(args: &[String]) -> ExitCode {
                 None => ExitCode::FAILURE,
             }
         }
-        [command, path] if command == "backup" => {
+        AdminCommand::Backup(path) => {
             let path = std::path::PathBuf::from(path);
             match runtime.block_on(store.backup_to(&path)) {
                 Ok(()) => {
@@ -179,11 +353,14 @@ fn admin(args: &[String]) -> ExitCode {
                 }
             }
         }
-        [command, email] if command == "reset-password" => {
+        AdminCommand::ResetPassword(email) => {
             let user = match runtime.block_on(store.user_by_email(email)) {
                 Ok(Some(user)) => user,
                 Ok(None) => {
-                    eprintln!("rrouter: no user with email {email}");
+                    eprintln!(
+                        "rrouter: no user with email {email}; check the address, or list \
+                         the accounts in the dashboard under Access > Users"
+                    );
                     return ExitCode::FAILURE;
                 }
                 Err(e) => {
@@ -207,18 +384,27 @@ fn admin(args: &[String]) -> ExitCode {
             println!("Every session for that account was signed out.");
             ExitCode::SUCCESS
         }
-        [command, sub, path] if command == "free-mode" && sub == "import" => {
-            free_mode_import(&runtime, &store, path)
-        }
-        [command, sub] if command == "free-mode" && sub == "show" => {
-            free_mode_show(&runtime, &store)
-        }
-        _ => {
-            eprintln!(
-                "usage: rrouter admin show-setup-code | admin reset-password <email> | admin backup <file> | admin free-mode <import <file>|show> | admin migrate-to-postgres --sqlite <file> --postgres <url>"
-            );
-            ExitCode::FAILURE
-        }
+        AdminCommand::FreeModeImport(path) => free_mode_import(&runtime, &store, path),
+        AdminCommand::FreeModeShow => free_mode_show(&runtime, &store),
+    }
+}
+
+fn store_open_error(
+    config: &Config,
+    backend: rrouter_store::StoreBackendKind,
+    problem: &str,
+) -> String {
+    match backend {
+        rrouter_store::StoreBackendKind::Postgres => format!(
+            "cannot reach Postgres: {problem}; check RROUTER_DATABASE_URL (not printed here \
+             because it holds the password) and that the database accepts connections"
+        ),
+        rrouter_store::StoreBackendKind::Sqlite => format!(
+            "cannot open the database {}: {problem}; check that RROUTER_DATA_DIR ({}) exists \
+             and is writable by the user running rrouter",
+            config.db_path().display(),
+            config.data_dir.display()
+        ),
     }
 }
 
@@ -229,7 +415,9 @@ fn open_store(config: &Config, ha: &rrouter_gateway::config::HaConfig) -> Result
         }
         rrouter_store::StoreBackendKind::Postgres => {
             let url = ha.database_url.as_deref().ok_or_else(|| {
-                "RROUTER_DATABASE_URL is required for postgres backend".to_string()
+                "RROUTER_STORE_BACKEND=postgres needs RROUTER_DATABASE_URL; set it to a \
+                 postgres:// URL, or leave RROUTER_STORE_BACKEND unset for the default sqlite"
+                    .to_string()
             })?;
             Store::open_postgres(url, config.master_key.clone(), ha.db_max_connections)
                 .map_err(|e| e.to_string())
@@ -263,21 +451,27 @@ fn admin_migrate_to_postgres(args: &[String]) -> ExitCode {
                 eprintln!(
                     "usage: rrouter admin migrate-to-postgres --sqlite <path> --postgres <url> [--master-key <key>]"
                 );
-                return ExitCode::FAILURE;
+                return ExitCode::from(2);
             }
         }
     }
     let Some(sqlite_path) = sqlite_path else {
-        eprintln!("rrouter: --sqlite <path> is required");
-        return ExitCode::FAILURE;
+        eprintln!(
+            "rrouter: --sqlite <path> is required: \
+             `rrouter admin migrate-to-postgres --sqlite <path> --postgres <url>`"
+        );
+        return ExitCode::from(2);
     };
     let Some(postgres_url) = postgres_url.or_else(|| {
         std::env::var("RROUTER_DATABASE_URL")
             .ok()
             .filter(|v| !v.trim().is_empty())
     }) else {
-        eprintln!("rrouter: --postgres <url> (or RROUTER_DATABASE_URL) is required");
-        return ExitCode::FAILURE;
+        eprintln!(
+            "rrouter: --postgres <url> (or RROUTER_DATABASE_URL) is required: \
+             `rrouter admin migrate-to-postgres --sqlite <path> --postgres <url>`"
+        );
+        return ExitCode::from(2);
     };
     match rrouter_store::migrate_sqlite_to_postgres(
         std::path::Path::new(&sqlite_path),
@@ -304,7 +498,10 @@ fn free_mode_import(runtime: &tokio::runtime::Runtime, store: &Store, path: &str
     let text = match std::fs::read_to_string(path) {
         Ok(text) => text,
         Err(e) => {
-            eprintln!("rrouter: read {path}: {e}");
+            eprintln!(
+                "rrouter: cannot read the free-mode document {path}: {e}; \
+                 `admin free-mode import` takes the path of a free-mode JSON file"
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -327,10 +524,14 @@ fn free_mode_import(runtime: &tokio::runtime::Runtime, store: &Store, path: &str
     let document = match rrouter_gateway::free_mode::validate(&value, &catalog) {
         Ok(document) => document,
         Err(problem) => {
-            eprintln!("rrouter: {}", problem.message);
+            eprintln!("rrouter: {}: {}", path, problem.message);
             for detail in &problem.details {
                 eprintln!("  - {detail}");
             }
+            eprintln!(
+                "rrouter: fix the problems above and re-run; the document format is in \
+                 docs/FREE_MODE.md"
+            );
             return ExitCode::FAILURE;
         }
     };
@@ -663,9 +864,18 @@ async fn serve(
     log: LogReload,
     writer: NonBlockingWriter,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(&config.data_dir)
-        .map_err(|e| format!("create data dir {}: {e}", config.data_dir.display()))?;
-    let store = open_store(&config, &ha).map_err(|e| format!("open store: {e}"))?;
+    for name in rrouter_gateway::config::unknown_env_vars() {
+        tracing::warn!(variable = %name, "{}", unknown_env_message(&name));
+    }
+    std::fs::create_dir_all(&config.data_dir).map_err(|e| {
+        format!(
+            "cannot create the data directory {}: {e}; rrouter keeps its database and key \
+             material there, so set RROUTER_DATA_DIR to a directory the rrouter user can write",
+            config.data_dir.display()
+        )
+    })?;
+    let store =
+        open_store(&config, &ha).map_err(|e| store_open_error(&config, ha.store_backend, &e))?;
     let redis = match ha.redis_url.as_deref() {
         Some(url) => Some(
             rrouter_gateway::redis_coord::RedisCoord::connect(
@@ -773,9 +983,24 @@ async fn serve(
         );
     }
 
-    let listener = tokio::net::TcpListener::bind(config.socket_addr())
-        .await
-        .map_err(|e| format!("bind {}: {e}", config.socket_addr()))?;
+    let address = config.socket_addr();
+    let listener = tokio::net::TcpListener::bind(address).await.map_err(|e| {
+        let next = match e.kind() {
+            std::io::ErrorKind::AddrInUse => {
+                "another process is listening there; stop the other rrouter, or set \
+                 RROUTER_PORT to a free port"
+            }
+            std::io::ErrorKind::PermissionDenied => {
+                "binding that address needs a privileged user; run as root or pick a port \
+                 above 1023 with RROUTER_PORT"
+            }
+            _ => {
+                "check that RROUTER_HOST is an address of this machine and that the port \
+                 is free"
+            }
+        };
+        format!("cannot listen on {address}: {e}; {next}")
+    })?;
     tracing::info!(
         "{BANNER} {} listening on http://{}{}",
         env!("CARGO_PKG_VERSION"),

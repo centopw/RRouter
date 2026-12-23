@@ -1,7 +1,7 @@
 use super::config_file::FileLayer;
 use super::defaults::{
-    DEFAULT_SEMANTIC_THRESHOLD, DEFAULT_SESSION_HEADER, MAX_ATTEMPTS_CEILING, MAX_CACHE_ENTRIES,
-    MAX_CACHE_TTL_SECS,
+    DEFAULT_PORT, DEFAULT_SEMANTIC_THRESHOLD, DEFAULT_SESSION_HEADER, MAX_ATTEMPTS_CEILING,
+    MAX_CACHE_ENTRIES, MAX_CACHE_TTL_SECS,
 };
 use super::layer::Raw;
 use rrouter_router::CanaryRule;
@@ -9,6 +9,15 @@ use rrouter_router::Strategy;
 
 pub(super) fn var(name: &str) -> Option<String> {
     std::env::var(name).ok().map(|v| v.trim().to_string())
+}
+
+pub fn parse_port(raw: &str) -> Result<u16, String> {
+    raw.trim().parse::<u16>().map_err(|_| {
+        format!(
+            "is not a port number; use a whole number from 0 to 65535 \
+             (default {DEFAULT_PORT}, 0 picks a free port)"
+        )
+    })
 }
 
 pub(super) fn bool_var(raw: Option<Raw>, default: bool, problems: &mut Vec<String>) -> bool {
