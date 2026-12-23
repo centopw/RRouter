@@ -2,7 +2,9 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
-## 0.51.0 — 2026-12-23
+## 0.51.1 — 2026-12-23
+
+0.51.0 was tagged but never published, because a lint check failed on Linux. This release contains all of it.
 
 ### Breaking Changes
 
@@ -35,6 +37,8 @@ All notable changes. Dates are local; versions follow semver once tagged.
 
 - fix(ui): wrap long paths and ids in warnings on phones ([`58fb3cd`](https://github.com/centopw/RRouter/commit/58fb3cd06da82d52712c8fbfe14eb8868937d52f))
 - fix(api): give the next step for config, setup code, search, rerank and unknown path errors ([`5baf0c3`](https://github.com/centopw/RRouter/commit/5baf0c3ec3bc8a6ad26d9b87570a0a8daac08b06))
+- fix(api): say why a manual cleanup was refused and what to do ([`d8dbfa7`](https://github.com/centopw/RRouter/commit/d8dbfa7be28a198a567630fefd75972d0b981503))
+- fix(ops): compile the macOS resource parsers only where they are used ([`c212c31`](https://github.com/centopw/RRouter/commit/c212c314f9d1e7765bb1b505958f0616afdf76be))
 
 ### Build & CI
 
@@ -43,6 +47,10 @@ All notable changes. Dates are local; versions follow semver once tagged.
 ### Other Changes
 
 - test(gateway): run the guardrail tests in their own binary ([`a8e5c90`](https://github.com/centopw/RRouter/commit/a8e5c90d22684535a43390dc2a99c5e2d650a183))
+
+## 0.51.0 — 2026-12-23
+
+Not published. Its changes are in 0.51.1.
 
 ## 0.50.0 — 2026-12-23
 
