@@ -185,6 +185,7 @@ pub fn proc_self_cgroup(text: &str) -> Vec<(String, String)> {
     out
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub fn ps_cpu_cores(text: &str) -> Option<f64> {
     text.split_whitespace()
         .next()?
@@ -193,6 +194,7 @@ pub fn ps_cpu_cores(text: &str) -> Option<f64> {
         .map(|percent| percent / 100.0)
 }
 
+#[cfg(any(test, target_os = "macos"))]
 pub fn ps_rss_bytes(text: &str) -> Option<u64> {
     text.split_whitespace()
         .last()?
