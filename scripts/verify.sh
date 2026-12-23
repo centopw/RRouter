@@ -67,34 +67,34 @@ if [ "$CLEAN" -eq 1 ] && [ "$QUICK" -eq 1 ]; then
   fail "--clean cannot be combined with --quick (the binary is removed)"
 fi
 if [ "$CLEAN" -eq 1 ]; then
-  step "0/10 clean build output"
+  step "0/11 clean build output"
   run "cargo clean" cargo clean
   pass "target/ removed"
 fi
 
-step "1/10 formatting"
+step "1/11 formatting"
 run "rustfmt check" cargo fmt --all --check
 pass "cargo fmt --all --check"
 
-step "2/10 lints (workspace, all targets, all features)"
+step "2/11 lints (workspace, all targets, all features)"
 run "clippy" cargo clippy --workspace --all-targets --all-features -- -D warnings
 pass "clippy -D warnings"
 
-step "3/10 no comments"
+step "3/11 no comments"
 run "no comments in Rust or dashboard TypeScript" python3 scripts/no-comments.py --check
 pass "no comments in Rust sources or dashboard TypeScript"
 
-step "4/10 test suite"
+step "4/11 test suite"
 run "cargo test" cargo test --workspace --locked
 run "edge relay tests" node --test edge/relay.test.mjs
 run "release tooling tests" ./scripts/test-release-tools.sh
 pass "workspace, edge relay and release tooling tests"
 
 if [ "$NO_UI" -eq 1 ]; then
-  step "5/10 dashboard (skipped: --no-ui)"
+  step "5/11 dashboard (skipped: --no-ui)"
   printf '  \033[33mSKIP\033[0m using the committed ui/dist\n'
 else
-  step "5/10 dashboard (unit tests + production assets)"
+  step "5/11 dashboard (unit tests + production assets)"
   need npm
   if [ ! -d ui/node_modules ]; then
     run "npm ci" npm --prefix ui ci --no-audit --no-fund
@@ -105,29 +105,30 @@ else
 fi
 
 if [ "$QUICK" -eq 1 ]; then
-  step "6/10 release build (skipped: --quick)"
+  step "6/11 release build (skipped: --quick)"
   if [ ! -x "$BIN" ]; then
     fail "--quick needs an existing $BIN"
   fi
 else
-  step "6/10 release build"
+  step "6/11 release build"
   run "release build" cargo build --release --locked
   pass "binary $(du -h "$BIN" | cut -f1)"
 fi
 
-step "7/10 config hardening (the binary must refuse)"
+step "7/11 config hardening (the binary must refuse)"
 run "config hardening" ./scripts/config_hardening_smoke.sh "$BIN"
 pass "wildcard CORS, unguarded remote bind and tokenless remote admin refused"
 
-step "8/10 surface map"
+step "8/11 surface map"
 run "surface map" ./scripts/test-surface-map.sh
 pass "dashboard routes, handlers and coverage map"
 
 if [ "$QUICK" -eq 1 ]; then
-  step "9/10 live smokes (skipped: --quick)"
-  step "10/10 backup/restore drill (skipped: --quick)"
+  step "9/11 live smokes (skipped: --quick)"
+  step "10/11 backup/restore drill (skipped: --quick)"
+  step "11/11 rollback drill (skipped: --quick)"
 else
-  step "9/10 live end-to-end (mock upstream + real binary)"
+  step "9/11 live end-to-end (mock upstream + real binary)"
   run "e2e smoke" python3 scripts/e2e_smoke.py
   run "oauth smoke" python3 scripts/oauth_smoke.py
   # Free mode is its own contract: import, discovery, and the reserved refs, asserted
@@ -139,9 +140,22 @@ else
   fi
   pass "live gateway workflows"
 
-  step "10/10 backup/restore drill"
+  step "10/11 backup/restore drill"
   run "restore drill" python3 scripts/backup_restore_smoke.py
   pass "snapshot restores credentials and settings"
+
+  # Going back a version is the other half of a backup: the previous published release
+  # must start on the database this build upgraded, or the release has to say it breaks
+  # that. Fetches the release once (target/rollback/), then runs in seconds; --postgres
+  # runs the same drill in a throwaway container, which is the case when the Postgres
+  # tests are on.
+  step "11/11 rollback drill (previous release on an upgraded database)"
+  if [ -n "${RROUTER_TEST_POSTGRES_URL:-}" ]; then
+    run "rollback drill, sqlite and postgres" python3 scripts/rollback_smoke.py --postgres
+  else
+    run "rollback drill" python3 scripts/rollback_smoke.py
+  fi
+  pass "the previous release runs on a database this build upgraded"
 fi
 
 printf '\n\033[1m== done\033[0m\n'
