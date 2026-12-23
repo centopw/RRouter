@@ -91,16 +91,15 @@ resources:
   limits:
     memory: 1Gi
 
-# The admin API is gated by loopback. In a pod, an Ingress arrives from the pod network,
-# so remote admin stays off unless explicitly enabled — and enabling it without a token is
-# refused at startup, because the token (not the peer address) authenticates the caller.
-# Set `admin.existingSecret` or `admin.value` together with allowRemoteAdmin; never expose
-# the Service unauthenticated.
+# The pod network is never loopback, so the admin API needs RROUTER_ALLOW_REMOTE_ADMIN=true
+# and a token, and the token (not the peer address) is what authenticates callers: the
+# gateway exits at startup when either is missing. The chart therefore refuses to render
+# without a token, and refuses allowRemoteAdmin=false. Never expose the Service without it.
 admin:
-  # Set existingSecret to a Secret containing the admin token; or set value to have the
-  # chart create one. Empty means no token.
+  # A Secret already in the namespace that holds the token.
   existingSecret: ""
   existingSecretKey: admin-token
+  # Or set a value and the chart creates the Secret. One of the two is required.
   value: ""
 
 masterKey:
@@ -110,8 +109,9 @@ masterKey:
   value: ""
 
 requireApiKey: true
-# Requires admin.existingSecret or admin.value: the gateway refuses the flag without a token.
-allowRemoteAdmin: false
+# Must stay true: the container binds 0.0.0.0, and the gateway refuses a non-loopback host
+# with this false. The chart stops at render time when it is false.
+allowRemoteAdmin: true
 rustLog: "rrouter=info"
 
 podAnnotations: {}

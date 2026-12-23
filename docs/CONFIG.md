@@ -27,10 +27,10 @@ Every key is optional and matches the environment variable in lowercase:
 | `master_key` | `RROUTER_MASTER_KEY` | **reference only**, see below |
 | `require_api_key` | `RROUTER_REQUIRE_API_KEY` | |
 | `request_timeout_secs` | `RROUTER_REQUEST_TIMEOUT_SECS` | whole-request budget; also the retry deadline across every attempt |
-| `stream_first_byte_timeout_secs` | `RROUTER_STREAM_FIRST_BYTE_TIMEOUT_SECS` | default 60; `0` disables; no commit to the client before the first meaningful frame |
-| `stream_idle_timeout_secs` | `RROUTER_STREAM_IDLE_TIMEOUT_SECS` | default 120; `0` disables; longest allowed gap between two upstream frames |
-| `max_response_bytes` | `RROUTER_MAX_RESPONSE_BYTES` | default 32 MiB; cap on a non-streaming success body |
-| `max_error_body_bytes` | `RROUTER_MAX_ERROR_BODY_BYTES` | default 64 KiB; cap on an upstream error body |
+| — | `RROUTER_STREAM_FIRST_BYTE_TIMEOUT_SECS` | environment only; default 60; `0` disables; no commit to the client before the first meaningful frame |
+| — | `RROUTER_STREAM_IDLE_TIMEOUT_SECS` | environment only; default 120; `0` disables; longest allowed gap between two upstream frames |
+| — | `RROUTER_MAX_RESPONSE_BYTES` | environment only; default 32 MiB; cap on a non-streaming success body |
+| — | `RROUTER_MAX_ERROR_BODY_BYTES` | environment only; default 64 KiB; cap on an upstream error body |
 | `connect_timeout_secs` | `RROUTER_CONNECT_TIMEOUT_SECS` | |
 | `log_filter` | `RUST_LOG` | |
 | `static_dir` | `RROUTER_STATIC_DIR` | |
@@ -45,14 +45,14 @@ Every key is optional and matches the environment variable in lowercase:
 | `hedge_ms` | `RROUTER_HEDGE_MS` | clamped to 0–60000; `0` disables hedging; restart-only |
 | `canary` | `RROUTER_CANARY` | `model=provider:percent`; empty/`off` disables; reloadable |
 | `subscription_reserve_percent` | `RROUTER_SUBSCRIPTION_RESERVE_PERCENT` | 0–100, default 90; `0` disables subscription-aware routing; reloadable |
-| `semantic_cache` | `RROUTER_SEMANTIC_CACHE` | `off` (default), `sqlite`; reloadable |
+| `semantic_cache` | `RROUTER_SEMANTIC_CACHE` | `off` (default), `sqlite`, `redis`; `redis` needs `RROUTER_REDIS_URL`; reloadable |
 | `semantic_cache_threshold` | `RROUTER_SEMANTIC_CACHE_THRESHOLD` | cosine 0–1, default 0.92 |
 | `semantic_embedding_model` | `RROUTER_SEMANTIC_EMBEDDING_MODEL` | `provider/model`; required when the cache is on |
 | `semantic_cache_ttl_secs` | `RROUTER_SEMANTIC_CACHE_TTL_SECS` | clamped to 1–86400, default 3600 |
 | `semantic_cache_max_entries` | `RROUTER_SEMANTIC_CACHE_MAX_ENTRIES` | clamped to 1–100000, default 1000 |
 | `shutdown_grace_secs` | `RROUTER_SHUTDOWN_GRACE_SECS` | `0` waits indefinitely |
 | `strategy` | `RROUTER_STRATEGY` | `priority`, `weighted`, `least_latency`, `least_busy`, `usage_based`, `cheapest` |
-| `cache` | `RROUTER_CACHE` | `off`, `sqlite` |
+| `cache` | `RROUTER_CACHE` | `off`, `sqlite`, `redis`; `redis` needs `RROUTER_REDIS_URL`, see below |
 | `cache_ttl_secs` | `RROUTER_CACHE_TTL_SECS` | clamped to 1–86400 |
 | `cache_max_entries` | `RROUTER_CACHE_MAX_ENTRIES` | clamped to 1–100000 |
 | `usage_retention_days` | `RROUTER_USAGE_RETENTION_DAYS` | clamped to 0–3650 |
@@ -64,9 +64,13 @@ Every key is optional and matches the environment variable in lowercase:
 | `session_lease_ttl_secs` | `RROUTER_SESSION_LEASE_TTL_SECS` | clamped to 0–86400, default 300; how long a session stays pinned to one account |
 | `session_lease_max_entries` | `RROUTER_SESSION_LEASE_MAX_ENTRIES` | clamped to 1–100000, default 4096 |
 | `headroom_hysteresis_delta` | `RROUTER_HEADROOM_HYSTERESIS_DELTA` | 0–1, default 0.15 |
-| `db_max_connections` | `RROUTER_DB_MAX_CONNECTIONS` | clamped to 1–256, default 16; Postgres connection pool |
-| `redis_key_prefix` | `RROUTER_REDIS_KEY_PREFIX` | default `rrouter`; change it when two deployments share one Redis |
-| `replica_id` | `RROUTER_REPLICA_ID` | defaults to `POD_NAME`, then `HOSTNAME`; must differ between replicas |
+| — | `RROUTER_STORE_BACKEND` | environment only; `sqlite` (default), `postgres` (also `postgresql`, `pg`); see below |
+| — | `RROUTER_DATABASE_URL` | environment only; `postgres://user:password@host:5432/dbname`; required in Postgres mode, never printed |
+| — | `RROUTER_REDIS_URL` | environment only; `redis://host:6379/0`; required by `cache: redis`, `semantic_cache: redis` and the HA primitives; see below |
+| — | `RROUTER_REDIS_FAILURE_POLICY` | environment only; `fail_open` (default), `fail_closed` |
+| — | `RROUTER_DB_MAX_CONNECTIONS` | environment only; clamped to 1–256, default 16; the Postgres connection pool |
+| — | `RROUTER_REDIS_KEY_PREFIX` | environment only; default `rrouter`; change it when two deployments share one Redis |
+| — | `RROUTER_REPLICA_ID` | environment only; defaults to `POD_NAME`, then `HOSTNAME`, then a random UUID; must differ between replicas |
 | — | `RROUTER_STORE_READERS` | environment only; SQLite read connections, at most 64, default one per CPU core up to 8 |
 | — | `RROUTER_MODEL_SYNC_INTERVAL_SECS` | environment only; default 21600 (6 hours), at least 300; `0` turns the background model sync off |
 | `health_probe_interval_secs` | `RROUTER_HEALTH_PROBE_INTERVAL_SECS` | default 30; `0` disables the paid-path liveness probe; clamped to 0–86400; reloadable |
@@ -87,6 +91,90 @@ OpenTelemetry export settings (`RROUTER_OTEL_ENDPOINT`, `RROUTER_OTEL_SERVICE_NA
 `RROUTER_OTEL_SAMPLE_RATIO`) are **environment-only**: they are read only by builds with
 the `otel` cargo feature, and the config file loader rejects them as unknown keys rather
 than silently ignoring them. See [TELEMETRY.md](TELEMETRY.md) §6.
+
+## Postgres and Redis
+
+One SQLite file under `data_dir` is the default. Postgres replaces it so several replicas
+share one database; Redis adds the coordination a single process does not need. Both come
+from the environment only — they are not file keys, and writing one into the file is an
+unknown-key error.
+
+Postgres, worked example:
+
+```sh
+# once, for a new database: refuses to overwrite an existing file
+(umask 077; set -C; mkdir -p /etc/rrouter; openssl rand -hex 32 > /etc/rrouter/master-key)
+
+# every start: load the key from that file, stop if it is empty, then start
+export RROUTER_STORE_BACKEND=postgres
+export RROUTER_DATABASE_URL='postgres://rrouter:secret@127.0.0.1:5432/rrouter'
+export RROUTER_MASTER_KEY="$(cat /etc/rrouter/master-key)"
+: "${RROUTER_MASTER_KEY:?master key is empty or missing: check /etc/rrouter/master-key}"
+export RROUTER_DB_MAX_CONNECTIONS=16
+rrouter
+```
+
+- `RROUTER_STORE_BACKEND` takes `sqlite` (default) or `postgres`; `postgresql` and `pg` are
+  accepted aliases, and anything else is a startup error naming the two values. Leave it
+  unset and a `RROUTER_DATABASE_URL` whose scheme is `postgres://` or `postgresql://`
+  selects Postgres on its own; any other scheme leaves SQLite in place.
+- Postgres mode also needs `RROUTER_MASTER_KEY`: it is the key every stored credential was
+  encrypted with, so every start and every replica must use the same value. Startup reports
+  both problems in one line before it opens a connection.
+- Put the key on lasting storage. `/run` is a tmpfs on most Linux systems and is emptied by a
+  reboot, so `/run/secrets` loses the key; `/etc/rrouter/master-key` is on disk and read by the
+  user that runs the service. Keep a copy somewhere safe as well — a secret manager or an
+  offline note, and apart from the database backups rather than beside them — because anyone
+  holding both the key and a database backup can read every stored provider credential; the key
+  alone is still the only thing that decrypts them in a restore, a migration or a new replica.
+  The account that runs rrouter must be able to read the key file despite its `0600` mode: for a
+  service account, `chown` the file to that account.
+- The first block is provisioning, for a new database only. `umask 077` makes the directory and
+  the key unreadable to anyone else from the moment they are created, and `set -C` makes the
+  redirect fail instead of emptying the file, so running it a second time prints `cannot
+  overwrite existing file` and leaves the key untouched. The second block only reads the file,
+  and the `:?` check stops the start when the file is missing or empty. A systemd
+  `EnvironmentFile=` or a container secret can replace the `cat` line with the same value.
+- The URL carries the database password, so it is never printed: `--print-config` reports
+  `"set"` or `"unset"`, and connection errors name the variable without its value.
+- An unreachable database stops startup with `cannot reach Postgres: …; check
+  RROUTER_DATABASE_URL`.
+- An existing SQLite deployment moves with `rrouter admin migrate-to-postgres --sqlite
+  <path> --postgres <url>`; `--postgres` may be omitted when `RROUTER_DATABASE_URL` is set.
+  `--master-key` (or `RROUTER_MASTER_KEY`) must be the **original** key the SQLite deployment
+  ran with, because the rows being copied are encrypted with it and a freshly generated key
+  leaves them unreadable. A deployment that never set `RROUTER_MASTER_KEY` has that key in
+  `<data_dir>/master.key` as 32 raw bytes; pass it in hex:
+  `--master-key "$(od -An -v -tx1 <data_dir>/master.key | tr -d ' \n')"`.
+
+Redis, worked example:
+
+```sh
+export RROUTER_REDIS_URL='redis://127.0.0.1:6379/0'
+export RROUTER_REDIS_FAILURE_POLICY=fail_closed
+export RROUTER_CACHE=redis
+rrouter
+```
+
+- Redis holds what one process cannot own alone: distributed RPM/TPM sliding windows,
+  budget locks, global concurrency limits, breaker and cooldown pub/sub, OAuth refresh
+  locks, and leader-leased background workers.
+- `cache: redis` or `semantic_cache: redis` makes `RROUTER_REDIS_URL` mandatory; startup
+  refuses without it.
+- `RROUTER_REDIS_FAILURE_POLICY` decides what an error *after* startup does. `fail_open`
+  (default) logs a warning and the request continues without the shared primitive;
+  `fail_closed` turns the same error into a 503 `redis unavailable during <action>`.
+  `open`/`fail-open` and `closed`/`fail-closed` are accepted spellings.
+- The first connection is made during startup, so an unreachable Redis stops the process
+  (`redis connect: Connection refused`) whatever the policy says. The policy covers
+  operations after that connection.
+- `RROUTER_REDIS_KEY_PREFIX` (default `rrouter`) namespaces every key; two deployments
+  sharing one Redis must differ.
+
+Neither reloads. `SIGHUP` re-reads the file, but the store and the Redis client are built
+once at startup, so a changed backend, URL, prefix or policy needs a restart. The wider
+deployment picture — backups, upgrades, the Helm chart — is in [DEPLOY.md](DEPLOY.md) and
+[deploy/kubernetes.md](deploy/kubernetes.md).
 
 ## Routing rules
 
@@ -278,6 +366,51 @@ Google Cloud Console; the repo ships neither value. `RROUTER_OAUTH_CLIENT_ID_<PR
 providers whose client is compiled in. Values are read per request, never logged, and never
 returned to a client.
 
+### Pointing a flow at another endpoint
+
+`RROUTER_OAUTH_OVERRIDE_<PROVIDER>_AUTHORIZE`, `_TOKEN` and `_DEVICE` replace that
+provider's sign-in endpoints, one URL each — the case that matters is putting a browser flow
+behind your own proxy. `<PROVIDER>` is the provider id upper-cased with `-` turned into `_`:
+`RROUTER_OAUTH_OVERRIDE_CLAUDE_TOKEN`, `RROUTER_OAUTH_OVERRIDE_GEMINI_CLI_AUTHORIZE`,
+`RROUTER_OAUTH_OVERRIDE_GITHUB_DEVICE`.
+
+- A value must be an absolute `https://` URL. Plain `http://` is accepted only for
+  `127.0.0.1` and `localhost`, and only with `RROUTER_ALLOW_INSECURE_OAUTH=1` (the exact
+  string `1`).
+- Anything else — a typo, a relative path, plain `http://` to a remote host — is dropped:
+  the built-in endpoint stays in use, with no warning and no failed startup.
+- The variables are read once, when the first sign-in needs them, so a change needs a
+  restart.
+
+### `RROUTER_PUBLIC_URL`
+
+The sign-in result page offers a "Return to dashboard" link when this names the address
+people reach the dashboard at:
+
+```sh
+export RROUTER_PUBLIC_URL=https://rrouter.example.com
+```
+
+The link points at `https://rrouter.example.com/app`. `https` is required; `http` is
+accepted only on a loopback host. A URL carrying credentials, a query or a fragment is
+ignored, and then no link is rendered.
+
+## Update checks and provider hosts
+
+Environment-only, read where they are used, restart to change:
+
+| Variable | Default | What it does |
+| --- | --- | --- |
+| `RROUTER_DEPLOYMENT` | detected | `brew`, `docker`, `kubernetes`, `helm`, `systemd` or `binary`; picks the upgrade command the dashboard shows and what applying an update does. Any other value behaves as `binary`. Unset, it is detected in this order: `KUBERNETES_SERVICE_HOST` → `kubernetes` (`helm` when `RROUTER_HELM_RELEASE` is set), `/.dockerenv` or a `container` variable → `docker`, a `Cellar` path → `brew`, `INVOCATION_ID` or `/run/systemd/system` → `systemd`, otherwise `binary` |
+| `RROUTER_HELM_RELEASE` / `RROUTER_HELM_CHART` | `rrouter` / `rrouter/rrouter` | filled into the displayed `helm upgrade <release> <chart> --reuse-values …` |
+| `RROUTER_UPDATE_COMMAND` | none | run as `sh -c` when an update is applied, instead of the deployment's own path; its output is the result |
+| `RROUTER_UPDATE_TOKEN`, `GITHUB_TOKEN` | none | bearer token for the GitHub releases check; without one the check uses the unauthenticated limit and backs off after a rate-limit refusal — see [DEPLOY.md](DEPLOY.md) §5.2 |
+| `RROUTER_MODELS_DEV_URL` | `https://models.dev/api.json` | catalogue downloaded by the background model sync (`RROUTER_MODEL_SYNC_INTERVAL_SECS`, default 6 h); a mirror must serve the same JSON shape |
+| `RROUTER_FREE_OPENCODE_CATALOG_URL` / `RROUTER_FREE_OPENROUTER_CATALOG_URL` | `https://opencode.ai/inference/v1/models` / `https://openrouter.ai/api/v1/models` | free-mode catalogue sources; an empty value drops that source |
+| `RROUTER_GEMINI_CCA_HOST` | `https://cloudcode-pa.googleapis.com` | base URL for Gemini Code Assist calls |
+| `RROUTER_ANTIGRAVITY_DAILY_HOST` / `RROUTER_ANTIGRAVITY_PROD_HOST` | `https://daily-cloudcode-pa.googleapis.com` / `https://cloudcode-pa.googleapis.com` | the two Antigravity hosts |
+| `RROUTER_QODER_RSA_PUBLIC_KEY` | the compiled-in key | PEM public key used to sign Qoder requests; a client-compatibility knob, not a routing one |
+
 ## Validation
 
 ```sh
@@ -363,7 +496,7 @@ is bookkeeping, not behaviour.
 | Class | Fields |
 | --- | --- |
 | Reloadable | `strategy`, `cache`, `cache_ttl_secs`, `cache_max_entries`, `max_concurrency`, `request_timeout_secs`, `stream_first_byte_timeout_secs`, `stream_idle_timeout_secs`, `max_response_bytes`, `max_error_body_bytes`, `log_filter`, `log_format`, `access_log`, `usage_retention_days`, `cors_origins`, `require_api_key`, `allow_remote_admin`, `admin_token`, `cache_breakpoints`, `health_probe_interval_secs`, `session_header`, `budget_diversion_percent`, `budget_diversion_model`, `rules` |
-| Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs`, `failure_policy`, `health` |
+| Restart-only | `host`, `port`, `data_dir`, `static_dir`, `master_key`, `max_attempts`, `retry_attempts`, `retry_base_ms`, `retry_max_ms`, `connect_timeout_secs`, `failure_policy`, `health`, `store_backend`, `database_url`, `db_max_connections`, `redis_url`, `redis_key_prefix`, `redis_failure_policy`, `replica_id` |
 | Rejected at reload | `allow_remote_admin: false` on a non-loopback bind, and `allow_remote_admin: true` without `admin_token` (or dropping the token while the flag is on) — the same combinations startup refuses, so adopting them would silently disconnect the admin API |
 
 Why the split:
@@ -375,6 +508,9 @@ Why the split:
 - Retry knobs and `connect_timeout_secs` are baked into the dispatcher (which also owns the
   circuit-breaker state) and the HTTP client; swapping them would discard state or silently
   keep using the old value, so they are restart-only rather than "applied but ineffective".
+- `store_backend`, `database_url`, `db_max_connections`, `redis_url`, `redis_key_prefix`,
+  `redis_failure_policy` and `replica_id` are consumed when the store and the Redis client
+  are built at startup; a reload would only change a snapshot nothing reads again.
 - `failure_policy` and `health` are copied into the dispatcher and its breaker when they are
   constructed; they share the retry knobs' restart-only treatment. `cache_breakpoints` is read
   from the request snapshot and `health_probe_interval_secs` is read by the probe loop each

@@ -1,22 +1,25 @@
 # Reverse proxy in front of RRouter.
 #
-# RRouter must be bound to loopback (its default). This proxy then talks to it from
-# loopback, so the *admin* API (/api, /metrics) is reachable through the proxy even
-# though RRouter otherwise restricts it to local callers. Protect those paths here:
-# the admin API has no built-in user login.
+# RRouter binds loopback by default, and with no RROUTER_ADMIN_TOKEN the loopback bind *is*
+# admin: /api, /metrics and the dashboard answer 200 to any caller on this machine. This proxy
+# connects from loopback, so without the token every visitor it forwards is an administrator.
+# Set RROUTER_ADMIN_TOKEN before putting a proxy here (docs/DEPLOY.md section 3,
+# docs/deploy/systemd.md); then /api and /metrics answer 401 to anyone without it, and the owner
+# still signs in at /app with the normal session.
 #
-# If RRouter itself is bound beyond loopback instead (RROUTER_ALLOW_REMOTE_ADMIN=true),
-# it requires RROUTER_ADMIN_TOKEN, and this proxy has to forward that token — either
-# pass the client's Authorization/x-admin-token through (default) or inject it here.
+# Proxy basic auth is optional. Caddy consumes Authorization for it, and the gateway ignores
+# x-admin-token whenever Authorization is present, so admin API keys stop working through this
+# proxy (sessions are unaffected). Uncomment only if nothing calls /api with a key, or scope it
+# to /metrics alone.
 
 your-gateway.example.com {
     encode zstd gzip
 
-    # Generate the hash with: caddy hash-password --plaintext 'choose-a-password'
-    @admin path /api/* /metrics
-    basic_auth @admin {
-        admin $2a$14$REPLACE_WITH_A_BCRYPT_HASH
-    }
+    # Optional second gate. Generate the hash with: caddy hash-password --plaintext 'choose-a-password'
+    # @admin path /api/* /metrics
+    # basic_auth @admin {
+    #     admin $2a$14$REPLACE_WITH_A_BCRYPT_HASH
+    # }
 
     # Streaming: do not buffer SSE or cap the response.
     reverse_proxy 127.0.0.1:20128 {

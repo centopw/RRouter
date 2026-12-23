@@ -125,7 +125,11 @@ site, or `404` when it has none ([ADR 0109](decisions/0109-provider-site-icons.m
 
 A new custom provider has no account yet: add one with `POST /api/connections` using its id.
 The account inherits the provider's base URL (the connection's own `base_url_override` still
-wins), and its models come from Fetch or `POST /api/models/custom`.
+wins), and its models come from Fetch or `POST /api/models/custom`. A provider that signs its
+requests with a key needs `credentials.api_key`: `POST /api/connections` answers `400` naming
+the field and showing an example body when it is absent, because an account without a key
+never serves a request. Local providers (Ollama), keyless ones (Qoder), anonymous-free ones
+(OpenCode) and OAuth providers save without a key.
 
 ## Web search
 
@@ -270,8 +274,8 @@ has nothing to return for a rejected request.
 
 | Query | Answers |
 | --- | --- |
-| `GET /api/usage?hours=&limit=&session_id=&end_user=&tag=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session, end user and tag; the three attribution parameters filter the log and the CSV export |
-| `GET /api/usage/series?hours=&bucket=5m\|hour\|day` | per-bucket requests, errors, tokens, cache, latency |
+| `GET /api/usage?hours=&limit=&session_id=&end_user=&tag=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session, end user and tag; the three attribution parameters filter the log and the CSV export; `limit` is 1–1000 (default 50), `before` and `before_id` page with the `next_before`/`next_before_id` the previous page returned |
+| `GET /api/usage/series?hours=&bucket=5m\|minute\|hour\|day` | per-bucket requests, errors, tokens, cache, latency; `minute` is one row per clock minute, the other widths are five minutes, one hour and one day |
 | `GET /api/usage/series?by=model` | the same buckets split per model; `connection_id=<uuid>` narrows either series to one account |
 | `GET /api/accounts/usage` | each active account's provider-reported subscription windows (`id`, `used_percent`, `window_seconds`, `resets_at`) |
 | `GET /api/accounts/usage/{id}/history?window=<window_id>` | the sampled curve of one window: `{day, used_percent}` per UTC day, the day's peak, oldest first, at most 31 points; `window` is required and an unknown account is `404` |
@@ -282,15 +286,88 @@ has nothing to return for a rejected request.
 | `GET /api/usage/{id}/capture` | the stored request headers/body and response body for one request, or `captured: false` when capture was off |
 | `POST /api/usage/{id}/replay` | run a captured request again through the gateway against another model: `{"model": "...", "stream": false}`. Answers `200` once the replay has run, with `request_id` of the replay, `replay_of`, `model`, `original_model`, `status` (the gateway's status for the replay), `response` and `original_response`. The replay is an ordinary in-process gateway request, so routing, budgets, captures and usage accounting apply, and its usage row is tagged `replay_of=<id>`. Refuses with `409` and code `capture_missing`, `capture_redacted`, `capture_truncated` or `capture_unreplayable` when the stored body cannot be replayed; `/api/usage/requests/{id}/replay` is an alias |
 
+A numeric parameter (`hours`, `limit`, `before`, `before_id`) must be a whole number inside its
+range, and `bucket`, `group_by`, `status`, `key_id` and `team_id` must be one of the values the
+endpoint accepts: anything else answers `400` naming the parameter, the value sent and what is
+accepted, instead of falling back to a default. An empty value counts as absent.
+
 Request/response capture is opt-in (`capture_bodies`, default off) and edited on
 `/settings/runtime`. While it is on, the proxy stores up to 64 KiB of each body — request
 as the client sent it, response as the client received it, including SSE frames — with
 the values of `authorization`, `x-api-key`, `api-key` and `cookie` redacted. Captured rows
-are pruned with usage retention and deleted with their usage row. Replay refuses a stored
+are pruned by `capture_retention_days`, which follows the usage window until it is set, and
+deleted with their usage row. The 4 KiB blocks those rows share are pruned on the same cutoff
+and survive while a kept capture still lists them. Replay refuses a stored
 body that was truncated, was not JSON, or already carries redaction placeholders
 (`[redacted]`, `[email]`, `[phone]`, `[card]`, `[secret]`): sending placeholders upstream
 would answer a different question than the original. A streamed capture is replayed
 buffered (`stream` is forced to `false`) so both responses can be compared whole.
+
+### Retention and clean-up
+
+The stores that grow with traffic are pruned by one sweep, and both the limits in force and
+the runs it made can be read back.
+
+| Query | Answers |
+| --- | --- |
+| `GET /api/settings/retention` | admin only: the five limits in force with the source of each, whether a run is in progress, when the next automatic run is due, and the recorded runs, newest first |
+| `POST /api/settings/retention/sweep` | admin only: run one sweep now and answer its counts; `409` while a run already holds the slot |
+
+```json
+{
+  "limits": {
+    "usage": { "days": 30, "source": "settings" },
+    "attempts": { "days": 30, "source": "usage" },
+    "captures": { "days": 7, "source": "settings" },
+    "audit": { "days": 30, "source": "usage" },
+    "system_logs": { "days": 0, "source": "default" }
+  },
+  "active": false,
+  "next_due_at": 1766563200,
+  "runs": [
+    {
+      "started_at": 1766476800,
+      "finished_at": 1766476831,
+      "trigger": "automatic",
+      "removed": { "usage": 4120, "attempts": 3988, "captures": 1204, "audit": 12, "cache": 5, "sessions": 3 },
+      "errors": { "captures": "delete failed: database is locked" }
+    }
+  ]
+}
+```
+
+`days` is how long a store keeps rows; `0` keeps them forever. `source` names where the value
+came from: `settings` for a key stored by `PUT /api/settings`, `config` for the usage window
+read from the config file or `RROUTER_USAGE_RETENTION_DAYS`, `usage` for a store whose own key
+is null and therefore follows the usage window, and `default` when nothing set it.
+
+| Limit | Settings key | Follows when the key is absent |
+| --- | --- | --- |
+| `usage` | `usage_retention_days` | the config file's `RROUTER_USAGE_RETENTION_DAYS` |
+| `attempts` | `attempts_retention_days` | the usage window |
+| `captures` | `capture_retention_days` | the usage window |
+| `audit` | `audit_retention_days` | the usage window |
+| `system_logs` | `system_log_retention_days` | nothing: `0`, keep |
+
+Days outside `0`–`3650` answer `400 <key> must be a whole number of days between 0 and 3650`,
+and `null` clears the key so the store follows the fallback in the table again.
+
+`runs` holds the last 20 finished runs, newest first, with unix-second timestamps and a
+`trigger` of `manual` or `automatic`. `removed` gives the rows deleted per store — a store it
+omits removed nothing — and `errors` gives one plain sentence per step that failed, under the
+step's own name. Three names there are not stores: `settings` means the limits could not be
+read and nothing was deleted by age, `shutdown` means the gateway stopped the run partway, and
+`lease` means another instance took the lease and this run stopped at that step. `active`
+is true while a run is in progress, and `next_due_at` is when the next automatic run is due, in
+unix seconds, or `null` while a run is in progress.
+
+`POST /api/settings/retention/sweep` answers the counts a run records — `usage`, `compression`,
+`context`, `doctor`, `attempts`, `captures`, `capture_orphans`, `audit`, `system_logs`, `cache`
+and `sessions` — next to `errors`, the same per-step map a recorded run carries, and is
+audited as `retention_swept`. It answers `409` with `a retention run is already in progress`
+while a run holds the slot in this process, `409` with `another instance holds the retention
+lease and is running the sweep` while another replica runs one (that lease needs Redis, the only
+cross-replica exclusion there is), and `503` with `the gateway is shutting down`.
 
 ### Compression stats
 
@@ -329,6 +406,95 @@ tool-result text bytes, never whole-request bytes; the token figure is an estima
 
 `rtk_requests` and `caveman_requests` are subsets of `requests` and do not sum to it. The
 rows have no retention setting of their own: they follow the usage cutoff.
+
+### System resources
+
+`GET /api/system/resources` answers what the running service itself consumes, behind the
+same admin gate as `/api/system`. One background sampler reads the counters every
+`interval_secs` seconds (10) and keeps the last hour of samples in memory — at most a few
+hundred KB, restarted empty on every boot, and never shared between replicas: each replica
+reports itself.
+
+```json
+{
+  "sampled_at": 1766000000,
+  "interval_secs": 10,
+  "scope": "container",
+  "cpu": {"percent_of_limit": 12.5, "cores_used": 0.25, "limit_cores": 2.0, "host_cores": 8, "throttled_percent": 0.0},
+  "memory": {"used_bytes": 25165824, "limit_bytes": 536870912, "process_rss_bytes": 25165824, "process_peak_bytes": 41943040},
+  "network": {"received_bytes_total": 1048576, "sent_bytes_total": 524288, "received_per_sec": 12.5, "sent_per_sec": 6.25},
+  "disk_io": {"read_per_sec": 0.0, "written_per_sec": 4096.0},
+  "process": {"uptime_secs": 7200, "threads": 18, "open_files": 42, "open_files_limit": 1048576, "requests_in_flight": 3},
+  "storage": {
+    "data_dir": {"path": "/data", "used_bytes": 52428800, "disk_free_bytes": 107374182400, "disk_total_bytes": 536870912000},
+    "database": {"backend": "sqlite", "total_bytes": 8388608, "connections": 9, "max_connections": null,
+      "tables": [{"name": "usage", "bytes": 4194304, "rows": 120000}]}
+  },
+  "redis": null,
+  "history": [{"at": 1766000000, "cpu_cores": 0.25, "memory_bytes": 25165824, "received_per_sec": 12.5, "sent_per_sec": 6.25}]
+}
+```
+
+A value that cannot be read on this platform is `null` — never `0`, never a failed reply.
+
+| Field | Source |
+| --- | --- |
+| `cpu.cores_used` | container: cgroup `cpu.stat` `usage_usec` over the window; process scope: `utime + stime` from `/proc/self/stat` over the window; `ps -o %cpu` on macOS |
+| `cpu.host_cores` | `sysconf(_SC_NPROCESSORS_ONLN)`: the machine's online CPUs, not the cgroup quota or the CPU affinity, so a container capped at 2 vCPU still sees the host's core count; `null` when the call fails |
+| `cpu.limit_cores` | container only: cgroup v2 `cpu.max` or v1 `cpu.cfs_quota_us`/`cpu.cfs_period_us`; `null` when `max`, and `null` in process scope, where a host cgroup is not a limit on this process |
+| `cpu.percent_of_limit` | `cores_used / limit_cores`, `null` when there is no limit |
+| `cpu.throttled_percent` | container only: `throttled_usec` over the window as a share of wall time, capped at 100; `null` in process scope |
+| `memory.used_bytes` | container: cgroup `memory.current` minus `inactive_file` (what `kubectl top` reports); process scope: `VmRSS` from `/proc/self/status` |
+| `memory.limit_bytes` | container only: `memory.max` / `memory.limit_in_bytes`; `null` when unbounded or in process scope |
+| `network.*` | `/proc/net/dev` summed without `lo`; `null` on macOS |
+| `disk_io.*` | `/proc/self/io` `read_bytes`/`write_bytes` over the window; `null` on macOS |
+| `storage.data_dir` | `path` is the configured data directory, disk figures come from `statvfs`/`statfs`; `used_bytes` is a walk of that directory (cached 60 s, `null` past 100 000 entries) |
+| `storage.database` | SQLite `page_count * page_size` plus the `-wal` file — `total_bytes` is `null` when the main file's size is unknown, even if a WAL file exists — per-table sizes from `dbstat` when compiled in and the file is under 65 536 pages, row counts from `sqlite_stat1`; Postgres `pg_database_size`, `pg_total_relation_size`, `reltuples`, `pg_stat_activity` |
+| `process.threads`, `open_files`, `open_files_limit` | `/proc/self/status`, `/proc/self/fd`, `/proc/self/limits`; `open_files` from `/dev/fd` on macOS |
+| `process.requests_in_flight` | permits taken from `max_concurrency`, `null` when concurrency is unbounded |
+| `redis` | `INFO` on the configured `RROUTER_REDIS_URL`; `null` when no Redis is configured, and also when the configured Redis does not answer within 2 s |
+
+The network totals are the interface counters as the kernel keeps them: **bytes since the
+network interface (or, in a container, the network namespace) came up**, not since the
+gateway started. A long-lived host shows large totals and a gateway that restarted an hour
+ago shows the same ones; `received_per_sec` and `sent_per_sec` are what describe the gateway
+itself. Loopback is excluded, so `/proc/net/dev`'s `lo` traffic does not inflate the figure.
+
+`storage.database.connections` counts **every client of that database**, not only this
+gateway: for Postgres it is `pg_stat_activity` filtered to `current_database()`, so psql
+sessions, migration jobs, monitoring agents and other replicas are included, and the gateway's
+own pool is just part of the number. SQLite has no server to ask, so it reports the gateway's
+own connections: the read pool plus the writer.
+
+Database sizes are cached for 60 s, so opening the page does not re-measure on every
+request.
+
+`scope` says what the counters describe. `container` means the gateway was recognised as
+running inside one, from the filesystem alone: `/.dockerenv`, `/run/.containerenv`, a
+`docker`/`kubepods`/`containerd`/`lxc`/`podman`/`libpod` path in `/proc/self/cgroup` or
+`/proc/1/cgroup`, or a cgroup v2 root that is the process's own (`0::/` with no
+`system.slice`/`init.scope`/`user.slice` and a PID 1 that is not an init). An environment
+variable is not evidence: `KUBERNETES_SERVICE_HOST` can be set for a process that is not in
+a container, and a real pod is recognised by its cgroup path or its private cgroup root
+anyway. The network
+figures are then that container's own namespace. `process` means a bare host or macOS, and
+then CPU and memory are this process alone — `utime + stime` from `/proc/self/stat` and
+`VmRSS` from `/proc/self/status` — with no cgroup usage, limit or throttling: on a host the
+resolved cgroup can be the machine root or a slice shared with other processes (an
+unreadable `/proc/self/cgroup` resolves to the root), and attributing those figures to the
+gateway would be a guess. The network figures are the whole host's.
+
+The same figures feed the Prometheus output at `/metrics` as gauges, and an unknown value is
+left out of the exposition rather than published as `0`:
+
+| Gauge | Meaning |
+| --- | --- |
+| `rrouter_process_cpu_cores` | CPU cores over the last sample window |
+| `rrouter_memory_used_bytes` | memory in use: the container's working set with inactive file cache excluded, or `VmRSS` in process scope |
+| `rrouter_memory_limit_bytes` | memory limit, absent when unbounded |
+| `rrouter_network_received_bytes_total` | bytes received on non-loopback interfaces |
+| `rrouter_network_sent_bytes_total` | bytes sent on non-loopback interfaces |
+| `rrouter_database_bytes` | bytes the database occupies, SQLite WAL included |
 
 ## Health
 

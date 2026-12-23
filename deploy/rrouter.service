@@ -3,8 +3,10 @@
 #   sudo install -m 0644 deploy/rrouter.service /etc/systemd/system/rrouter.service
 #   sudo systemctl daemon-reload && sudo systemctl enable --now rrouter
 #
-# Keep the admin API on loopback: this unit has no public reverse proxy in front, so the
-# admin gate must remain in its default mode.
+# The admin API is gated by RROUTER_ADMIN_TOKEN, not by the loopback bind: a reverse proxy on
+# this host connects from loopback, and without the token that alone grants admin access to
+# every visitor. Create /etc/rrouter/rrouter.env (root-owned, 0600) before starting, or before
+# putting a proxy in front. The leading `-` below keeps an install without that file working.
 
 [Unit]
 Description=RRouter — self-hosted AI gateway
@@ -16,6 +18,8 @@ Type=simple
 User=rrouter
 Group=rrouter
 ExecStart=/usr/local/bin/rrouter
+# RROUTER_ADMIN_TOKEN=... and any other override. Optional: `-` ignores a missing file.
+EnvironmentFile=-/etc/rrouter/rrouter.env
 Restart=on-failure
 RestartSec=2
 # Long streaming responses need a longer stop window than systemd's default.

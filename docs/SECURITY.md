@@ -4,11 +4,13 @@
   `<data>/master.key` created `0600`, or `RROUTER_MASTER_KEY`.
 - Gateway keys are stored as SHA-256 hashes; plaintext is shown once.
 - The admin API never returns token material, only `has_*` booleans.
-- `RROUTER_ALLOW_REMOTE_ADMIN=false` by default. Admin routes are loopback-only; the flag
-  only permits a non-loopback bind and is refused at startup without `RROUTER_ADMIN_TOKEN`,
-  because the peer address never authenticates an admin request. A proxy in front must
-  authenticate `/api/*` **and** pass the token through.
-  `RROUTER_CORS_ORIGINS=*` is rejected at startup.
+- `RROUTER_ALLOW_REMOTE_ADMIN=false` by default. With no `RROUTER_ADMIN_TOKEN`, a loopback bind
+  treats loopback as administrator: `/api/*`, `/metrics` and the dashboard answer 200 to any
+  caller on the machine, and a reverse proxy on the same host forwards every visitor from
+  loopback. Set `RROUTER_ADMIN_TOKEN` before a proxy exists. With it, admin requests
+  authenticate by the token, never by the peer address; the flag only permits a non-loopback
+  bind and is refused at startup without the token. `RROUTER_CORS_ORIGINS=*` is rejected at
+  startup.
 - Dashboard accounts use argon2id. Session cookies, recovery codes and invitation tokens are
   stored only as hashes. The owner cannot be demoted, disabled or deleted. Cookie writes
   require `x-rrouter-csrf`; sign-in is rate-limited; the setup code is printed once.
@@ -20,7 +22,8 @@
 ## Checklist
 
 - [ ] TLS terminates at the proxy; `RROUTER_HOST=127.0.0.1`.
-- [ ] `/api/*` and `/metrics` require authentication at the proxy or an admin token.
+- [ ] `RROUTER_ADMIN_TOKEN` set whenever a proxy or Ingress is in front; `/api/*` and
+      `/metrics` answer 401 without it.
 - [ ] `RROUTER_REQUIRE_API_KEY=true` for shared deployments; one key per team/client.
 - [ ] Per-key rpm/tpm/budget/allowed-models/expiry set for keys handed to others.
 - [ ] `RROUTER_CORS_ORIGINS` empty unless a browser must call cross-origin.

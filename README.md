@@ -140,9 +140,9 @@ zero-priced pool once Free mode is enabled.
 
 | Method | Start | Guide |
 | --- | --- | --- |
-| Docker | `docker compose up -d` | [Docker](docs/deploy/docker.md) |
-| Kubernetes | `kubectl apply -f deploy/k8s.yaml` | [Kubernetes](docs/deploy/kubernetes.md) |
-| Helm | `helm install rrouter deploy/helm/rrouter -n rrouter --create-namespace` | [Helm](docs/deploy/helm.md) |
+| Docker | `docker compose up -d`, after the [one-line `.env` step](docs/deploy/docker.md#run) | [Docker](docs/deploy/docker.md) |
+| Kubernetes | create the `rrouter-admin` Secret, then `kubectl apply -f deploy/k8s.yaml` | [Kubernetes](docs/deploy/kubernetes.md) |
+| Helm | `helm install rrouter deploy/helm/rrouter -n rrouter --create-namespace --set admin.value='<long random token>'` | [Helm](docs/deploy/helm.md) |
 | systemd | install `deploy/rrouter.service` | [systemd](docs/deploy/systemd.md) |
 | Binary | run the release tarball | [Operations](docs/DEPLOY.md) |
 

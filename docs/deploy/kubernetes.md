@@ -6,13 +6,32 @@ Ingress support use [Helm](helm.md).
 
 ## Apply
 
+Create the admin token Secret first. The pod binds `0.0.0.0`, and the gateway refuses to start
+unless `RROUTER_ALLOW_REMOTE_ADMIN=true` and a token are both set; the Deployment reads the token
+from the `rrouter-admin` Secret under the key `admin-token`, so applying the manifest without it
+leaves the pod unable to start:
+
 ```sh
+kubectl create secret generic rrouter-admin --from-literal=admin-token="$(openssl rand -hex 32)"
 kubectl apply -f deploy/k8s.yaml
 kubectl rollout status deploy/rrouter
 kubectl logs deploy/rrouter | grep "Setup code"
 ```
 
-Expose the Service through an Ingress. Do not publish the pod port directly.
+Keep that value. The Secret outlives the pod and `kubectl apply` does not rotate it; a new token
+means updating the Secret and restarting the Deployment.
+
+Then open the port-forward and sign in with the setup code:
+
+```sh
+kubectl port-forward deploy/rrouter 20128:20128
+# http://127.0.0.1:20128/app
+```
+
+The first visit asks for the setup code and creates the owner account.
+
+Expose the Service through an Ingress instead when you have one. Do not publish the pod port
+directly.
 
 ## Storage and replicas
 
@@ -46,6 +65,7 @@ helm upgrade --install rrouter deploy/helm/rrouter \
   --set store.existingSecret=rrouter-postgres \
   --set redis.existingSecret=rrouter-redis \
   --set masterKey.existingSecret=rrouter-master-key \
+  --set admin.existingSecret=rrouter-admin \
   --set cache.mode=redis \
   --set persistence.enabled=false \
   --set replicaCount=3
@@ -63,21 +83,33 @@ rrouter admin migrate-to-postgres \
   --master-key "$RROUTER_MASTER_KEY"
 ```
 
+`--master-key` must be the key the SQLite data was encrypted with, not a new one: the copied
+credentials are unreadable under any other key.
+
 ## Admin authentication
 
-The manifest leaves `RROUTER_ALLOW_REMOTE_ADMIN=false`, so the admin API is loopback-only and
-an Ingress cannot reach it. To administer the gateway through an Ingress, enable remote admin
-**and** supply the token — startup refuses the flag without it:
+The Deployment sets `RROUTER_ALLOW_REMOTE_ADMIN=true` and reads `RROUTER_ADMIN_TOKEN` from the
+`rrouter-admin` Secret (key `admin-token`), because a pod never sees its clients as loopback.
+The token is the credential: every admin request to `/api/*` and `/metrics` must present it as
+`Authorization: Bearer` or `x-admin-token`, and a request without it is refused whoever sent it.
 
-- `RROUTER_ADMIN_TOKEN` from a Secret, sent as `Authorization: Bearer` or `x-admin-token`;
-- an Ingress that authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP allowlist)
-  *and* forwards the token to the gateway.
+- A person who signs in to the dashboard as the owner uses the session cookie and needs no
+  token. The token is for scripts, the CLI, and anything that cannot hold a session.
+- An Ingress that authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP allowlist) must
+  also forward the token, or let the browser hold one. The gateway cannot see the Ingress's own
+  authentication, so a gate that strips the token leaves the dashboard unable to administer.
 
-The token is the credential: the gateway cannot see an Ingress's own authentication, so a
-purely external gate leaves a non-loopback admin API answering 403.
+Rotate the token with:
 
-The dashboard prompts for the admin token and keeps it in the tab's sessionStorage. Never
-expose `/api` publicly without one of these controls.
+```sh
+kubectl create secret generic rrouter-admin \
+  --from-literal=admin-token="$(openssl rand -hex 32)" \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl rollout restart deploy/rrouter
+```
+
+A browser tab that stored the old token asks for the new one. Never expose `/api` without the
+token and one of these gates.
 
 ## Master key
 

@@ -3,24 +3,38 @@
 # and key management to anyone who can reach it. Inside the container the gateway binds
 # 0.0.0.0, so admin requests arrive from the bridge address rather than loopback: that
 # needs RROUTER_ALLOW_REMOTE_ADMIN *and* RROUTER_ADMIN_TOKEN, because the token — never
-# the peer address — is what authenticates them. Keep the token out of this file; export
-# it (e.g. `export RROUTER_ADMIN_TOKEN=$(openssl rand -hex 32)`) before `docker compose up`.
+# the peer address — is what authenticates them. Keep the token out of this file; create
+# `.env` next to it once with this, which is safe to repeat and keeps an existing token and
+# other lines:
+#   (umask 077; v=$(sed -n 's/^RROUTER_ADMIN_TOKEN=//p' .env 2>/dev/null | tail -n 1); case "$v" in ""|'""'|"''") [ -s .env ] && [ -n "$(tail -c 1 .env)" ] && printf '\n' >> .env; token=$(openssl rand -hex 32) && printf 'RROUTER_ADMIN_TOKEN=%s\n' "$token" >> .env || exit 1;; esac; chmod 600 .env)
+# Compose reads the file on its own at `docker compose up` and passes every setting in it to
+# the container, so `docker compose up -d` (not a restart) is what applies an edit to .env.
 services:
   rrouter:
     image: ghcr.io/centopw/rrouter:latest
     container_name: rrouter
     restart: unless-stopped
+    # Every setting in .env reaches the container; `environment` below wins over it for the
+    # values the container has to fix itself. Optional, so one file serves both ways: the
+    # token may live in .env or be exported. `required` needs Docker Compose v2.24.0 or newer.
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "127.0.0.1:20128:20128"
     environment:
+      # The bridge network is not loopback, and a copied template may say 127.0.0.1, which
+      # would make the published port unreachable.
+      RROUTER_HOST: "0.0.0.0"
+      RROUTER_PORT: "20128"
+      RROUTER_DATA_DIR: /data
       RROUTER_ALLOW_REMOTE_ADMIN: "true"
       # Required: compose stops with a clear message when this is unset, instead of
       # starting a gateway whose admin API would admit every peer on the network.
       RROUTER_ADMIN_TOKEN: "${RROUTER_ADMIN_TOKEN:?set RROUTER_ADMIN_TOKEN to a random secret}"
-      RROUTER_REQUIRE_API_KEY: "false"
-      RROUTER_DATA_DIR: /data
-      RROUTER_PORT: "20128"
-      RUST_LOG: rrouter=info
+      # Overridable from .env; these keep the previous defaults when it is absent.
+      RROUTER_REQUIRE_API_KEY: "${RROUTER_REQUIRE_API_KEY:-false}"
+      RUST_LOG: "${RUST_LOG:-rrouter=info}"
     volumes:
       - rrouter-data:/data
     healthcheck:

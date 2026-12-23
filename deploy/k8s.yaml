@@ -47,8 +47,12 @@ spec:
             - { name: RROUTER_HOST, value: "0.0.0.0" }
             - { name: RROUTER_PORT, value: "20128" }
             - { name: RROUTER_DATA_DIR, value: "/data" }
-            # Requires an admin token Secret: the gateway refuses the flag without one.
-            - { name: RROUTER_ALLOW_REMOTE_ADMIN, value: "false" }
+            # The pod network is not loopback, so the flag and the token are both required:
+            # create the Secret `rrouter-admin` (key `admin-token`) before applying this file.
+            - { name: RROUTER_ALLOW_REMOTE_ADMIN, value: "true" }
+            - name: RROUTER_ADMIN_TOKEN
+              valueFrom:
+                secretKeyRef: { name: rrouter-admin, key: admin-token }
             - { name: RUST_LOG, value: "rrouter=info" }
             # readOnlyRootFilesystem leaves no writable /tmp unless one is mounted.
             - { name: TMPDIR, value: "/tmp" }

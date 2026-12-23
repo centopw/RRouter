@@ -22,9 +22,9 @@ Quick comparison:
 | --- | --- |
 | Installer | `curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh \| sh` |
 | Release tarball | download `rrouter-<os>-<arch>.tar.gz` + `.sha256`, verify, unpack to `/usr/local/bin` |
-| Docker | `docker compose up -d` ([details](deploy/docker.md)) |
-| Kubernetes | `kubectl apply -f deploy/k8s.yaml` ([details](deploy/kubernetes.md)) |
-| Helm | `helm install rrouter deploy/helm/rrouter -n rrouter --create-namespace` ([details](deploy/helm.md)) |
+| Docker | `docker compose up -d`, after the one-line `.env` step in [Docker](deploy/docker.md#run) |
+| Kubernetes | create the `rrouter-admin` Secret, then `kubectl apply -f deploy/k8s.yaml` ([details](deploy/kubernetes.md)) |
+| Helm | `helm install rrouter deploy/helm/rrouter -n rrouter --create-namespace --set admin.value='<long random token>'` ([details](deploy/helm.md)) |
 | From source | `cargo build --release`, copy `target/release/rrouter` |
 
 Keep the binary and the data directory on the same host. Do not run two processes against
@@ -45,31 +45,67 @@ configuration with secrets redacted. The ones that matter in production:
 | `RROUTER_CORS_ORIGINS` | Only needed if browsers call the gateway from another origin; `*` is rejected at startup. |
 | `RROUTER_REQUEST_TIMEOUT_SECS` | Per-attempt upstream timeout. Streaming responses are not cut by this once headers arrive. |
 
-The admin API (`/api/*`, `/metrics`, the dashboard) is gated by the socket address: it
-answers only loopback callers, and `RROUTER_ALLOW_REMOTE_ADMIN=true` does **not** widen
-that — the flag only permits a non-loopback bind, and startup refuses it unless
-`RROUTER_ADMIN_TOKEN` is set. A reverse proxy on the same host connects from loopback, so
-**the proxy makes the admin API reachable** without any of this.
-
-For a non-loopback bind (containers, pods, a public listener) the token is the credential:
-
-- set `RROUTER_ADMIN_TOKEN` — every admin request then needs `Authorization: Bearer …`
-  (or `x-admin-token`). The dashboard prompts for the token and keeps it in the tab's
-  sessionStorage. With a token configured the loopback shortcut no longer applies either.
-- if the proxy or Ingress authenticates `/api/*` and `/metrics` (basic auth, OIDC, IP
-  allowlist), still set the token and have the proxy inject it (`deploy/Caddyfile.example`),
-  because the gateway cannot see the proxy's own authentication.
+The admin API is gated by `RROUTER_ADMIN_TOKEN`, not by the socket address: without it a loopback
+bind is administrator access, and a proxy on the same host forwards every visitor from loopback.
+Set the token before any proxy exists; [Exposure](#3-exposure) has the command and the check that
+proves it.
 
 `RROUTER_MAX_CONCURRENCY` is the backpressure knob: at the cap a request is answered
 `503 overloaded` with `Retry-After` instead of queueing for minutes.
 
 ## 3. Exposure
 
-Put the gateway behind TLS and never publish the port directly:
+### Set the admin token first
+
+A proxy does not protect a loopback bind by itself. With no `RROUTER_ADMIN_TOKEN`, loopback is
+administrator: `/api/connections`, `/api/keys` and `/metrics` answer 200 to any caller on the
+machine, and a proxy on the same host makes every visitor such a caller. Set the token before
+any proxy exists, then put the proxy in front.
+
+- systemd: the unit reads `EnvironmentFile=-/etc/rrouter/rrouter.env`; the leading `-` keeps an
+  install without it working. Create the file root-owned and 0600 with the one command in
+  [systemd](deploy/systemd.md#install) — it appends the token, writes nothing when `openssl`
+  fails, and running it again replaces the token at the next restart. Then apply it with
+  `sudo systemctl daemon-reload && sudo systemctl restart rrouter`. The file may carry other
+  settings too, and it wins over the unit's own `Environment=` lines, so leave `RROUTER_HOST`,
+  `RROUTER_PORT`, `RROUTER_DATA_DIR` and `RUST_LOG` out of it unless you mean to override them.
+- Containers and pods take the token from `.env` or a Secret; see
+  [Docker](deploy/docker.md#run) and [Kubernetes](deploy/kubernetes.md#apply).
+
+Verify on the host, before any proxy exists:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:20128/api/keys
+```
+
+It must print `401`. `200` means the token is not set — stop, do not enable a proxy, fix the
+token and restart, then check again. This one check also catches a quoted empty token and an
+`openssl` that failed. Once it is `401`, every `/api/*` and
+`/metrics` request without the token is refused, and the owner still signs in to the dashboard
+with the setup code and a normal session.
+
+### Then the proxy
+
+Put TLS in front and never publish the port directly:
 
 ```
-internet -> CDN/WAF (optional) -> Caddy/nginx (TLS, auth for /api) -> 127.0.0.1:20128
+internet -> CDN/WAF (optional) -> Caddy/nginx (TLS) -> 127.0.0.1:20128
 ```
+
+Proxy basic auth is optional. Caddy consumes `Authorization` for it, and the gateway ignores
+`x-admin-token` while `Authorization` is present, so admin API keys stop working through that
+proxy; owner sessions are unaffected. [`deploy/Caddyfile.example`](../../deploy/Caddyfile.example)
+ships it commented out for that reason; scope it to `/metrics` if you only need it there.
+
+Check through the proxy:
+
+```sh
+curl -s -o /dev/null -w '%{http_code}\n' https://gateway.example.com/api/keys
+```
+
+`401` here means something refused: with basic auth off it is the gateway; with it on, Caddy
+answers first, so the check on the host above is the one that proves the token reached the
+process. `200` means neither gate is working.
 
 Remote OAuth sign-in: the provider redirects to `http://localhost:<port>/callback` on the
 machine running the browser. When the dashboard is remote, forward that port first
@@ -176,19 +212,62 @@ or missing reset falls back to a conservative 15-minute backoff. Manual **Check 
 the backoff: it uses the redirect, keeps working, and reports `rate_limited_until` /
 `last_error` so the operator knows when the API will be used again.
 
+### 5.3 Rollback and captured bodies (schema v63)
+
+v63 stores captured bodies as shared compressed blocks
+([ADR 0112](decisions/0112-capture-blocks.md)). The change is additive — new tables and nullable
+columns, old columns kept — but the schema version moves to 63, and a 0.50.0 binary refuses to
+start against it:
+`database schema version 63 is newer than this build supports (62); upgrade rrouter`.
+
+To roll back, restore the backup from §4. If none is at hand, lower the marker and start the
+old binary:
+
+```sh
+# SQLite
+sqlite3 /var/lib/rrouter/rrouter.db 'PRAGMA user_version = 62'
+# Postgres
+psql "$RROUTER_DATABASE_URL" -c 'UPDATE schema_version SET version = 62 WHERE id = 1'
+```
+
+Captures already written keep their bodies in `capture_blocks`, which a downgrade does not
+touch, so upgrading again reads them back unchanged. While the old binary runs, captures written
+in that window are plain rows again, and the next upgrade's background conversion picks them up.
+A body the old binary cannot read is one that is already **block-backed**: its text columns are
+blank and 0.50.0 knows nothing about blocks, so it serves as an empty body. A row the background
+conversion has not reached yet, and any part of a row still stored as text, reads normally.
+Capture retention deletes expired rows on schedule either way.
+
 ## 5a. History growth
 
 Each store the gateway keeps has its own lifetime: usage and spend, attempt traces, captured
 bodies, the audit trail and the in-memory system log. `Settings → Runtime → Stored history` sets
-each one in days (0 keeps until deleted by hand, blank follows the usage window), switches
-attempt traces and the audit trail on or off, and runs the sweep immediately with **Run sweep
-now**. `RROUTER_USAGE_RETENTION_DAYS` seeds the usage window when the dashboard has not set one.
+each one in days (0 keeps until deleted by hand; blank follows the usage window, except system
+logs, where blank keeps), switches attempt traces and the audit trail on or off, and runs the
+sweep immediately with **Run sweep now**. `RROUTER_USAGE_RETENTION_DAYS` seeds the usage window
+when the dashboard has not set one.
 
 A background sweep applies the policy once a day, always drops expired cache entries and expired
-sessions, and runs `PRAGMA optimize`. It logs one line per store
-(`retention sweep usage=… attempts=… captures=… audit=… system_logs=… cache=… sessions=…`), so its
-effect is visible without guessing. Switching a store off stops new writes immediately; it does
-not delete rows already stored. Back up before lowering a value for the first time.
+sessions, and runs `PRAGMA optimize` (Postgres runs `ANALYZE`). Every run is recorded — start,
+finish, trigger, what it removed and what failed per store — the last 20 are kept, and
+`GET /api/settings/retention` returns them next to the limits in force, so the sweep is visible
+without guessing; a store whose delete failed logs a `retention step failed` warning naming it.
+Switching a store off stops new writes immediately; it does not delete rows already stored. Back
+up before lowering a value for the first time.
+
+Captured bodies are not stored one row per capture: each distinct 4 KiB block is kept once in
+`capture_blocks` and referenced by hash, so the system prompt an agent resends on every call
+costs one block however many captures carry it (see
+[ADR 0112](decisions/0112-capture-blocks.md)). Rows written before the upgrade are converted in
+the background, 25 at a time, behind the leader — requests are served throughout and nothing
+blocks at start-up. A 64,000-capture store takes about 25 minutes of that background work
+(measured on Postgres 17.6); the plain rows stay readable while it runs.
+
+On Postgres, replacing a body does not give its disk space back to the file system: the pages
+are freed inside the table and reused by later writes, and the file only shrinks after
+`VACUUM FULL request_captures`. That takes an `ACCESS EXCLUSIVE` lock and rewrites the table, so
+run it in a quiet window (`pg_repack --table=request_captures` keeps it online). Skipping it
+costs nothing but disk: the space is reused, never leaked.
 
 ## 6. What healthy looks like
 

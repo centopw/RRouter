@@ -8,30 +8,32 @@ replica, a `Recreate` strategy, a PVC, probes, a Service and an optional Ingress
 ```sh
 helm install rrouter deploy/helm/rrouter \
   --namespace rrouter --create-namespace \
-  --set admin.value='choose-a-long-admin-token' \
-  --set allowRemoteAdmin=true
+  --set admin.value='choose-a-long-admin-token'
 ```
 
-`allowRemoteAdmin` defaults to `false`, so the admin API stays loopback-only. Enabling it
-requires `admin.value`/`admin.existingSecret`: the deployment then authenticates remote
-admin requests with that token, and the gateway refuses to start when the flag is set
-without one. An Ingress that authenticates `/api/*` must also forward the token.
+The pod binds `0.0.0.0`, so remote admin has to be on, and the token is what authenticates
+admin requests: the gateway exits at startup unless `RROUTER_ALLOW_REMOTE_ADMIN=true` and
+`RROUTER_ADMIN_TOKEN` are both set. `allowRemoteAdmin` therefore defaults to `true`, and the
+chart refuses to render without `admin.value` or `admin.existingSecret`, or with
+`allowRemoteAdmin=false`. The error names the missing `--set`. An Ingress that authenticates
+`/api/*` must also forward the token.
 
 Get the first-run setup code:
 
 ```sh
-kubectl -n rrouter logs deploy/rrouter-rrouter | grep "Setup code"
+kubectl -n rrouter logs deploy/rrouter | grep "Setup code"
 ```
 
-Then open the Service through port-forward or your Ingress:
+Then open the Service through port-forward or your Ingress and sign in with that setup code,
+which creates the owner account:
 
 ```sh
-kubectl -n rrouter port-forward svc/rrouter-rrouter 20128:80
+kubectl -n rrouter port-forward svc/rrouter 20128:80
 # http://127.0.0.1:20128/app
 ```
 
-The chart name plus release name produces `rrouter-rrouter` unless you override
-`fullnameOverride`.
+The release name `rrouter` names the objects `rrouter`; any other release name produces
+`<release>-rrouter` unless you override `fullnameOverride`.
 
 ## Values that matter
 
@@ -42,13 +44,13 @@ The chart name plus release name produces `rrouter-rrouter` unless you override
 | `persistence.size` | `1Gi` | PVC for SQLite/master key |
 | `persistence.existingClaim` | empty | Use an existing PVC |
 | `tmp.sizeLimit` | `256Mi` | Size cap for the `/tmp` emptyDir (node disk) |
-| `admin.value` / `admin.existingSecret` | empty | `RROUTER_ADMIN_TOKEN`; required when `allowRemoteAdmin` is true |
+| `admin.value` / `admin.existingSecret` | empty | `RROUTER_ADMIN_TOKEN`; one of them is required, the chart refuses to render without a token |
 | `masterKey.value` / `masterKey.existingSecret` | empty | Prefer a Secret in production |
 | `requireApiKey` | `true` | Require `sk-rr-…` on `/v1` |
-| `allowRemoteAdmin` | `false` | Requires `admin.value`/`admin.existingSecret`; the gateway refuses the flag without a token |
+| `allowRemoteAdmin` | `true` | Must stay true: the pod binds `0.0.0.0`, and the chart refuses to render with it false |
 | `ingress.enabled` | `false` | Enable the Ingress template |
 
-Create secrets instead of putting values in the release:
+Create the Secrets before installing, instead of putting values in the release:
 
 ```sh
 kubectl -n rrouter create secret generic rrouter-admin --from-literal=admin-token='…'
@@ -80,7 +82,9 @@ ingress:
       hosts: [rrouter.example.com]
 ```
 
-Do not enable an Ingress without admin authentication or `admin.value`/`admin.existingSecret`. Enabling an Ingress also requires `allowRemoteAdmin=true`.
+The chart always renders `allowRemoteAdmin=true` and always needs a token, so an Ingress only
+has to forward it: terminate authentication at the Ingress and pass `x-admin-token` through, or
+let the browser hold the token.
 
 ## Upgrade and uninstall
 

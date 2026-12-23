@@ -14,6 +14,36 @@ W3C trace context is accepted and continued (`x-trace-id`); exporting spans over
 is optional — build with `--features otel` and set `RROUTER_OTEL_ENDPOINT`. Default builds
 link no OpenTelemetry crates. See [Telemetry](TELEMETRY.md).
 
+### How captured bodies are stored
+
+With body capture on (`capture_bodies`), `request_captures` holds the request, the response and
+the request anatomy cut at `CAPTURE_CAP` per body — but not as text. Each body is split into
+4 KiB blocks, each distinct block is stored once in `capture_blocks` (16-byte SHA-256 key,
+deflated bytes) and the capture row keeps only the ordered list of block keys. Agents
+resend the same system prompt and tools on every call, so a 64 KiB prefix costs one block for
+all of them; a repeated block inside one body is stored once too. A body under 4 KiB stays as
+text in its own row, so nothing small grows.
+
+What that means when reading the store by hand: `request_body` is empty for a blocked body —
+join through `request_body_blocks` (`request_body`, `response_body`, `request_anatomy` have a
+`*_blocks` column each: 16-byte keys concatenated, so a 64 KiB body is 256 bytes of
+references) and inflate the blocks.
+`GET /api/usage/{id}/capture` resolves all of it and is the supported way to read a capture.
+
+Blocks carry no timestamp. The daily sweep is the only block deleter: in one transaction it
+takes the exclusive capture advisory lock, deletes the capture rows past the retention window,
+reads every surviving capture's block lists once, and deletes every block no capture mentions.
+The lock is what makes it exact: every transaction that writes or deletes a capture takes the
+same lock in shared mode first, so no capture write is in flight while the sweep decides, and a
+capture that arrives during the sweep waits for it — at most two at a time, because capture
+writes take one of two permits before they take a database connection, so waiting captures
+never hold the pool a real request needs. A capture deleted by hand (`DELETE /api/usage/{id}`)
+is no different from one pruned by retention. The sweep records `capture_orphans` next to the
+other stores and runs even when captures are kept forever. Bodies written before the upgrade are converted by a leader-only background
+job, 25 rows at a time, only once the capture is an hour old, one row per transaction and
+without overwriting a half that arrived in the meantime; while it runs, both shapes are
+readable, so a partially converted store answers every request.
+
 ## Metrics
 
 `GET /metrics` is Prometheus text behind the admin gate: build info, requests by
@@ -65,7 +95,8 @@ never fails the request. Retention follows `usage_retention_days` in the same sw
 prunes `compression_events`.
 
 `GET /api/usage/context-waste` reports wasted context for the selected window. Query
-parameters: `hours` (default 168, clamped to 1..8760; non-numeric is `400`), `team_id`
+parameters: `hours` (default 168; a whole number from 1 to 8760, and any other value — out of
+range included — answers `400` naming what was sent), `team_id`
 (uuid, scoped exactly like `/api/compression/stats`), `key_id` (uuid filter) and `client`
 (label filter). With `context_analytics` off the response keeps its shape with every count
 `0` and every array empty.
@@ -224,3 +255,62 @@ manual cooldown, so it yields `409`, and completion is conditional on the row st
 running. The background loop is woken by settings changes and manual runs and is also
 gated by `state.is_leader("context_doctor")` so replicas do not double-run. See
 [ADR 0103](decisions/0103-context-doctor.md).
+
+## Retention and clean-up
+
+The stores that grow with request traffic are deleted by one sweep in `maintenance.rs`; nothing
+else prunes them on a schedule. Limits are days of history, `0` keeps rows forever, and
+`GET /api/settings/retention` answers the limits in force with the source of each, whether a
+run is in progress, when the next one is due and the last runs (see
+[API → Retention and clean-up](API.md#retention-and-clean-up)).
+
+| Store | Window | Notes |
+| --- | --- | --- |
+| `usage` | `usage_retention_days` | the config file's `RROUTER_USAGE_RETENTION_DAYS` applies until the key is stored |
+| `compression_events`, `context_snapshots` with their tool groups, `doctor_runs` | the usage window | no setting of their own; the last `30` doctor runs stay whatever the window is |
+| `attempts` | `attempts_retention_days` | follows the usage window until set |
+| `request_captures` and `capture_blocks` | `capture_retention_days` | follows the usage window until set; a block survives while a capture at or past the cutoff still lists it |
+| `capture_blocks` no capture mentions | every run, in the sweep that follows the capture prune | runs even when captures are kept forever |
+| `audit_events` | `audit_retention_days` | follows the usage window until set |
+| system logs | `system_log_retention_days` | an in-memory ring, so the window trims what the process holds; `0` keeps it |
+| cache entries and login sessions | their own expiry | pruned on every run whatever the retention keys say |
+
+Rows go in chunks of `5 000` with a `2 ms` pause between them, so a sweep over a large store
+neither holds the writer nor grows memory. It ends with `PRAGMA optimize` on SQLite and
+`ANALYZE` on Postgres.
+
+Each store is a step of its own, `50 ms` apart. A failing delete is logged at `warn` with the
+error and recorded against that store in the run while the remaining stores still run, so a
+sweep reports what it removed and what failed instead of one number that hides both. Three names
+in `errors` are not stores: `settings` means the limits could not be read, so nothing was
+deleted by age (cache, expired sessions and orphaned blocks still ran), `shutdown` means the
+gateway stopped the run partway through, and `lease` means another instance took the lease and
+the run stopped at that step.
+
+A run is due 24 hours after the previous run that finished without errors, so a restart neither
+skips nor repeats a day. The loop checks every five minutes — ten seconds after start — and
+storing a new limit wakes it at once: unless a retry back-off is running, the run is then due
+immediately, because the stored limits no longer match the ones the last success ran under. A
+failed run is retried with a back-off that starts at five minutes and doubles to an hour, counted
+from when it finished, and the back-off is checked before the limits: while it runs, a new limit
+waits it out rather than starting the sweep.
+
+Cross-replica exclusion needs a Redis that every replica shares. With it, the run takes the
+`retention` leader lease, renewed every minute against a `300 s` TTL, for as long as it lasts,
+so replicas sharing one database sweep once. Without Redis the leader check answers `true` on
+every replica, so two replicas on one database can sweep at the same time and only a process's
+own gate keeps it from running two at once. Per process, one run at a time: a manual
+`POST /api/settings/retention/sweep` during a run answers `409`, and with Redis the same request
+answers `409` while another replica holds the lease; a shutdown answers `503`. A run stops at
+its next step boundary when the gateway shuts down or when another instance takes the lease, and
+leaves the rest to the next start. Switching a store off stops new writes immediately and
+deletes nothing already stored.
+
+The runs themselves are kept in the settings store under `maintenance:retention`, newest first,
+20 of them, next to the time of the last success and the failure streak the retry back-off
+counts.
+
+A run shows up in three places: the history behind `GET /api/settings/retention`, a `warn` line
+per failed step (`retention step failed`, with the store name and the error), and the audit
+trail for a manual run, recorded as `retention_swept`. A run that removed nothing and failed at
+nothing leaves no log line of its own, so the endpoint is where to look.

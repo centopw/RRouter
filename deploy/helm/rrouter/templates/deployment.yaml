@@ -1,3 +1,9 @@
+{{- if not (or .Values.admin.value .Values.admin.existingSecret) -}}
+{{- fail "\nRRouter refuses to render without an admin token: the chart sets RROUTER_HOST=0.0.0.0, and the gateway exits at startup unless RROUTER_ALLOW_REMOTE_ADMIN=true and RROUTER_ADMIN_TOKEN are both set. Add one:\n  --set admin.value=<long random token>\nor point at a Secret that holds the token (key admin-token by default):\n  --set admin.existingSecret=<secret name>" -}}
+{{- end -}}
+{{- if not .Values.allowRemoteAdmin -}}
+{{- fail "\nRRouter refuses to render with allowRemoteAdmin=false: the chart sets RROUTER_HOST=0.0.0.0, and the gateway exits at startup when the flag is false. Add:\n  --set allowRemoteAdmin=true" -}}
+{{- end -}}
 {{- $isPostgres := eq .Values.store.backend "postgres" -}}
 {{- if and (not $isPostgres) (gt (int .Values.replicaCount) 1) -}}
 {{- fail "replicaCount > 1 requires store.backend=postgres; SQLite is single-writer" -}}
