@@ -59,6 +59,16 @@ Every key is optional and matches the environment variable in lowercase:
 | `log_format` | `RROUTER_LOG_FORMAT` | `text`, `json` |
 | `access_log` | `RROUTER_ACCESS_LOG` | |
 | `cache_breakpoints` | `RROUTER_CACHE_BREAKPOINTS` | default `true`; insert Anthropic prompt-cache breakpoints automatically when a request is re-encoded; reloadable |
+| `cache_breakpoint_ttl` | `RROUTER_CACHE_BREAKPOINT_TTL` | `5m` (default) or `1h`; lifetime of the automatic prompt-cache breakpoints |
+| `semantic_embedding_timeout_ms` | `RROUTER_SEMANTIC_EMBEDDING_TIMEOUT_MS` | clamped to 10–30000, default 1500 |
+| `session_lease_ttl_secs` | `RROUTER_SESSION_LEASE_TTL_SECS` | clamped to 0–86400, default 300; how long a session stays pinned to one account |
+| `session_lease_max_entries` | `RROUTER_SESSION_LEASE_MAX_ENTRIES` | clamped to 1–100000, default 4096 |
+| `headroom_hysteresis_delta` | `RROUTER_HEADROOM_HYSTERESIS_DELTA` | 0–1, default 0.15 |
+| `db_max_connections` | `RROUTER_DB_MAX_CONNECTIONS` | clamped to 1–256, default 16; Postgres connection pool |
+| `redis_key_prefix` | `RROUTER_REDIS_KEY_PREFIX` | default `rrouter`; change it when two deployments share one Redis |
+| `replica_id` | `RROUTER_REPLICA_ID` | defaults to `POD_NAME`, then `HOSTNAME`; must differ between replicas |
+| — | `RROUTER_STORE_READERS` | environment only; SQLite read connections, at most 64, default one per CPU core up to 8 |
+| — | `RROUTER_MODEL_SYNC_INTERVAL_SECS` | environment only; default 21600 (6 hours), at least 300; `0` turns the background model sync off |
 | `health_probe_interval_secs` | `RROUTER_HEALTH_PROBE_INTERVAL_SECS` | default 30; `0` disables the paid-path liveness probe; clamped to 0–86400; reloadable |
 | `session_header` | — | default `x-rrouter-session`; the request header whose value pins a session to one candidate (combo member or account) while it stays healthy; `""` disables; reloadable |
 | `budget_diversion_percent` | — | `0`–`100`, default `0` (off); when a key or team budget is at or above this share of its limit, the request is diverted instead of rejected; reloadable |

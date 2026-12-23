@@ -38,7 +38,12 @@ pub fn unreadable_body(err: &impl std::fmt::Display, limit: usize) -> Error {
 }
 
 pub async fn method_not_allowed(req: axum::extract::Request) -> Response {
-    let path = req.uri().path().to_string();
+    let path = req
+        .extensions()
+        .get::<axum::extract::OriginalUri>()
+        .map_or_else(|| req.uri(), |original| &original.0)
+        .path()
+        .to_string();
     let method = req.method().clone();
     let inbound = Dialect::from_path(&path).unwrap_or(Dialect::OpenAiChat);
     let message = format!(

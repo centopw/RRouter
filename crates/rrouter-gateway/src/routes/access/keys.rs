@@ -146,6 +146,9 @@ pub(super) async fn create(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = check_create_fields(&value) {
+        return admin_error(&e);
+    }
     let name = str_field(&value, "name");
     let team_id = match cut_team_id(&value) {
         Ok(team) => team.flatten(),
@@ -594,10 +597,56 @@ fn patch_from(value: &Value) -> Result<ApiKeyPatch, Error> {
                     }
                 });
             }
-            _ => {}
+            "team_id" => {}
+            other => {
+                return Err(Error::BadRequest(format!(
+                    "{other} is not a key setting; nothing was changed. Use any of {}",
+                    KEY_SETTINGS.join(", ")
+                )))
+            }
         }
     }
     Ok(patch)
+}
+
+const CREATE_FIELDS: &[&str] = &["name", "team_id", "owner_user_id", "default_group"];
+
+const KEY_SETTINGS: &[&str] = &[
+    "is_active",
+    "name",
+    "rpm",
+    "tpm",
+    "scope",
+    "budget_window",
+    "budget_tokens",
+    "budget_micros",
+    "allowed_models",
+    "expires_at",
+    "owner_user_id",
+    "guardrails",
+    "default_group",
+    "team_id",
+];
+
+fn check_create_fields(value: &Value) -> Result<(), Error> {
+    let Some(object) = value.as_object() else {
+        return Ok(());
+    };
+    let Some(field) = object
+        .keys()
+        .find(|name| !CREATE_FIELDS.contains(&name.as_str()))
+    else {
+        return Ok(());
+    };
+    let next = if KEY_SETTINGS.contains(&field.as_str()) {
+        "create the key without it, then set it with PATCH /api/keys/{id}"
+    } else {
+        "remove it or check the spelling"
+    };
+    Err(Error::BadRequest(format!(
+        "{field} cannot be set while creating a key, so no key was created; {next}. Creating a key accepts {}",
+        CREATE_FIELDS.join(", ")
+    )))
 }
 
 fn default_group_field_opt(value: &Value) -> Result<Option<String>, Error> {
@@ -738,5 +787,31 @@ mod tests {
         let patch = patch_from(&json!({"rpm": 10})).expect("patch");
         assert_eq!(patch.name, None);
         assert_eq!(patch.rpm, Some(10));
+    }
+
+    #[test]
+    fn creating_a_key_refuses_a_limit_it_would_not_apply() {
+        assert!(check_create_fields(&json!({"name": "a", "team_id": null})).is_ok());
+        let limit = check_create_fields(&json!({"budget_tokens": 5})).expect_err("limit");
+        assert!(
+            limit.to_string().contains("PATCH /api/keys/{id}"),
+            "{limit}"
+        );
+        let typo = check_create_fields(&json!({"nmae": "a"})).expect_err("typo");
+        assert!(typo.to_string().contains("check the spelling"), "{typo}");
+    }
+
+    #[test]
+    fn a_misspelled_setting_is_refused_and_every_listed_one_is_known() {
+        let error = patch_from(&json!({"budget_token": 5})).expect_err("typo");
+        assert!(error.to_string().contains("budget_tokens"), "{error}");
+        for name in KEY_SETTINGS {
+            if let Err(error) = patch_from(&json!({ *name: {} })) {
+                assert!(
+                    !error.to_string().contains("is not a key setting"),
+                    "{name}"
+                );
+            }
+        }
     }
 }

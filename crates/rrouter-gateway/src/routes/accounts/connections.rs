@@ -218,7 +218,9 @@ pub(super) async fn create(
         return admin_error(&Error::BadRequest("provider is required".into()));
     };
     let Some(provider) = state.provider_by_ref(&segment) else {
-        return admin_error(&Error::BadRequest(format!("unknown provider {segment}")));
+        return admin_error(&Error::BadRequest(format!(
+            "unknown provider {segment}; GET /api/models/providers lists the ids you can use"
+        )));
     };
     let Some(spec) = state.provider_spec(&provider) else {
         return admin_error(&Error::BadRequest(format!("unknown provider {provider}")));

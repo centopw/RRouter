@@ -90,7 +90,9 @@ Schema v7 on `api_keys`: `rpm`, `tpm`, `budget_tokens` (0 = unlimited), `allowed
 ```
 
 `PATCH /api/keys/{id}` accepts any subset of `is_active`, `rpm`, `tpm`, `budget_tokens`,
-`allowed_models` (null clears), `expires_at` (null clears) and returns the updated row.
+`allowed_models` (null clears), `expires_at` (null clears) and returns the updated row. A
+field it does not know is refused with `400`. `POST /api/keys` takes only `name`, `team_id`,
+`owner_user_id` and `default_group`; set limits with `PATCH` after creating the key.
 
 Enforcement, on `/v1/*`:
 
