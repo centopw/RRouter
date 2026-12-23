@@ -82,6 +82,10 @@ export function when(ts: number): string {
   });
 }
 
+export function clockTime(ms: number): string {
+  return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
 export function ago(ts: number): string {
   const secs = Math.max(0, Math.floor(Date.now() / 1000 - ts));
   if (secs < 60) return `${secs}s ago`;

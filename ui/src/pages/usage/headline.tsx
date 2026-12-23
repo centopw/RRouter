@@ -1,18 +1,15 @@
 import type { AccountSubscription, Connection } from "../../lib/api";
 import { connectionLabel, providerLabel } from "../../lib/connection-label";
+import { clockTime } from "../../lib/format";
 import type { Pace } from "./pace";
 import { shortDate } from "./quota";
 
 const DAY_MS = 86_400_000;
 
-function clock(ms: number): string {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
 export function hitWhen(pace: Pace, now: number): string {
   if (pace.limitHitAt === null) return "";
   const at =
-    pace.limitHitAt - now < DAY_MS ? `at ${clock(pace.limitHitAt)}` : shortDate(pace.limitHitAt);
+    pace.limitHitAt - now < DAY_MS ? `at ${clockTime(pace.limitHitAt)}` : shortDate(pace.limitHitAt);
   return pace.approximate ? `~${at}` : at;
 }
 

@@ -6,7 +6,7 @@ import type {
   UsageEvent,
   UsageSummaryByConnection,
 } from "../../lib/api";
-import { usdDisplay } from "../../lib/format.ts";
+import { clockTime, usdDisplay } from "../../lib/format.ts";
 import {
   addTotals,
   buildAccountNodes,
@@ -487,10 +487,6 @@ export function defaultChartWindowId(windows: ReadonlyArray<WindowRisk>): string
   const ranked = [...windows].sort(compareRisk);
   const chartableRisk = ranked.find((w) => isWindowChartable(w.window));
   return (chartableRisk ?? ranked[0])!.window.id;
-}
-
-function clockTime(ms: number): string {
-  return new Date(ms).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 function shortDateLabel(ms: number): string {
