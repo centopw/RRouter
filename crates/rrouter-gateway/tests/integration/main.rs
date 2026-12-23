@@ -6,7 +6,6 @@ mod config;
 mod context;
 mod egress;
 mod evals;
-mod guardrails;
 mod models;
 mod ops;
 mod providers;
