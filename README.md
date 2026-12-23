@@ -134,7 +134,9 @@ export ANTHROPIC_BASE_URL=http://127.0.0.1:20128
 export ANTHROPIC_AUTH_TOKEN=sk-rr-...
 ```
 
-Those two variables point Claude Code and other Anthropic SDK clients at RRouter.
+Those two variables point Claude Code and other Anthropic SDK clients at RRouter, whose base
+URL is the address without `/v1`; OpenAI SDKs and tools use
+`http://127.0.0.1:20128/v1` instead.
 
 The same traffic works on `/v1/messages` and `/v1/responses`; the model string decides
 where it goes, not the protocol. A request for `free` (or `free/<model>`) routes across the

@@ -571,6 +571,288 @@ async fn usability_unknown_path_is_a_404_even_when_the_method_is_wrong() {
 }
 
 #[tokio::test]
+async fn usability_a_client_that_dropped_v1_is_told_its_base_url_is_wrong() {
+    let gateway = Gateway::new();
+    for path in [
+        "/chat/completions",
+        "/responses",
+        "/messages",
+        "/embeddings",
+        "/images/generations",
+    ] {
+        let reply = send(&gateway, Method::POST, path, Some(MALFORMED), &[]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "POST {path}: {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.code(),
+            "endpoint_not_found",
+            "POST {path}: {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.kind(),
+            "not_found_error",
+            "POST {path}: {:?}",
+            reply.body
+        );
+        let message = reply.message();
+        assert!(
+            message.starts_with(&format!("there is no endpoint at {path};")),
+            "POST {path}: message {message:?} does not name the path"
+        );
+        assert_guidance(&message, &["under /v1", "base URL", "127.0.0.1:", "/v1"]);
+        assert!(
+            message.contains("docs/API.md"),
+            "POST {path}: message {message:?} points nowhere"
+        );
+    }
+
+    let hosted = send(
+        &gateway,
+        Method::POST,
+        "/chat/completions",
+        Some(MALFORMED),
+        &[("host", "rrouter.test:8080".to_string())],
+    )
+    .await;
+    assert!(
+        hosted.message().contains("rrouter.test:8080/v1"),
+        "the hint ignores the Host header: {:?}",
+        hosted.body
+    );
+
+    let models = send(
+        &gateway,
+        Method::GET,
+        "/models",
+        None,
+        &[("accept", "application/json".to_string())],
+    )
+    .await;
+    assert_eq!(models.status, StatusCode::NOT_FOUND, "{:?}", models.body);
+    assert_eq!(models.code(), "endpoint_not_found", "{:?}", models.body);
+    assert_guidance(&models.message(), &["under /v1", "base URL"]);
+
+    let keyed = send(
+        &gateway,
+        Method::GET,
+        "/models",
+        None,
+        &bearer("sk-rr-not-a-real-key"),
+    )
+    .await;
+    assert_eq!(keyed.status, StatusCode::NOT_FOUND, "{:?}", keyed.body);
+    assert_guidance(&keyed.message(), &["under /v1", "base URL"]);
+
+    let page = send(&gateway, Method::GET, "/models", None, &[]).await;
+    assert!(
+        matches!(page.status, StatusCode::OK | StatusCode::TEMPORARY_REDIRECT),
+        "a browser navigation to a dashboard page was answered {:?}",
+        page.status
+    );
+
+    let browser = send(
+        &gateway,
+        Method::GET,
+        "/models",
+        None,
+        &[(
+            "accept",
+            "text/html,application/xhtml+xml,application/xml;q=0.9".to_string(),
+        )],
+    )
+    .await;
+    assert!(
+        matches!(
+            browser.status,
+            StatusCode::OK | StatusCode::TEMPORARY_REDIRECT
+        ),
+        "a browser navigation was answered {:?}",
+        browser.status
+    );
+
+    for credentials in [
+        "Basic dXNlcjpwYXNz",
+        "Bearer sk-rr-not-a-real-key",
+        "Bearer sk-rr-owner-token",
+    ] {
+        let guarded = send(
+            &gateway,
+            Method::GET,
+            "/models",
+            None,
+            &[
+                (
+                    "accept",
+                    "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string(),
+                ),
+                ("authorization", credentials.to_string()),
+            ],
+        )
+        .await;
+        assert!(
+            matches!(
+                guarded.status,
+                StatusCode::OK | StatusCode::TEMPORARY_REDIRECT
+            ),
+            "a browser navigation carrying {credentials} was answered {:?}: {:?}",
+            guarded.status,
+            guarded.body
+        );
+
+        let json = send(
+            &gateway,
+            Method::GET,
+            "/models",
+            None,
+            &[
+                ("accept", "application/json".to_string()),
+                ("authorization", credentials.to_string()),
+            ],
+        )
+        .await;
+        assert_eq!(
+            json.status,
+            StatusCode::NOT_FOUND,
+            "a JSON client carrying {credentials} got {:?}",
+            json.body
+        );
+        assert_guidance(&json.message(), &["under /v1", "base URL"]);
+    }
+}
+
+#[tokio::test]
+async fn usability_a_doubled_v1_prefix_asks_for_one_v1() {
+    let gateway = Gateway::new();
+    for path in ["/v1/v1/chat/completions", "/v1/v1/models"] {
+        let reply = send(
+            &gateway,
+            Method::POST,
+            path,
+            Some(MALFORMED),
+            &[("host", "rrouter.test:8080".to_string())],
+        )
+        .await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "POST {path}: {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.code(),
+            "endpoint_not_found",
+            "POST {path}: {:?}",
+            reply.body
+        );
+        let message = reply.message();
+        assert!(
+            message.starts_with(&format!("there is no endpoint at {path};")),
+            "POST {path}: message {message:?} does not name the path"
+        );
+        assert_guidance(
+            &message,
+            &["remove one /v1", "rrouter.test:8080/v1", "docs/API.md"],
+        );
+    }
+}
+
+fn concrete_route(pattern: &str) -> String {
+    pattern.replace("/**", "/probe").replace("/*", "/probe")
+}
+
+#[tokio::test]
+async fn usability_every_v1_endpoint_it_names_is_a_real_route() {
+    let gateway = Gateway::new();
+    for known in rrouter_gateway::ui::V1_ENDPOINTS {
+        let concrete = concrete_route(known);
+        let reply = send(&gateway, Method::GET, &concrete, None, &[]).await;
+        assert!(
+            reply.code() != "endpoint_not_found",
+            "{known} is named to clients but GET {concrete} is not a route: {:?}",
+            reply.body
+        );
+
+        let bare = concrete.trim_start_matches("/v1");
+        let dropped = send(&gateway, Method::POST, bare, Some("{}"), &[]).await;
+        assert_eq!(
+            dropped.status,
+            StatusCode::NOT_FOUND,
+            "POST {bare}: {:?}",
+            dropped.body
+        );
+        assert_eq!(
+            dropped.code(),
+            "endpoint_not_found",
+            "POST {bare}: {:?}",
+            dropped.body
+        );
+        assert_guidance(&dropped.message(), &["under /v1", "base URL"]);
+    }
+}
+
+#[tokio::test]
+async fn usability_unknown_posts_are_not_blamed_on_the_method_or_on_v1() {
+    let gateway = Gateway::new();
+    for path in [
+        "/not-a-route",
+        "/rerank/bogus",
+        "/context",
+        "/files/probe/extra/garbage",
+        "/batches/probe/cancel/extra",
+        "/model/probe",
+    ] {
+        let reply = send(&gateway, Method::POST, path, Some("{}"), &[]).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::NOT_FOUND,
+            "POST {path}: {:?}",
+            reply.body
+        );
+        assert_eq!(
+            reply.code(),
+            "endpoint_not_found",
+            "POST {path}: {:?}",
+            reply.body
+        );
+        let message = reply.message();
+        assert!(
+            message.starts_with(&format!("there is no endpoint at {path};")),
+            "POST {path}: message {message:?} does not name the path"
+        );
+        assert!(
+            !message.contains("under /v1") && !message.contains("base URL"),
+            "POST {path}: message {message:?} blames the base URL for a path that is not a gateway route"
+        );
+        assert!(
+            !message.contains("not allowed"),
+            "POST {path}: message {message:?} blames the method"
+        );
+        assert_guidance(&message, &["docs/API.md"]);
+    }
+
+    for (method, path) in [
+        (Method::PUT, "/style.css"),
+        (Method::POST, "/assets/logo.png"),
+        (Method::DELETE, "/intro/getting-started.js"),
+        (Method::PUT, "/ext/acme/panel.js"),
+    ] {
+        let reply = send(&gateway, method.clone(), path, Some("{}"), &[]).await;
+        assert_method_not_allowed(&reply, &["GET", "HEAD"]);
+        assert_ne!(
+            reply.code(),
+            "endpoint_not_found",
+            "{method} {path}: a static path was reported missing: {:?}",
+            reply.body
+        );
+    }
+}
+
+#[tokio::test]
 async fn usability_static_paths_answer_get_and_head_and_refuse_to_take_a_body() {
     let gateway = Gateway::new();
 
@@ -606,7 +888,13 @@ async fn usability_static_paths_answer_get_and_head_and_refuse_to_take_a_body() 
         &[],
     )
     .await;
-    assert_method_not_allowed(&page, &["GET", "HEAD"]);
+    assert_eq!(
+        page.status,
+        StatusCode::NOT_FOUND,
+        "POST to a page is not a page request: {:?}",
+        page.body
+    );
+    assert_eq!(page.code(), "endpoint_not_found", "{:?}", page.body);
     assert!(
         page.header("location").is_empty(),
         "POST to a page is redirected with its body: {:?}",

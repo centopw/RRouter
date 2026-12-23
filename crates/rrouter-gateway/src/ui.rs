@@ -2,9 +2,10 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
 
 use axum::extract::{Path as UrlPath, State};
-use axum::http::{header, HeaderValue, Method};
+use axum::http::{header, HeaderMap, HeaderValue, Method};
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
+use rrouter_core::Dialect;
 use serde_json::json;
 
 use crate::state::AppState;
@@ -12,6 +13,31 @@ use crate::state::AppState;
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_JS: &str = include_str!("../assets/app.js");
 const STYLE_CSS: &str = include_str!("../assets/style.css");
+
+pub const V1_ENDPOINTS: &[&str] = &[
+    "/v1/models",
+    "/v1/models/search",
+    "/v1/models/**",
+    "/v1/chat/completions",
+    "/v1/messages",
+    "/v1/messages/count_tokens",
+    "/v1/responses",
+    "/v1/responses/compact",
+    "/v1/embeddings",
+    "/v1/images/generations",
+    "/v1/audio/speech",
+    "/v1/audio/transcriptions",
+    "/v1/audio/voices",
+    "/v1/rerank",
+    "/v1/search",
+    "/v1/files",
+    "/v1/files/*",
+    "/v1/files/*/content",
+    "/v1/context/*",
+    "/v1/batches",
+    "/v1/batches/*",
+    "/v1/batches/*/cancel",
+];
 
 pub fn builtin_panels() -> serde_json::Value {
     json!([
@@ -114,14 +140,35 @@ fn builtin_missing() -> Response {
 pub async fn asset(
     State(state): State<Arc<AppState>>,
     method: Method,
+    headers: HeaderMap,
     UrlPath(path): UrlPath<String>,
     uri: Uri,
 ) -> Response {
-    if matches!(path.split('/').next(), Some("api" | "v1")) {
+    let first = path.split('/').next();
+    if matches!(first, Some("api")) {
+        return endpoint_not_found(&path);
+    }
+    let doubled = uri
+        .path()
+        .strip_prefix("/v1/v1")
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'));
+    if doubled {
+        return under_v1(&state, &headers, &uri, true);
+    }
+    if matches!(first, Some("v1")) {
         return endpoint_not_found(&path);
     }
     if !matches!(method, Method::GET | Method::HEAD) {
-        return not_allowed(&method, uri.path());
+        if v1_endpoint(&path) {
+            return under_v1(&state, &headers, &uri, false);
+        }
+        if dashboard_surface(&path) {
+            return not_allowed(&method, uri.path());
+        }
+        return endpoint_not_found(&path);
+    }
+    if !html_navigation(&headers) && v1_endpoint(&path) && api_client(&headers) {
+        return under_v1(&state, &headers, &uri, false);
     }
     match path.as_str() {
         "app.js" | "assets/app.js" => {
@@ -154,18 +201,119 @@ pub async fn asset(
 }
 
 fn endpoint_not_found(path: &str) -> Response {
+    endpoint_missing(format!(
+        "there is no endpoint at /{path}; {docs}/API.md lists the paths",
+        docs = crate::DOCS_BASE_URL
+    ))
+}
+
+fn endpoint_missing(message: String) -> Response {
     (
         StatusCode::NOT_FOUND,
         axum::Json(json!({ "error": crate::error::error_object_with(
             404,
-            &format!(
-                "there is no endpoint at /{path}; {docs}/API.md lists the paths",
-                docs = crate::DOCS_BASE_URL
-            ),
+            &message,
             Some("endpoint_not_found")
         ) })),
     )
         .into_response()
+}
+
+fn v1_endpoint(path: &str) -> bool {
+    let candidate = format!("/v1/{path}");
+    Dialect::from_path(&candidate).is_some()
+        || V1_ENDPOINTS
+            .iter()
+            .any(|pattern| route_shape_matches(pattern, &candidate))
+}
+
+fn route_shape_matches(pattern: &str, path: &str) -> bool {
+    let mut wanted = pattern.split('/');
+    let mut actual = path.split('/');
+    loop {
+        match (wanted.next(), actual.next()) {
+            (None, None) => return true,
+            (Some("**"), Some(rest)) => return !rest.is_empty(),
+            (Some("*"), Some(segment)) => {
+                if segment.is_empty() {
+                    return false;
+                }
+            }
+            (Some(literal), Some(segment)) => {
+                if literal != segment {
+                    return false;
+                }
+            }
+            _ => return false,
+        }
+    }
+}
+
+fn dashboard_surface(path: &str) -> bool {
+    matches!(
+        path,
+        "app.js" | "assets/app.js" | "style.css" | "assets/style.css"
+    ) || path.starts_with("ext/")
+        || path.starts_with("assets/")
+        || path == "app"
+        || path.starts_with("app/")
+        || path
+            .rsplit('/')
+            .next()
+            .is_some_and(|name| name.contains('.'))
+}
+
+fn html_navigation(headers: &HeaderMap) -> bool {
+    let first = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .split(',')
+        .next()
+        .unwrap_or_default();
+    let media = first.split(';').next().unwrap_or(first).trim();
+    media.eq_ignore_ascii_case("text/html") || media.eq_ignore_ascii_case("application/xhtml+xml")
+}
+
+fn api_client(headers: &HeaderMap) -> bool {
+    if headers.contains_key(header::AUTHORIZATION) || headers.contains_key("x-api-key") {
+        return true;
+    }
+    let accept = headers
+        .get(header::ACCEPT)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    accept.contains("application/json") && !accept.contains("text/html")
+}
+
+fn client_base(state: &AppState, headers: &HeaderMap, uri: &Uri) -> String {
+    if let Some(host) = headers
+        .get(header::HOST)
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|host| !host.is_empty())
+    {
+        return host.to_string();
+    }
+    if let Some(authority) = uri.authority() {
+        return authority.as_str().to_string();
+    }
+    format!("127.0.0.1:{}", state.config.load().port)
+}
+
+fn under_v1(state: &AppState, headers: &HeaderMap, uri: &Uri, doubled: bool) -> Response {
+    let base = client_base(state, headers, uri);
+    let fix = if doubled {
+        "remove one /v1 from the client's base URL"
+    } else {
+        "set the client's base URL to"
+    };
+    endpoint_missing(format!(
+        "there is no endpoint at {}; the API is under /v1, so {fix} {base}/v1 — {docs}/API.md lists the paths",
+        uri.path(),
+        docs = crate::DOCS_BASE_URL
+    ))
 }
 
 fn not_allowed(method: &Method, path: &str) -> Response {

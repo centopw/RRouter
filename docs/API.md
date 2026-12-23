@@ -500,6 +500,20 @@ left out of the exposition rather than published as `0`:
 | `rrouter_network_sent_bytes_total` | bytes sent on non-loopback interfaces |
 | `rrouter_database_bytes` | bytes the database occupies, SQLite WAL included |
 
+## Unknown paths
+
+A path the gateway does not serve answers `404` with the OpenAI-shaped error object and
+`code: "endpoint_not_found"`, whatever the method — a `405` means the path exists and only
+its method was wrong. A client whose base URL lacks `/v1` (so it posts to
+`/chat/completions`) gets that `404` with a message naming the path and the base URL to set,
+`<host>/v1`; a base URL that already ends in `/v1` and gets `/v1` appended again
+(`/v1/v1/…`) is told to remove one. That hint only covers real routes: a path off the route
+table gets the plain `404`, never a claim that `/v1` shims it. A `POST` to a static asset
+(`/app.js`, `/style.css`, `/assets/…`, `/ext/…`), and a `GET` on a `/v1` path that only
+serves `POST`, still answer `405`. A browser navigation (`Accept` leading with `text/html`)
+reaches the dashboard even when it carries `Authorization`, so an auth proxy's Basic header
+does not turn a page load into a JSON `404`.
+
 ## Health
 
 | Path | Meaning |
