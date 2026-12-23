@@ -37,6 +37,7 @@
     "docs/decisions/0110-tiles-dashboard.md",
     "docs/decisions/0111-dashboard-layers.md",
     "docs/decisions/0112-capture-blocks.md",
+    "docs/decisions/0113-resource-monitoring.md",
     "docs/decisions/0114-cleanup-runs.md",
     "docs/deploy/EGRESS.md",
     "docs/deploy/README.md",
