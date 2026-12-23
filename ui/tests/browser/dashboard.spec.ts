@@ -53,7 +53,7 @@ test("a default route can be saved, reopened, and cleared without finding a prov
   const field = operator.getByLabel("Provider or model", { exact: true });
   await field.fill("openai");
   await operator.getByRole("button", { name: "Save default" }).click();
-  await expect(operator.getByText("Default route saved", { exact: true }).first()).toBeVisible();
+  await expect(operator.getByText("Default saved", { exact: true }).first()).toBeVisible();
   await operator.reload();
   await expect(field).toHaveValue("openai");
   await field.fill("");

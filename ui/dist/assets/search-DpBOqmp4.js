@@ -1,1 +1,0 @@
-import{p as e}from"./hero-art-BYZPKERo.js";import{t}from"./shared-Ct08pPXj.js";import{jt as n}from"./ui-B3mbWvHw.js";var r=n();function i(){return(0,r.jsx)(t,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`,summary:`Give your app web results through the providers you already use.`,tone:`cyan`,art:(0,r.jsx)(e,{})})}export{i as default};

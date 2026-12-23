@@ -214,7 +214,7 @@ request model/provider  >  stored default  >  the endpoint's own 400
   that has no native search surface, `/v1/rerank` with no plan candidate, `/v1/embeddings`
   on a provider whose dialect is neither OpenAI Chat nor OpenAI Embeddings).
 
-In the dashboard, the **Default route** field appears above the providers on each capability
+In the dashboard, the **Default** field appears above the providers on each capability
 page. Save a reference there, or empty the field and choose **Clear default**. Open a
 provider to view its accounts and send a test request with an inference key.
 

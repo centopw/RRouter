@@ -45,7 +45,7 @@ test("usage keeps independent panels available when a trend request fails", asyn
   await operator.goto("/app/usage");
   const alert = operator.getByRole("alert").filter({ hasText: "Could not load usage over time" });
   await expect(alert).toBeVisible();
-  await expect(operator.getByRole("heading", { name: "Next to run out" })).toBeVisible();
+  await expect(operator.getByRole("heading", { name: "Busy hours" })).toBeVisible();
   fail = false;
   await alert.getByRole("button", { name: "Retry" }).click();
   await expect(alert).toHaveCount(0);
