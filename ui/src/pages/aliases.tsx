@@ -307,8 +307,9 @@ export default function Aliases() {
 
           <RoutePreview
             targets={target.trim() ? [target.trim()] : []}
-            emptyMessage="Choose a target on the left to preview the resolved multi-hop route."
-            className="border-t border-bgw-border lg:col-span-5 lg:border-t-0 lg:border-l"
+            emptyMessage="Choose a target on the left to see how a request is answered."
+            className="bg-surface-2 lg:col-span-5"
+            flat
           />
         </div>
       </Modal>

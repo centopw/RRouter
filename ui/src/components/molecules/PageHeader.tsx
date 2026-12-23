@@ -66,7 +66,14 @@ export function PageHeader({
         {actions ? <Inline gap="sm" wrap>{actions}</Inline> : null}
       </div>
       {subtitle ? (
-        <Text as="p" variant="caption" tone="muted" className="mb-2 max-w-[72ch] text-pretty">{subtitle}</Text>
+        <Text
+          as="p"
+          variant="caption"
+          tone="muted"
+          className={cx("mb-2 max-w-[72ch] text-pretty", actions ? "max-sm:mt-2" : null)}
+        >
+          {subtitle}
+        </Text>
       ) : null}
       {tabs ? <div className="mt-2">{tabs}</div> : null}
     </header>

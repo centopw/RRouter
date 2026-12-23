@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { CaretLeft } from "@phosphor-icons/react";
+import { CaretLeftIcon, CheckIcon } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   DndContext,
@@ -21,10 +21,11 @@ import {
 import { QueryContent } from "../../components/query-content";
 import { RoutePreview } from "../../components/route-preview";
 import { TargetPicker, classifyTarget } from "../../components/target-picker";
+import { Tile, TileGrid } from "../../components/molecules/Tile";
 import {
   Button,
   ConfirmDialog,
-  CopyButton,
+  CopyIconButton,
   ErrorNote,
   Field,
   Input,
@@ -35,17 +36,31 @@ import {
 import { api, type Combo, type ComboStrategy, type ComboTier } from "../../lib/api";
 import { qk, useAliases, useCombos, useFreeMode, useModels } from "../../lib/queries";
 import { canonicalSlug } from "../../lib/model-name";
+import { ComboName } from "./combo-name";
+import { ChainRow } from "./chain-row";
 import {
-  ChainRow,
   NamePreviewHint,
   QUIET_LINK,
   STRATEGIES,
   TIERS,
   formProblem,
-  strategyEntry,
   strategyOf,
   tierEntry,
 } from "./shared";
+
+const BACK_LINK =
+  "mb-3 inline-flex items-center gap-1 rounded-lg px-1 text-small font-medium text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] max-sm:min-h-11";
+
+const ORDER_NOTE: Record<ComboStrategy, string> = {
+  fallback: "The first target is tried first. Drag a row, or use the arrows, to change the order.",
+  round_robin:
+    "Each request starts at a different target; drag a row, or use the arrows, to set the rotation order.",
+  smart:
+    "The router model picks one target; the rest stay in this order as the fallback. Drag a row to reorder them.",
+};
+
+const STRATEGY_CHOICE =
+  "flex min-w-0 items-start gap-2.5 rounded-xl bg-surface-2 p-3 text-left transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60";
 
 export default function ComboEditor() {
   const { name } = useParams();
@@ -80,19 +95,21 @@ function ComboEditorBody({
   if (editing && !existing) {
     return (
       <>
-        <Link to="/combos" className="mb-3 inline-flex items-center gap-1 text-caption font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]">
-          <CaretLeft size={12} aria-hidden />
+        <Link to="/combos" className={BACK_LINK}>
+          <CaretLeftIcon size={12} aria-hidden />
           All combos
         </Link>
         <PageHeader title="Combo not found" subtitle={`No combo is named “${paramName ?? ""}”.`} />
-        <div className="flex flex-col items-start gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-6">
-          <p className="text-caption text-bgw-muted">
-            It may have been deleted. Pick an existing combo from the list or create a new one.
-          </p>
-          <Link to="/combos" className={QUIET_LINK}>
-            Back to combos
-          </Link>
-        </div>
+        <TileGrid>
+          <Tile>
+            <p className="text-body text-muted">
+              It may have been deleted. Pick an existing combo from the list or create a new one.
+            </p>
+            <Link to="/combos" className={cx(QUIET_LINK, "mt-3 self-start")}>
+              Back to combos
+            </Link>
+          </Tile>
+        </TileGrid>
       </>
     );
   }
@@ -199,14 +216,19 @@ function ComboForm({
     : undefined;
   const blocked = problem !== null || nameError !== undefined || save.isPending;
   const showProblem =
-    problem !== null &&
-    nameError === undefined &&
-    (nameInput.trim() !== "" || chain.length > 0);
+    problem !== null && nameError === undefined && (nameInput.trim() !== "" || chain.length > 0);
 
-  const strategyMeta = strategyEntry(strategy);
   const tierMeta = tierEntry(tier === "" ? null : tier);
-  const savedAs = editing && existing ? existing.name : canonical;
-  const callValue = savedAs ? `combo:${savedAs}` : "combo:<name>";
+  const reference = editing && existing ? existing.reference ?? existing.name : canonical;
+  const groupsPrefix = reference.includes("/");
+
+  const saveOffReason = save.isPending
+    ? null
+    : nameError !== undefined
+      ? "the name is already taken by another combo"
+      : problem !== null
+        ? problem.replace(/\.$/, "").replace(/^./, (first) => first.toLowerCase())
+        : null;
 
   const toggleModel = (ref: string) => {
     setChain((prev) =>
@@ -235,23 +257,20 @@ function ComboForm({
 
   return (
     <>
-      <Link
-        to="/combos"
-        className="mb-3 inline-flex items-center gap-1 rounded text-caption font-medium text-bgw-muted transition-colors hover:text-bgw-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
-      >
-        <CaretLeft size={12} aria-hidden />
+      <Link to="/combos" className={BACK_LINK}>
+        <CaretLeftIcon size={12} aria-hidden />
         All combos
       </Link>
       <PageHeader
         title={existing ? `Edit combo: ${existing.name}` : "New combo"}
         subtitle={
           existing
-            ? "The name is the combo's key so existing clients keep working. Update its chain, strategy or tier."
-            : "A named candidate chain your clients call like a model. Pick a strategy and order the targets to try."
+            ? "Clients already send this name. Change its targets, their order, or its cost label."
+            : "A named list of models your clients call like a model name. Add targets, then choose which one goes first."
         }
         actions={
-          <>
-            {dirty ? <span className="text-caption text-bgw-muted">Unsaved changes</span> : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {dirty ? <span className="text-small text-muted">Unsaved changes</span> : null}
             <Button
               variant="quiet"
               onClick={() => navigate("/combos")}
@@ -269,65 +288,66 @@ function ComboForm({
             >
               Save combo
             </Button>
-          </>
+          </div>
         }
       />
 
+      {saveOffReason !== null && !showProblem ? (
+        <p className="mb-3 text-small text-muted">Save is off — {saveOffReason}.</p>
+      ) : null}
       {showProblem ? (
         <p
           role="alert"
-          className="mb-4 rounded-xl border border-[var(--color-warn-line)] bg-[var(--color-warn-tint)] px-3 py-2 text-caption text-[var(--color-warn-ink)]"
+          className="mb-4 rounded-xl bg-[var(--color-warn-tint)] px-3 py-2 text-small text-[var(--color-warn-ink)]"
         >
           {problem}
         </p>
       ) : null}
       {save.isError ? <ErrorNote error={save.error} className="mb-4" /> : null}
 
-      <div className="grid grid-cols-1 items-start gap-4 xl:grid-cols-12">
-        <form
-          id="combo-form"
-          className="flex min-w-0 flex-col gap-4 xl:col-span-7"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (!blocked) save.mutate();
-          }}
-        >
-          <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div>
-              <h2 className="text-body font-semibold text-bgw-ink">Identity</h2>
-              <p className="mt-0.5 text-caption text-bgw-muted">
-                What clients send and how the chain is labelled across the dashboard.
-              </p>
-            </div>
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="sm:col-span-2">
-                <Field
-                  label="Name"
-                  hint={
-                    editing
-                      ? "The name is the combo's key and cannot be changed here."
-                      : "The model name clients send."
-                  }
-                  error={nameError}
-                >
-                  <Input
-                    value={nameInput}
-                    onChange={setNameInput}
-                    placeholder="prod-chat"
-                    ariaLabel="combo name"
-                    autoFocus={!editing}
-                    disabled={save.isPending}
-                    readOnly={editing}
-                    className={editing ? "bg-bgw-subtle text-bgw-muted" : undefined}
-                  />
-                  <NamePreviewHint name={editing ? "" : nameInput} />
-                </Field>
-              </div>
-              <Field label="Tier" hint={tierMeta?.body}>
+      <form
+        id="combo-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!blocked) save.mutate();
+        }}
+      >
+        <TileGrid>
+          <Tile title="Name and cost" span="col-span-12 min-[1180px]:col-span-8">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_11rem]">
+              <Field
+                label="Name"
+                hint={
+                  editing
+                    ? "The name is the combo's key and cannot be changed here."
+                    : "The model name clients send."
+                }
+                error={nameError}
+              >
+                <Input
+                  value={nameInput}
+                  onChange={setNameInput}
+                  placeholder="prod-chat"
+                  ariaLabel="combo name"
+                  size="lg"
+                  mono
+                  autoFocus={!editing}
+                  disabled={save.isPending}
+                  readOnly={editing}
+                  className={editing ? "bg-surface-2 text-muted" : undefined}
+                />
+                <NamePreviewHint name={editing ? "" : nameInput} />
+              </Field>
+              <Field
+                label="Cost"
+                hint={tierMeta?.body ?? "No cost label: clients see none."}
+              >
                 <Select
                   ariaLabel="combo tier"
                   value={tier}
                   onChange={(next) => setTier(next as ComboTier | "")}
+                  disabled={save.isPending}
+                  className="min-h-11"
                 >
                   <option value="">unset</option>
                   {TIERS.map((entry) => (
@@ -338,92 +358,63 @@ function ComboForm({
                 </Select>
               </Field>
             </div>
-          </section>
+          </Tile>
 
-          <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div>
-              <h2 className="text-body font-semibold text-bgw-ink">Strategy</h2>
-              <p className="mt-0.5 text-caption text-bgw-muted">
-                How the first candidate is chosen. The remaining order is always the fallback.
+          <Tile
+            title="Clients send"
+            aside={editing && groupsPrefix ? "group prefix included" : undefined}
+            span="col-span-12 min-[1180px]:col-span-4"
+          >
+            <div className="flex min-w-0 items-center gap-2 rounded-xl bg-surface-2 px-3 py-2">
+              <ComboName
+                reference={editing ? reference : undefined}
+                name={reference === "" ? "your-combo-name" : reference}
+                className={cx(
+                  "min-w-0 flex-1 font-mono text-body",
+                  reference === "" && "text-muted",
+                )}
+              />
+              <CopyIconButton
+                value={reference}
+                label={`Copy ${reference}`}
+                className="max-sm:size-11"
+              />
+            </div>
+            {editing ? (
+              <p className="mt-2 text-small text-muted">
+                {groupsPrefix
+                  ? "The group prefix is set on the Presets page and stays with the name."
+                  : "No group prefix: this combo sits in no group, so the bare name is enough."}
               </p>
-            </div>
-            <fieldset className="min-w-0">
-              <legend className="sr-only">Strategy</legend>
-              <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-                {STRATEGIES.map((entry) => {
-                  const active = strategy === entry.id;
-                  return (
-                    <button
-                      key={entry.id}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => setStrategy(entry.id)}
-                      disabled={save.isPending}
-                      className={cx(
-                        "flex min-w-0 flex-col gap-1 rounded-xl border p-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60",
-                        active
-                          ? "border-bgw-primary bg-bgw-primary-soft"
-                          : "border-bgw-border bg-bgw-elevated hover:border-bgw-strong",
-                      )}
-                    >
-                      <span
-                        className={cx(
-                          "text-caption font-semibold",
-                          active ? "text-bgw-primary" : "text-bgw-ink",
-                        )}
-                      >
-                        {entry.label}
-                      </span>
-                      <span className="text-caption leading-relaxed text-bgw-muted">
-                        {entry.body}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </fieldset>
-            {strategy === "smart" ? (
-              <div className="flex min-w-0 flex-col gap-2 rounded-xl border border-bgw-border bg-bgw-elevated p-3">
-                <Field label="Router model" hint="The model that picks the first candidate">
-                  <Select
-                    ariaLabel="router model"
-                    value={routerModel}
-                    onChange={setRouterModel}
-                  >
-                    <option value="" disabled>
-                      Choose a model…
-                    </option>
-                    {routers.map((model) => (
-                      <option key={model.ref} value={model.ref}>
-                        {model.display ?? model.id} · {model.provider}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
-                <p className="text-caption leading-relaxed text-bgw-amber">
-                  Costs one extra model call per request (latency plus tokens). If the router
-                  fails or returns nothing usable, the first candidate in the chain is used.
-                </p>
-              </div>
-            ) : null}
-          </section>
+            ) : (
+              <p className="mt-2 text-small text-muted">
+                Put it in a group on the{" "}
+                <Link
+                  to="/routing/presets"
+                  className="font-medium text-accent-text underline-offset-2 hover:underline"
+                >
+                  Presets page
+                </Link>{" "}
+                and clients send the group prefix too, like main/
+                {reference === "" ? "your-combo-name" : reference}.
+              </p>
+            )}
+          </Tile>
 
-          <section className="flex min-w-0 flex-col gap-4 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div className="flex flex-wrap items-end justify-between gap-2">
-              <div>
-                <h2 className="text-body font-semibold text-bgw-ink">Ordered chain</h2>
-                <p className="mt-0.5 text-caption text-bgw-muted">
-                  The first target is tried first. Drag rows or use the arrows to change priority.
-                </p>
-              </div>
-              <span className="text-caption tabular-nums text-bgw-muted">
-                {chain.length} candidate{chain.length === 1 ? "" : "s"}
+          <Tile
+            title="Models, in order"
+            aside={
+              <span className="tabular-nums">
+                {chain.length} {chain.length === 1 ? "target" : "targets"}
               </span>
-            </div>
+            }
+            span="col-span-12 min-[1180px]:col-span-8"
+          >
+            <p className="mb-3 text-small text-muted">{ORDER_NOTE[strategy]}</p>
             {chain.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-bgw-border bg-bgw-elevated/50 px-3 py-5 text-center text-caption text-bgw-muted">
-                Add provider models, nested combos, aliases, or free pool targets below.
-              </div>
+              <p className="rounded-xl bg-surface-2 px-3 py-6 text-center text-small text-muted">
+                No targets yet. Add a model, a nested combo, an alias, or the free pool below.
+              </p>
             ) : (
               <DndContext
                 sensors={sensors}
@@ -432,7 +423,7 @@ function ComboForm({
                 onDragEnd={onDragEnd}
               >
                 <SortableContext items={chain} strategy={verticalListSortingStrategy}>
-                  <ul className="flex flex-col gap-2">
+                  <ul className="flex flex-col gap-1.5">
                     {chain.map((ref, index) => (
                       <ChainRow
                         key={ref}
@@ -449,97 +440,111 @@ function ComboForm({
                 </SortableContext>
               </DndContext>
             )}
-            <TargetPicker
-              mode="multi"
-              selected={chain}
-              onSelect={toggleModel}
-              models={models.data ?? []}
-              combos={comboList}
-              aliases={aliases.data ?? []}
-              freeModels={freeMode.data?.models ?? []}
-              excludeCombo={editing && existing ? existing.name : nameInput}
-              triggerLabel="Add target"
-              defaultOpen={chain.length === 0}
-              disabled={save.isPending}
-            />
-          </section>
+            <div className="mt-3">
+              <TargetPicker
+                mode="multi"
+                selected={chain}
+                onSelect={toggleModel}
+                models={models.data ?? []}
+                combos={comboList}
+                aliases={aliases.data ?? []}
+                freeModels={freeMode.data?.models ?? []}
+                excludeCombo={editing && existing ? existing.name : nameInput}
+                triggerLabel="Add target"
+                defaultOpen={chain.length === 0}
+                disabled={save.isPending}
+              />
+            </div>
+          </Tile>
 
-          {editing && existing ? (
-            <section className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[var(--color-neg-line)] bg-bgw-surface p-5">
-              <div className="min-w-0">
-                <h2 className="text-body font-semibold text-bgw-ink">Delete this combo</h2>
-                <p className="mt-0.5 max-w-lg text-caption text-bgw-muted">
-                  The name stops resolving. Requests still sending it fail until clients switch
-                  to another model.
+          <Tile title="Who goes first" span="col-span-12 min-[1180px]:col-span-4">
+            <fieldset className="min-w-0">
+              <legend className="sr-only">How the first model is chosen</legend>
+              <div className="flex flex-col gap-1.5">
+                {STRATEGIES.map((entry) => {
+                  const active = strategy === entry.id;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => setStrategy(entry.id)}
+                      disabled={save.isPending}
+                      className={cx(STRATEGY_CHOICE, active && "bg-surface-3")}
+                    >
+                      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-surface">
+                        {active ? <CheckIcon size={12} weight="bold" aria-hidden /> : null}
+                      </span>
+                      <span className="min-w-0">
+                        <span className="block text-body font-semibold text-fg">{entry.label}</span>
+                        <span className="block text-small leading-relaxed text-muted">
+                          {entry.body}
+                        </span>
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </fieldset>
+            {strategy === "smart" ? (
+              <div className="mt-3 flex flex-col gap-2">
+                <Field label="Router model" hint="The model that picks the first target.">
+                  <Select
+                    ariaLabel="router model"
+                    value={routerModel}
+                    onChange={setRouterModel}
+                    disabled={save.isPending}
+                  >
+                    <option value="" disabled>
+                      Choose a model…
+                    </option>
+                    {routers.map((model) => (
+                      <option key={model.ref} value={model.ref}>
+                        {model.display ?? model.id} · {model.provider}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <p className="text-small leading-relaxed text-[var(--color-warn-ink)]">
+                  Costs one extra model call per request (latency plus tokens). If the router
+                  fails or returns nothing usable, the first target answers instead.
                 </p>
               </div>
+            ) : null}
+          </Tile>
+
+          <RoutePreview
+            targets={chain}
+            emptyMessage="Add targets to see how a request is answered."
+            className="min-[1180px]:col-span-8"
+          />
+
+          {editing && existing ? (
+            <Tile title="Delete this combo" span="col-span-12 min-[1180px]:col-span-4">
+              <p className="text-small text-muted">
+                The name stops resolving. Requests still sending it fail until clients switch to
+                another model.
+              </p>
               <Button
                 variant="danger"
                 onClick={() => setPendingDelete(true)}
                 disabled={save.isPending || remove.isPending}
+                className="mt-3 self-start"
               >
                 Delete combo
               </Button>
-            </section>
+            </Tile>
           ) : null}
-        </form>
-
-        <div className="flex min-w-0 flex-col gap-4 xl:sticky xl:top-4 xl:col-span-5">
-          <section className="flex min-w-0 flex-col gap-3 rounded-2xl border border-bgw-border bg-bgw-surface p-5">
-            <div>
-              <h2 className="text-body font-semibold text-bgw-ink">Call this combo</h2>
-              <p className="mt-0.5 text-caption text-bgw-muted">
-                Send this as the model name. The bare name works too when no model uses it.
-              </p>
-            </div>
-            <div className="flex min-w-0 items-center justify-between gap-2 rounded-xl border border-bgw-border bg-bgw-elevated px-3 py-2">
-              <code className="min-w-0 truncate font-mono text-caption text-bgw-ink" title={callValue}>
-                {callValue}
-              </code>
-              <CopyButton
-                value={callValue}
-                label="Copy"
-                disabled={savedAs === ""}
-                className="h-6 px-2 text-caption"
-              />
-            </div>
-            <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-caption">
-              <div className="min-w-0">
-                <dt className="text-bgw-muted">Strategy</dt>
-                <dd className="mt-0.5 truncate text-bgw-ink">{strategyMeta.label}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-bgw-muted">Tier</dt>
-                <dd className="mt-0.5 truncate text-bgw-ink">{tierMeta?.label ?? "not set"}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-bgw-muted">Candidates</dt>
-                <dd className="mt-0.5 font-mono tabular-nums text-bgw-ink">{chain.length}</dd>
-              </div>
-              <div className="min-w-0">
-                <dt className="text-bgw-muted">Saved as</dt>
-                <dd className="mt-0.5 truncate font-mono text-bgw-ink" title={savedAs}>
-                  {savedAs || "—"}
-                </dd>
-              </div>
-            </dl>
-          </section>
-
-          <RoutePreview
-            targets={chain}
-            emptyMessage="Add targets to the chain to preview the resolved multi-hop route."
-            className="rounded-2xl border border-bgw-border"
-          />
-        </div>
-      </div>
+        </TileGrid>
+      </form>
 
       <ConfirmDialog
         open={pendingDelete}
         title="Delete combo"
         message={
           <>
-            The {strategyMeta.noun} <span className="font-mono">{existing?.name}</span> stops
-            existing. Requests naming it fail until they use another model.
+            Requests sending <span className="font-mono">{reference || existing?.name}</span> fail
+            until they use another model.
           </>
         }
         confirmLabel="Delete combo"

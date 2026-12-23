@@ -1,8 +1,9 @@
 # Combos and strategies
 
 A **combo** is a named list of model refs that a client can request as one model
-(`combo:<name>`). The list is operator-authored; the strategy decides how a request moves
-through it. Combos are instance-wide admin configuration.
+(`combo:<name>`, or `<group>/<name>` when the combo sits in a model group). The list is
+operator-authored; the strategy decides how a request moves through it. Combos are
+instance-wide admin configuration.
 
 Run `scripts/combo_smoke.py` against a build to verify the contract: it exits `3`
 (`BLOCKED-BY-BACKEND`) when the CRUD surface stores strategies but routing does not apply
@@ -32,11 +33,15 @@ The response echoes the stored row, including `strategy`, `router_model` and the
 
 ```json
 {
-  "id": "…", "name": "chat-default", "models": ["openai/gpt-4.1-mini", "..."],
+  "id": "…", "name": "chat-default", "reference": "main/chat-default",
+  "models": ["openai/gpt-4.1-mini", "..."],
   "strategy": "fallback", "router_model": null, "tier": "subscription",
   "cursor": 0, "created_at": 1760000000
 }
 ```
+
+`reference` is the name to send: `<group>/<combo>` when the combo sits in a model group,
+otherwise the bare name. It follows the group, so it changes when the combo is moved.
 
 - `POST /api/combos` is an upsert by `name`: re-posting edits the list and strategy and
   **resets `cursor` to 0**.
@@ -60,6 +65,28 @@ POST /v1/chat/completions
 ```
 
 `combo:` forces combo interpretation even when the name looks like a provider path.
+
+## Model groups and the group prefix
+
+A combo placed in a model group answers to `<group>/<combo>` as well:
+
+```json
+POST /v1/chat/completions
+{"model": "main/chat-default", "messages": [{"role": "user", "content": "hi"}]}
+```
+
+- The group is set on the **Presets** page (Routing → Presets): a combo is grouped by
+  placing it in that group's layout, not by a field on the combo row.
+- `GET /api/combos` reports the callable name as `reference`; the Combos page shows it and
+  copies it.
+- The bare name keeps working whether or not the combo is grouped, and `/v1/models` still
+  lists the bare name (`chat-default`). `GET /v1/models/main/chat-default` resolves too.
+- The prefix resolves only while the combo is in that group: the same prefix after the
+  combo moves to another group, or out of every group, is a plain model name that matches
+  nothing. A prefix naming no group is left alone the same way.
+- The `combo:` prefix does not combine with a group prefix: `combo:main/chat-default` looks
+  for a combo named `main/chat-default` and does not match `chat-default`. Use
+  `main/chat-default` or `combo:chat-default`.
 
 ## Round-robin semantics
 
@@ -145,4 +172,8 @@ temporary rows.
    `400` message, not a silent fallback.
 6. **390 px**: the combo editor/list stack without horizontal scrolling; strategy picker,
    model rows and save/cancel remain reachable and focus-visible.
-7. **No secrets**: the combo list and editor never show connection keys, tokens or headers.
+7. **Group prefix**: a grouped combo reads `main/<name>` with `main/` muted, and its copy
+   button copies `main/<name>`; a combo outside every group shows the bare name and copies
+   that. The whole chain is visible on the list without opening the editor, with the router
+   model first and labelled for `smart` combos.
+8. **No secrets**: the combo list and editor never show connection keys, tokens or headers.

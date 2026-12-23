@@ -1,18 +1,8 @@
 import { useMemo, useState } from "react";
-import {
-  Brain,
-  CaretDown,
-  CaretUp,
-  Check,
-  GitBranch,
-  Leaf,
-  MagnifyingGlass,
-  Plus,
-  Tag,
-} from "@phosphor-icons/react";
-import { Button, Input } from "./ui";
-import { cx } from "../lib/cx";
+import { CheckIcon, GitBranchIcon, LeafIcon, PlusIcon, TagIcon } from "@phosphor-icons/react";
+import { Button, Input, SearchField, Segmented, cx } from "./ui";
 import { canonicalSlug } from "../lib/model-name";
+import { ProviderLogo } from "./provider-icon";
 import type { Alias, Combo, Model } from "../lib/api";
 import type { FreeModel } from "../lib/free-mode";
 
@@ -42,43 +32,78 @@ export function classifyTarget(
   return { kind: "provider", label: "provider model" };
 }
 
-type PickerOption = {
-  ref: string;
-  subtitle: string;
-  badge: string;
+export type TargetParts = { name: string; detail: string };
+
+export function targetParts(ref: string, classification: TargetClassification): TargetParts {
+  const trimmed = ref.trim();
+  if (classification.kind === "combo") {
+    return { name: trimmed.replace(/^combo:/i, ""), detail: "nested combo" };
+  }
+  if (classification.kind === "alias") {
+    return { name: trimmed, detail: "alias" };
+  }
+  if (classification.kind === "free") {
+    const lower = trimmed.toLowerCase();
+    if (lower === "free") return { name: "Free pool", detail: "every enabled free account" };
+    const rest = trimmed.replace(/^free[:/]/i, "");
+    if (lower.startsWith("free:")) {
+      const cut = rest.indexOf("/");
+      if (cut <= 0) return { name: rest, detail: "pinned free target" };
+      return { name: rest.slice(cut + 1), detail: `free, pinned to ${rest.slice(0, cut)}` };
+    }
+    return { name: rest, detail: "free pool" };
+  }
+  const cut = trimmed.indexOf("/");
+  if (cut <= 0) return { name: trimmed, detail: "model" };
+  return { name: trimmed.slice(cut + 1), detail: trimmed.slice(0, cut) };
+}
+
+export function TargetMark({
+  targetRef,
+  classification,
+  size = 34,
+}: {
+  targetRef: string;
+  classification: TargetClassification;
+  size?: number;
+}) {
+  if (classification.kind === "provider") {
+    const provider = targetRef.trim().split("/")[0] ?? "";
+    return <ProviderLogo provider={provider} size={size} />;
+  }
+  const Icon = classification.kind === "combo" ? GitBranchIcon : classification.kind === "alias" ? TagIcon : LeafIcon;
+  return (
+    <span
+      className={cx(
+        "grid shrink-0 place-items-center rounded-xl",
+        classification.kind === "free" ? "bg-bgw-sage-soft text-bgw-sage" : "bg-surface-3 text-muted",
+      )}
+      style={{ width: size, height: size }}
+    >
+      <Icon size={Math.round(size * 0.47)} aria-hidden />
+    </span>
+  );
+}
+
+const STRATEGY_TEXT: Record<string, string> = {
+  fallback: "fallback",
+  round_robin: "round robin",
+  smart: "smart",
 };
 
-const CATEGORIES: Array<{
-  id: TargetCategory;
-  title: string;
-  subtitle: string;
-  icon: typeof Brain;
-}> = [
-  {
-    id: "models",
-    title: "Provider models",
-    subtitle: "Direct model IDs",
-    icon: Brain,
-  },
-  {
-    id: "combos",
-    title: "Combos",
-    subtitle: "Nested routing chains",
-    icon: GitBranch,
-  },
-  {
-    id: "aliases",
-    title: "Aliases",
-    subtitle: "Logical model pointers",
-    icon: Tag,
-  },
-  {
-    id: "free",
-    title: "Free pool",
-    subtitle: "Zero-cost fallback tier",
-    icon: Leaf,
-  },
+const CATEGORIES: ReadonlyArray<{ id: TargetCategory; label: string }> = [
+  { id: "models", label: "Models" },
+  { id: "combos", label: "Combos" },
+  { id: "aliases", label: "Aliases" },
+  { id: "free", label: "Free" },
 ];
+
+type PickerOption = {
+  ref: string;
+  name: string;
+  detail: string;
+  kind: TargetClassification["kind"];
+};
 
 export type TargetPickerProps = {
   mode: "multi" | "single";
@@ -112,81 +137,101 @@ export function TargetPicker({
   const [open, setOpen] = useState(defaultOpen);
   const [category, setCategory] = useState<TargetCategory>("models");
   const [query, setQuery] = useState("");
+  const [customOpen, setCustomOpen] = useState(false);
   const [customRef, setCustomRef] = useState("");
 
   const excludeComboSlug = excludeCombo ? canonicalSlug(excludeCombo) : "";
   const excludeAliasSlug = excludeAlias ? canonicalSlug(excludeAlias) : "";
 
-  const options = useMemo<PickerOption[]>(() => {
-    const needle = query.trim().toLowerCase();
-    let list: PickerOption[] = [];
-
-    if (category === "models") {
-      list = [...models]
-        .sort((a, b) => a.ref.localeCompare(b.ref))
-        .map((model) => ({
+  const catalogue = useMemo<Record<TargetCategory, PickerOption[]>>(() => {
+    const providerModels = [...models]
+      .sort((a, b) => a.ref.localeCompare(b.ref))
+      .map((model) => {
+        const parts = targetParts(model.ref, { kind: "provider", label: "" });
+        const display = model.display && model.display !== parts.name ? ` · ${model.display}` : "";
+        return {
           ref: model.ref,
-          subtitle: model.display && model.display !== model.ref ? model.display : model.id,
-          badge: model.provider,
-        }));
-    } else if (category === "combos") {
-      list = [...combos]
-        .filter((combo) => canonicalSlug(combo.name) !== excludeComboSlug)
-        .sort((a, b) => a.name.localeCompare(b.name))
-        .map((combo) => ({
-          ref: `combo:${combo.name}`,
-          subtitle: `${combo.models.length} candidate${combo.models.length === 1 ? "" : "s"}`,
-          badge: combo.strategy ?? "fallback",
-        }));
-    } else if (category === "aliases") {
-      list = [...aliases]
-        .filter((alias) => canonicalSlug(alias.alias) !== excludeAliasSlug)
-        .sort((a, b) => a.alias.localeCompare(b.alias))
-        .map((alias) => ({
-          ref: alias.alias,
-          subtitle: `→ ${alias.target}`,
-          badge: "alias",
-        }));
-    } else {
-      const seen = new Set<string>(["free"]);
-      list = [
-        {
-          ref: "free",
-          subtitle: "Entire active free-mode pool",
-          badge: "free-tier",
-        },
-      ];
-      for (const item of freeModels) {
-        if (!item.enabled) continue;
-        const modelOnly = `free/${item.model}`;
-        if (!seen.has(modelOnly)) {
-          seen.add(modelOnly);
-          list.push({
-            ref: modelOnly,
-            subtitle: `${item.provider} free pool`,
-            badge: "free-tier",
-          });
-        }
-        const pinned = `free:${item.provider}/${item.model}`;
-        if (!seen.has(pinned)) {
-          seen.add(pinned);
-          list.push({
-            ref: pinned,
-            subtitle: `Pinned to ${item.provider}`,
-            badge: item.provider,
-          });
-        }
+          name: parts.name,
+          detail: `${parts.detail}${display}`,
+          kind: "provider" as const,
+        };
+      });
+
+    const comboOptions = [...combos]
+      .filter((combo) => canonicalSlug(combo.name) !== excludeComboSlug)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((combo) => ({
+        ref: `combo:${combo.name}`,
+        name: combo.name,
+        detail: `${combo.models.length} ${combo.models.length === 1 ? "model" : "models"}, ${STRATEGY_TEXT[combo.strategy ?? "fallback"] ?? "fallback"}`,
+        kind: "combo" as const,
+      }));
+
+    const aliasOptions = [...aliases]
+      .filter((alias) => canonicalSlug(alias.alias) !== excludeAliasSlug)
+      .sort((a, b) => a.alias.localeCompare(b.alias))
+      .map((alias) => ({
+        ref: alias.alias,
+        name: alias.alias,
+        detail: `goes to ${alias.target}`,
+        kind: "alias" as const,
+      }));
+
+    const freeOptions: PickerOption[] = [
+      {
+        ref: "free",
+        name: "Free pool",
+        detail: "every enabled free account",
+        kind: "free",
+      },
+    ];
+    const seen = new Set<string>(["free"]);
+    for (const item of freeModels) {
+      if (!item.enabled) continue;
+      const modelOnly = `free/${item.model}`;
+      if (!seen.has(modelOnly)) {
+        seen.add(modelOnly);
+        freeOptions.push({
+          ref: modelOnly,
+          name: item.model,
+          detail: `${item.provider} free pool`,
+          kind: "free",
+        });
+      }
+      const pinned = `free:${item.provider}/${item.model}`;
+      if (!seen.has(pinned)) {
+        seen.add(pinned);
+        freeOptions.push({
+          ref: pinned,
+          name: item.model,
+          detail: `free, pinned to ${item.provider}`,
+          kind: "free",
+        });
       }
     }
 
-    if (needle === "") return list;
-    return list.filter(
-      (item) =>
-        item.ref.toLowerCase().includes(needle) ||
-        item.subtitle.toLowerCase().includes(needle) ||
-        item.badge.toLowerCase().includes(needle),
-    );
-  }, [category, query, models, combos, aliases, freeModels, excludeComboSlug, excludeAliasSlug]);
+    return {
+      models: providerModels,
+      combos: comboOptions,
+      aliases: aliasOptions,
+      free: freeOptions,
+    };
+  }, [models, combos, aliases, freeModels, excludeComboSlug, excludeAliasSlug]);
+
+  const needle = query.trim().toLowerCase();
+  const matchesNeedle = (option: PickerOption) =>
+    option.name.toLowerCase().includes(needle) ||
+    option.detail.toLowerCase().includes(needle) ||
+    option.ref.toLowerCase().includes(needle);
+
+  const list = catalogue[category];
+  const visible = needle === "" ? list : list.filter(matchesNeedle);
+  const elsewhere =
+    needle === ""
+      ? []
+      : CATEGORIES.filter((entry) => entry.id !== category)
+          .map((entry) => ({ ...entry, count: catalogue[entry.id].filter(matchesNeedle).length }))
+          .filter((entry) => entry.count > 0);
 
   const addCustom = () => {
     const trimmed = customRef.trim();
@@ -196,178 +241,155 @@ export function TargetPicker({
   };
 
   return (
-    <div className="flex min-w-0 flex-col gap-2.5">
+    <div
+      className="flex min-w-0 flex-col gap-2.5"
+      onKeyDown={(event) => {
+        if (event.key !== "Enter") return;
+        if ((event.target as HTMLElement).tagName !== "INPUT") return;
+        event.preventDefault();
+      }}
+    >
       <button
         type="button"
         disabled={disabled}
         aria-expanded={open}
         onClick={() => setOpen((prev) => !prev)}
         className={cx(
-          "flex w-full items-center justify-between gap-2 rounded-xl border px-3.5 py-2.5 text-left text-caption font-semibold transition-colors",
-          open
-            ? "border-bgw-primary bg-bgw-surface text-bgw-ink"
-            : "border-bgw-border bg-bgw-surface text-bgw-ink hover:border-bgw-strong",
+          "flex min-h-11 w-full items-center justify-between gap-2 rounded-xl px-3.5 text-left text-body font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+          open ? "bg-surface-3 text-fg" : "bg-surface-2 text-fg hover:bg-surface-3",
         )}
       >
         <span className="flex items-center gap-2">
-          <Plus size={14} weight="bold" aria-hidden className="text-bgw-primary" />
+          <PlusIcon size={15} weight="bold" aria-hidden className="text-accent-text" />
           {triggerLabel}
         </span>
-        {open ? (
-          <CaretUp size={14} aria-hidden className="text-bgw-muted" />
-        ) : (
-          <CaretDown size={14} aria-hidden className="text-bgw-muted" />
-        )}
+        <span className="text-small font-normal text-muted">
+          {open
+            ? "Done"
+            : list.length > 0
+              ? `${list.length} ${CATEGORIES.find((entry) => entry.id === category)?.label.toLowerCase() ?? "targets"}`
+              : null}
+        </span>
       </button>
 
       {open ? (
-        <div className="flex flex-col gap-3 rounded-xl border border-bgw-border bg-bgw-surface p-3 shadow-[0_2px_8px_rgba(0,0,0,0.04)]">
-          <div className="grid grid-cols-2 gap-2" role="tablist" aria-label="Target categories">
-            {CATEGORIES.map((entry) => {
-              const Icon = entry.icon;
-              const active = category === entry.id;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  disabled={disabled}
-                  onClick={() => setCategory(entry.id)}
-                  className={cx(
-                    "flex items-start gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
-                    active
-                      ? "border-bgw-primary bg-bgw-primary-soft/50"
-                      : "border-transparent bg-bgw-elevated/60 hover:border-bgw-border",
-                  )}
-                >
-                  <Icon
-                    size={16}
-                    aria-hidden
-                    className={cx(
-                      "mt-0.5 shrink-0",
-                      entry.id === "free"
-                        ? "text-bgw-sage"
-                        : active
-                          ? "text-bgw-primary"
-                          : "text-bgw-muted",
-                    )}
-                  />
-                  <span className="min-w-0">
-                    <span className="block text-caption font-semibold text-bgw-ink">
-                      {entry.title}
-                    </span>
-                    <span className="block text-caption leading-snug text-bgw-muted">
-                      {entry.subtitle}
-                    </span>
-                  </span>
-                </button>
-              );
-            })}
-          </div>
-
-          <div className="relative">
-            <MagnifyingGlass
-              size={14}
-              aria-hidden
-              className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-bgw-muted"
-            />
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => setQuery(event.target.value)}
-              placeholder={`Filter ${CATEGORIES.find((c) => c.id === category)?.title.toLowerCase() ?? "targets"}…`}
-              aria-label="Filter targets"
-              disabled={disabled}
-              className="w-full rounded-lg border border-bgw-border bg-bgw-elevated/50 py-1.5 pl-8 pr-3 text-caption text-bgw-ink placeholder:text-bgw-muted focus:border-bgw-primary focus:outline-none"
-            />
-          </div>
-
-          <div className="max-h-48 overflow-y-auto rounded-lg border border-bgw-border bg-bgw-surface">
-            {options.length === 0 ? (
-              <p className="px-3 py-5 text-center text-caption text-bgw-muted">
-                No matching targets in this category.
+        <div className="flex flex-col gap-2.5 rounded-2xl bg-surface-2 p-2.5">
+          <SearchField
+            value={query}
+            onChange={setQuery}
+            label="Search targets"
+            placeholder="Search models, combos, aliases…"
+            className="bg-surface"
+          />
+          <Segmented
+            options={CATEGORIES}
+            value={category}
+            onChange={(next) => setCategory(next)}
+            ariaLabel="Target kind"
+            disabled={disabled}
+          />
+          {visible.length === 0 ? (
+            <div className="flex flex-col gap-1.5 px-1 py-4 text-center">
+              <p className="text-small text-muted">
+                {needle === "" ? "Nothing to add in this kind yet." : `No match for “${query.trim()}” here.`}
               </p>
-            ) : (
-              <ul className="divide-y divide-bgw-border">
-                {options.map((option) => {
-                  const slot = selected.indexOf(option.ref);
-                  const picked = slot >= 0;
-                  return (
-                    <li key={option.ref}>
-                      <button
-                        type="button"
-                        disabled={disabled}
-                        aria-pressed={picked}
-                        onClick={() => onSelect(option.ref)}
+              {elsewhere.length > 0 ? (
+                <p className="flex flex-wrap justify-center gap-1.5">
+                  {elsewhere.map((entry) => (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      onClick={() => setCategory(entry.id)}
+                      className="rounded-lg bg-surface px-2 py-1 text-small font-medium text-accent-text hover:bg-surface-3"
+                    >
+                      {entry.count} in {entry.label}
+                    </button>
+                  ))}
+                </p>
+              ) : null}
+            </div>
+          ) : (
+            <ul className="flex max-h-72 flex-col gap-0.5 overflow-y-auto">
+              {visible.map((option) => {
+                const slot = selected.indexOf(option.ref);
+                const picked = slot >= 0;
+                return (
+                  <li key={option.ref}>
+                    <button
+                      type="button"
+                      disabled={disabled}
+                      aria-pressed={picked}
+                      onClick={() => onSelect(option.ref)}
+                      className={cx(
+                        "flex min-h-12 w-full items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors disabled:cursor-not-allowed disabled:opacity-60",
+                        picked ? "bg-surface-3" : "hover:bg-row-hover",
+                      )}
+                    >
+                      <TargetMark
+                        targetRef={option.ref}
+                        classification={{ kind: option.kind, label: "" }}
+                        size={30}
+                      />
+                      <span className="min-w-0 flex-1">
+                        <span className="block truncate text-body font-medium text-fg" title={option.ref}>
+                          {option.name}
+                        </span>
+                        <span className="block truncate text-small text-muted">{option.detail}</span>
+                      </span>
+                      <span
                         className={cx(
-                          "flex w-full items-center gap-2 px-3 py-2 text-left text-caption transition-colors",
-                          picked ? "bg-bgw-primary-soft/50" : "hover:bg-bgw-elevated",
+                          "inline-flex shrink-0 items-center gap-1 text-small font-medium",
+                          picked ? "text-accent-text" : "text-muted",
                         )}
                       >
-                        {mode === "multi" && picked ? (
-                          <span className="shrink-0 rounded bg-bgw-primary px-1.5 py-0.5 font-mono text-caption font-semibold text-bgw-on-primary">
-                            #{slot + 1}
-                          </span>
-                        ) : null}
-                        <span className="min-w-0 flex-1">
-                          <span
-                            className="block truncate font-mono text-caption text-bgw-ink"
-                            title={option.ref}
-                          >
-                            {option.ref}
-                          </span>
-                          <span className="block truncate text-caption text-bgw-muted">
-                            {option.subtitle}
-                          </span>
-                        </span>
-                        <span
-                          className={cx(
-                            "shrink-0 rounded px-1.5 py-0.5 font-mono text-caption",
-                            option.badge === "free-tier"
-                              ? "bg-bgw-sage-soft text-bgw-sage"
-                              : "bg-bgw-subtle text-bgw-muted",
-                          )}
-                        >
-                          {option.badge}
-                        </span>
-                        {picked ? (
-                          <Check
-                            size={14}
-                            weight="bold"
-                            aria-hidden
-                            className="shrink-0 text-bgw-primary"
-                          />
-                        ) : (
-                          <Plus size={12} aria-hidden className="shrink-0 text-bgw-muted" />
-                        )}
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-            )}
-          </div>
+                        {picked ? <CheckIcon size={14} weight="bold" aria-hidden /> : <PlusIcon size={14} aria-hidden />}
+                        {picked ? (mode === "multi" ? `Added ${slot + 1}` : "Selected") : "Add"}
+                      </span>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
 
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="min-w-[160px] flex-1">
-              <Input
-                value={customRef}
-                onChange={setCustomRef}
-                placeholder="provider/model, combo:name, or free/model"
-                ariaLabel="custom target reference"
-                disabled={disabled}
-              />
-            </div>
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={addCustom}
-              disabled={disabled || customRef.trim() === ""}
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              aria-expanded={customOpen}
+              onClick={() => setCustomOpen((prev) => !prev)}
+              className="flex items-center self-start rounded-lg px-1 py-1 text-small text-muted underline-offset-4 hover:text-fg hover:underline max-sm:min-h-11 max-sm:px-2"
             >
-              <Plus size={12} aria-hidden />
-              Add ref
-            </Button>
+              Add a reference by hand
+            </button>
+            {customOpen ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="min-w-[12rem] flex-1">
+                  <Input
+                    value={customRef}
+                    onChange={setCustomRef}
+                    placeholder="provider/model, combo:name, or free/model"
+                    ariaLabel="custom target reference"
+                    size="lg"
+                    mono
+                    disabled={disabled}
+                    onKeyDown={(event) => {
+                      if (event.key !== "Enter") return;
+                      event.preventDefault();
+                      addCustom();
+                    }}
+                  />
+                </div>
+                <Button
+                  variant="secondary"
+                  onClick={addCustom}
+                  disabled={disabled || customRef.trim() === ""}
+                  className="max-sm:h-11"
+                >
+                  <PlusIcon size={13} aria-hidden />
+                  Add
+                </Button>
+              </div>
+            ) : null}
           </div>
         </div>
       ) : null}
