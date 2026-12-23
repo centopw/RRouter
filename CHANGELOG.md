@@ -2,6 +2,48 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.51.0 — 2026-12-23
+
+### Breaking Changes
+
+- docs(deploy): make every install guide start with an admin token ([`0b03bf2`](https://github.com/centopw/RRouter/commit/0b03bf29333567dc4946438ed4dd720cb720b1da))
+  - The Helm chart stops at render time without an admin token. Pass `--set admin.value=...` or `admin.existingSecret`. `allowRemoteAdmin` defaults to `true`, and the chart refuses `false`: remove that override if you set it. The old defaults rendered a pod that could not start.
+  - `deploy/k8s.yaml` reads the token from the Secret `rrouter-admin`. Create it before you apply the file.
+  - Docker Compose passes the settings in `.env` to the container, except the address, port, data folder and remote admin, which it fixes itself. Settings that were ignored before, such as `RROUTER_REQUIRE_API_KEY=true`, now take effect. This needs Compose 2.24 or newer.
+- fix(api): refuse requests that would fail later and name the way out ([`86ac117`](https://github.com/centopw/RRouter/commit/86ac11760071ca73497e02a045ae2464ad6e1d84))
+  - Creating an account without a key returns `400` when the provider needs one.
+  - An unknown path under `/api` or `/v1` returns `404 endpoint_not_found` with any method. Admin `404` replies no longer carry the code `model_not_found`.
+  - Usage query numbers that are invalid or out of range return `400` instead of falling back to a default.
+  - `rrouter --check-config` exits 1 when the address is not loopback and remote admin is off, or when remote admin is on without a token.
+  - `POST /api/settings/retention/sweep` returns `409` while another cleanup is running and `503` during shutdown. Check the status before reading the counts.
+  - `RROUTER_FAILURE_POLICY` never had an effect and is reported as an unknown setting.
+- fix(api): refuse key limits that creating a key would silently drop ([`c086bcc`](https://github.com/centopw/RRouter/commit/c086bcc2d651f46500f95c7903b95d90b69770ca))
+  - `POST /api/keys` and `PATCH /api/keys/{id}` return `400` for fields they do not support. Set limits with `PATCH` after creating the key.
+
+### Features
+
+- feat(ops): show CPU, memory, storage and network use under Settings ([`a903bca`](https://github.com/centopw/RRouter/commit/a903bca5cb32fcabf0349673d858d70f47d5c30c))
+- feat(store): store request captures as compressed shared blocks and clean up in one pass ([`c710b1f`](https://github.com/centopw/RRouter/commit/c710b1f17e6613889c0b95554b9e2d8ad7214bfa))
+  - **Back up the database before upgrading.** It moves to schema v63, which 0.50.0 refuses to open. Going back means restoring the backup.
+  - Existing captures are converted in the background after the upgrade. Retention settings do not change. The database reuses the freed space, but its files do not shrink on their own.
+- feat(ui): explain what request capture stores and why a body is missing ([`7d15f6c`](https://github.com/centopw/RRouter/commit/7d15f6c619cc772a94b842fac31372da5a5a2454))
+- feat(ui): rebuild the add provider dialog ([`8850a3f`](https://github.com/centopw/RRouter/commit/8850a3f727c263739bad48816840c4a93b5001a3))
+- feat(ui): rebuild the combo pages and show each combo's group prefix ([`e243dbb`](https://github.com/centopw/RRouter/commit/e243dbbc1e98ff3a585ebc3545a22a6f87e8689e))
+- feat(api): let a grouped combo answer to its group prefix ([`65c2734`](https://github.com/centopw/RRouter/commit/65c27344792ee9cd18c838481f900c2fa556bf9a))
+
+### Bug Fixes
+
+- fix(ui): wrap long paths and ids in warnings on phones ([`58fb3cd`](https://github.com/centopw/RRouter/commit/58fb3cd06da82d52712c8fbfe14eb8868937d52f))
+- fix(api): give the next step for config, setup code, search, rerank and unknown path errors ([`5baf0c3`](https://github.com/centopw/RRouter/commit/5baf0c3ec3bc8a6ad26d9b87570a0a8daac08b06))
+
+### Build & CI
+
+- build(ui): rebuild the dashboard and refresh the surface map ([`a3fc4aa`](https://github.com/centopw/RRouter/commit/a3fc4aa31c2c4a0f36b15a69d3346dc435d4bd2b))
+
+### Other Changes
+
+- test(gateway): run the guardrail tests in their own binary ([`a8e5c90`](https://github.com/centopw/RRouter/commit/a8e5c90d22684535a43390dc2a99c5e2d650a183))
+
 ## 0.50.0 — 2026-12-23
 
 ### Breaking Changes
