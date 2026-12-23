@@ -17,6 +17,14 @@ import { HERO_PRIMARY, HeroTile, Tile, TileGrid } from "../../components/molecul
 import { UpdateCard } from "../../components/update-card";
 import { uptime } from "../../lib/format";
 import { GATEWAY_SETTINGS_KEY, useGatewaySettings, type Brand } from "./gateway-settings";
+import {
+  SUGGESTED_CAPTURE_DAYS,
+  effectiveCaptureRetention,
+  retentionHeadline,
+  retentionOrigin,
+  retentionWarning,
+  saveNotice,
+} from "./capture-retention";
 import { CaptureArt, HistoryArt, PulseArt } from "../../components/hero-art";
 import { SaveBar } from "./save-bar";
 
@@ -190,6 +198,13 @@ export default function RuntimeSettings() {
   }
 
   const captureDaysError = dayError(captureRetention);
+  const retention = effectiveCaptureRetention(blob?.capture_retention_days, blob?.usage_retention_days);
+  const foreverWarning = retentionWarning(retention, captureOn);
+  const draftDays = parseDays(captureRetention);
+  const draftRetention = effectiveCaptureRetention(
+    typeof draftDays === "number" ? draftDays : null,
+    blob?.usage_retention_days,
+  );
   const dayErrors = draft
     ? {
         usage: dayError(draft.usage_retention_days),
@@ -255,6 +270,12 @@ export default function RuntimeSettings() {
     } finally {
       setSavingCapture(false);
     }
+  };
+
+  const fillSuggestedDays = () => {
+    setCaptureError(null);
+    setCaptureNote(null);
+    setCaptureRetention(String(SUGGESTED_CAPTURE_DAYS));
   };
 
   const toggleContextAnalytics = async (next: boolean) => {
@@ -395,22 +416,35 @@ export default function RuntimeSettings() {
               settingsState !== "ready"
                 ? settingsState === "error" ? "Its state is unknown until settings load." : "Reading settings…"
                 : captureOn
-                  ? "Every prompt and reply is being written to this gateway's database."
+                  ? `Every prompt and reply is written to this gateway's database. ${retentionHeadline(retention)}.`
                   : "Prompts and replies are not stored on this gateway."
             }
             art={<CaptureArt on={captureOn} />}
           />
-          <Tile title="Before you turn it on" span="col-span-12 min-[1180px]:col-span-4">
-            <p className="text-small text-muted text-pretty">
-              Conversations are stored as readable text, up to 64 KiB each. The{" "}
-              <code className="font-mono">authorization</code>, <code className="font-mono">x-api-key</code>,{" "}
-              <code className="font-mono">api-key</code> and <code className="font-mono">cookie</code> headers are removed first.
-            </p>
-            <p className="mt-3 text-small text-muted text-pretty">
-              Use it to debug one request, then turn it off. Stored conversations stay until their time runs out.
+          <Tile title="What is stored" span="col-span-12 min-[1180px]:col-span-4" className="self-start">
+            <ul className="grid gap-3 text-small text-muted">
+              <li>
+                <span className="font-semibold text-fg">Request bodies.</span> Prompts, system prompts and tool
+                definitions, as readable text, up to 64 KiB each.
+              </li>
+              <li>
+                <span className="font-semibold text-fg">Response bodies.</span> What the model sent back, streamed
+                text included, up to 64 KiB each.
+              </li>
+              <li>
+                <span className="font-semibold text-fg">Request headers.</span> All of them except{" "}
+                <code className="font-mono">authorization</code>, <code className="font-mono">x-api-key</code>,{" "}
+                <code className="font-mono">api-key</code>, <code className="font-mono">cookie</code> and{" "}
+                <code className="font-mono">x-edge-key</code>, which are stored as{" "}
+                <code className="font-mono">[redacted]</code>.
+              </li>
+            </ul>
+            <p className="mt-4 rounded-xl bg-[var(--color-warn-tint)] px-3.5 py-3 text-small text-[var(--color-warn-ink)] text-pretty">
+              A body is stored exactly as it was sent, private text included: customer data, pasted code, a key someone
+              forgot to strip. Anyone who can open Usage, and anyone holding a copy of the database, can read it.
             </p>
           </Tile>
-          <Tile title="What to record" span="col-span-12 md:col-span-7">
+          <Tile title="What to record" span="col-span-12 md:col-span-5" className="self-start">
             <div className="grid gap-5">
               <SettingRow label="Prompts and replies" detailId={captureHintId} detail="Lets the request inspector show exactly what was sent and received.">
                 <Toggle
@@ -440,22 +474,62 @@ export default function RuntimeSettings() {
               </SettingRow>
             </div>
           </Tile>
-          <Tile title="How long to keep them" span="col-span-12 md:col-span-5">
-            <Field
-              label="Days to keep prompts and replies"
-              hint="Empty follows the usage history. 0 keeps them until you delete them."
-              error={captureDaysError}
-            >
-              <Input
-                type="number"
-                size="lg"
-                value={captureRetention}
-                onChange={setCaptureRetention}
-                placeholder={settingsState === "ready" ? "Same as usage history" : "Unknown"}
-                ariaLabel="captured bodies retention in days"
-                disabled={savingCaptureDays || settingsState !== "ready"}
-              />
-            </Field>
+          <Tile title="How long captures are kept" span="col-span-12 md:col-span-7">
+            <div className="flex flex-wrap items-baseline gap-x-2.5 gap-y-1">
+              <p className="text-lead font-semibold">
+                {settingsState !== "ready"
+                  ? "Unknown"
+                  : captureDaysDirty
+                    ? `Now: ${retentionHeadline(retention)}`
+                    : retentionHeadline(retention)}
+              </p>
+              {settingsState === "ready" && !captureOn ? (
+                <span className="text-small text-muted">Takes effect once capture is on.</span>
+              ) : null}
+            </div>
+            <p className="mt-1 max-w-[56ch] text-small text-muted text-pretty">
+              {settingsState === "ready"
+                ? retentionOrigin(retention)
+                : "Retention is unknown until settings load."}
+            </p>
+            {settingsState === "ready" && foreverWarning && !(captureDaysDirty && draftRetention.days !== null) ? (
+              <div
+                role="alert"
+                className="mt-4 rounded-xl bg-[var(--color-warn-tint)] px-4 py-3 text-small text-[var(--color-warn-ink)]"
+              >
+                <p className="font-semibold">{foreverWarning.title}</p>
+                <p className="mt-1 max-w-[62ch] text-pretty">{foreverWarning.body}</p>
+                <Button
+                  className="mt-3"
+                  variant="primary"
+                  size="lg"
+                  disabled={savingCaptureDays}
+                  onClick={fillSuggestedDays}
+                >
+                  {foreverWarning.action}
+                </Button>
+              </div>
+            ) : null}
+            <div className="mt-5 grid gap-x-4 gap-y-2 sm:grid-cols-[minmax(0,15rem)_minmax(0,1fr)] sm:items-start">
+              <Field
+                label="Days to keep captures"
+                hint="Empty follows the usage history. 0 keeps them until you delete them."
+                error={captureDaysError}
+              >
+                <Input
+                  type="number"
+                  size="lg"
+                  value={captureRetention}
+                  onChange={setCaptureRetention}
+                  placeholder={settingsState === "ready" ? "Same as usage history" : "Unknown"}
+                  ariaLabel="captured bodies retention in days"
+                  disabled={savingCaptureDays || settingsState !== "ready"}
+                />
+              </Field>
+              <p className="text-small text-muted text-pretty sm:pt-1">
+                {settingsState === "ready" && captureDaysError === undefined ? saveNotice(draftRetention) : null}
+              </p>
+            </div>
           </Tile>
           <SaveBar
             status={
@@ -466,9 +540,14 @@ export default function RuntimeSettings() {
               ) : settingsBlocked ?? (captureDaysError ? "Fix the highlighted value to save." : captureDaysDirty ? "Unsaved changes" : captureNote ?? "Everything is saved")
             }
           >
-            {captureStoredChanged ? <Button onClick={reloadSavedCaptureDays}>Load theirs</Button> : null}
+            {captureStoredChanged ? (
+              <Button className="max-sm:h-11" onClick={reloadSavedCaptureDays}>
+                Load theirs
+              </Button>
+            ) : null}
             <Button
               variant="primary"
+              className="max-sm:h-11"
               disabled={
                 settingsState !== "ready" ||
                 savingCaptureDays ||
