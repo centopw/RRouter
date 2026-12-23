@@ -6,13 +6,6 @@ import { DataTable, PaginationBar, type Column } from "../../components/table";
 import { compact, ms, usd, when } from "../../lib/format";
 import { ApiError, api, type UsageEvent } from "../../lib/api";
 
-export {
-  curlFor,
-  RequestInspectorDrawer,
-  RequestInspectorDrawer as RequestDetailDialog,
-  type RequestInspectorDrawerProps,
-} from "../../components/request-inspector-drawer";
-
 
 export type LogRow = UsageEvent & {
   requested: string;

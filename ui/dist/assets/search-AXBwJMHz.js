@@ -1,0 +1,1 @@
+import{p as e}from"./hero-art-CqGDY_45.js";import{t}from"./shared-DBx3ttne.js";import{Mt as n}from"./ui-DbDkQxvB.js";var r=n();function i(){return(0,r.jsx)(t,{capability:`search`,title:`Search`,endpoint:`POST /v1/search`,summary:`Give your app web results through the providers you already use.`,tone:`cyan`,art:(0,r.jsx)(e,{})})}export{i as default};

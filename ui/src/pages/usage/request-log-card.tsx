@@ -11,7 +11,8 @@ import {
 import { useConnections, useIsAdmin, useKeys, useModels, useUsage } from "../../lib/queries";
 import { requestedRefOf, routedTargetOf, sameAsRef } from "../../lib/model-ref";
 import type { UsageEvent } from "../../lib/api";
-import { RequestDetailDialog, RequestLog, type LogRow } from "../activity/request-log";
+import { RequestInspectorDrawer } from "../../components/request-inspector-drawer";
+import { RequestLog, type LogRow } from "../activity/request-log";
 
 const LOG_PAGE_SIZE = 10;
 
@@ -204,7 +205,7 @@ export function OverviewRequestLog({
       )}
 
       {selectedRow ? (
-        <RequestDetailDialog
+        <RequestInspectorDrawer
           row={selectedRow}
           baseUrl={baseUrl}
           keyNames={keyNames}
