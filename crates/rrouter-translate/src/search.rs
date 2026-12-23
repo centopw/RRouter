@@ -130,7 +130,9 @@ fn model_of(object: &Map<String, Value>) -> Result<String> {
         (Some(model), None) | (None, Some(model)) => Ok(model),
         (Some(model), Some(provider)) if model == provider => Ok(model),
         (Some(_), Some(_)) => Err(search_err("model and provider disagree")),
-        (None, None) => Err(search_err("model is required (or provider)")),
+        (None, None) => Err(search_err(
+            "model is required (or provider); name one that offers web search, or set a default in the dashboard under Routing > Search",
+        )),
     }
 }
 

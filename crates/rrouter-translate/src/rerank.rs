@@ -225,6 +225,9 @@ fn required_text(object: &Map<String, Value>, key: &str) -> Result<String> {
         Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
         Some(Value::String(_)) => Err(rerank_err(format!("{key} must not be empty"))),
         Some(_) => Err(rerank_err(format!("{key} must be a string"))),
+        None if key == "model" => Err(rerank_err(
+            "model is required; name one that offers rerank, or set a default in the dashboard under Routing > Rerank",
+        )),
         None => Err(rerank_err(format!("{key} is required"))),
     }
 }

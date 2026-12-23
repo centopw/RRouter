@@ -160,7 +160,7 @@ pub(super) async fn setup(
         return fail(
             StatusCode::BAD_REQUEST,
             "setup_code_required",
-            "the setup code printed in the terminal is required",
+            "the setup code is required; rrouter prints it at first start, and `rrouter admin show-setup-code` prints it again",
         );
     };
     if !state.auth.verify(&code) {

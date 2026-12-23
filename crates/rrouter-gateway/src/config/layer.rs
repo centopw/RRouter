@@ -122,7 +122,7 @@ impl Raw {
         let characters = bytes * 2;
         if self.value.len() != characters || !self.value.bytes().all(|b| b.is_ascii_hexdigit()) {
             problems.push(format!(
-                "{} must be {characters} hex characters ({bytes} bytes)",
+                "{} must be {characters} hex characters ({bytes} bytes); generate one with `openssl rand -hex {bytes}`",
                 self.head
             ));
         }

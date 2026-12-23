@@ -135,7 +135,7 @@ pub struct FileLayer {
 impl FileLayer {
     pub fn load(path: &Path, env: EnvLookup<'_>) -> Result<Self, String> {
         let text = std::fs::read_to_string(path)
-            .map_err(|e| format!("config file {}: cannot read: {e}", path.display()))?;
+            .map_err(|e| format!("config file {}: cannot read: {e}; set RROUTER_CONFIG to a readable JSON file, or unset it", path.display()))?;
         Self::parse(path, &text, env)
     }
 

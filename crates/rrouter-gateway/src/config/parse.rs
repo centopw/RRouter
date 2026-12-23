@@ -134,7 +134,7 @@ pub(super) fn strategy_setting(raw: Option<Raw>, problems: &mut Vec<String>) -> 
         None => Strategy::Priority,
         Some(raw) => Strategy::parse(raw.untrimmed()).unwrap_or_else(|| {
             problems.push(format!(
-                "{} is not one of priority, weighted, least_latency, least_busy,                  usage_based, cheapest",
+                "{} is not one of priority, weighted, least_latency, least_busy, usage_based, cheapest",
                 raw.describe()
             ));
             Strategy::Priority

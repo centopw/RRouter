@@ -132,7 +132,9 @@ pub async fn asset(
         return (
             StatusCode::NOT_FOUND,
             axum::Json(json!({ "error": crate::error::error_object_with(
-                404, "This API endpoint does not exist.", Some("endpoint_not_found")
+                404,
+                &format!("there is no endpoint at /{path}; docs/API.md lists the paths"),
+                Some("endpoint_not_found")
             ) })),
         )
             .into_response();
