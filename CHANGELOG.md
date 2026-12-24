@@ -2,6 +2,38 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.54.0 — 2026-12-24
+
+No backup is needed for this upgrade: the database version is unchanged.
+
+### Breaking Changes
+
+- fix(api): refuse misspelled fields and settings instead of ignoring them ([`bdd1639`](https://github.com/centopw/RRouter/commit/bdd163944bd9b781599495614cecf11fb03c5c39))
+  - Creating or changing connections, combos, aliases, custom models and teams, and `PUT /api/settings`, answer `400` to a name they do not know. Before, they answered `200` and ignored it, or saved the setting under the wrong name. The error names the field and lists the accepted ones; nothing is saved.
+  - When creating a connection, `base_url_override` belongs inside `credentials`. Outside it, it used to be ignored and the key was sent to the provider's default address.
+  - Objects read with `GET` can still be changed and sent back, and settings already stored under an unknown name keep working.
+  - `credentials.extra`, the form the documentation and the errors show for Qoder and Antigravity, is now read.
+
+### Bug Fixes
+
+- fix(config): name the wrong setting in the config file and how to correct it ([`0e175fa`](https://github.com/centopw/RRouter/commit/0e175fa4953a2b0af3d69b16178bf6c7b2a9932b))
+  - Errors say which setting is wrong, what it takes and what to do, without repeating values from the file.
+- fix(router): give the probe slot back when only one model is refused ([`d7430ef`](https://github.com/centopw/RRouter/commit/d7430ef466bea13c7146acfbb263c5fc0022dcee))
+  - An account could stay unused until a restart: after a pause RRouter tests the account with one request, and when the provider refused only that model, the test never ended. The other models of the account are now available at once.
+  - The error for a paused model says when the key was refused or has no access to the model, instead of only asking to wait.
+- fix(config): say when a setting is wrong instead of ignoring it ([`fc8469f`](https://github.com/centopw/RRouter/commit/fc8469f85156853519c5cabfcff22c4bbafa32d5))
+  - A wrong value in an environment variable that used to be ignored now gives a warning at startup that names the variable and the value in use.
+
+### Documentation
+
+- docs(surfaces): refresh the map for the published decisions ([`d8df5a6`](https://github.com/centopw/RRouter/commit/d8df5a6c2c56c851b4ef7e92b0faf935d00875c5))
+- docs(decisions): publish the three decisions the public docs link to ([`f8e085f`](https://github.com/centopw/RRouter/commit/f8e085fa4e6a4bf5a624daf53bba0d36bc48771b))
+
+### Other Changes
+
+- test(ui): accept the return address when signing in again ([`e9f64a1`](https://github.com/centopw/RRouter/commit/e9f64a1ebb555ac255f99ad4f3d580809d208348))
+- test: drop the team description the gateway never stored ([`6c0df72`](https://github.com/centopw/RRouter/commit/6c0df72f374dde5d08530ee870944bcc6ed1c238))
+
 ## 0.53.0 — 2026-12-23
 
 ### Breaking Changes
