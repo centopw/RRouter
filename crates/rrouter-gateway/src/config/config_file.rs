@@ -142,6 +142,15 @@ impl FileLayer {
     pub(crate) fn parse(path: &Path, text: &str, env: EnvLookup<'_>) -> Result<Self, String> {
         let label = |message: String| format!("config file {}: {message}", path.display());
 
+        if text.trim().is_empty() {
+            return Err(label(
+                "the file is empty; put one JSON object in it, for example \
+                 {\"require_api_key\": true}, or unset RROUTER_CONFIG to configure from the \
+                 environment alone"
+                    .to_string(),
+            ));
+        }
+
         if let Err(error) = serde_json::from_str::<StrictValue>(text) {
             let message = error.to_string();
             if let Some(key) = duplicate_key(&message) {
@@ -149,10 +158,11 @@ impl FileLayer {
                 let at = line.map_or(String::new(), |line| format!(" (line {line})"));
                 return Err(label(format!("duplicate key {key:?}{at}; remove one")));
             }
-            return Err(label(message));
+            return Err(label(syntax(&message, text)));
         }
 
-        let file: FileConfig = serde_json::from_str(text).map_err(|e| label(e.to_string()))?;
+        let file: FileConfig =
+            serde_json::from_str(text).map_err(|e| label(explain(&e.to_string(), text)))?;
 
         let mut problems: Vec<String> = Vec::new();
         if file.host.is_some() {
@@ -174,7 +184,8 @@ impl FileLayer {
         }
 
         if let Some(egress) = &file.egress {
-            crate::egress::parse_pool(egress).map_err(|error| label(format!("egress: {error}")))?;
+            crate::egress::parse_pool(egress)
+                .map_err(|error| label(format!("egress: {}", redact(&error))))?;
         }
 
         let rules = match file.rules {
@@ -182,7 +193,7 @@ impl FileLayer {
             Some(rules) => Some(
                 rules
                     .into_set()
-                    .map_err(|error| label(format!("rules: {error}")))?,
+                    .map_err(|error| label(format!("rules: {}", redact(&error))))?,
             ),
         };
 
@@ -415,6 +426,410 @@ fn last_line_containing(text: &str, key: &str) -> Option<usize> {
         .filter(|(_, line)| line.contains(&needle))
         .map(|(index, _)| index + 1)
         .last()
+}
+
+const FILE_HINT: &str = "see docs/CONFIG.md for every key the file takes";
+
+const ADDRESS: &str = "base_url \"";
+const ECHO_MARKERS: [(&str, char); 3] = [(ADDRESS, '"'), ("string \"", '"'), ("variant `", '`')];
+
+fn redact(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let mut open: Option<char> = None;
+    let mut span = String::new();
+    let mut escaped = false;
+    for ch in message.chars() {
+        if let Some(quote) = open {
+            if escaped {
+                escaped = false;
+                span.push(ch);
+            } else if ch == '\\' && quote == '"' {
+                escaped = true;
+            } else if ch == quote {
+                let shown = if out.ends_with(ADDRESS) {
+                    address(&span)
+                } else {
+                    "…".to_string()
+                };
+                out.push_str(&shown);
+                out.push(quote);
+                open = None;
+                span.clear();
+            } else {
+                span.push(ch);
+            }
+            continue;
+        }
+        out.push(ch);
+        if let Some((_, quote)) = ECHO_MARKERS
+            .iter()
+            .find(|(marker, _)| out.ends_with(*marker))
+        {
+            open = Some(*quote);
+        }
+    }
+    out
+}
+
+fn address(raw: &str) -> String {
+    let Ok(mut url) = reqwest::Url::parse(raw) else {
+        return "…".to_string();
+    };
+    if url.cannot_be_a_base() {
+        return "…".to_string();
+    }
+    url.set_path("");
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.to_string()
+}
+
+fn explain(message: &str, text: &str) -> String {
+    let (reason, position) = split_position(message);
+    let here = position_suffix(position);
+
+    if reason.contains("struct FileConfig") {
+        return format!(
+            "the file must hold one JSON object at the top level, for example \
+             {{\"require_api_key\": true}}{here}"
+        );
+    }
+    if reason.contains("inline secrets are not allowed") {
+        return format!("{}{here}", secret_field(text, position));
+    }
+    if let Some((kind, received, expected)) = invalid(reason) {
+        return typed(text, position, kind == "value", received, expected, here);
+    }
+    if let Some(rest) = reason.strip_prefix("unknown field `") {
+        let name = rest.split('`').next().unwrap_or(rest);
+        let path = field_at(text, position.map(|(line, column)| (line, column + 1)));
+        return format!("{}{here}", unknown_setting(name, path.as_deref(), reason));
+    }
+    if let Some(rest) = reason.strip_prefix("unknown variant ") {
+        return match rest.rsplit_once(", expected one of ") {
+            Some((_, names)) => format!(
+                "a name here must be one of {}{here}",
+                quoted(names).join(", ")
+            ),
+            None => {
+                format!("a name here is not one of the values the key accepts{here}; {FILE_HINT}")
+            }
+        };
+    }
+    format!("a value in the file is not the shape its key takes{here}; {FILE_HINT}")
+}
+
+fn syntax(message: &str, text: &str) -> String {
+    let (reason, position) = split_position(message);
+    let here = position_suffix(position);
+    if reason.starts_with("trailing comma") {
+        return format!(
+            "a trailing comma is not JSON{here}; remove the comma before the closing brace or bracket"
+        );
+    }
+    if reason.starts_with("expected value") && !looks_like_json(text) {
+        return format!(
+            "the file must be JSON, not YAML or TOML: quote every name and wrap the settings in \
+             one object, for example {{\"require_api_key\": true}}{here}"
+        );
+    }
+    if reason.starts_with("EOF while parsing") {
+        return format!(
+            "the file ends in the middle of a value{here}; check that it was not truncated and \
+             that every brace and bracket is closed"
+        );
+    }
+    format!(
+        "{reason}{here}; the file must be one JSON object, for example {{\"require_api_key\": true}}; \
+         {FILE_HINT}"
+    )
+}
+
+fn looks_like_json(text: &str) -> bool {
+    matches!(
+        text.trim_start().chars().next(),
+        Some('{' | '[' | '"' | '-' | 't' | 'f' | 'n') | Some('0'..='9')
+    )
+}
+
+fn split_position(message: &str) -> (&str, Option<(usize, usize)>) {
+    let Some(index) = message.rfind(" at line ") else {
+        return (message, None);
+    };
+    let rest = &message[index + " at line ".len()..];
+    let Some((line, column)) = rest.split_once(" column ") else {
+        return (message, None);
+    };
+    match (line.trim().parse(), column.trim().parse()) {
+        (Ok(line), Ok(column)) => (&message[..index], Some((line, column))),
+        _ => (message, None),
+    }
+}
+
+fn position_suffix(position: Option<(usize, usize)>) -> String {
+    match position {
+        Some((line, column)) => format!(" (line {line} column {column})"),
+        None => String::new(),
+    }
+}
+
+fn invalid(reason: &str) -> Option<(&'static str, &str, &str)> {
+    let (kind, rest) = if let Some(rest) = reason.strip_prefix("invalid type: ") {
+        ("type", rest)
+    } else {
+        ("value", reason.strip_prefix("invalid value: ")?)
+    };
+    let (received, expected) = rest.split_once(", expected ")?;
+    Some((kind, received, expected))
+}
+
+fn received_kind(received: &str) -> &'static str {
+    match received.split_whitespace().next().unwrap_or_default() {
+        "string" | "character" => "a text value",
+        "integer" | "floating" => "a number",
+        "boolean" => "true or false",
+        "sequence" => "a list",
+        "map" => "an object",
+        "unit" => "null",
+        _ => "a value of another kind",
+    }
+}
+
+fn takes(expected: &str) -> Option<&'static str> {
+    Some(match expected {
+        "u8" => "a whole number from 0 to 255, without quotes",
+        "u16" => "a whole number from 0 to 65535, without quotes, for example 8080",
+        "u32" | "u64" | "usize" => "a whole number without quotes, for example 8",
+        "i64" => "a whole number without quotes",
+        "f64" => "a number without quotes, for example 0.5",
+        "a boolean" => "true or false, without quotes",
+        "a string" => "text in double quotes",
+        "a sequence" => "a list in square brackets, for example [\"https://example.com\"]",
+        _ => return None,
+    })
+}
+
+fn typed(
+    text: &str,
+    position: Option<(usize, usize)>,
+    out_of_range: bool,
+    received: &str,
+    expected: &str,
+    here: String,
+) -> String {
+    let field = field_at(text, position);
+    if let Some(field) = field.as_deref() {
+        if let Some(variable) = bind_env(field) {
+            return bind_message(field, variable, &here);
+        }
+    }
+    let named = field.as_ref().map_or_else(
+        || "a secret setting".to_string(),
+        |f| format!("field {f:?}"),
+    );
+    if expected.contains("secret reference") {
+        return format!(
+            "{named} takes {{\"key_env\": \"NAME\"}} to read an environment variable or \
+             {{\"key_file\": \"PATH\"}} to read a file, never the secret itself{here}"
+        );
+    }
+    if out_of_range {
+        if let (Some(field), Some(range)) = (&field, range(expected)) {
+            return format!(
+                "field {field:?} takes a whole number {range}, and this one is outside it{here}"
+            );
+        }
+    }
+    if expected.starts_with("struct ") {
+        if let Some(field) = &field {
+            return format!(
+                "field {field:?} takes an object in braces, in the shape docs/CONFIG.md shows{here}"
+            );
+        }
+    }
+    let kind = received_kind(received);
+    let words = takes(expected);
+    match (field, words) {
+        (Some(field), Some(words)) => format!("field {field:?} takes {words}{here}"),
+        (Some(field), None) => {
+            format!("field {field:?} does not take {kind}{here}; {FILE_HINT}")
+        }
+        (None, Some(words)) => {
+            format!("a setting here takes {words}, but the value is {kind}{here}; {FILE_HINT}")
+        }
+        (None, None) => format!("a value here is {kind}, in the wrong shape{here}; {FILE_HINT}"),
+    }
+}
+
+fn range(expected: &str) -> Option<&'static str> {
+    Some(match expected {
+        "u8" => "from 0 to 255",
+        "u16" => "from 0 to 65535",
+        "u32" | "u64" | "usize" => "that is not negative",
+        _ => return None,
+    })
+}
+
+fn secret_field(text: &str, position: Option<(usize, usize)>) -> String {
+    match field_at(text, position) {
+        Some(field) => format!(
+            "field {field:?}: inline secrets are not allowed; use {{\"key_env\": \"NAME\"}} to read \
+             an environment variable or {{\"key_file\": \"PATH\"}} to read a file"
+        ),
+        None => "inline secrets are not allowed; use {\"key_env\": \"NAME\"} or \
+                 {\"key_file\": \"PATH\"}"
+            .to_string(),
+    }
+}
+
+fn unknown_setting(name: &str, path: Option<&str>, reason: &str) -> String {
+    let shown = match path {
+        Some(path) if path.ends_with(name) => path,
+        _ => name,
+    };
+    let variable = format!("RROUTER_{}", name.to_ascii_uppercase());
+    let candidates = expected_names(reason);
+    if shown == name && !candidates.contains(&name) && super::env_names::known(&variable) {
+        return format!(
+            "\"{shown}\" is not a config file setting; it is set only by the environment variable \
+             {variable}, so remove it from the file"
+        );
+    }
+    match nearest(name, &candidates) {
+        Some(near) => match bind_env(near) {
+            Some(variable) => format!(
+                "\"{shown}\" is not a config file setting; \"{near}\" cannot come from the file, \
+                 it is fixed at startup: set {variable} in the environment"
+            ),
+            None => format!(
+                "\"{shown}\" is not a config file setting; did you mean \"{near}\"? {FILE_HINT}"
+            ),
+        },
+        None => format!("\"{shown}\" is not a config file setting; {FILE_HINT}"),
+    }
+}
+
+fn expected_names(reason: &str) -> Vec<&str> {
+    let Some((_, rest)) = reason.rsplit_once("expected one of ") else {
+        return Vec::new();
+    };
+    quoted(rest)
+}
+
+fn bind_env(field: &str) -> Option<&'static str> {
+    match field {
+        "host" => Some("RROUTER_HOST"),
+        "port" => Some("RROUTER_PORT"),
+        _ => None,
+    }
+}
+
+fn bind_message(field: &str, variable: &str, here: &str) -> String {
+    format!(
+        "\"{field}\" is fixed at startup and cannot come from the file; \
+         set {variable} instead{here}"
+    )
+}
+
+fn quoted(list: &str) -> Vec<&str> {
+    list.split('`').skip(1).step_by(2).collect()
+}
+
+fn nearest<'a>(name: &str, candidates: &[&'a str]) -> Option<&'a str> {
+    let mut best: Option<(usize, &'a str)> = None;
+    for candidate in candidates {
+        let score = distance(name, candidate);
+        if best.is_none_or(|(closest, _)| score < closest) {
+            best = Some((score, candidate));
+        }
+    }
+    best.filter(|(score, _)| *score <= 2).map(|(_, near)| near)
+}
+
+fn distance(left: &str, right: &str) -> usize {
+    let right: Vec<char> = right.chars().collect();
+    let mut previous: Vec<usize> = (0..=right.len()).collect();
+    let mut current = previous.clone();
+    for (row, left_char) in left.chars().enumerate() {
+        current[0] = row + 1;
+        for (column, right_char) in right.iter().enumerate() {
+            let cost = usize::from(left_char != *right_char);
+            current[column + 1] = (previous[column + 1] + 1)
+                .min(current[column] + 1)
+                .min(previous[column] + cost);
+        }
+        std::mem::swap(&mut previous, &mut current);
+    }
+    previous[right.len()]
+}
+
+fn field_at(text: &str, position: Option<(usize, usize)>) -> Option<String> {
+    let (line, column) = position?;
+    let offset = offset_of(text, line, column)?;
+    let mut in_object: Vec<bool> = Vec::new();
+    let mut path: Vec<String> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    let mut expect_key = false;
+    let mut key_start = 0usize;
+    for (index, ch) in text.char_indices() {
+        if index >= offset {
+            break;
+        }
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+                if expect_key {
+                    path.truncate(in_object.len() - 1);
+                    path.push(text[key_start..index].to_string());
+                }
+            }
+            continue;
+        }
+        match ch {
+            '{' => {
+                in_object.push(true);
+                expect_key = true;
+            }
+            '[' => {
+                in_object.push(false);
+                expect_key = false;
+            }
+            '}' | ']' => {
+                in_object.pop();
+                path.truncate(in_object.len());
+                expect_key = false;
+            }
+            ',' => expect_key = in_object.last().copied().unwrap_or(false),
+            '"' => {
+                in_string = true;
+                key_start = index + 1;
+            }
+            _ => {}
+        }
+    }
+    (!path.is_empty()).then(|| path.join("."))
+}
+
+fn offset_of(text: &str, line: usize, column: usize) -> Option<usize> {
+    let mut start = 0usize;
+    for (index, current) in text.split('\n').enumerate() {
+        if index + 1 == line {
+            let mut offset = start;
+            for ch in current.chars().take(column.saturating_sub(1)) {
+                offset += ch.len_utf8();
+            }
+            return Some(offset);
+        }
+        start += current.len() + 1;
+    }
+    None
 }
 
 struct StrictValue;

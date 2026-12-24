@@ -96,7 +96,7 @@ const KNOWN_PREFIXES: &[&str] = &[
     "RROUTER_SERVICE_",
 ];
 
-fn known(name: &str) -> bool {
+pub(crate) fn known(name: &str) -> bool {
     KNOWN.contains(&name) || KNOWN_PREFIXES.iter().any(|prefix| name.starts_with(prefix))
 }
 

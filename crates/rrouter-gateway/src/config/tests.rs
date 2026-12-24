@@ -228,20 +228,28 @@ fn the_environment_overrides_the_file() {
 
 #[test]
 fn an_unknown_file_key_names_the_key_and_its_line() {
-    let error = file_at("/etc/rrouter.json", "{\n  \"prot\": 8080\n}")
+    let error = file_at("/etc/rrouter.json", "{\n  \"strateg\": 8080\n}")
         .expect_err("unknown keys must be refused");
     assert!(error.contains("/etc/rrouter.json"), "{error}");
-    assert!(error.contains("prot"), "the key must be named: {error}");
+    assert!(error.contains("strateg"), "the key must be named: {error}");
     assert!(error.contains("line 2"), "the line must be named: {error}");
+    assert!(error.contains("did you mean \"strategy\""), "{error}");
+    assert!(!error.contains("expected one of"), "{error}");
 }
 
 #[test]
-fn a_file_value_with_the_wrong_type_names_the_line() {
-    let error = file_at("/etc/rrouter.json", "{\n  \"port\": \"8080\"\n}")
-        .expect_err("a string port must be refused");
-    assert!(error.contains("invalid type"), "{error}");
+fn a_file_value_with_the_wrong_type_names_the_field_and_the_line() {
+    let error = file_at(
+        "/etc/rrouter.json",
+        "{\n  \"request_timeout_secs\": \"300\"\n}",
+    )
+    .expect_err("a string timeout must be refused");
+    assert!(error.contains("field \"request_timeout_secs\""), "{error}");
+    assert!(error.contains("whole number"), "{error}");
+    assert!(error.contains("without quotes"), "{error}");
     assert!(error.contains("line 2"), "{error}");
-    assert!(!error.contains("RROUTER_PORT"), "{error}");
+    assert!(!error.contains("RROUTER_REQUEST_TIMEOUT_SECS"), "{error}");
+    assert!(!error.contains("u64"), "{error}");
 }
 
 #[test]
@@ -262,6 +270,7 @@ fn an_inline_secret_is_refused() {
         r#"{"admin_token":"adm-inline-secret"}"#,
     )
     .expect_err("inline secrets must be refused");
+    assert!(error.contains("field \"admin_token\""), "{error}");
     assert!(error.contains("inline secrets are not allowed"), "{error}");
     assert!(error.contains("key_env"), "{error}");
     assert!(error.contains("key_file"), "{error}");

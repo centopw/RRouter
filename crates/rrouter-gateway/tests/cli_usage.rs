@@ -1102,6 +1102,255 @@ fn refused(envs: &[(&str, &str)]) -> String {
     stderr(&output)
 }
 
+fn refused_file(tag: &str, body: &str) -> String {
+    let data = TempDir::new(tag);
+    let path = data.path().join("rrouter.json");
+    std::fs::write(&path, body).expect("write the config file");
+    let output = run(
+        &["--check-config"],
+        &[("RROUTER_CONFIG", path.to_str().unwrap())],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    stderr(&output)
+}
+
+#[test]
+fn a_quoted_timeout_names_the_field_and_the_shape_it_takes() {
+    let message = refused_file("config-quoted-timeout", r#"{"request_timeout_secs":"abc"}"#);
+    assert!(
+        message.contains("field \"request_timeout_secs\""),
+        "{message}"
+    );
+    assert!(message.contains("whole number"), "{message}");
+    assert!(message.contains("without quotes"), "{message}");
+    assert!(message.contains("line 1 column"), "{message}");
+    assert!(!message.contains("u64"), "{message}");
+    assert!(!message.contains("invalid type"), "{message}");
+}
+
+#[test]
+fn a_quoted_attempt_count_is_refused_by_name() {
+    let message = refused_file("config-quoted-attempts", r#"{"max_attempts":"2"}"#);
+    assert!(message.contains("field \"max_attempts\""), "{message}");
+    assert!(message.contains("without quotes"), "{message}");
+    assert!(!message.contains("invalid type"), "{message}");
+}
+
+#[test]
+fn a_port_in_the_file_points_at_the_environment_instead_of_the_value() {
+    let message = refused_file("config-port-type", r#"{"port":"abc"}"#);
+    assert!(message.contains("RROUTER_PORT"), "{message}");
+    assert!(message.contains("fixed at startup"), "{message}");
+    assert!(!message.contains("takes a whole number"), "{message}");
+    assert!(!message.contains("did you mean"), "{message}");
+    assert!(!message.contains("u16"), "{message}");
+}
+
+#[test]
+fn a_near_miss_for_a_bind_setting_points_at_the_environment() {
+    let message = refused_file("config-port-near", r#"{"prot":8080}"#);
+    assert!(message.contains("\"prot\""), "{message}");
+    assert!(message.contains("RROUTER_PORT"), "{message}");
+    assert!(!message.contains("did you mean \"port\""), "{message}");
+
+    let message = refused_file("config-host-near", r#"{"hsot":"0.0.0.0"}"#);
+    assert!(message.contains("\"hsot\""), "{message}");
+    assert!(message.contains("RROUTER_HOST"), "{message}");
+    assert!(!message.contains("did you mean \"host\""), "{message}");
+}
+
+#[test]
+fn a_quoted_switch_is_told_it_takes_true_or_false() {
+    let message = refused_file("config-quoted-bool", r#"{"require_api_key":"yes"}"#);
+    assert!(message.contains("field \"require_api_key\""), "{message}");
+    assert!(
+        message.contains("true or false, without quotes"),
+        "{message}"
+    );
+    assert!(!message.contains("invalid type"), "{message}");
+}
+
+#[test]
+fn an_array_at_the_top_level_is_told_to_hold_one_object() {
+    let message = refused_file("config-array", "[]");
+    assert!(
+        message.contains("must hold one JSON object at the top level"),
+        "{message}"
+    );
+    assert!(
+        message.contains(r#"{"require_api_key": true}"#),
+        "{message}"
+    );
+    assert!(!message.contains("FileConfig"), "{message}");
+}
+
+#[test]
+fn an_empty_config_file_says_so_and_names_the_variable() {
+    let message = refused_file("config-empty", "");
+    assert!(message.contains("the file is empty"), "{message}");
+    assert!(
+        message.contains(r#"{"require_api_key": true}"#),
+        "{message}"
+    );
+    assert!(message.contains("unset RROUTER_CONFIG"), "{message}");
+}
+
+#[test]
+fn a_yaml_config_file_is_told_the_file_must_be_json() {
+    let message = refused_file("config-yaml", "port: 8080");
+    assert!(message.contains("must be JSON"), "{message}");
+    assert!(message.contains("YAML"), "{message}");
+    assert!(!message.contains("expected value"), "{message}");
+}
+
+#[test]
+fn a_trailing_comma_keeps_its_position_and_says_what_to_remove() {
+    let message = refused_file("config-trailing", r#"{"require_api_key": true,}"#);
+    assert!(message.contains("line 1 column"), "{message}");
+    assert!(message.contains("trailing comma"), "{message}");
+    assert!(message.contains("remove the comma"), "{message}");
+}
+
+#[test]
+fn a_misspelled_key_suggests_the_nearest_setting() {
+    let message = refused_file("config-misspelled", r#"{"strateg":"weighted"}"#);
+    assert!(message.contains("\"strateg\""), "{message}");
+    assert!(message.contains("did you mean \"strategy\""), "{message}");
+    assert!(message.contains("docs/CONFIG.md"), "{message}");
+    assert!(!message.contains("expected one of"), "{message}");
+    assert!(!message.contains("semantic_cache"), "{message}");
+}
+
+#[test]
+fn an_enum_value_is_not_taken_out_of_the_error_text() {
+    let message = refused_file(
+        "config-enum-quote",
+        r#"{"failure_policy":{"classes":{"auth":"bad, expected one of `CANARY_SECRET`"}}}"#,
+    );
+    assert!(
+        message.contains("retry_same, failover, stop"),
+        "the accepted names must be listed: {message}"
+    );
+    assert!(!message.contains("CANARY_SECRET"), "{message}");
+}
+
+#[test]
+fn an_environment_only_setting_names_its_variable() {
+    let message = refused_file("config-env-only", r#"{"redis_url":"redis://h"}"#);
+    assert!(message.contains("\"redis_url\""), "{message}");
+    assert!(message.contains("RROUTER_REDIS_URL"), "{message}");
+    assert!(message.contains("environment"), "{message}");
+    assert!(!message.contains("did you mean"), "{message}");
+}
+
+#[test]
+fn an_inline_secret_is_refused_by_field_name_and_not_echoed() {
+    let message = refused_file("config-inline-secret", r#"{"admin_token":"env:NOPE"}"#);
+    assert!(message.contains("field \"admin_token\""), "{message}");
+    assert!(
+        message.contains("inline secrets are not allowed"),
+        "{message}"
+    );
+    assert!(message.contains("key_env"), "{message}");
+    assert!(message.contains("key_file"), "{message}");
+    assert!(
+        !message.contains("NOPE"),
+        "the value must not be echoed: {message}"
+    );
+}
+
+#[test]
+fn a_nested_wrong_type_names_the_path_and_not_the_value() {
+    let message = refused_file(
+        "config-nested-secret",
+        r#"{"health":{"min_samples":"sk-ant-nested-secret"}}"#,
+    );
+    assert!(
+        message.contains("field \"health.min_samples\""),
+        "{message}"
+    );
+    assert!(message.contains("whole number"), "{message}");
+    assert!(
+        !message.contains("sk-ant"),
+        "the value must not be echoed: {message}"
+    );
+}
+
+#[test]
+fn a_nested_value_of_the_wrong_shape_is_not_echoed_either() {
+    let message = refused_file(
+        "config-egress-secret",
+        r#"{"egress":{"pool":[{"id":"a","max_rps":"sk-ant-egress-secret"}]}}"#,
+    );
+    assert!(message.contains("egress.pool[0]"), "{message}");
+    assert!(message.contains("expected f64"), "{message}");
+    assert!(
+        !message.contains("sk-ant"),
+        "the value must not be echoed: {message}"
+    );
+}
+
+#[test]
+fn a_duplicate_egress_id_is_named() {
+    let message = refused_file(
+        "config-egress-duplicate",
+        r#"{"egress":{"pool":[{"id":"edge-a","base_url":"https://a.example/v1"},{"id":"edge-a","base_url":"https://b.example/v1"}]}}"#,
+    );
+    assert!(message.contains("egress.pool[1]"), "{message}");
+    assert!(message.contains("duplicate id \"edge-a\""), "{message}");
+}
+
+#[test]
+fn a_base_url_shows_only_its_host() {
+    let message = refused_file(
+        "config-egress-address",
+        r#"{"egress":{"pool":[{"id":"a","base_url":"ftp://user:sk-ant-pass@h.example/v1?key=sk-ant-query"}]}}"#,
+    );
+    assert!(
+        message.contains("base_url \"ftp://h.example/\""),
+        "{message}"
+    );
+    assert!(
+        !message.contains("sk-ant"),
+        "credentials and the query must not be echoed: {message}"
+    );
+    assert!(
+        !message.contains("v1"),
+        "the path must not be echoed: {message}"
+    );
+}
+
+#[test]
+fn a_secret_in_a_fragment_a_path_or_an_opaque_url_stays_hidden() {
+    let fragment = refused_file(
+        "config-egress-fragment",
+        r#"{"egress":{"pool":[{"id":"a","base_url":"ftp://h.example/v1#token=sk-ant-fragment"}]}}"#,
+    );
+    assert!(
+        fragment.contains("base_url \"ftp://h.example/\""),
+        "{fragment}"
+    );
+    assert!(!fragment.contains("sk-ant"), "{fragment}");
+
+    let path = refused_file(
+        "config-egress-path",
+        r#"{"egress":{"pool":[{"id":"a","base_url":"ftp://h.example/sk-ant-path"}]}}"#,
+    );
+    assert!(!path.contains("sk-ant"), "{path}");
+
+    for (tag, base) in [
+        ("config-egress-mailto", "mailto:sk-ant-mailto@host"),
+        ("config-egress-opaque", "custom:sk-ant-opaque"),
+        ("config-egress-file", "file:///etc/sk-ant-file"),
+    ] {
+        let message = refused_file(
+            tag,
+            &format!(r#"{{"egress":{{"pool":[{{"id":"a","base_url":"{base}"}}]}}}}"#),
+        );
+        assert!(!message.contains("sk-ant"), "{message}");
+    }
+}
+
 #[test]
 fn a_public_url_without_a_scheme_warns_and_the_check_still_passes() {
     let message = warned(&[("RROUTER_PUBLIC_URL", "rrouter.example.com")]);

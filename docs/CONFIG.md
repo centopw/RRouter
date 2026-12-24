@@ -17,6 +17,21 @@ There is no YAML dependency and no second schema. Every file key maps to one env
 variable, and both go through the same defaults, ranges, clamping and error messages —
 so a value behaves identically whichever layer set it.
 
+A file that cannot be read is refused rather than half-applied, and the message names
+what to change instead of quoting the parser: a key the schema does not know is answered
+with the nearest key it does (`did you mean "strategy"?`), a key that only exists as an
+environment variable is answered with that variable, a value of the wrong shape is
+answered with the shape the key takes (`"require_api_key" takes true or false, without
+quotes`), and an empty file, a top-level array or a YAML/TOML document is answered with
+the smallest file that would work, `{"require_api_key": true}`. A key inside a nested
+block is named by its path (`"health.min_samples"`), a value of the wrong shape is never
+quoted back (a secret typed where a value is expected stays out of the message), an
+`egress` entry is still named by its id and by its `base_url`'s scheme and host — the
+path, credentials, query and fragment are dropped, and a `base_url` with no host (an
+opaque `mailto:`-style URL) is not repeated at all — and line and column are kept where
+they help. Anything spelled like `port` or `host`, right type or not, is answered with
+`RROUTER_PORT` / `RROUTER_HOST` rather than with advice about the value.
+
 ## Keys
 
 Every key is optional and matches the environment variable in lowercase:
@@ -330,9 +345,10 @@ traffic may leave through, so per-IP upstream quotas stack across deployments.
 }
 ```
 
-- `secret_ref` is the only credential field and follows the same rule as `admin_token`:
-  `env:NAME`, `file:PATH`, or a bare environment variable name. An inline secret is
-  rejected by the schema.
+- `secret_ref` is the only credential field, and it is a **string**, not the
+  `{"key_env": …}` object `admin_token` and `master_key` take: `env:NAME`, `file:PATH`, or
+  a bare environment variable name. The secret itself never appears in the file. See
+  [Secrets are references](#secrets-are-references) for the other syntax.
 - Every member is validated when the file loads: a bad id, a non-http(s) `base_url`, a
   non-positive `max_rps`, an empty platform or a duplicate id stops startup with the
   offending entry named.
@@ -355,12 +371,20 @@ traffic may leave through, so per-IP upstream quotas stack across deployments.
 }
 ```
 
+`master_key` and `admin_token` are the only two keys written this way, and the object is
+the only form they accept; `egress`'s `secret_ref` is a plain string with its own
+`env:NAME`/`file:PATH`/bare-name syntax (see [Egress pool](#egress-pool)).
+
 - `key_env` reads the named environment variable (non-empty);
 - `key_file` reads one line of secret material and trims surrounding whitespace, so a
   trailing newline from `echo … > key` is fine; an **embedded** newline is refused with a
   precise error (a multi-line file is a JSON/YAML blob or a key dump, never one secret);
-- an inline string such as `"admin_token": "abc"` is **rejected**, and the value is not
+- an inline string such as `"admin_token": "abc"` — and equally `"env:NAME"` or
+  `"file:PATH"` — is **rejected** with the key named, and the rejected string is not
   echoed in the error;
+- a `key_env` name that is unset, or a `key_file` path that cannot be read, is reported
+  with that name or path: it is what has to be fixed, so it is the one string from the
+  reference that the error does repeat;
 - `key_env` and `key_file` are mutually exclusive.
 
 `--print-config` never prints the value: it reports `admin_token: "set"` or `"unset"`
@@ -437,8 +461,8 @@ RROUTER_CONFIG=/etc/rrouter/config.json rrouter --check-config
 ```
 
 Exit status is `0` for a valid merge and `1` otherwise; the error names the source of the
-bad value — `config file /etc/rrouter/config.json: field "port" …` for file problems,
-`RROUTER_PORT=…` for environment ones. Refused:
+bad value — `config file /etc/rrouter/config.json: field "require_api_key" …` for file
+problems, `RROUTER_PORT=…` for environment ones. Refused:
 
 - an unknown key, naming the key and its line;
 - a wrong type or out-of-range value, naming the line and column;
