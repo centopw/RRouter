@@ -12,7 +12,7 @@ use rrouter_store::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json, str_field};
+use crate::routes::{admin_error, body_json, ok_json, str_field, unknown_field};
 use crate::state::AppState;
 
 fn row(
@@ -629,16 +629,10 @@ const KEY_SETTINGS: &[&str] = &[
 ];
 
 fn check_create_fields(value: &Value) -> Result<(), Error> {
-    let Some(object) = value.as_object() else {
+    let Some(field) = unknown_field(value, &[CREATE_FIELDS]) else {
         return Ok(());
     };
-    let Some(field) = object
-        .keys()
-        .find(|name| !CREATE_FIELDS.contains(&name.as_str()))
-    else {
-        return Ok(());
-    };
-    let next = if KEY_SETTINGS.contains(&field.as_str()) {
+    let next = if KEY_SETTINGS.contains(&field) {
         "create the key without it, then set it with PATCH /api/keys/{id}"
     } else {
         "remove it or check the spelling"

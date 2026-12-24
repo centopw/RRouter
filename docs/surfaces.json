@@ -3250,6 +3250,7 @@
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
+        "docs/API.md",
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROUTING.md",
@@ -3439,6 +3440,7 @@
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
+        "docs/API.md",
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROUTING.md",
@@ -4750,6 +4752,7 @@
         "crates/rrouter-gateway/tests/integration/models/mod.rs",
         "crates/rrouter-gateway/tests/integration/models/names.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "scripts/model_presets_smoke.py",
         "scripts/test-surface-map.sh",
         "ui/tests/browser/dashboard.spec.ts",
@@ -5410,6 +5413,7 @@
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
         "crates/rrouter-gateway/tests/integration/teams/team_allowlist.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
@@ -5612,6 +5616,7 @@
         "ui/src/lib/queries.ts": 1
       },
       "docs": [
+        "docs/API.md",
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROUTING.md",
@@ -6118,6 +6123,7 @@
         "crates/rrouter-gateway/tests/integration/routing/combos.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
@@ -8462,6 +8468,7 @@
         "ui/src/pages/usage/finding-list.tsx": 2
       },
       "docs": [
+        "docs/API.md",
         "docs/COMBOS.md",
         "docs/MODEL_PRESETS.md",
         "docs/OBSERVABILITY.md",
@@ -8990,6 +8997,19 @@
         "ui/src/pages/settings/general.tsx"
       ]
     },
+    "capability_defaults": {
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0103-context-doctor.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/capability/default-editor.tsx",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-doctor-card.tsx"
+      ]
+    },
     "capture_bodies": {
       "docs": [
         "docs/API.md",
@@ -9027,6 +9047,31 @@
         "ui/src/pages/settings/gateway-settings.ts"
       ]
     },
+    "compression": {
+      "docs": [
+        "docs/API.md",
+        "docs/ARCHITECTURE.md",
+        "docs/COMPRESSION.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0101-context-mode-excerpt-only.md",
+        "docs/decisions/0102-context-analytics-without-capture.md",
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md",
+        "docs/decisions/0112-capture-blocks.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/app/navigation.ts",
+        "ui/src/app/routes.tsx",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/compression.tsx",
+        "ui/src/pages/evals.tsx",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-waste-model.ts",
+        "ui/src/pages/usage/doctor-model.ts",
+        "ui/src/pages/usage/tiles.tsx"
+      ]
+    },
     "context_analytics": {
       "docs": [
         "docs/OBSERVABILITY.md",
@@ -9053,6 +9098,88 @@
         "ui/src/pages/usage/context-waste-model.ts"
       ]
     },
+    "doctor": {
+      "docs": [
+        "docs/API.md",
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0107-gateway-module-layers.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/lib/api.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/keys/spend-cell.tsx",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-doctor-card.tsx",
+        "ui/src/pages/usage/context.tsx",
+        "ui/src/pages/usage/doctor-model.ts"
+      ]
+    },
+    "enabled": {
+      "docs": [
+        "README.md",
+        "docs/API.md",
+        "docs/CACHING.md",
+        "docs/EVENTS.md",
+        "docs/FREE_MODE.md",
+        "docs/MODEL_PRESETS.md",
+        "docs/OBSERVABILITY.md",
+        "docs/REASONING.md",
+        "docs/ROADMAP.md",
+        "docs/ROUTING.md",
+        "docs/TELEMETRY.md",
+        "docs/decisions/0077-reasoning-effort-translation.md",
+        "docs/decisions/0103-context-doctor.md",
+        "docs/decisions/0104-strip-claude-sampling.md",
+        "docs/deploy/EGRESS.md",
+        "docs/deploy/helm.md",
+        "docs/deploy/kubernetes.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/app.tsx",
+        "ui/src/components/atoms/CopyIconButton.tsx",
+        "ui/src/components/atoms/IconButton.tsx",
+        "ui/src/components/atoms/Select.tsx",
+        "ui/src/components/model-picker.tsx",
+        "ui/src/components/route-preview.tsx",
+        "ui/src/components/target-picker.tsx",
+        "ui/src/lib/api.ts",
+        "ui/src/lib/free-mode-document.ts",
+        "ui/src/lib/free-mode-model.ts",
+        "ui/src/lib/free-mode.ts",
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/combos/editor.test.ts",
+        "ui/src/pages/evals.tsx",
+        "ui/src/pages/free-mode.tsx",
+        "ui/src/pages/free-mode/egress.test.ts",
+        "ui/src/pages/free-mode/fallback-card.tsx",
+        "ui/src/pages/free-mode/hooks.ts",
+        "ui/src/pages/free-mode/models-section.tsx",
+        "ui/src/pages/free-mode/status-hero.tsx",
+        "ui/src/pages/models/actions.ts",
+        "ui/src/pages/models/columns-unified.tsx",
+        "ui/src/pages/models/columns.tsx",
+        "ui/src/pages/models/models.test.ts",
+        "ui/src/pages/models/overview.tsx",
+        "ui/src/pages/models/rows.tsx",
+        "ui/src/pages/models/table-unified.tsx",
+        "ui/src/pages/models/unified-rows.ts",
+        "ui/src/pages/playground.tsx",
+        "ui/src/pages/providers/providers.test.ts",
+        "ui/src/pages/providers/types.ts",
+        "ui/src/pages/quickstart.tsx",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/setup/first-request.ts",
+        "ui/src/pages/system-logs-state.ts",
+        "ui/src/pages/system-logs.tsx",
+        "ui/src/pages/usage/context-doctor-card.tsx",
+        "ui/src/pages/usage/context-efficiency-card.tsx",
+        "ui/src/pages/usage/doctor-model.ts",
+        "ui/src/pages/webhooks.tsx"
+      ]
+    },
     "footer_text": {
       "docs": [],
       "handler": [],
@@ -9062,6 +9189,61 @@
         "ui/src/pages/settings/general.tsx"
       ]
     },
+    "guardrail_fail_open": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "guardrail_mode": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "guardrail_secret": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "guardrail_secret_set": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "guardrail_timeout_ms": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "guardrail_url": {
+      "docs": [],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/settings/security.tsx"
+      ]
+    },
+    "interval_hours": {
+      "docs": [
+        "docs/OBSERVABILITY.md",
+        "docs/decisions/0103-context-doctor.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/lib/api.ts",
+        "ui/src/pages/settings/gateway-settings.ts",
+        "ui/src/pages/usage/context-doctor-card.tsx",
+        "ui/src/pages/usage/doctor-model.ts"
+      ]
+    },
     "logo_url": {
       "docs": [],
       "handler": [],
@@ -9069,6 +9251,17 @@
         "ui/src/app.tsx",
         "ui/src/pages/settings/gateway-settings.ts",
         "ui/src/pages/settings/general.tsx"
+      ]
+    },
+    "panels": {
+      "docs": [
+        "docs/DEPLOY.md",
+        "docs/OBSERVABILITY.md",
+        "docs/redesign/DESIGN.md"
+      ],
+      "handler": [],
+      "ui": [
+        "ui/src/pages/usage.tsx"
       ]
     },
     "record_attempts": {
@@ -9134,6 +9327,21 @@
         "ui/src/pages/settings/cleanup-status.ts",
         "ui/src/pages/settings/runtime.tsx"
       ]
+    },
+    "update_auto_check": {
+      "docs": [],
+      "handler": [],
+      "ui": []
+    },
+    "update_auto_download": {
+      "docs": [],
+      "handler": [],
+      "ui": []
+    },
+    "update_check": {
+      "docs": [],
+      "handler": [],
+      "ui": []
     },
     "usage_retention_days": {
       "docs": [

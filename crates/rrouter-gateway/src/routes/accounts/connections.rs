@@ -10,7 +10,10 @@ use rrouter_store::Connection;
 use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json, str_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields, str_field,
+    unknown_field,
+};
 use crate::state::AppState;
 
 #[derive(serde::Serialize)]
@@ -90,23 +93,141 @@ fn describe(conn: &Connection) -> String {
     )
 }
 
+const CONNECTION_PATCH_READ_ONLY_FIELDS: &[&str] = &[
+    "id",
+    "provider",
+    "auth_type",
+    "owner_user_id",
+    "project_id",
+    "has_access_token",
+    "has_refresh_token",
+    "has_api_key",
+    "expires_at",
+    "backoff_level",
+    "last_error_code",
+    "refusal",
+    "created_at",
+    "updated_at",
+];
+
+const CONNECTION_CREATE_FIELDS: &[&str] = &[
+    "provider",
+    "auth_type",
+    "name",
+    "team_id",
+    "credentials",
+    "email",
+    "proxy",
+    "proxy_url",
+    "free_mode",
+    "free_rpm",
+    "priority",
+    "weight",
+];
+
+const CONNECTION_SETTINGS: &[&str] = &[
+    "credentials",
+    "email",
+    "base_url_override",
+    "proxy",
+    "proxy_url",
+    "free_mode",
+    "free_rpm",
+    "priority",
+    "weight",
+    "is_active",
+    "last_error",
+    "team_id",
+    "name",
+];
+
+const CREDENTIAL_FIELDS: &[&str] = &[
+    "access_token",
+    "refresh_token",
+    "api_key",
+    "id_token",
+    "copilot_token",
+    "expires_at",
+    "copilot_expires_at",
+    "account_label",
+    "base_url_override",
+    "proxy",
+    "proxy_url",
+    "free_mode",
+    "free_rpm",
+    "extra",
+];
+
+const CREDENTIAL_EXTRA_FIELDS: &[&str] = &[
+    "project_id",
+    "copilot_token_url",
+    "user_id",
+    "machine_id",
+    "email",
+    "resource_url",
+    "chatgpt_account_id",
+    "account_id",
+];
+
+fn check_connection_create(value: &Value) -> Result<(), rrouter_core::Error> {
+    if value.get("base_url_override").is_some() {
+        return Err(rrouter_core::Error::BadRequest(format!(
+            "base_url_override cannot be set at the top level of a connection, so no connection was created; send it inside credentials as {{\"credentials\":{{\"base_url_override\":\"https://…\"}}}}. Creating a connection accepts {}",
+            CONNECTION_CREATE_FIELDS.join(", ")
+        )));
+    }
+    refuse_create_fields(
+        value,
+        &[CONNECTION_CREATE_FIELDS],
+        CONNECTION_CREATE_FIELDS,
+        "connection",
+    )?;
+    check_credentials(value, "creating a connection")
+}
+
+fn check_connection_patch(value: &Value) -> Result<(), rrouter_core::Error> {
+    refuse_patch_fields(
+        value,
+        &[CONNECTION_SETTINGS, CONNECTION_PATCH_READ_ONLY_FIELDS],
+        CONNECTION_SETTINGS,
+        "connection",
+    )?;
+    check_credentials(value, "changing a connection")
+}
+
+fn check_credentials(value: &Value, action: &str) -> Result<(), rrouter_core::Error> {
+    let Some(credentials) = value.get("credentials").filter(|raw| raw.is_object()) else {
+        return Ok(());
+    };
+    if let Some(field) = unknown_field(credentials, &[CREDENTIAL_FIELDS, CREDENTIAL_EXTRA_FIELDS]) {
+        return Err(rrouter_core::Error::BadRequest(format!(
+            "credentials.{field} cannot be set while {action}, so nothing was changed; remove it or check the spelling. Credentials accept {}",
+            credential_names()
+        )));
+    }
+    let Some(extra) = credentials.get("extra").filter(|raw| raw.is_object()) else {
+        return Ok(());
+    };
+    let Some(field) = unknown_field(extra, &[CREDENTIAL_EXTRA_FIELDS]) else {
+        return Ok(());
+    };
+    Err(rrouter_core::Error::BadRequest(format!(
+        "credentials.extra.{field} cannot be set while {action}, so nothing was changed; remove it or check the spelling. credentials.extra accepts {}",
+        CREDENTIAL_EXTRA_FIELDS.join(", ")
+    )))
+}
+
+fn credential_names() -> String {
+    CREDENTIAL_FIELDS
+        .iter()
+        .chain(CREDENTIAL_EXTRA_FIELDS)
+        .copied()
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 fn patched_fields(value: &Value) -> String {
-    const FIELDS: &[&str] = &[
-        "credentials",
-        "email",
-        "base_url_override",
-        "proxy",
-        "proxy_url",
-        "free_mode",
-        "free_rpm",
-        "priority",
-        "weight",
-        "is_active",
-        "last_error",
-        "team_id",
-        "name",
-    ];
-    let mut seen: Vec<&str> = FIELDS
+    let mut seen: Vec<&str> = CONNECTION_SETTINGS
         .iter()
         .copied()
         .filter(|field| value.get(*field).is_some())
@@ -214,6 +335,9 @@ pub(super) async fn create(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = check_connection_create(&value) {
+        return admin_error(&e);
+    }
     let Some(segment) = str_field(&value, "provider") else {
         return admin_error(&Error::BadRequest("provider is required".into()));
     };
@@ -327,6 +451,9 @@ pub(super) async fn update(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = check_connection_patch(&value) {
+        return admin_error(&e);
+    }
     if let Some(creds) = value.get("credentials") {
         let patch = match credentials_patch(creds) {
             Ok(p) => p,
@@ -969,6 +1096,18 @@ fn credentials_patch(value: &Value) -> Result<Credentials, Error> {
             "proxy" | "proxy_url" => c.proxy_url = proxy_patch(v)?,
             "free_mode" => c.free_mode = free_mode_of(v)?,
             "free_rpm" => c.free_rpm = free_rpm_of(v)?,
+            "extra" => {
+                let Value::Object(nested) = v else {
+                    return Err(Error::BadRequest(
+                        "credentials.extra must be an object of provider settings such as \
+                         {\"user_id\":\"u-1\"}"
+                            .into(),
+                    ));
+                };
+                for (name, value) in nested {
+                    extra.insert(name.clone(), value.clone());
+                }
+            }
             _ => {
                 extra.insert(key.clone(), v.clone());
             }

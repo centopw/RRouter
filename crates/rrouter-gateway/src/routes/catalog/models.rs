@@ -16,7 +16,9 @@ use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::model_shapes::ModelItem;
 use crate::models_registry::{self, SOURCE_CUSTOM};
 use crate::provider_catalog;
-use crate::routes::{admin_error, body_json, ok_json, query_param, str_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, query_param, refuse_create_fields, str_field, unknown_field,
+};
 use crate::state::{AppState, Caller};
 
 struct ListedModel {
@@ -623,11 +625,53 @@ pub(super) async fn update_alias(State(state): State<Arc<AppState>>, body: Body)
     upsert_alias(&state, body).await
 }
 
+const ALIAS_FIELDS: &[&str] = &["alias", "target"];
+
+const CUSTOM_MODEL_FIELDS: &[&str] = &[
+    "provider",
+    "id",
+    "display",
+    "context",
+    "max_output",
+    "capabilities",
+    "cost",
+];
+
+const CUSTOM_MODEL_READ_ONLY_FIELDS: &[&str] = &[
+    "ref",
+    "reference",
+    "also_matches",
+    "code",
+    "capabilities_extra",
+    "effort",
+    "api_capabilities",
+    "reasoning",
+    "source",
+    "enabled",
+    "available",
+    "deprecated",
+];
+
+const CAPABILITY_FIELDS: &[&str] = &[
+    "vision",
+    "pdf",
+    "audio_input",
+    "video_input",
+    "image_output",
+    "audio_output",
+    "tools",
+    "reasoning",
+    "search",
+];
+
 async fn upsert_alias(state: &AppState, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_create_fields(&value, &[ALIAS_FIELDS], ALIAS_FIELDS, "alias") {
+        return admin_error(&e);
+    }
     let (Some(alias), Some(target)) = (str_field(&value, "alias"), str_field(&value, "target"))
     else {
         return admin_error(&Error::BadRequest("alias and target are required".into()));
@@ -1065,11 +1109,33 @@ pub(super) async fn fetch(State(state): State<Arc<AppState>>, body: Body) -> Res
     }
 }
 
+fn check_custom_model(value: &Value) -> Result<(), Error> {
+    refuse_create_fields(
+        value,
+        &[CUSTOM_MODEL_FIELDS, CUSTOM_MODEL_READ_ONLY_FIELDS],
+        CUSTOM_MODEL_FIELDS,
+        "custom model",
+    )?;
+    let Some(capabilities) = value.get("capabilities").filter(|raw| raw.is_object()) else {
+        return Ok(());
+    };
+    let Some(field) = unknown_field(capabilities, &[CAPABILITY_FIELDS]) else {
+        return Ok(());
+    };
+    Err(Error::BadRequest(format!(
+        "capabilities.{field} is not a model capability, so no model was created; remove it or check the spelling. Capabilities accept {}",
+        CAPABILITY_FIELDS.join(", ")
+    )))
+}
+
 pub(super) async fn custom(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = check_custom_model(&value) {
+        return admin_error(&e);
+    }
     let (Some(provider), Some(id)) = (str_field(&value, "provider"), str_field(&value, "id"))
     else {
         return admin_error(&Error::BadRequest("provider and id are required".into()));
@@ -1178,24 +1244,13 @@ fn reply_text(response: &ChatResponse) -> String {
 }
 
 fn capabilities_from(value: &Value) -> Value {
-    const KEYS: [&str; 9] = [
-        "vision",
-        "pdf",
-        "audio_input",
-        "video_input",
-        "image_output",
-        "audio_output",
-        "tools",
-        "reasoning",
-        "search",
-    ];
     let mut caps = Map::new();
     let Some(given) = value.get("capabilities").and_then(Value::as_object) else {
         return Value::Object(caps);
     };
-    for key in KEYS {
-        if let Some(flag) = given.get(key).and_then(Value::as_bool) {
-            caps.insert(key.to_string(), Value::Bool(flag));
+    for key in CAPABILITY_FIELDS {
+        if let Some(flag) = given.get(*key).and_then(Value::as_bool) {
+            caps.insert((*key).to_string(), Value::Bool(flag));
         }
     }
     Value::Object(caps)

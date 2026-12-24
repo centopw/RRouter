@@ -7,6 +7,7 @@ use rusqlite::OptionalExtension;
 use serde_json::{json, Map, Value};
 
 use crate::guardrail::{Config as GuardrailConfig, Mode as GuardrailMode};
+use crate::routes::unknown_field;
 use crate::state::AppState;
 
 pub const BRAND_KEYS: &[&str] = &["brand_name", "brand_color", "logo_url", "footer_text"];
@@ -497,6 +498,29 @@ const RETENTION_KEYS: &[&str] = &[
     "system_log_retention_days",
 ];
 
+const GUARDRAIL_KEYS: &[&str] = &[
+    "guardrail_url",
+    "guardrail_mode",
+    "guardrail_timeout_ms",
+    "guardrail_fail_open",
+    "guardrail_secret",
+];
+
+const BLOCK_KEYS: &[&str] = &["compression", "doctor", "capability_defaults"];
+
+const PANEL_KEYS: &[&str] = &["panels"];
+
+const LEGACY_KEYS: &[&str] = &["rtk"];
+
+const INTERNAL_KEYS: &[&str] = &[
+    "guardrail_secret_set",
+    "update_check",
+    "update_auto_check",
+    "update_auto_download",
+];
+
+const DOCTOR_KEYS: &[&str] = &["enabled", "interval_hours"];
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LimitSource {
     Settings,
@@ -644,8 +668,9 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
     let Value::Object(patch) = patch else {
         return Err(Error::BadRequest("settings must be a JSON object".into()));
     };
-    validate(&patch)?;
     let mut current = read_blob(state).await?.unwrap_or_default();
+    refuse_unknown_names(&patch, &current)?;
+    validate(&patch)?;
     let was_enabled = doctor_of(&Value::Object(current.clone()))["enabled"] == true;
     if let Some(patch_compression) = patch.get("compression") {
         let Value::Object(patch_compression) = patch_compression else {
@@ -712,6 +737,77 @@ pub async fn merge(state: &Arc<AppState>, patch: Value) -> Result<Value> {
         state.retention.wake();
     }
     Ok(merged)
+}
+
+fn refuse_unknown_names(patch: &Map<String, Value>, stored: &Map<String, Value>) -> Result<()> {
+    let capability: Vec<&str> = CapabilityDefault::ALL.iter().map(|cap| cap.key()).collect();
+    let mut compression: Vec<&str> = COMPRESSION_BOOL_KEYS.to_vec();
+    compression.push(CAVEMAN_LEVEL_KEY);
+    compression.push(CONTEXT_MODE_LEVEL_KEY);
+    refuse_unknown_at(
+        &Value::Object(patch.clone()),
+        Some(stored),
+        "",
+        &[
+            BRAND_KEYS,
+            TOGGLE_KEYS,
+            RETENTION_KEYS,
+            GUARDRAIL_KEYS,
+            BLOCK_KEYS,
+            PANEL_KEYS,
+            LEGACY_KEYS,
+        ],
+        &[INTERNAL_KEYS],
+    )?;
+    for (block, label, shown) in [
+        ("compression", "compression.", compression.as_slice()),
+        ("doctor", "doctor.", DOCTOR_KEYS),
+        (
+            "capability_defaults",
+            "capability_defaults.",
+            capability.as_slice(),
+        ),
+        ("rtk", "compression.", compression.as_slice()),
+    ] {
+        let Some(value) = patch.get(block) else {
+            continue;
+        };
+        refuse_unknown_at(
+            value,
+            stored.get(block).and_then(Value::as_object),
+            label,
+            &[shown],
+            &[],
+        )?;
+    }
+    Ok(())
+}
+
+fn refuse_unknown_at(
+    object: &Value,
+    stored: Option<&Map<String, Value>>,
+    label: &str,
+    shown: &[&[&str]],
+    silent: &[&[&str]],
+) -> Result<()> {
+    let kept: Vec<&str> = stored
+        .map(|stored| stored.keys().map(String::as_str).collect())
+        .unwrap_or_default();
+    let mut accepted: Vec<&[&str]> = shown.to_vec();
+    accepted.extend_from_slice(silent);
+    accepted.push(&kept);
+    let Some(field) = unknown_field(object, &accepted) else {
+        return Ok(());
+    };
+    let names: Vec<String> = shown
+        .iter()
+        .flat_map(|group| group.iter())
+        .map(|name| format!("{label}{name}"))
+        .collect();
+    Err(Error::BadRequest(format!(
+        "{label}{field} is not a setting name; nothing was saved. Accepted: {}",
+        names.join(", ")
+    )))
 }
 
 fn validate(patch: &Map<String, Value>) -> Result<()> {
@@ -1038,6 +1134,117 @@ mod tests {
 
         let wrong_toggle = serde_json::json!({"record_attempts": 1});
         assert!(validate(wrong_toggle.as_object().expect("object")).is_err());
+    }
+
+    fn map_of(value: serde_json::Value) -> Map<String, Value> {
+        value.as_object().cloned().expect("a JSON object")
+    }
+
+    #[test]
+    fn an_unknown_settings_name_is_refused_with_the_accepted_ones() {
+        let error = refuse_unknown_names(&map_of(json!({"captur_bodies": true})), &Map::new())
+            .expect_err("a misspelled name must be refused");
+        let message = error.to_string();
+        assert!(
+            message.contains("captur_bodies is not a setting name"),
+            "{message}"
+        );
+        assert!(message.contains("nothing was saved"), "{message}");
+        assert!(message.contains("capture_bodies"), "{message}");
+        assert!(
+            !message.contains("true"),
+            "no value may be echoed: {message}"
+        );
+    }
+
+    #[test]
+    fn a_nested_block_refuses_unknown_names_by_their_path() {
+        for (patch, path) in [
+            (
+                json!({"compression": {"enabld": true}}),
+                "compression.enabld",
+            ),
+            (json!({"doctor": {"enabld": true}}), "doctor.enabld"),
+            (
+                json!({"capability_defaults": {"analysys": "openai/gpt-4.1"}}),
+                "capability_defaults.analysys",
+            ),
+            (json!({"rtk": {"enabld": true}}), "compression.enabld"),
+        ] {
+            let error = refuse_unknown_names(&map_of(patch.clone()), &Map::new())
+                .expect_err("an unknown nested name must be refused");
+            assert!(error.to_string().contains(path), "{patch}: {error}");
+        }
+    }
+
+    #[test]
+    fn a_name_that_is_already_stored_is_accepted_so_old_settings_round_trip() {
+        let stored = map_of(json!({
+            "captur_bodies": true,
+            "junk_legacy": 1,
+            "compression": {"enabld": true},
+            "doctor": {"enabld": true},
+            "capability_defaults": {"analysys": "openai/gpt-4.1"},
+            "rtk": {"enabld": true},
+        }));
+        let patch = stored.clone();
+        assert!(refuse_unknown_names(&patch, &stored).is_ok());
+    }
+
+    #[test]
+    fn every_name_the_dashboard_and_the_scripts_send_is_accepted() {
+        let patch = map_of(json!({
+            "brand_name": "RRouter",
+            "brand_color": "#000",
+            "logo_url": null,
+            "footer_text": null,
+            "capture_bodies": true,
+            "context_analytics": true,
+            "record_attempts": true,
+            "record_audit": true,
+            "system_logs": false,
+            "usage_retention_days": 30,
+            "attempts_retention_days": null,
+            "capture_retention_days": null,
+            "audit_retention_days": null,
+            "system_log_retention_days": null,
+            "guardrail_url": null,
+            "guardrail_mode": "pre",
+            "guardrail_timeout_ms": 1500,
+            "guardrail_fail_open": true,
+            "guardrail_secret": null,
+            "compression": {
+                "rtk": false,
+                "caveman": true,
+                "caveman_level": "full",
+                "context_mode": true,
+                "context_mode_level": "balanced",
+            },
+            "doctor": {"enabled": true, "interval_hours": 24},
+            "capability_defaults": {
+                "search": null,
+                "rerank": null,
+                "embeddings": null,
+                "analysis": "openai/gpt-4.1",
+            },
+            "panels": [{"id": "acme-audit", "title": "Audit", "url": "/ext/audit.html", "order": 15}],
+            "rtk": false,
+            "update_check": {"checked_at": 1},
+            "update_auto_check": true,
+            "update_auto_download": false,
+        }));
+        assert!(refuse_unknown_names(&patch, &Map::new()).is_ok());
+        assert!(validate(&patch).is_ok());
+    }
+
+    #[test]
+    fn a_get_reply_can_be_sent_straight_back() {
+        let mut view = defaults();
+        view["compression"] = compression_defaults();
+        view["guardrail_secret_set"] = json!(false);
+        let patch = map_of(view);
+        assert!(refuse_unknown_names(&patch, &Map::new()).is_ok());
+        assert!(validate(&patch).is_ok());
     }
 
     #[test]

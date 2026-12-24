@@ -10,7 +10,7 @@ use rrouter_store::{BudgetWindow, Team, TeamPatch, TeamRole};
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json};
+use crate::routes::{admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields};
 use crate::state::AppState;
 
 fn team_json(team: &Team, members: usize, spend: rrouter_store::TeamSpend) -> Value {
@@ -223,6 +223,16 @@ pub(super) async fn list(State(state): State<Arc<AppState>>, headers: HeaderMap)
     ok_json(json!({ "data": data }))
 }
 
+const TEAM_FIELDS: &[&str] = &[
+    "name",
+    "budget_tokens",
+    "budget_micros",
+    "budget_window",
+    "allowed_models",
+];
+
+const TEAM_READ_ONLY_FIELDS: &[&str] = &["id", "created_at", "members", "spend"];
+
 pub(super) async fn create(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
@@ -233,6 +243,9 @@ pub(super) async fn create(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_create_fields(&value, &[TEAM_FIELDS], TEAM_FIELDS, "team") {
+        return admin_error(&e);
+    }
     let Some(name) = value.get("name").and_then(Value::as_str) else {
         return admin_error(&Error::BadRequest("a team name is required".into()));
     };
@@ -400,6 +413,14 @@ pub(super) async fn update(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[TEAM_FIELDS, TEAM_READ_ONLY_FIELDS],
+        TEAM_FIELDS,
+        "team",
+    ) {
+        return admin_error(&e);
+    }
     let Some(team) = (match state.store.team(id).await {
         Ok(team) => team,
         Err(e) => return admin_error(&e),

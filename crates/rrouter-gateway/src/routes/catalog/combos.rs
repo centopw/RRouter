@@ -6,7 +6,9 @@ use axum::response::Response;
 use serde_json::{json, Value};
 
 use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
-use crate::routes::{admin_error, body_json, ok_json, query_param, str_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, query_param, refuse_create_fields, str_field,
+};
 use crate::state::AppState;
 
 fn combo_view(
@@ -48,11 +50,30 @@ pub(super) async fn list(State(state): State<Arc<AppState>>) -> Response {
     }))
 }
 
+const COMBO_FIELDS: &[&str] = &["name", "models", "strategy", "router_model", "tier"];
+
+const COMBO_READ_ONLY_FIELDS: &[&str] = &[
+    "id",
+    "reference",
+    "cursor",
+    "created_at",
+    "members",
+    "aggregate",
+];
+
 pub(super) async fn create(State(state): State<Arc<AppState>>, body: Body) -> Response {
     let value = match body_json(body).await {
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_create_fields(
+        &value,
+        &[COMBO_FIELDS, COMBO_READ_ONLY_FIELDS],
+        COMBO_FIELDS,
+        "combo",
+    ) {
+        return admin_error(&e);
+    }
     let Some(name) = str_field(&value, "name") else {
         return admin_error(&rrouter_core::Error::BadRequest("name is required".into()));
     };

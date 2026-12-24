@@ -47,6 +47,44 @@ pub(crate) fn str_field(value: &Value, key: &str) -> Option<String> {
         .filter(|s| !s.is_empty())
 }
 
+pub(crate) fn unknown_field<'a>(value: &'a Value, accepted: &[&[&str]]) -> Option<&'a str> {
+    let object = value.as_object()?;
+    object
+        .keys()
+        .map(String::as_str)
+        .find(|field| !accepted.iter().any(|names| names.contains(field)))
+}
+
+pub(crate) fn refuse_create_fields(
+    value: &Value,
+    accepted: &[&[&str]],
+    honoured: &[&str],
+    noun: &str,
+) -> Result<(), Error> {
+    let Some(field) = unknown_field(value, accepted) else {
+        return Ok(());
+    };
+    Err(Error::BadRequest(format!(
+        "{field} cannot be set while creating a {noun}, so no {noun} was created; remove it or check the spelling. Creating a {noun} accepts {}",
+        honoured.join(", ")
+    )))
+}
+
+pub(crate) fn refuse_patch_fields(
+    value: &Value,
+    accepted: &[&[&str]],
+    honoured: &[&str],
+    noun: &str,
+) -> Result<(), Error> {
+    let Some(field) = unknown_field(value, accepted) else {
+        return Ok(());
+    };
+    Err(Error::BadRequest(format!(
+        "{field} is not a {noun} setting; nothing was changed. Use any of {}",
+        honoured.join(", ")
+    )))
+}
+
 pub(crate) fn query_param(query: &str, key: &str) -> Option<String> {
     query.split('&').find_map(|pair| {
         let (k, v) = pair.split_once('=')?;

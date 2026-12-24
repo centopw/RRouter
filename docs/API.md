@@ -291,6 +291,45 @@ range, and `bucket`, `group_by`, `status`, `key_id` and `team_id` must be one of
 endpoint accepts: anything else answers `400` naming the parameter, the value sent and what is
 accepted, instead of falling back to a default. An empty value counts as absent.
 
+### Unknown and misspelled fields
+
+The write endpoints that create or change an object refuse a field they do not read, and
+write nothing, instead of answering `200` and ignoring it: `POST /api/connections` and
+`PATCH /api/connections/{id}` (including the names inside `credentials`, where the address
+is `base_url_override` and not `base_url`), `POST /api/combos`, `POST|PUT /api/aliases`,
+`POST /api/models/custom` (including the names inside `capabilities`), and
+`POST /api/teams` with `PATCH /api/teams/{id}`. The answer is `400`, names the refused
+field, says nothing was written, and lists the fields the endpoint really honours:
+
+```json
+{"error":{"message":"base_url cannot be set while creating a connection, so no connection was created; remove it or check the spelling. Creating a connection accepts provider, auth_type, name, team_id, credentials, email, proxy, proxy_url, free_mode, free_rpm, priority, weight","type":"invalid_request_error"}}
+```
+
+Creating accepts only what creation honours, so `base_url_override` at the top level of a
+connection is refused with the `credentials.base_url_override` form shown instead, and
+`is_active`, `last_error` or a `GET`-only name is refused rather than dropped. Changing an
+object still accepts the names `GET` returns for it (`id`, `created_at`, `members`,
+`has_api_key` and the rest) and ignores them, so reading one value, editing it and sending
+the whole object back keeps working for `PATCH /api/connections/{id}`, `PATCH
+/api/teams/{id}` and the `POST /api/combos` upsert.
+
+Provider settings inside a connection go in `credentials.extra` — the form the provider
+errors name — and the flat form is the same object:
+
+```json
+{"provider":"qoder","credentials":{"api_key":"dt-…","extra":{"user_id":"u-1"}}}
+{"provider":"google-antigravity","credentials":{"extra":{"project_id":"p-1","user_id":"u-1"}}}
+```
+
+`credentials.extra` accepts `project_id`, `copilot_token_url`, `user_id`, `machine_id`,
+`email`, `resource_url`, `chatgpt_account_id` and `account_id`. `PUT /api/settings` is
+covered by the same rule, nested blocks included: a name the server does not know answers
+`400` with the name it refused and the names it accepts, and nothing is saved — for the
+top level and for `compression`, `doctor` and `capability_defaults` alike. A name that is
+already stored — from an older build, or a database written before this rule — is still
+accepted, so a `GET /api/settings` reply can be sent straight back unchanged. The import
+endpoints are unchanged.
+
 Request/response capture is opt-in (`capture_bodies`, default off) and edited on
 `/settings/runtime`. While it is on, the proxy stores up to 64 KiB of each body — request
 as the client sent it, response as the client received it, including SSE frames — with

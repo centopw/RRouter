@@ -1000,6 +1000,461 @@ async fn usability_usage_numbers_out_of_range_or_not_numbers_are_named() {
     }
 }
 
+async fn connection_rows(gateway: &Gateway) -> Vec<Value> {
+    let list = send(gateway, Method::GET, "/api/connections", None, &[]).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    list.body["data"].as_array().cloned().unwrap_or_default()
+}
+
+async fn combo_rows(gateway: &Gateway) -> Vec<Value> {
+    let list = send(gateway, Method::GET, "/api/combos", None, &[]).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    list.body["data"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_credential_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/connections",
+        &json!({
+            "provider": "openai",
+            "credentials": {"api_key": "sk-live", "base_url": "http://127.0.0.1:9/v1"},
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(
+        &reply.message(),
+        &[
+            "credentials.base_url",
+            "base_url_override",
+            "nothing was changed",
+        ],
+    );
+    assert!(
+        connection_rows(&gateway).await.is_empty(),
+        "a refused connection must not be saved"
+    );
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_connection_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/connections",
+        &json!({
+            "provider": "openai",
+            "credentials": {"api_key": "sk-live"},
+            "prioritty": 5,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(
+        &reply.message(),
+        &["prioritty", "check the spelling", "priority", "credentials"],
+    );
+    assert!(
+        connection_rows(&gateway).await.is_empty(),
+        "a refused connection must not be saved"
+    );
+
+    let created = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "openai", "credentials": {"api_key": "sk-live"}}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_str().expect("id").to_string();
+    let patched = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/connections/{id}"),
+        Some(&json!({"actve": false}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        patched.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        patched.body
+    );
+    assert_guidance(
+        &patched.message(),
+        &["actve", "is not a connection setting"],
+    );
+    let rows = connection_rows(&gateway).await;
+    let row = rows
+        .iter()
+        .find(|row| row["id"] == json!(id))
+        .unwrap_or_else(|| panic!("connection {id} vanished: {rows:?}"));
+    assert_eq!(row["is_active"], json!(true), "{row}");
+}
+
+#[tokio::test]
+async fn usability_a_connection_read_back_and_sent_whole_back_is_accepted() {
+    let gateway = Gateway::new();
+    let created = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "openai", "credentials": {"api_key": "sk-live"}}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let mut body = created.body.clone();
+    assert!(body["base_url_override"].is_null(), "{body}");
+    body["name"] = json!("renamed");
+    body["priority"] = json!(2);
+    let patched = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/connections/{}", body["id"].as_str().expect("id")),
+        Some(&body.to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(patched.body["name"], json!("renamed"));
+    assert_eq!(patched.body["priority"], json!(2));
+}
+
+#[tokio::test]
+async fn usability_creating_a_connection_refuses_a_name_only_a_patch_honours() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/connections",
+        &json!({
+            "provider": "openai",
+            "credentials": {"api_key": "sk-live"},
+            "base_url_override": "http://127.0.0.1:9/v1",
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(
+        &reply.message(),
+        &["base_url_override", "inside credentials", "credentials"],
+    );
+    assert!(
+        connection_rows(&gateway).await.is_empty(),
+        "a refused connection must not be saved"
+    );
+
+    for body in [
+        json!({"provider": "openai", "credentials": {"api_key": "sk-live"}, "is_active": false}),
+        json!({"provider": "openai", "credentials": {"api_key": "sk-live"}, "created_at": 1}),
+    ] {
+        let reply = post(&gateway, "/api/connections", &body.to_string()).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{body}: {:?}",
+            reply.body
+        );
+        assert_guidance(
+            &reply.message(),
+            &["cannot be set while creating a connection"],
+        );
+    }
+    assert!(
+        connection_rows(&gateway).await.is_empty(),
+        "nothing was written"
+    );
+}
+
+#[tokio::test]
+async fn usability_a_connection_takes_provider_settings_flat_or_under_extra() {
+    let gateway = Gateway::new();
+    let nested = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "qoder", "credentials": {"api_key": "dt-1", "extra": {"user_id": "u-1"}}})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(nested.status, StatusCode::CREATED, "{:?}", nested.body);
+    let flat = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "qoder", "credentials": {"api_key": "dt-2", "user_id": "u-2"}})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(flat.status, StatusCode::CREATED, "{:?}", flat.body);
+
+    for (body, expected) in [(&nested.body, "u-1"), (&flat.body, "u-2")] {
+        let id = body["id"].as_str().expect("id");
+        let stored = gateway
+            .state
+            .store
+            .get_connection(id.parse().expect("uuid"))
+            .await
+            .expect("store")
+            .expect("connection");
+        assert_eq!(
+            stored.credentials.extra.get("user_id"),
+            Some(&json!(expected)),
+            "{body}"
+        );
+        assert!(
+            !stored.credentials.extra.contains_key("extra"),
+            "the documented credentials.extra form must not be stored one level too deep: {:?}",
+            stored.credentials.extra
+        );
+    }
+
+    let project = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "google-antigravity", "credentials": {"extra": {"project_id": "proj-9"}}})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(project.status, StatusCode::CREATED, "{:?}", project.body);
+    assert_eq!(
+        project.body["project_id"],
+        json!("proj-9"),
+        "{:?}",
+        project.body
+    );
+    let project_id = project.body["id"].as_str().expect("id").to_string();
+    let patched = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/connections/{project_id}"),
+        Some(
+            &json!({"credentials": {"extra": {"project_id": "proj-10", "machine_id": "m-1"}}})
+                .to_string(),
+        ),
+        &[],
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    assert_eq!(
+        patched.body["project_id"],
+        json!("proj-10"),
+        "{:?}",
+        patched.body
+    );
+    let stored = gateway
+        .state
+        .store
+        .get_connection(project_id.parse().expect("uuid"))
+        .await
+        .expect("store")
+        .expect("connection");
+    assert_eq!(
+        stored.credentials.extra.get("machine_id"),
+        Some(&json!("m-1"))
+    );
+
+    let qoder_id = nested.body["id"].as_str().expect("id").to_string();
+    let patched = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/connections/{qoder_id}"),
+        Some(&json!({"credentials": {"user_id": "u-3", "email": "dev@example.test"}}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(patched.status, StatusCode::OK, "{:?}", patched.body);
+    let stored = gateway
+        .state
+        .store
+        .get_connection(qoder_id.parse().expect("uuid"))
+        .await
+        .expect("store")
+        .expect("connection");
+    assert_eq!(stored.credentials.extra.get("user_id"), Some(&json!("u-3")));
+    assert_eq!(
+        stored.credentials.extra.get("email"),
+        Some(&json!("dev@example.test"))
+    );
+
+    let refused = post(
+        &gateway,
+        "/api/connections",
+        &json!({"provider": "qoder", "credentials": {"extra": {"userid": "u-1"}}}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_guidance(&refused.message(), &["credentials.extra.userid", "user_id"]);
+}
+
+#[tokio::test]
+async fn usability_a_combo_upsert_keeps_read_only_names_but_a_team_or_model_create_does_not() {
+    let gateway = Gateway::new();
+    let combo = post(
+        &gateway,
+        "/api/combos",
+        &json!({"name": "fast", "models": ["openai/gpt-4.1"], "aggregate": {}}).to_string(),
+    )
+    .await;
+    assert_eq!(combo.status, StatusCode::OK, "{:?}", combo.body);
+
+    let team = post(
+        &gateway,
+        "/api/teams",
+        &json!({"name": "ops", "id": "00000000-0000-0000-0000-000000000000"}).to_string(),
+    )
+    .await;
+    assert_eq!(team.status, StatusCode::BAD_REQUEST, "{:?}", team.body);
+    assert_guidance(
+        &team.message(),
+        &["id", "cannot be set while creating a team"],
+    );
+
+    let model = post(
+        &gateway,
+        "/api/models/custom",
+        &json!({"provider": "openai", "id": "gpt-x", "experimental": true}).to_string(),
+    )
+    .await;
+    assert_eq!(model.status, StatusCode::BAD_REQUEST, "{:?}", model.body);
+    assert_guidance(
+        &model.message(),
+        &[
+            "experimental",
+            "cannot be set while creating a custom model",
+        ],
+    );
+}
+
+#[tokio::test]
+async fn usability_a_custom_model_item_sent_back_is_accepted() {
+    let gateway = Gateway::new();
+    let created = post(
+        &gateway,
+        "/api/models/custom",
+        &json!({
+            "provider": "openai",
+            "id": "gpt-x",
+            "display": "X",
+            "context": 128000,
+            "capabilities": {"vision": true, "tools": true},
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{:?}", created.body);
+    let mut item = created.body.clone();
+    assert_eq!(item["display"], json!("X"), "{item}");
+    assert_eq!(item["source"], json!("custom"), "{item}");
+
+    item["display"] = json!("Edited");
+    let saved = post(&gateway, "/api/models/custom", &item.to_string()).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["display"], json!("Edited"), "{:?}", saved.body);
+    assert_eq!(saved.body["source"], json!("custom"), "{:?}", saved.body);
+    assert_eq!(saved.body["capabilities"]["vision"], json!(true));
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_combo_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let models = json!(["openai/gpt-4.1", "anthropic/claude-sonnet-4-5"]);
+    let reply = post(
+        &gateway,
+        "/api/combos",
+        &json!({"name": "fast", "models": models, "stratgy": "round_robin"}).to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(
+        &reply.message(),
+        &["stratgy", "check the spelling", "strategy"],
+    );
+    assert!(
+        combo_rows(&gateway).await.is_empty(),
+        "a refused combo must not be saved"
+    );
+}
+
+#[tokio::test]
+async fn usability_a_combo_read_back_and_sent_whole_back_is_accepted() {
+    let gateway = Gateway::new();
+    let models = json!(["openai/gpt-4.1", "anthropic/claude-sonnet-4-5"]);
+    let created = post(
+        &gateway,
+        "/api/combos",
+        &json!({"name": "fast", "models": models}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{:?}", created.body);
+    let mut body = created.body.clone();
+    assert!(body["members"].is_array(), "{body}");
+    body["strategy"] = json!("round_robin");
+    let saved = post(&gateway, "/api/combos", &body.to_string()).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["strategy"], json!("round_robin"));
+    assert_eq!(saved.body["models"], body["models"]);
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_alias_and_team_field_is_refused() {
+    let gateway = Gateway::new();
+    let alias = post(
+        &gateway,
+        "/api/aliases",
+        &json!({"alias": "cheap", "target": "openai/gpt-4.1", "tags": []}).to_string(),
+    )
+    .await;
+    assert_eq!(alias.status, StatusCode::BAD_REQUEST, "{:?}", alias.body);
+    assert_guidance(&alias.message(), &["tags", "check the spelling", "target"]);
+
+    let team = post(
+        &gateway,
+        "/api/teams",
+        &json!({"name": "ops", "budgte_tokens": 10}).to_string(),
+    )
+    .await;
+    assert_eq!(team.status, StatusCode::BAD_REQUEST, "{:?}", team.body);
+    assert_guidance(
+        &team.message(),
+        &["budgte_tokens", "check the spelling", "budget_tokens"],
+    );
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_custom_model_field_is_refused() {
+    let gateway = Gateway::new();
+    let reply = post(
+        &gateway,
+        "/api/models/custom",
+        &json!({"provider": "openai", "id": "gpt-probe", "capabilites": {"vision": true}})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(
+        &reply.message(),
+        &["capabilites", "check the spelling", "capabilities"],
+    );
+    let reply = post(
+        &gateway,
+        "/api/models/custom",
+        &json!({"provider": "openai", "id": "gpt-probe", "capabilities": {"visoin": true}})
+            .to_string(),
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::BAD_REQUEST, "{:?}", reply.body);
+    assert_guidance(&reply.message(), &["capabilities.visoin", "vision"]);
+}
+
 #[tokio::test]
 async fn usability_combo_without_models_shows_an_example() {
     let gateway = Gateway::new();
@@ -1015,4 +1470,47 @@ async fn usability_combo_without_models_shows_an_example() {
         &message,
         &["non-empty array of model strings", "\"models\":[\""],
     );
+}
+
+#[tokio::test]
+async fn usability_a_model_row_from_the_list_sent_back_is_accepted() {
+    let gateway = Gateway::new();
+    let chaos = Chaos::repeating(Fault::json(200, json!({}))).await;
+    gateway.connect("openai", &chaos).await;
+    let created = post(
+        &gateway,
+        "/api/models/custom",
+        &json!({
+            "provider": "openai",
+            "id": "gpt-x",
+            "display": "X",
+            "context": 128000,
+            "capabilities": {"vision": true},
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{:?}", created.body);
+
+    let listed = send(&gateway, Method::GET, "/api/models", None, &[]).await;
+    assert_eq!(listed.status, StatusCode::OK, "{:?}", listed.body);
+    let rows = listed.body["data"].as_array().expect("data");
+    let mut row = rows
+        .iter()
+        .find(|row| row["provider"] == json!("openai") && row["id"] == json!("gpt-x"))
+        .cloned()
+        .unwrap_or_else(|| panic!("custom row missing from GET /api/models: {}", rows.len()));
+    assert!(row["reference"].is_string(), "{row}");
+    assert!(row["also_matches"].is_array(), "{row}");
+
+    row["display"] = json!("Edited from the list");
+    let saved = post(&gateway, "/api/models/custom", &row.to_string()).await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(
+        saved.body["display"],
+        json!("Edited from the list"),
+        "{:?}",
+        saved.body
+    );
+    assert_eq!(saved.body["capabilities"]["vision"], json!(true));
 }
