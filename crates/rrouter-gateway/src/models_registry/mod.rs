@@ -16,8 +16,8 @@ pub use models_dev::{
 };
 pub use ollama::{fetch_ollama, ollama_root, parse_ollama_show, parse_ollama_tags};
 pub use sync::{
-    last_sync, spawn_daily_sync, sync, sync_interval_secs, SyncStatus, DEFAULT_SYNC_INTERVAL_SECS,
-    MIN_SYNC_INTERVAL_SECS, SYNC_INTERVAL_ENV,
+    interval_problem, last_sync, spawn_daily_sync, sync, sync_interval_secs, SyncStatus,
+    DEFAULT_SYNC_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS, SYNC_INTERVAL_ENV,
 };
 pub use upstream::{
     connection_for_provider, fetch_connection, initial_fetch, refresh_all, spawn_initial_fetch,

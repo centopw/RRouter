@@ -82,18 +82,42 @@ pub fn sync_interval_secs() -> u64 {
         .map_or(0, |interval| interval.as_secs())
 }
 
+pub fn interval_problem() -> Option<String> {
+    interval_decision(std::env::var(SYNC_INTERVAL_ENV).ok().as_deref()).1
+}
+
 pub(super) fn parse_sync_interval(raw: Option<&str>) -> Option<Duration> {
+    interval_decision(raw).0
+}
+
+fn interval_decision(raw: Option<&str>) -> (Option<Duration>, Option<String>) {
     let Some(raw) = raw.map(str::trim).filter(|raw| !raw.is_empty()) else {
-        return Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS));
+        return (Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)), None);
     };
     let Ok(secs) = raw.parse::<u64>() else {
-        tracing::warn!(%raw, env = SYNC_INTERVAL_ENV, "model sync interval is not a number; using the default");
-        return Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS));
+        return (
+            Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)),
+            Some(format!(
+                "{SYNC_INTERVAL_ENV}={raw:?} is not a whole number of seconds; the background \
+                 model sync keeps the {DEFAULT_SYNC_INTERVAL_SECS}-second default instead (0 turns \
+                 it off); example: {DEFAULT_SYNC_INTERVAL_SECS}"
+            )),
+        );
     };
     if secs == 0 {
-        return None;
+        return (None, None);
     }
-    Some(Duration::from_secs(secs.max(MIN_SYNC_INTERVAL_SECS)))
+    let warning = (secs < MIN_SYNC_INTERVAL_SECS).then(|| {
+        format!(
+            "{SYNC_INTERVAL_ENV}={raw:?} is below the {MIN_SYNC_INTERVAL_SECS}-second floor; the \
+             background model sync runs every {MIN_SYNC_INTERVAL_SECS} seconds instead; \
+             example: {DEFAULT_SYNC_INTERVAL_SECS}"
+        )
+    });
+    (
+        Some(Duration::from_secs(secs.max(MIN_SYNC_INTERVAL_SECS))),
+        warning,
+    )
 }
 
 pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::JoinHandle<()>> {
@@ -130,7 +154,31 @@ pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::
 
 #[cfg(test)]
 mod tests {
-    use super::{parse_sync_interval, DEFAULT_SYNC_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS};
+    use super::{
+        interval_decision, parse_sync_interval, DEFAULT_SYNC_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS,
+    };
+
+    #[test]
+    fn a_bad_interval_says_what_runs_instead() {
+        let (used, warning) = interval_decision(Some("1h"));
+        assert_eq!(used.map(|d| d.as_secs()), Some(DEFAULT_SYNC_INTERVAL_SECS));
+        let warning = warning.expect("a non-numeric value warns");
+        assert!(
+            warning.contains("RROUTER_MODEL_SYNC_INTERVAL_SECS"),
+            "{warning}"
+        );
+        assert!(warning.contains("21600"), "{warning}");
+
+        let (used, warning) = interval_decision(Some("100"));
+        assert_eq!(used.map(|d| d.as_secs()), Some(MIN_SYNC_INTERVAL_SECS));
+        assert!(warning
+            .expect("a value under the floor warns")
+            .contains("300"));
+
+        assert_eq!(interval_decision(Some("0")), (None, None));
+        assert_eq!(interval_decision(Some("21600")).1, None);
+        assert_eq!(interval_decision(None).1, None);
+    }
 
     #[test]
     fn sync_interval_defaults_to_six_hours_and_clamps_short_values() {

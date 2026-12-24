@@ -25,16 +25,16 @@ Every key is optional and matches the environment variable in lowercase:
 | --- | --- | --- |
 | `data_dir` | `RROUTER_DATA_DIR` | |
 | `master_key` | `RROUTER_MASTER_KEY` | **reference only**, see below |
-| `require_api_key` | `RROUTER_REQUIRE_API_KEY` | |
-| `request_timeout_secs` | `RROUTER_REQUEST_TIMEOUT_SECS` | whole-request budget; also the retry deadline across every attempt |
+| `require_api_key` | `RROUTER_REQUIRE_API_KEY` | `true`/`false`, also `1`/`0`, `yes`/`no`, `on`/`off`; anything else is refused with that list |
+| `request_timeout_secs` | `RROUTER_REQUEST_TIMEOUT_SECS` | whole-request budget; also the retry deadline across every attempt; whole seconds only, so `5m` is refused in favour of `300` |
 | — | `RROUTER_STREAM_FIRST_BYTE_TIMEOUT_SECS` | environment only; default 60; `0` disables; no commit to the client before the first meaningful frame |
 | — | `RROUTER_STREAM_IDLE_TIMEOUT_SECS` | environment only; default 120; `0` disables; longest allowed gap between two upstream frames |
 | — | `RROUTER_MAX_RESPONSE_BYTES` | environment only; default 32 MiB; cap on a non-streaming success body |
 | — | `RROUTER_MAX_ERROR_BODY_BYTES` | environment only; default 64 KiB; cap on an upstream error body |
 | `connect_timeout_secs` | `RROUTER_CONNECT_TIMEOUT_SECS` | |
 | `log_filter` | `RUST_LOG` | |
-| `static_dir` | `RROUTER_STATIC_DIR` | |
-| `cors_origins` | `RROUTER_CORS_ORIGINS` | array of origins; `*` is refused |
+| `static_dir` | `RROUTER_STATIC_DIR` | served under `/ext/`; a folder that does not exist or holds no `index.html` warns at startup |
+| `cors_origins` | `RROUTER_CORS_ORIGINS` | array of browser origins, `scheme://host[:port]`; `*` is refused and an entry a browser never sends warns |
 | `allow_remote_admin` | `RROUTER_ALLOW_REMOTE_ADMIN` | permits a non-loopback bind; refused at startup without `admin_token` |
 | `admin_token` | `RROUTER_ADMIN_TOKEN` | **reference only** |
 | `max_concurrency` | `RROUTER_MAX_CONCURRENCY` | |
@@ -66,13 +66,13 @@ Every key is optional and matches the environment variable in lowercase:
 | `headroom_hysteresis_delta` | `RROUTER_HEADROOM_HYSTERESIS_DELTA` | 0–1, default 0.15 |
 | — | `RROUTER_STORE_BACKEND` | environment only; `sqlite` (default), `postgres` (also `postgresql`, `pg`); see below |
 | — | `RROUTER_DATABASE_URL` | environment only; `postgres://user:password@host:5432/dbname`; required in Postgres mode, never printed |
-| — | `RROUTER_REDIS_URL` | environment only; `redis://host:6379/0`; required by `cache: redis`, `semantic_cache: redis` and the HA primitives; see below |
+| — | `RROUTER_REDIS_URL` | environment only; `redis://host:6379/0`; required by `cache: redis`, `semantic_cache: redis` and the HA primitives; a URL that does not parse stops `--check-config` and startup, naming the setting and that form but never the value; this build has no TLS support for Redis, so `rediss://` is refused with that explanation (use `redis://` on a private network or a local TLS tunnel); see below |
 | — | `RROUTER_REDIS_FAILURE_POLICY` | environment only; `fail_open` (default), `fail_closed` |
 | — | `RROUTER_DB_MAX_CONNECTIONS` | environment only; clamped to 1–256, default 16; the Postgres connection pool |
 | — | `RROUTER_REDIS_KEY_PREFIX` | environment only; default `rrouter`; change it when two deployments share one Redis |
 | — | `RROUTER_REPLICA_ID` | environment only; defaults to `POD_NAME`, then `HOSTNAME`, then a random UUID; must differ between replicas |
-| — | `RROUTER_STORE_READERS` | environment only; SQLite read connections, at most 64, default one per CPU core up to 8 |
-| — | `RROUTER_MODEL_SYNC_INTERVAL_SECS` | environment only; default 21600 (6 hours), at least 300; `0` turns the background model sync off |
+| — | `RROUTER_STORE_READERS` | environment only; SQLite read connections, at most 64, default one per CPU core up to 8; `0` turns the pool off so reads share the writer connection; a value that is not a whole number warns and the default is used |
+| — | `RROUTER_MODEL_SYNC_INTERVAL_SECS` | environment only; default 21600 (6 hours), at least 300; `0` turns the background model sync off; a value that is not a whole number, or is under 300, warns and the default or the floor is used |
 | `health_probe_interval_secs` | `RROUTER_HEALTH_PROBE_INTERVAL_SECS` | default 30; `0` disables the paid-path liveness probe; clamped to 0–86400; reloadable |
 | `session_header` | — | default `x-rrouter-session`; the request header whose value pins a session to one candidate (combo member or account) while it stays healthy; `""` disables; reloadable |
 | `budget_diversion_percent` | — | `0`–`100`, default `0` (off); when a key or team budget is at or above this share of its limit, the request is diverted instead of rejected; reloadable |
@@ -80,7 +80,7 @@ Every key is optional and matches the environment variable in lowercase:
 | `rules` | — | ordered, versioned conditional routing rules, see below; reloadable |
 | `failure_policy` | — | nested error-class retry policy, see below; restart-only |
 | `health` | — | nested candidate-health settings, see below; restart-only |
-| `egress` | `RROUTER_EGRESS_POOL` | nested `{"pool":[…]}`; the free-mode egress pool, see below |
+| `egress` | `RROUTER_EGRESS_POOL` | nested `{"pool":[…]}`; the free-mode egress pool, see below; a value that does not parse warns and rrouter starts with no egress proxies |
 
 `host` and `port` are **not** file keys: they are recognised only to produce a precise
 error. The listen address is fixed when the process starts, and accepting it in a file
@@ -90,7 +90,8 @@ would promise a runtime change the gateway cannot apply. Set `RROUTER_HOST` /
 OpenTelemetry export settings (`RROUTER_OTEL_ENDPOINT`, `RROUTER_OTEL_SERVICE_NAME`,
 `RROUTER_OTEL_SAMPLE_RATIO`) are **environment-only**: they are read only by builds with
 the `otel` cargo feature, and the config file loader rejects them as unknown keys rather
-than silently ignoring them. See [TELEMETRY.md](TELEMETRY.md) §6.
+than silently ignoring them. A build without the feature warns that the settings have no
+effect instead of dropping them. See [TELEMETRY.md](TELEMETRY.md) §6.
 
 ## Postgres and Redis
 
@@ -407,8 +408,9 @@ export RROUTER_PUBLIC_URL=https://rrouter.example.com
 ```
 
 The link points at `https://rrouter.example.com/app`. `https` is required; `http` is
-accepted only on a loopback host. A URL carrying credentials, a query or a fragment is
-ignored, and then no link is rendered.
+accepted only on a loopback host. A URL carrying credentials, a query or a fragment, or one
+without a scheme and host, is ignored and then no link is rendered; startup and
+`--check-config` warn about it, without echoing the URL.
 
 ## Update checks and provider hosts
 
@@ -416,7 +418,7 @@ Environment-only, read where they are used, restart to change:
 
 | Variable | Default | What it does |
 | --- | --- | --- |
-| `RROUTER_DEPLOYMENT` | detected | `brew`, `docker`, `kubernetes`, `helm`, `systemd` or `binary`; picks the upgrade command the dashboard shows and what applying an update does. Any other value behaves as `binary`. Unset, it is detected in this order: `KUBERNETES_SERVICE_HOST` → `kubernetes` (`helm` when `RROUTER_HELM_RELEASE` is set), `/.dockerenv` or a `container` variable → `docker`, a `Cellar` path → `brew`, `INVOCATION_ID` or `/run/systemd/system` → `systemd`, otherwise `binary` |
+| `RROUTER_DEPLOYMENT` | detected | `brew`, `docker`, `kubernetes`, `helm`, `systemd` or `binary`; picks the upgrade command the dashboard shows and what applying an update does. Any other value behaves as `binary` and warns at startup. Unset, it is detected in this order: `KUBERNETES_SERVICE_HOST` → `kubernetes` (`helm` when `RROUTER_HELM_RELEASE` is set), `/.dockerenv` or a `container` variable → `docker`, a `Cellar` path → `brew`, `INVOCATION_ID` or `/run/systemd/system` → `systemd`, otherwise `binary` |
 | `RROUTER_HELM_RELEASE` / `RROUTER_HELM_CHART` | `rrouter` / `rrouter/rrouter` | filled into the displayed `helm upgrade <release> <chart> --reuse-values …` |
 | `RROUTER_UPDATE_COMMAND` | none | run as `sh -c` when an update is applied, instead of the deployment's own path; its output is the result |
 | `RROUTER_UPDATE_TOKEN`, `GITHUB_TOKEN` | none | bearer token for the GitHub releases check; without one the check uses the unauthenticated limit and backs off after a rate-limit refusal — see [DEPLOY.md](DEPLOY.md) §5.2 |
@@ -445,6 +447,11 @@ bad value — `config file /etc/rrouter/config.json: field "port" …` for file 
 - `"host"` / `"port"` in the file;
 - `cors_origins` containing `*`;
 - a secret reference that is missing, empty, or ambiguous.
+
+Warned, with exit status still `0`: a value rrouter can read but cannot use. Each warning
+names the setting, why the value cannot be used, what is used instead and an example of a
+good value, and the same warnings are printed when the server starts — a setting that ran
+before keeps running. Nothing that can hold a password is ever printed.
 
 ```sh
 RROUTER_CONFIG=/etc/rrouter/config.json rrouter --print-config

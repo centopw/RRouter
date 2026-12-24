@@ -1089,3 +1089,253 @@ fn a_positional_argument_is_named_by_position_and_never_by_its_text() {
     assert!(!message.contains("localhost"), "{message}");
     assert!(!message.contains("postgres://"), "{message}");
 }
+
+fn warned(envs: &[(&str, &str)]) -> String {
+    let output = run(&["--check-config"], envs);
+    assert_eq!(code(&output), 0, "{}", stderr(&output));
+    stderr(&output)
+}
+
+fn refused(envs: &[(&str, &str)]) -> String {
+    let output = run(&["--check-config"], envs);
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    stderr(&output)
+}
+
+#[test]
+fn a_public_url_without_a_scheme_warns_and_the_check_still_passes() {
+    let message = warned(&[("RROUTER_PUBLIC_URL", "rrouter.example.com")]);
+    assert!(message.contains("warning: RROUTER_PUBLIC_URL"), "{message}");
+    assert!(message.contains("https://rrouter.example.com"), "{message}");
+    assert!(
+        message.contains("no link back to the dashboard"),
+        "{message}"
+    );
+}
+
+#[test]
+fn a_model_sync_interval_that_is_not_seconds_warns_about_the_default() {
+    let message = warned(&[("RROUTER_MODEL_SYNC_INTERVAL_SECS", "1h")]);
+    assert!(
+        message.contains("warning: RROUTER_MODEL_SYNC_INTERVAL_SECS"),
+        "{message}"
+    );
+    assert!(message.contains("21600"), "{message}");
+    let floor = warned(&[("RROUTER_MODEL_SYNC_INTERVAL_SECS", "100")]);
+    assert!(floor.contains("below the 300-second floor"), "{floor}");
+}
+
+#[test]
+fn a_reader_count_that_is_not_a_number_warns_about_the_target_metric() {
+    let message = warned(&[("RROUTER_STORE_READERS", "text")]);
+    assert!(
+        message.contains("warning: RROUTER_STORE_READERS"),
+        "{message}"
+    );
+    assert!(message.contains("whole number"), "{message}");
+    assert!(message.contains("example: 8"), "{message}");
+}
+
+#[test]
+fn a_reader_count_of_zero_keeps_the_pool_off_and_warns_nothing() {
+    let message = warned(&[("RROUTER_STORE_READERS", "0")]);
+    assert!(message.is_empty(), "{message}");
+}
+
+#[test]
+fn blank_values_warn_about_nothing() {
+    let message = warned(&[
+        ("RROUTER_PUBLIC_URL", ""),
+        ("RROUTER_STORE_READERS", ""),
+        ("RROUTER_EGRESS_POOL", ""),
+        ("RROUTER_MODEL_SYNC_INTERVAL_SECS", ""),
+        ("RROUTER_DEPLOYMENT", ""),
+        ("RROUTER_STATIC_DIR", ""),
+        ("RROUTER_CORS_ORIGINS", ""),
+    ]);
+    assert!(message.is_empty(), "{message}");
+}
+
+#[test]
+fn a_loopback_ipv6_public_url_is_accepted() {
+    let message = warned(&[("RROUTER_PUBLIC_URL", "http://[::1]:9000")]);
+    assert!(message.is_empty(), "{message}");
+}
+
+#[test]
+fn an_unknown_deployment_warns_and_still_behaves_as_binary() {
+    let message = warned(&[("RROUTER_DEPLOYMENT", "foo")]);
+    assert!(message.contains("warning: RROUTER_DEPLOYMENT"), "{message}");
+    assert!(message.contains("treats it as binary"), "{message}");
+    assert!(message.contains("example: helm"), "{message}");
+}
+
+#[test]
+fn a_broken_egress_pool_warns_once_and_never_echoes_the_value() {
+    let message = warned(&[(
+        "RROUTER_EGRESS_POOL",
+        "{\"pool\":\"nope\",\"secret_ref\":\"hunter2\"}",
+    )]);
+    assert_eq!(
+        message.matches("RROUTER_EGRESS_POOL").count(),
+        1,
+        "{message}"
+    );
+    assert!(message.contains("no egress proxies"), "{message}");
+    assert!(!message.contains("hunter2"), "{message}");
+}
+
+#[test]
+fn a_redis_url_that_does_not_parse_fails_the_check_without_the_value() {
+    let message = refused(&[("RROUTER_REDIS_URL", "localhost:6379")]);
+    assert!(message.contains("RROUTER_REDIS_URL"), "{message}");
+    assert!(message.contains("redis://host:6379/0"), "{message}");
+    assert!(!message.contains("localhost:6379"), "{message}");
+
+    let reachable = warned(&[("RROUTER_REDIS_URL", "redis://127.0.0.1:1/0")]);
+    assert!(
+        reachable.is_empty(),
+        "a parseable URL must not connect: {reachable}"
+    );
+
+    let tls = refused(&[("RROUTER_REDIS_URL", "rediss://:TESTPASS@h:6379/0")]);
+    assert!(tls.contains("rediss://"), "{tls}");
+    assert!(tls.contains("cannot connect to Redis over TLS"), "{tls}");
+    assert!(tls.contains("stunnel"), "{tls}");
+    assert!(tls.contains("redis://host:6379/0"), "{tls}");
+    assert!(
+        !tls.contains("TESTPASS"),
+        "the URL must not be printed: {tls}"
+    );
+}
+
+#[test]
+fn the_start_does_fail_on_a_redis_url_that_does_not_parse() {
+    let data = TempDir::new("redis-url");
+    let folder = data.path().join("data");
+    let output = run(
+        &[],
+        &[
+            ("RROUTER_DATA_DIR", folder.to_str().unwrap()),
+            ("RROUTER_REDIS_URL", "localhost:6379"),
+        ],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let message = stderr(&output);
+    assert!(message.contains("RROUTER_REDIS_URL"), "{message}");
+    assert!(message.contains("redis://host:6379/0"), "{message}");
+    assert!(!message.contains("localhost:6379"), "{message}");
+
+    let tls = stderr(&run(
+        &[],
+        &[
+            ("RROUTER_DATA_DIR", folder.join("tls").to_str().unwrap()),
+            ("RROUTER_REDIS_URL", "rediss://h:6379/0"),
+        ],
+    ));
+    assert!(tls.contains("cannot connect to Redis over TLS"), "{tls}");
+}
+
+#[cfg(not(feature = "otel"))]
+#[test]
+fn otel_settings_without_the_feature_warn_that_they_do_nothing() {
+    let message = warned(&[
+        ("RROUTER_OTEL_ENDPOINT", "https://collector:4318/v1/traces"),
+        ("RROUTER_OTEL_SERVICE_NAME", "rrouter"),
+    ]);
+    assert!(
+        message.contains("warning: RROUTER_OTEL_ENDPOINT"),
+        "{message}"
+    );
+    assert!(message.contains("RROUTER_OTEL_SERVICE_NAME"), "{message}");
+    assert!(message.contains("no effect"), "{message}");
+    assert!(message.contains("otel"), "{message}");
+}
+
+#[test]
+fn a_cors_origin_that_a_browser_never_sends_warns() {
+    let message = warned(&[("RROUTER_CORS_ORIGINS", "example.com")]);
+    assert!(
+        message.contains("warning: RROUTER_CORS_ORIGINS"),
+        "{message}"
+    );
+    assert!(
+        message.contains("example: https://example.com"),
+        "{message}"
+    );
+    let token = warned(&[("RROUTER_CORS_ORIGINS", "https://host/?token=TESTONLY")]);
+    assert!(token.contains("RROUTER_CORS_ORIGINS"), "{token}");
+    assert!(!token.contains("TESTONLY"), "the entry must not be echoed");
+    assert!(warned(&[("RROUTER_CORS_ORIGINS", "null")]).is_empty());
+}
+
+#[test]
+fn a_missing_static_directory_warns() {
+    let message = warned(&[("RROUTER_STATIC_DIR", "/nope/rrouter-static")]);
+    assert!(message.contains("warning: RROUTER_STATIC_DIR"), "{message}");
+    assert!(message.contains("/nope/rrouter-static"), "{message}");
+    assert!(message.contains("404"), "{message}");
+}
+
+#[test]
+fn a_bad_boolean_names_the_accepted_words() {
+    let message = refused(&[("RROUTER_REQUIRE_API_KEY", "maybe")]);
+    assert!(
+        message.contains("RROUTER_REQUIRE_API_KEY=\"maybe\""),
+        "{message}"
+    );
+    assert!(message.contains("true or false"), "{message}");
+}
+
+#[test]
+fn a_bad_duration_asks_for_whole_seconds() {
+    let message = refused(&[("RROUTER_REQUEST_TIMEOUT_SECS", "5m")]);
+    assert!(
+        message.contains("RROUTER_REQUEST_TIMEOUT_SECS=\"5m\""),
+        "{message}"
+    );
+    assert!(message.contains("for example 300"), "{message}");
+}
+
+#[test]
+fn good_values_produce_no_warning() {
+    let static_dir = TempDir::new("static-good");
+    std::fs::write(static_dir.path().join("index.html"), b"<html></html>").expect("index");
+    let message = warned(&[
+        ("RROUTER_PUBLIC_URL", "https://rrouter.example.com"),
+        ("RROUTER_MODEL_SYNC_INTERVAL_SECS", "21600"),
+        ("RROUTER_STORE_READERS", "4"),
+        ("RROUTER_DEPLOYMENT", "helm"),
+        (
+            "RROUTER_EGRESS_POOL",
+            "{\"pool\":[{\"id\":\"proxy\",\"base_url\":\"http://127.0.0.1:8080\"}]}",
+        ),
+        ("RROUTER_REDIS_URL", "redis://127.0.0.1:6379/0"),
+        ("RROUTER_CORS_ORIGINS", "https://example.com"),
+        ("RROUTER_STATIC_DIR", static_dir.path().to_str().unwrap()),
+        ("RROUTER_REQUIRE_API_KEY", "true"),
+        ("RROUTER_REQUEST_TIMEOUT_SECS", "300"),
+    ]);
+    assert!(message.is_empty(), "{message}");
+}
+
+#[test]
+fn a_start_names_a_broken_egress_pool_once() {
+    let data = TempDir::new("egress-start");
+    let blocker = data.path().join("not-a-directory");
+    std::fs::write(&blocker, b"x").expect("write blocker");
+    let output = run(
+        &[],
+        &[
+            ("RROUTER_DATA_DIR", blocker.join("data").to_str().unwrap()),
+            ("RROUTER_EGRESS_POOL", "{\"pool\":\"nope\"}"),
+        ],
+    );
+    assert_eq!(code(&output), 1, "{}", stderr(&output));
+    let written = format!("{}{}", stdout(&output), stderr(&output));
+    assert_eq!(
+        written.matches("RROUTER_EGRESS_POOL").count(),
+        1,
+        "{written}"
+    );
+}

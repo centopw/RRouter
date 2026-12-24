@@ -94,7 +94,7 @@ internet -> CDN/WAF (optional) -> Caddy/nginx (TLS) -> 127.0.0.1:20128
 
 Proxy basic auth is optional. Caddy consumes `Authorization` for it, and the gateway ignores
 `x-admin-token` while `Authorization` is present, so admin API keys stop working through that
-proxy; owner sessions are unaffected. [`deploy/Caddyfile.example`](../../deploy/Caddyfile.example)
+proxy; owner sessions are unaffected. [`deploy/Caddyfile.example`](../deploy/Caddyfile.example)
 ships it commented out for that reason; scope it to `/metrics` if you only need it there.
 
 Check through the proxy:

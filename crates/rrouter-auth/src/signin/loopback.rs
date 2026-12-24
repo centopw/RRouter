@@ -33,22 +33,53 @@ impl PageContext {
 
 fn dashboard_url_from_env() -> Option<String> {
     let raw = std::env::var("RROUTER_PUBLIC_URL").ok()?;
-    let url = reqwest::Url::parse(raw.trim()).ok()?;
-    if !url.username().is_empty() || url.password().is_some() {
+    app_url(raw.trim()).ok()
+}
+
+pub fn dashboard_url_problem() -> Option<String> {
+    let raw = std::env::var("RROUTER_PUBLIC_URL").ok()?;
+    if raw.trim().is_empty() {
         return None;
+    }
+    app_url(raw.trim()).err()
+}
+
+fn app_url(raw: &str) -> std::result::Result<String, String> {
+    let unusable =
+        "the sign-in page then has no link back to the dashboard; example: https://rrouter.example.com";
+    if raw.is_empty() {
+        return Err(format!("RROUTER_PUBLIC_URL is empty; {unusable}"));
+    }
+    let url = reqwest::Url::parse(raw).map_err(|_| {
+        format!("RROUTER_PUBLIC_URL is not an absolute URL with a scheme and a host; {unusable}")
+    })?;
+    if !url.username().is_empty() || url.password().is_some() {
+        return Err(format!(
+            "RROUTER_PUBLIC_URL must not carry a user or a password; {unusable}"
+        ));
     }
     if url.query().is_some() || url.fragment().is_some() {
-        return None;
+        return Err(format!(
+            "RROUTER_PUBLIC_URL must not carry a query or a fragment; {unusable}"
+        ));
     }
-    let host = url.host_str()?;
-    let loopback = matches!(host, "localhost" | "127.0.0.1" | "::1");
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("RROUTER_PUBLIC_URL has no host; {unusable}"))?;
+    let bare_host = host
+        .strip_prefix('[')
+        .and_then(|stripped| stripped.strip_suffix(']'))
+        .unwrap_or(host);
+    let loopback = matches!(bare_host, "localhost" | "127.0.0.1" | "::1");
     if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
-        return None;
+        return Err(format!(
+            "RROUTER_PUBLIC_URL must be https, since plain http is accepted only on localhost; {unusable}"
+        ));
     }
     let mut out = url.origin().ascii_serialization();
     out.push_str(url.path().trim_end_matches('/'));
     out.push_str("/app");
-    Some(out)
+    Ok(out)
 }
 
 pub struct LoopbackServer {
@@ -654,7 +685,48 @@ mod tests {
             dashboard_url_from_env().as_deref(),
             Some("http://localhost:20128/app")
         );
+
+        std::env::set_var("RROUTER_PUBLIC_URL", "   ");
+        assert_eq!(
+            dashboard_url_problem(),
+            None,
+            "a blank value means unset, not a mistake"
+        );
+        std::env::set_var("RROUTER_PUBLIC_URL", "rrouter.example.com");
+        assert!(dashboard_url_problem().is_some());
         std::env::remove_var("RROUTER_PUBLIC_URL");
+    }
+
+    #[test]
+    fn a_bad_public_url_says_why_it_cannot_be_used() {
+        for raw in [
+            "",
+            "rrouter.example.com",
+            "http://rrouter.example.com",
+            "https://user:pass@rrouter.example.com",
+            "https://rrouter.example.com/?x=1",
+            "https://rrouter.example.com/#top",
+        ] {
+            let problem = app_url(raw).expect_err(raw);
+            assert!(problem.contains("RROUTER_PUBLIC_URL"), "{raw}: {problem}");
+            assert!(
+                problem.contains("https://rrouter.example.com"),
+                "{raw}: {problem}"
+            );
+        }
+        assert_eq!(
+            app_url("https://rrouter.example.com/dash/").as_deref(),
+            Ok("https://rrouter.example.com/dash/app")
+        );
+        assert_eq!(
+            app_url("http://localhost:20128").as_deref(),
+            Ok("http://localhost:20128/app")
+        );
+        assert_eq!(
+            app_url("http://[::1]:9000").as_deref(),
+            Ok("http://[::1]:9000/app"),
+            "the parser hands back a bracketed IPv6 host"
+        );
     }
 
     #[tokio::test]

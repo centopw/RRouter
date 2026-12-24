@@ -226,6 +226,22 @@ pub fn target_asset() -> Option<String> {
     Some(format!("rrouter-{os}-{arch}.tar.gz"))
 }
 
+pub fn deployment_problem() -> Option<String> {
+    deployment_problem_for(&std::env::var("RROUTER_DEPLOYMENT").ok()?)
+}
+
+fn deployment_problem_for(raw: &str) -> Option<String> {
+    let kind = raw.trim().to_ascii_lowercase();
+    if kind.is_empty() || deployment_for(&kind).kind == kind {
+        return None;
+    }
+    Some(format!(
+        "RROUTER_DEPLOYMENT={raw:?} is not one of brew, docker, kubernetes, helm, systemd or \
+         binary; rrouter treats it as binary, so the dashboard shows the binary upgrade \
+         command; example: helm"
+    ))
+}
+
 pub fn deployment() -> Deployment {
     if let Ok(raw) = std::env::var("RROUTER_DEPLOYMENT") {
         let kind = raw.trim().to_ascii_lowercase();
@@ -988,6 +1004,26 @@ pub fn spawn_daily(state: &std::sync::Arc<AppState>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_deployment_names_the_accepted_kinds() {
+        let problem = deployment_problem_for("foo").expect("an unknown kind warns");
+        assert!(problem.contains("RROUTER_DEPLOYMENT=\"foo\""), "{problem}");
+        assert!(problem.contains("systemd"), "{problem}");
+        assert!(problem.contains("binary"), "{problem}");
+        assert!(problem.contains("example: helm"), "{problem}");
+        for kind in [
+            "brew",
+            "docker",
+            "kubernetes",
+            "helm",
+            "systemd",
+            "binary",
+            " Helm ",
+        ] {
+            assert_eq!(deployment_problem_for(kind), None, "{kind}");
+        }
+    }
 
     #[test]
     fn newer_compares_tags_and_prereleases() {

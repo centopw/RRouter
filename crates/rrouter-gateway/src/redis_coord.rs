@@ -220,6 +220,28 @@ fn redis_unavailable(action: &str, err: impl std::fmt::Display) -> Error {
     }
 }
 
+pub fn url_problem(url: &str) -> Option<String> {
+    redis::Client::open(url)
+        .err()
+        .map(|_| url_problem_message(url))
+}
+
+fn url_problem_message(url: &str) -> String {
+    if uses_tls_scheme(url) {
+        return "RROUTER_REDIS_URL uses rediss://, but rrouter cannot connect to Redis over TLS; \
+                use redis://host:6379/0 on a private network, or through a TLS tunnel such as \
+                stunnel on this machine, because redis:// sends the password and data unencrypted"
+            .to_string();
+    }
+    "RROUTER_REDIS_URL did not parse as a Redis URL; use the form redis://host:6379/0".to_string()
+}
+
+fn uses_tls_scheme(url: &str) -> bool {
+    url.trim()
+        .split_once("://")
+        .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("rediss"))
+}
+
 impl RedisCoord {
     pub async fn connect(
         url: &str,
@@ -227,7 +249,7 @@ impl RedisCoord {
         replica_id: String,
         failure_policy: RedisFailurePolicy,
     ) -> std::result::Result<Arc<Self>, String> {
-        let client = redis::Client::open(url).map_err(|e| format!("redis client: {e}"))?;
+        let client = redis::Client::open(url).map_err(|_| url_problem_message(url))?;
         let manager = ConnectionManager::new(client.clone())
             .await
             .map_err(|e| format!("redis connect: {e}"))?;

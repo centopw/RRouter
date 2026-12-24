@@ -88,7 +88,10 @@ impl Raw {
 
     pub(super) fn flag(&self, problems: &mut Vec<String>, fallback: bool) -> bool {
         parse_bool(&self.value).unwrap_or_else(|| {
-            problems.push(format!("{} is not a boolean", self.describe()));
+            problems.push(format!(
+                "{} is not a boolean; use true or false (also accepted: 1, 0, yes, no, on, off)",
+                self.describe()
+            ));
             fallback
         })
     }
@@ -104,12 +107,14 @@ impl Raw {
             _ => {
                 problems.push(if allow_zero {
                     format!(
-                        "{}={:?} is not a number of seconds (0 disables the wait)",
+                        "{}={:?} is not a number of seconds (0 disables the wait); use whole \
+                         seconds, for example 300",
                         self.head, self.value
                     )
                 } else {
                     format!(
-                        "{}={:?} is not a positive number of seconds",
+                        "{}={:?} is not a positive number of seconds; use whole seconds, for \
+                         example 300",
                         self.head, self.value
                     )
                 });

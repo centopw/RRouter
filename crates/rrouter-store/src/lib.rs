@@ -53,6 +53,7 @@ pub use store::{
     MAX_API_KEY_NAME, MAX_ATTRIBUTION_ROWS, MAX_COMBO_ROUTER_MODEL, MAX_CONNECTION_NAME,
     MAX_QUOTA_PING_MODEL, SEMANTIC_BODY_FORMAT_CANONICAL,
 };
+pub use store::{default_read_pool_size, parse_read_pool_size, read_pool_size_problem};
 pub use teams::{normalize_name, Team, TeamMember, TeamPatch, TeamRole, TeamSpend, MAX_TEAM_NAME};
 pub use users::{
     hash_password, hash_secret, normalize_email, random_recovery_codes, random_setup_code,

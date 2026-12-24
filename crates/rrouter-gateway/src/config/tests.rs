@@ -874,3 +874,86 @@ fn a_reload_outcome_never_carries_secret_values() {
     }
     assert!(rendered.contains("rotated"), "{rendered}");
 }
+
+#[test]
+fn a_cors_entry_that_is_not_a_browser_origin_is_reported() {
+    use super::warnings::cors_problem;
+    let rejected = [
+        "example.com",
+        "https://example.com/app",
+        "ftp://example.com",
+        "https://",
+        "https://u@h",
+        "https://foo:bad",
+        "https://host/?token=TESTONLY",
+        "HTTPS://example.com",
+        "https://example.com:443",
+        "https://user:hunter2@example.com",
+        "https://example.com:443/app",
+    ];
+    for (index, entry) in rejected.into_iter().enumerate() {
+        let problem = cors_problem(index + 1, entry).expect(entry);
+        assert!(problem.contains("RROUTER_CORS_ORIGINS"), "{problem}");
+        assert!(problem.contains("https://example.com"), "{problem}");
+        for secret in ["TESTONLY", "hunter2", "u@h", "foo:bad"] {
+            assert!(!problem.contains(secret), "{secret} leaked: {problem}");
+        }
+    }
+    for entry in [
+        "https://example.com",
+        "http://localhost:5173",
+        "https://example.com:8443",
+        "null",
+    ] {
+        assert_eq!(cors_problem(1, entry), None, "{entry}");
+    }
+}
+
+#[test]
+fn a_static_directory_that_cannot_serve_is_reported() {
+    use super::warnings::static_dir_warnings;
+    let missing = static_dir_warnings(Some(Path::new("/nope/rrouter-static")));
+    assert_eq!(missing.len(), 1, "{missing:?}");
+    assert!(
+        missing[0].contains("RROUTER_STATIC_DIR=/nope/rrouter-static"),
+        "{missing:?}"
+    );
+    assert!(missing[0].contains("404"), "{missing:?}");
+
+    let dir = std::env::temp_dir().join(format!("rrouter-static-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let empty = static_dir_warnings(Some(&dir));
+    assert_eq!(empty.len(), 1, "{empty:?}");
+    assert!(empty[0].contains("index.html"), "{empty:?}");
+
+    std::fs::write(dir.join("index.html"), b"<html></html>").expect("index");
+    assert_eq!(static_dir_warnings(Some(&dir)), Vec::<String>::new());
+    std::fs::remove_dir_all(&dir).ok();
+
+    assert_eq!(static_dir_warnings(None), Vec::<String>::new());
+}
+
+#[test]
+fn a_bad_boolean_lists_the_accepted_words() {
+    let mut problems = Vec::new();
+    let raw = Raw::env("RROUTER_REQUIRE_API_KEY", "maybe".to_string());
+    assert!(!raw.flag(&mut problems, false));
+    let message = problems.join("; ");
+    assert!(message.contains("RROUTER_REQUIRE_API_KEY"), "{message}");
+    assert!(message.contains("is not a boolean"), "{message}");
+    assert!(message.contains("true or false"), "{message}");
+    assert!(message.contains("yes"), "{message}");
+}
+
+#[test]
+fn a_bad_seconds_value_asks_for_whole_seconds() {
+    let mut problems = Vec::new();
+    let raw = Raw::env("RROUTER_REQUEST_TIMEOUT_SECS", "5m".to_string());
+    assert_eq!(raw.secs(&mut problems, false, 600), 600);
+    let message = problems.join("; ");
+    assert!(
+        message.contains("RROUTER_REQUEST_TIMEOUT_SECS=\"5m\""),
+        "{message}"
+    );
+    assert!(message.contains("for example 300"), "{message}");
+}

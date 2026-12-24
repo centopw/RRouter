@@ -6,6 +6,7 @@ mod layer;
 mod parse;
 mod settings;
 mod snapshot;
+mod warnings;
 
 #[cfg(test)]
 mod tests;
@@ -21,3 +22,4 @@ pub use settings::{
     Rejected, ReloadOutcome, ReloadPlan, RestartRequired, RoutingSettings,
 };
 pub use snapshot::ConfigSnapshot;
+pub use warnings::warnings;

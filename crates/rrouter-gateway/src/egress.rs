@@ -736,22 +736,10 @@ impl EgressPool {
         };
         let specs = match read_persisted(data_dir) {
             Ok(Some(specs)) => specs,
-            Ok(None) => match specs_from_env() {
-                Ok(specs) => specs,
-                Err(error) => {
-                    tracing::warn!(error = %error, "egress pool seed unavailable");
-                    Vec::new()
-                }
-            },
+            Ok(None) => specs_from_env().unwrap_or_default(),
             Err(error) => {
                 tracing::warn!(error = %error, "persisted egress pool unreadable; using file seeds");
-                match specs_from_env() {
-                    Ok(specs) => specs,
-                    Err(error) => {
-                        tracing::warn!(error = %error, "egress pool seed unavailable");
-                        Vec::new()
-                    }
-                }
+                specs_from_env().unwrap_or_default()
             }
         };
         pool.install(specs);
@@ -1273,6 +1261,23 @@ pub fn parse_pool(value: &Value) -> Result<Vec<EgressSpec>, String> {
     Ok(specs)
 }
 
+pub fn pool_problem() -> Option<String> {
+    let raw = std::env::var("RROUTER_EGRESS_POOL").ok()?;
+    if raw.trim().is_empty() {
+        return None;
+    }
+    pool_problem_for(&specs_from_env())
+}
+
+fn pool_problem_for(specs: &Result<Vec<EgressSpec>, String>) -> Option<String> {
+    specs.as_ref().err().map(|_| {
+        "RROUTER_EGRESS_POOL did not parse as an egress pool, which is an object with one \
+         \"pool\" array of members holding id and base_url; rrouter starts with no egress \
+         proxies; example: {\"pool\":[{\"id\":\"proxy\",\"base_url\":\"http://127.0.0.1:8080\"}]}"
+            .to_string()
+    })
+}
+
 fn specs_from_env() -> Result<Vec<EgressSpec>, String> {
     if let Ok(raw) = std::env::var("RROUTER_EGRESS_POOL") {
         let value: Value =
@@ -1364,6 +1369,25 @@ fn health_facts(body: &Value) -> (Option<String>, Option<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bad_pool_names_the_setting_and_never_echoes_it() {
+        let raw = "{\"pool\":[{\"id\":\"a\",\"base_url\":\"http://h:1\",\"secret_ref\":\"pw\"}]}x";
+        let broken: Result<Vec<EgressSpec>, String> = Err(format!("RROUTER_EGRESS_POOL: {raw}"));
+        let problem = pool_problem_for(&broken).expect("a broken pool warns");
+        assert!(problem.contains("RROUTER_EGRESS_POOL"), "{problem}");
+        assert!(problem.contains("\"pool\""), "{problem}");
+        assert!(problem.contains("http://127.0.0.1:8080"), "{problem}");
+        assert!(
+            !problem.contains("pw"),
+            "the value must not be echoed: {problem}"
+        );
+
+        let value: Value =
+            serde_json::from_str("{\"pool\":[{\"id\":\"a\",\"base_url\":\"http://h:1\"}]}")
+                .expect("json");
+        assert_eq!(pool_problem_for(&parse_pool(&value)), None);
+    }
 
     fn lease() -> EgressLease {
         EgressLease {

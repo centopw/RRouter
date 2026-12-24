@@ -169,11 +169,23 @@ fn check_config(loaded: &Loaded) -> ExitCode {
         eprintln!("rrouter: {problem}");
         return ExitCode::FAILURE;
     }
+    if let Some(problem) = redis_problem(&loaded.ha) {
+        eprintln!("rrouter: {problem}");
+        return ExitCode::FAILURE;
+    }
     println!("config ok: {env} from the environment, {file} from the file, {defaults} default");
     for name in rrouter_gateway::config::unknown_env_vars() {
         eprintln!("rrouter: warning: {}", unknown_env_message(&name));
     }
+    for warning in rrouter_gateway::config::warnings(&loaded.config) {
+        eprintln!("rrouter: warning: {warning}");
+    }
     ExitCode::SUCCESS
+}
+
+fn redis_problem(ha: &rrouter_gateway::config::HaConfig) -> Option<String> {
+    let url = ha.redis_url.as_deref()?;
+    rrouter_gateway::redis_coord::url_problem(url)
 }
 
 fn remote_admin_problem(config: &Config) -> Option<String> {
@@ -1056,6 +1068,9 @@ async fn serve(
 ) -> Result<(), String> {
     for name in rrouter_gateway::config::unknown_env_vars() {
         tracing::warn!(variable = %name, "{}", unknown_env_message(&name));
+    }
+    for warning in rrouter_gateway::config::warnings(&config) {
+        tracing::warn!("{warning}");
     }
     if let Some(problem) = remote_admin_problem(&config) {
         return Err(problem);

@@ -448,16 +448,43 @@ pub fn zero_config_routing() -> serde_json::Value {
 
 const MAX_READERS: usize = 64;
 
-fn default_read_pool_size() -> usize {
-    if let Ok(raw) = std::env::var("RROUTER_STORE_READERS") {
-        if let Ok(size) = raw.trim().parse::<usize>() {
-            return size.min(MAX_READERS);
-        }
+pub fn parse_read_pool_size(raw: &str) -> std::result::Result<usize, String> {
+    match raw.trim().parse::<usize>() {
+        Ok(size) => Ok(size.min(MAX_READERS)),
+        Err(_) => Err(format!(
+            "RROUTER_STORE_READERS={raw:?} is not a whole number of read connections, 0 to \
+             {MAX_READERS} (0 disables the read pool)"
+        )),
     }
+}
+
+fn cpu_read_pool_size() -> usize {
     std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1)
         .clamp(1, 8)
+}
+
+pub fn default_read_pool_size() -> usize {
+    match std::env::var("RROUTER_STORE_READERS") {
+        Ok(raw) if !raw.trim().is_empty() => {
+            parse_read_pool_size(&raw).unwrap_or_else(|_| cpu_read_pool_size())
+        }
+        _ => cpu_read_pool_size(),
+    }
+}
+
+pub fn read_pool_size_problem() -> Option<String> {
+    let raw = std::env::var("RROUTER_STORE_READERS").ok()?;
+    if raw.trim().is_empty() {
+        return None;
+    }
+    let problem = parse_read_pool_size(&raw).err()?;
+    Some(format!(
+        "{problem}; rrouter opens {cpu} read connections instead, one per CPU core up to 8; \
+         example: 8",
+        cpu = cpu_read_pool_size()
+    ))
 }
 
 pub(crate) fn now() -> i64 {
@@ -773,7 +800,22 @@ impl Store {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::{Store, StoreInner};
+    use crate::store::{parse_read_pool_size, Store, StoreInner};
+
+    #[test]
+    fn a_bad_reader_count_names_the_setting_and_a_good_value() {
+        for raw in ["text", "", "-1"] {
+            let problem = parse_read_pool_size(raw).expect_err(raw);
+            assert!(problem.contains("RROUTER_STORE_READERS"), "{problem}");
+            assert!(problem.contains("whole number"), "{problem}");
+            assert!(problem.contains("0 to 64"), "{problem}");
+            assert!(problem.contains("0 disables"), "{problem}");
+        }
+        assert_eq!(parse_read_pool_size("0"), Ok(0), "0 disables the read pool");
+        assert_eq!(parse_read_pool_size("4"), Ok(4));
+        assert_eq!(parse_read_pool_size(" 2 "), Ok(2));
+        assert_eq!(parse_read_pool_size("1000"), Ok(64));
+    }
 
     #[test]
     fn every_connection_keeps_temp_storage_in_memory() {

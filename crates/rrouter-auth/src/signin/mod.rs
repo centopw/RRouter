@@ -1,7 +1,7 @@
 mod loopback;
 mod pkce;
 
-pub use loopback::LoopbackServer;
+pub use loopback::{dashboard_url_problem, LoopbackServer};
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
