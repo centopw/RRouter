@@ -34,6 +34,9 @@ fallback and a per-account breaker.
 - **Aliases** — a stable name (`prod-default`) mapped to one target.
 - **Combos** — `combo:<name>` or a bare combo name; strategies are `fallback`,
   `round_robin` and `smart`. Combining providers is a combo, not a model row.
+  `round_robin` starts each conversation on a member chosen from its session affinity: one
+  conversation keeps its member while the combo's members and order stay the same, and
+  different conversations can start on the same member.
 
 A bare model id expands to every connected provider that serves it (unless scoped by the
 key's `default_group`). Explicit `provider/model`, `code/model` and `slug/code/model`

@@ -491,7 +491,15 @@ def main() -> int:
                 any(part.get("text") == "hello" for part in parts),
                 json.dumps(parts)[:160],
             )
-            check("cca headers name the Antigravity client", call["user_agent"] == "antigravity" and bool(call["api_client"]))
+            marker = str(call["user_agent"])
+            check(
+                "cca headers name the Antigravity client",
+                marker.startswith("antigravity/hub/")
+                and "(aidev_client; os_type=" in marker
+                and marker.endswith("; cl=1005016104)")
+                and bool(call["api_client"]),
+                marker,
+            )
             check("cca Authorization uses the refreshed bearer token", str(call["authorization"]).startswith("Bearer offline-access"))
         response = json.loads(results[-1][2]) if results and results[-1][0] == 200 else {}
         check("response envelope unwrapped to client text", response.get("choices", [{}])[0].get("message", {}).get("content") == "hello from cca", str(response)[:200])

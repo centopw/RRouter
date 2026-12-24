@@ -158,13 +158,13 @@ def api(base: str, method: str, path: str, body=None, token: str | None = None):
         return 0, {"error": {"message": str(error)}}
 
 
-def chat(base: str, model: str, token: str | None = None):
+def chat(base: str, model: str, token: str | None = None, prompt: str = "pick a model"):
     headers = {"content-type": "application/json"}
     if token:
         headers["authorization"] = f"Bearer {token}"
     body = {
         "model": model,
-        "messages": [{"role": "user", "content": "pick a model"}],
+        "messages": [{"role": "user", "content": prompt}],
         "stream": False,
     }
     request = urllib.request.Request(
@@ -416,23 +416,30 @@ def main() -> int:
             str(body)[:200],
         )
 
-        # ----- round robin: both combo entries share N calls ------------------
+        # ----- round robin: a member per conversation, spread across both -----
+        # The combo name carries a timestamp, so each run samples fresh affinities;
+        # 64 distinct conversations leave a false failure at about 2**-63.
         before = len(upstream_state.calls)
-        for _ in range(6):
-            status, _ = chat(base, f"combo:{rr_name}", token=token)
-            if status != 200:
+        statuses: list[int] = []
+        for turn in range(64):
+            status, _ = chat(
+                base,
+                f"combo:{rr_name}",
+                token=token,
+                prompt=f"round-robin conversation {turn}",
+            )
+            statuses.append(status)
+            served = {call["model"] for call in upstream_state.calls[before:]}
+            if status != 200 or served == {"rr-a", "rr-b"}:
                 break
         served = [call["model"] for call in upstream_state.calls[before:]]
         counts = {name: served.count(name) for name in set(served)}
-        if set(counts) == {"rr-a", "rr-b"} and max(counts.values()) - min(counts.values()) <= 1:
-            run.check("round_robin distributes across both models", True, str(counts))
-        else:
-            run.note(
-                "round_robin distribution",
-                f"every request used the first model ({counts}); "
-                "the CRUD contract is served but routing does not apply the strategy yet",
-            )
-            run.blocked = run.blocked or "combo strategies are stored/validated but not applied during routing"
+        run.check("round_robin requests succeed", all(status == 200 for status in statuses), str(statuses))
+        run.check(
+            "round_robin spreads different conversations across both members",
+            set(counts) == {"rr-a", "rr-b"},
+            str(counts),
+        )
 
         # ----- smart: decision model call, then the chosen model --------------
         before = len(upstream_state.calls)
