@@ -160,6 +160,6 @@ test("admin gate shows a rejection notice, clears the stale token, and links bac
   expect(await page.evaluate(() => sessionStorage.getItem("rrouter:admin-token"))).toBeNull();
 
   await page.getByRole("link", { name: "Sign in" }).click();
-  await expect(page).toHaveURL(/\/app\/sign-in$/);
+  await expect(page).toHaveURL(/\/app\/sign-in(\?next=%2Fproviders)?$/);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
