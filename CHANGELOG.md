@@ -2,6 +2,32 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.55.0 — 2026-12-24
+
+No backup is needed for this upgrade: the database version is unchanged.
+
+### Breaking Changes
+
+- fix(api): refuse misspelled filters on the read endpoints ([`a22adae`](https://github.com/centopw/RRouter/commit/a22adaeef40f39a74cb8f0610008f64e63b59b02))
+  - Thirteen read endpoints, among them usage, audit, system logs, keys and connections, answer `400` to a filter they do not know. Before, they ignored it and returned unfiltered data. The error names the filter and lists the accepted ones.
+  - A number out of range gives an error that says which values are accepted.
+- fix(api): refuse misspelled fields on presets, evals and webhooks ([`ad2d1c8`](https://github.com/centopw/RRouter/commit/ad2d1c80125a58cf82ca28c5031d8f698746d293))
+  - Model presets, eval suites, cases and runs, and webhooks answer `400` to a field they do not know, and save nothing.
+
+### Bug Fixes
+
+- fix(combos): stop using models the provider no longer lists ([`3bec1ec`](https://github.com/centopw/RRouter/commit/3bec1ec1cdf21e07ba503ac4ac3177f3013a6348))
+  - Routing skips a combo member as soon as the provider's `/models` list no longer has it. The dashboard marks it, and `GET /api/combos` reports it as `listing` for each member.
+  - The scheduled sync removes that member from the combo after two complete lists in a row without it, and writes an audit event. A combo is never emptied.
+  - Nothing is skipped or removed when a list is missing, failed or incomplete, or when the provider has several active accounts. Models added by hand and models in the shipped catalog stay.
+- fix(router): say when the attempt limit leaves candidates untried ([`5f167c6`](https://github.com/centopw/RRouter/commit/5f167c6b50d9e33174da07a9f9b0de081c6d2fa2))
+  - When a request ends because of `RROUTER_MAX_ATTEMPTS`, the log says how many candidates were not tried and what to change.
+
+### Other Changes
+
+- test(gateway): wait for the router to drop a retired account ([`f44b6c6`](https://github.com/centopw/RRouter/commit/f44b6c69d726bb6ef878acd96c3f3e5f3828447c))
+- test(scripts): match the combo and antigravity smokes to current behaviour ([`7d9d5f9`](https://github.com/centopw/RRouter/commit/7d9d5f90a9882bfbee612bd84b5941f4f48b549a))
+
 ## 0.54.0 — 2026-12-24
 
 No backup is needed for this upgrade: the database version is unchanged.
