@@ -62,12 +62,8 @@ export async function seed(operator: Page) {
     return res.json();
   };
 
-  for (const [name, description] of [
-    ["Platform", "Internal tools and build pipelines"],
-    ["Research", "Model evaluation and experiments"],
-    ["Growth", "Product analytics and experiments"],
-  ]) {
-    await post("/api/teams", { name, description });
+  for (const name of ["Platform", "Research", "Growth"]) {
+    await post("/api/teams", { name });
   }
 
   const key = await post("/api/keys", { name: "Development clients" });

@@ -9,8 +9,8 @@ test("operator screens show configured accounts, activity, and team resources", 
     expect(res.ok(), path + " returned " + res.status()).toBeTruthy();
     return res.json();
   };
-  for (const [name, description] of [["Platform", "Internal tools and build pipelines"], ["Research", "Model evaluation and experiments"]]) {
-    await post("/api/teams", { name, description });
+  for (const name of ["Platform", "Research"]) {
+    await post("/api/teams", { name });
   }
   const key = await post("/api/keys", { name: "Development clients" });
   for (const name of ["CI smoke tests", "Evaluation runner"]) await post("/api/keys", { name });

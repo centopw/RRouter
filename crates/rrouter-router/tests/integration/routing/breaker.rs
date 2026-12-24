@@ -861,9 +861,7 @@ async fn a_failed_health_ping_outcome_gives_the_probe_slot_back() {
     let conn = Uuid::new_v4();
     let now = tokio::time::Instant::now().into_std();
     let later = open_half_open(&breaker, conn, now);
-    let probe = breaker
-        .claim_candidate_at(conn, "a", later)
-        .expect("probe");
+    let probe = breaker.claim_candidate_at(conn, "a", later).expect("probe");
 
     breaker.liveness().settle_at(
         conn,
