@@ -131,11 +131,12 @@ impl Dispatcher {
                             continue;
                         }
                         Verdict::Failover => {
-                            claim.disarm();
-                            self.breaker.record_error_for(
+                            let ticket = claim.take_ticket();
+                            self.breaker.record_error_for_ticket(
                                 candidate.connection,
                                 &candidate.model,
                                 &err,
+                                ticket,
                             );
                             last = Some(err);
                             break;

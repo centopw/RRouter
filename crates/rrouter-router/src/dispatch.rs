@@ -293,11 +293,12 @@ impl Dispatcher {
                             continue;
                         }
                         Verdict::Failover => {
-                            claim.disarm();
-                            self.breaker.record_error_for(
+                            let ticket = claim.take_ticket();
+                            self.breaker.record_error_for_ticket(
                                 candidate.connection,
                                 &candidate.model,
                                 &err,
+                                ticket,
                             );
                             last = Some(err);
                             break;
@@ -395,9 +396,13 @@ impl Dispatcher {
                             })
                         }
                         _ => {
-                            p_claim.disarm();
-                            self.breaker
-                                .record_error_for(primary.connection, &primary.model, &err);
+                            let ticket = p_claim.take_ticket();
+                            self.breaker.record_error_for_ticket(
+                                primary.connection,
+                                &primary.model,
+                                &err,
+                                ticket,
+                            );
                             let result = hedge_fut.await;
                             self.settle_hedge(secondary, &mut h_claim, result, last)
                         }
@@ -423,9 +428,13 @@ impl Dispatcher {
                         })
                     }
                     _ => {
-                        h_claim.disarm();
-                        self.breaker
-                            .record_error_for(secondary.connection, &secondary.model, &err);
+                        let ticket = h_claim.take_ticket();
+                        self.breaker.record_error_for_ticket(
+                            secondary.connection,
+                            &secondary.model,
+                            &err,
+                            ticket,
+                        );
                         let result = primary_fut.await;
                         self.settle_hedge(primary, &mut p_claim, result, last)
                     }
@@ -453,9 +462,13 @@ impl Dispatcher {
                     })
                 }
                 _ => {
-                    p_claim.disarm();
-                    self.breaker
-                        .record_error_for(primary.connection, &primary.model, &err);
+                    let ticket = p_claim.take_ticket();
+                    self.breaker.record_error_for_ticket(
+                        primary.connection,
+                        &primary.model,
+                        &err,
+                        ticket,
+                    );
                     *last = Some(err);
                     drop(h_claim);
                     order.push_front(b);
@@ -489,9 +502,13 @@ impl Dispatcher {
                     })
                 }
                 _ => {
-                    claim.disarm();
-                    self.breaker
-                        .record_error_for(candidate.connection, &candidate.model, &err);
+                    let ticket = claim.take_ticket();
+                    self.breaker.record_error_for_ticket(
+                        candidate.connection,
+                        &candidate.model,
+                        &err,
+                        ticket,
+                    );
                     *last = Some(err);
                     None
                 }
@@ -624,10 +641,6 @@ pub(crate) struct ProbeClaim {
 }
 
 impl ProbeClaim {
-    pub(crate) fn disarm(&mut self) {
-        self.ticket = ProbeTicket::None;
-    }
-
     pub(crate) fn succeed(&mut self, model: &str) {
         let ticket = std::mem::replace(&mut self.ticket, ProbeTicket::None);
         self.breaker
@@ -670,7 +683,21 @@ pub(crate) fn blocked_plan(plan: &Plan, blocked: Option<Blocked>) -> Error {
         .as_ref()
         .map_or(1, |info| info.wait.as_secs())
         .max(1);
+    let status = blocked.as_ref().map_or(0, |info| info.status);
+    let model_access = blocked.as_ref().is_some_and(|info| info.model_access);
     let message = match blocked.as_ref().and_then(|info| info.cause.as_deref()) {
+        Some(cause) if model_access => {
+            format!(
+                "every candidate for model {} is cooling down after {cause}; this account's key has no access to that model, so enable the model for that key at the provider, or remove that member from the combo; retry in {secs}s",
+                plan.model
+            )
+        }
+        Some(cause) if matches!(status, 401 | 403) => {
+            format!(
+                "every candidate for model {} is cooling down after {cause}; the provider refused this account's key or login, so renew it under Providers in the dashboard before retrying; retry in {secs}s",
+                plan.model
+            )
+        }
         Some(cause) => format!(
             "every candidate for model {} is cooling down after {cause}; retry in {secs}s",
             plan.model

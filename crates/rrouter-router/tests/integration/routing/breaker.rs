@@ -2,7 +2,7 @@ use super::{plan_models, plan_of, resp, upstream};
 use bytes::Bytes;
 use futures_util::StreamExt;
 use rrouter_core::{ChatResponse, Error};
-use rrouter_router::breaker::{BreakerState, ProbeTicket};
+use rrouter_router::breaker::{BreakerState, ProbeOutcome, ProbeTicket};
 use rrouter_router::dispatch::RetryPolicy;
 use rrouter_router::stream_dispatch::{byte_stream, collect_stream};
 use rrouter_router::{Breaker, Candidate, Dispatcher, Plan};
@@ -169,7 +169,14 @@ async fn rate_limit_answered_closes_half_open_without_resetting_failures() {
         .claim_candidate_at(conn, "a", now + Duration::from_secs(31))
         .expect("half-open probe");
     assert!(matches!(probe, ProbeTicket::Probe { .. }));
-    breaker.record_failure_for_at(conn, "a", 429, None, now + Duration::from_secs(31));
+    breaker.record_failure_for_ticket_at(
+        conn,
+        "a",
+        429,
+        None,
+        probe,
+        now + Duration::from_secs(31),
+    );
     assert!(
         matches!(
             breaker.state_at(conn, now + Duration::from_secs(31)),
@@ -626,4 +633,259 @@ async fn a_streamed_probe_closes_the_breaker_when_the_stream_opens() {
     );
     assert!(breaker.check(connection).is_none());
     drop(stream);
+}
+
+fn model_access_refusal() -> Error {
+    Error::Upstream {
+        provider: "p".into(),
+        status: 403,
+        body: r#"{"error":{"message":"Please subscribe to model in the API Key: m","type":"permission_error"}}"#
+            .into(),
+        payload: None,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_access_refusal_gives_the_half_open_probe_back() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    for _ in 0..3 {
+        breaker.record_failure_for_at(conn, "a", 500, None, now);
+    }
+    let later = now + Duration::from_secs(31);
+    let probe = breaker
+        .claim_candidate_at(conn, "a", later)
+        .expect("half-open probe");
+    assert!(matches!(probe, ProbeTicket::Probe { .. }));
+
+    breaker.record_error_for_ticket_at(conn, "a", &model_access_refusal(), probe, later);
+
+    assert_eq!(
+        breaker.state_at(conn, later),
+        BreakerState::Closed,
+        "an account that answered was reachable, so the probe slot is back"
+    );
+    assert!(
+        breaker.check_model_at(conn, "a", later).is_some(),
+        "the refused model stays paused"
+    );
+    assert!(
+        matches!(
+            breaker.claim_candidate_at(conn, "b", later),
+            Ok(ProbeTicket::None)
+        ),
+        "another model on the same account is sent at once"
+    );
+}
+
+fn open_half_open(breaker: &Breaker, conn: Uuid, now: std::time::Instant) -> std::time::Instant {
+    for _ in 0..3 {
+        breaker.record_failure_for_at(conn, "a", 500, None, now);
+    }
+    now + Duration::from_secs(31)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_stale_model_access_refusal_leaves_the_newer_probe_alone() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    let first = open_half_open(&breaker, conn, now);
+    let stale = breaker
+        .claim_candidate_at(conn, "a", first)
+        .expect("first probe");
+    breaker.record_failure_for_at(conn, "a", 500, None, first);
+    let second = first + Duration::from_secs(31);
+    let current = breaker
+        .claim_candidate_at(conn, "a", second)
+        .expect("probe of the newer epoch");
+    assert!(matches!(current, ProbeTicket::Probe { .. }));
+
+    breaker.record_error_for_ticket_at(conn, "a", &model_access_refusal(), stale, second);
+
+    assert!(
+        matches!(
+            breaker.state_at(conn, second),
+            BreakerState::HalfOpen { .. }
+        ),
+        "a ticket from an older epoch must not close the newer probe"
+    );
+    assert!(
+        breaker.check_model_at(conn, "a", second).is_some(),
+        "the refused model is still cooled"
+    );
+    assert!(
+        breaker.claim_candidate_at(conn, "b", second).is_err(),
+        "the newer probe still owns the only slot"
+    );
+    breaker.record_success_for_ticket(conn, "b", current);
+    assert_eq!(breaker.state_at(conn, second), BreakerState::Closed);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_committed_stream_failure_leaves_another_requests_probe_alone() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    let later = open_half_open(&breaker, conn, now);
+    let probe = breaker
+        .claim_candidate_at(conn, "a", later)
+        .expect("half-open probe");
+
+    breaker.record_error_for_at(conn, "a", &model_access_refusal(), later);
+
+    assert!(
+        matches!(breaker.state_at(conn, later), BreakerState::HalfOpen { .. }),
+        "the committed stream consumed its ticket at open, so it owns no slot"
+    );
+    assert!(breaker.check_model_at(conn, "a", later).is_some());
+    assert!(breaker.claim_candidate_at(conn, "b", later).is_err());
+    breaker.record_success_ticket(conn, probe);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_model_access_probe_does_not_lock_the_account_for_the_next_model() {
+    let connection = Uuid::new_v4();
+    let plan = plan_models(connection, &["a", "b"]);
+    let breaker = Arc::new(Breaker::new());
+    let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_max_attempts(2);
+    for _ in 0..3 {
+        breaker.record_failure(connection, 503, None);
+    }
+    tokio::time::advance(Duration::from_secs(31)).await;
+
+    let outcome = dispatcher
+        .run(&plan, |candidate| async move {
+            if candidate.model == "a" {
+                Err(model_access_refusal())
+            } else {
+                Ok(resp("b"))
+            }
+        })
+        .await
+        .expect("the sibling model on the same account is sent");
+    assert_eq!(outcome.candidate.model, "b");
+    assert_eq!(outcome.result.expect("b answers").model, "b");
+    assert!(
+        breaker.check_model(connection, "a").is_some(),
+        "the refused model stays paused"
+    );
+    assert!(
+        breaker.check(connection).is_none(),
+        "the account answers again"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streamed_model_access_probe_does_not_lock_the_account_for_the_next_model() {
+    let connection = Uuid::new_v4();
+    let plan = plan_models(connection, &["a", "b"]);
+    let breaker = Arc::new(Breaker::new());
+    let dispatcher = Dispatcher::with_shared_breaker(Arc::clone(&breaker)).with_max_attempts(2);
+    for _ in 0..3 {
+        breaker.record_failure(connection, 503, None);
+    }
+    tokio::time::advance(Duration::from_secs(31)).await;
+
+    let (candidate, stream, _) = dispatcher
+        .run_streaming(&plan, |candidate| async move {
+            if candidate.model == "a" {
+                Err(model_access_refusal())
+            } else {
+                Ok(byte_stream(futures_util::stream::once(async {
+                    Ok(Bytes::from_static(b"ok"))
+                })))
+            }
+        })
+        .await
+        .expect("the sibling model streams");
+    assert_eq!(candidate.model, "b");
+    assert_eq!(collect_stream(stream).await.expect("body"), b"ok");
+    assert!(breaker.check_model(connection, "a").is_some());
+    assert!(breaker.check(connection).is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_ordinary_request_cannot_close_a_newer_probe() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    let later = open_half_open(&breaker, conn, now);
+    let probe = breaker
+        .claim_candidate_at(conn, "a", later)
+        .expect("probe of the new epoch");
+
+    breaker.record_error_for_at(conn, "a", &model_access_refusal(), later);
+
+    assert!(
+        matches!(breaker.state_at(conn, later), BreakerState::HalfOpen { .. }),
+        "an ordinary request that owns no slot cannot close the probe"
+    );
+    assert!(
+        breaker.check_model_at(conn, "a", later).is_some(),
+        "the refused model is still paused"
+    );
+    assert!(
+        breaker.claim_candidate_at(conn, "b", later).is_err(),
+        "the probe still holds the only slot"
+    );
+    breaker.record_success_ticket(conn, probe);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_health_ping_429_gives_the_probe_slot_back() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    let later = open_half_open(&breaker, conn, now);
+    let probe = breaker.claim_candidate_at(conn, "a", later).expect("probe");
+    assert!(breaker.record_probe_fail_at(conn, "a", 429, None, probe, later));
+    assert_eq!(
+        breaker.state_at(conn, later),
+        BreakerState::Closed,
+        "the ping answered, so the probe slot is back"
+    );
+    assert!(
+        matches!(
+            breaker.claim_candidate_at(conn, "b", later),
+            Ok(ProbeTicket::None)
+        ),
+        "another model is sent at once"
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_health_ping_outcome_gives_the_probe_slot_back() {
+    let breaker = Breaker::new();
+    let conn = Uuid::new_v4();
+    let now = tokio::time::Instant::now().into_std();
+    let later = open_half_open(&breaker, conn, now);
+    let probe = breaker
+        .claim_candidate_at(conn, "a", later)
+        .expect("probe");
+
+    breaker.liveness().settle_at(
+        conn,
+        "a",
+        probe,
+        later,
+        ProbeOutcome::Failed {
+            status: 429,
+            retry_after: None,
+        },
+    );
+
+    assert_eq!(
+        breaker.state_at(conn, later),
+        BreakerState::Closed,
+        "the health ping answered, so the probe slot is back"
+    );
+    assert!(
+        matches!(
+            breaker.claim_candidate_at(conn, "b", later),
+            Ok(ProbeTicket::None)
+        ),
+        "another model is sent at once"
+    );
 }

@@ -68,6 +68,13 @@ resolution, so a client can keep a stable name while the operator repoints it.
 ## Breakers and fallback
 
 - A retryable failure moves to the next candidate after bounded retries.
+- A session stays on the account that last answered it: a success renews a
+  `(session, model, team)` lease for `session_lease_ttl_secs` (default 300 s, `0` turns it
+  off), and `promote_leased` moves that account to the front — but only among accounts of
+  the same, lowest priority. So after a fallback between equal-priority accounts the
+  session keeps using the backup until it has been idle that long, while a higher-priority
+  account always leads again as soon as it is usable; the same holds inside a fallback
+  combo for the member that answered.
 - 401/403, 5xx and transport failures are connection-wide breaker failures, except a
   401/403 whose upstream message says the key lacks access to that one model (for example
   "not subscribed to model" or "no access to model"): that cools only `(connection, model)`
@@ -79,6 +86,30 @@ resolution, so a client can keep a stable name while the operator repoints it.
 - Exhausted plans return `429 all_candidates_cooling_down` with `Retry-After` when the
   soonest-freeing candidate was rate limited, otherwise
   `503 all_candidates_unavailable` with `Retry-After`; never 404.
+- One overload answer carrying `Retry-After` pauses one `(connection, model)` for that
+  hint, with `Retry-After` capped at 3600 s; it does not pause the account, so every other
+  model on it keeps serving. A model that only one account serves has nothing else to fall
+  to, so requests for it answer `503 all_candidates_unavailable` with `Retry-After` until
+  the hint expires, while a combo with another provider's model for the same name keeps
+  answering.
+- The account-wide breaker opens after its failure threshold (three consecutive failures by
+  default) or on a failed half-open probe; a 5xx without `Retry-After` counts towards the
+  threshold but does not open it on its own. Once it is open, every model on that account is
+  paused for the cooldown, and a combo whose members all belong to that account pauses as a
+  whole — it has no other account to fall to — so its last member should come from another
+  provider.
+- A 401/403 cooldown is not a wait, and the two causes are told apart by the upstream
+  message. When the provider refused the account itself, the message keeps the upstream
+  cause and adds that the key or login must be renewed under Providers in the dashboard.
+  When the key is fine but lacks access to that one model ("not subscribed to model", "no
+  access to model", `model_not_found`), it says to enable the model for that key at the
+  provider, or to drop that member from the combo. Either pause lasts `OPEN_AUTH_ERROR`
+  (300 s) or the upstream `Retry-After`, whichever is longer, capped at 3600 s; the key case
+  is account-wide and repeats until the credential is replaced, the model case covers that
+  one `(connection, model)` until the model is enabled. When the refusal answers the
+  half-open probe itself, the probe is settled and the account serves its other models at
+  once; a refusal that lands on an ordinary request owning no probe leaves another
+  request's half-open state alone, so the account stays half-open until a real success.
 - Half-open probes bring recovered accounts back without a thundering herd.
 
 Team-scoped keys are planned only from their own team's connections; shared instance-wide
