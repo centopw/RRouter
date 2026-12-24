@@ -1514,3 +1514,494 @@ async fn usability_a_model_row_from_the_list_sent_back_is_accepted() {
     );
     assert_eq!(saved.body["capabilities"]["vision"], json!(true));
 }
+
+async fn preset_rows(gateway: &Gateway) -> Vec<Value> {
+    let list = send(gateway, Method::GET, "/api/model-presets", None, &[]).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    list.body["data"].as_array().cloned().unwrap_or_default()
+}
+
+async fn eval_suite_rows(gateway: &Gateway) -> Vec<Value> {
+    let list = send(gateway, Method::GET, "/api/evals/suites", None, &[]).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    list.body["data"].as_array().cloned().unwrap_or_default()
+}
+
+async fn webhook_rows(gateway: &Gateway) -> Vec<Value> {
+    let list = send(gateway, Method::GET, "/api/webhooks", None, &[]).await;
+    assert_eq!(list.status, StatusCode::OK, "{:?}", list.body);
+    list.body["webhooks"]
+        .as_array()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn grouped_layout() -> Value {
+    json!({
+        "schema_version": 1,
+        "auto_include_new": true,
+        "groups": [{"id": "g-main", "name": "Main"}],
+        "items": [{"provider": "openai", "id": "gpt-4.1", "group": "g-main", "position": 0, "visible": true}],
+    })
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_preset_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let before = preset_rows(&gateway).await.len();
+    let refused = post(
+        &gateway,
+        "/api/model-presets",
+        &json!({"name": "Board", "layot": {}}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_guidance(
+        &refused.message(),
+        &["layot", "check the spelling", "layout"],
+    );
+    let rows = preset_rows(&gateway).await;
+    assert_eq!(rows.len(), before, "a refused preset must not be saved");
+
+    let created = post(
+        &gateway,
+        "/api/model-presets",
+        &json!({"name": "Board", "layout": grouped_layout()}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_str().expect("preset id").to_string();
+
+    let renamed = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/model-presets/{id}"),
+        Some(&json!({"nmae": "q"}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        renamed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        renamed.body
+    );
+    assert_guidance(
+        &renamed.message(),
+        &["nmae", "nothing was changed", "description"],
+    );
+    let stored = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/model-presets/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(stored.body["name"], json!("board"), "{:?}", stored.body);
+
+    let duplicated = post(
+        &gateway,
+        &format!("/api/model-presets/{id}/duplicate"),
+        &json!({"name": "Copy", "layout": grouped_layout()}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        duplicated.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        duplicated.body
+    );
+    assert_guidance(
+        &duplicated.message(),
+        &["layout", "check the spelling", "name"],
+    );
+    assert_eq!(
+        preset_rows(&gateway).await.len(),
+        before + 1,
+        "a refused duplicate must not be saved"
+    );
+
+    let layout = send(
+        &gateway,
+        Method::PUT,
+        &format!("/api/model-presets/{id}/layout"),
+        Some(&json!({"revision": 0, "layout": grouped_layout(), "layot": 1}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(layout.status, StatusCode::BAD_REQUEST, "{:?}", layout.body);
+    assert_guidance(
+        &layout.message(),
+        &["layot", "nothing was changed", "revision"],
+    );
+    let unchanged = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/model-presets/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(unchanged.body["revision"], json!(1), "{:?}", unchanged.body);
+}
+
+#[tokio::test]
+async fn usability_a_preset_read_back_and_sent_whole_back_is_accepted() {
+    let gateway = Gateway::new();
+    let created = post(
+        &gateway,
+        "/api/model-presets",
+        &json!({"name": "Board", "description": "starter", "layout": grouped_layout()}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_str().expect("preset id").to_string();
+
+    let read = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/model-presets/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(read.status, StatusCode::OK, "{:?}", read.body);
+    let mut whole = read.body.clone();
+    whole["description"] = json!("edited from the read");
+    let saved = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/model-presets/{id}"),
+        Some(&whole.to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["description"], json!("edited from the read"));
+    assert_eq!(saved.body["name"], json!("board"));
+    assert_eq!(saved.body["layout"]["items"], grouped_layout()["items"]);
+
+    let row = preset_rows(&gateway)
+        .await
+        .into_iter()
+        .find(|row| row["id"] == json!(id))
+        .expect("preset row");
+    assert!(row.get("layout").is_none(), "{row}");
+    let mut from_list = row.clone();
+    from_list["name"] = json!("Renamed from the list");
+    let saved = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/model-presets/{id}"),
+        Some(&from_list.to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["name"], json!("renamed-from-the-list"));
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_group_access_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let created = post(
+        &gateway,
+        "/api/model-presets",
+        &json!({"name": "grouped", "layout": grouped_layout()}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["id"].as_str().expect("preset id").to_string();
+    let promoted = post(&gateway, &format!("/api/model-presets/{id}/default"), "").await;
+    assert_eq!(promoted.status, StatusCode::OK, "{:?}", promoted.body);
+
+    let refused = send(
+        &gateway,
+        Method::PUT,
+        "/api/model-groups/g-main/access",
+        Some(&json!({"teams": [], "admin": true}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_guidance(
+        &refused.message(),
+        &["admin", "nothing was changed", "teams, keys, users"],
+    );
+    let stored = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/model-presets/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert!(
+        stored.body["layout"]["groups"][0]["access"].is_null(),
+        "{:?}",
+        stored.body
+    );
+
+    let saved = send(
+        &gateway,
+        Method::PUT,
+        "/api/model-groups/g-main/access",
+        Some(&json!({"teams": [], "keys": [], "users": []}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["group_id"], json!("g-main"));
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_eval_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let refused = post(
+        &gateway,
+        "/api/evals/suites",
+        &json!({"name": "compat", "descripton": "x"}).to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_guidance(
+        &refused.message(),
+        &["descripton", "check the spelling", "description"],
+    );
+    assert!(
+        eval_suite_rows(&gateway).await.is_empty(),
+        "a refused suite must not be saved"
+    );
+
+    let created = post(
+        &gateway,
+        "/api/evals/suites",
+        &json!({"name": "compat"}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["data"]["id"]
+        .as_str()
+        .expect("suite id")
+        .to_string();
+
+    let renamed = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/evals/suites/{id}"),
+        Some(&json!({"nmae": "q"}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        renamed.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        renamed.body
+    );
+    assert_guidance(
+        &renamed.message(),
+        &["nmae", "nothing was changed", "system_prompt"],
+    );
+    let detail = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/evals/suites/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        detail.body["data"]["name"],
+        json!("compat"),
+        "{:?}",
+        detail.body
+    );
+
+    let case = post(
+        &gateway,
+        &format!("/api/evals/suites/{id}/cases"),
+        &json!({"input": "hi", "expcted": "x"}).to_string(),
+    )
+    .await;
+    assert_eq!(case.status, StatusCode::BAD_REQUEST, "{:?}", case.body);
+    assert_guidance(
+        &case.message(),
+        &["expcted", "check the spelling", "expected"],
+    );
+    let detail = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/evals/suites/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(
+        detail.body["cases"].as_array().map(Vec::len),
+        Some(0),
+        "a refused case must not be saved: {:?}",
+        detail.body
+    );
+
+    let run = post(
+        &gateway,
+        "/api/evals/runs",
+        &json!({"suite_id": id, "model": "openai/gpt-4.1", "judge": "openai/gpt-4.1"}).to_string(),
+    )
+    .await;
+    assert_eq!(run.status, StatusCode::BAD_REQUEST, "{:?}", run.body);
+    assert_guidance(
+        &run.message(),
+        &["judge", "check the spelling", "judge_model"],
+    );
+    let runs = send(&gateway, Method::GET, "/api/evals/runs", None, &[]).await;
+    assert!(
+        runs.body["data"].as_array().is_some_and(Vec::is_empty),
+        "a refused run must not be started: {:?}",
+        runs.body
+    );
+}
+
+#[tokio::test]
+async fn usability_a_suite_read_back_and_sent_whole_back_is_accepted() {
+    let gateway = Gateway::new();
+    let created = post(
+        &gateway,
+        "/api/evals/suites",
+        &json!({"name": "compat", "description": "gateway checks"}).to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::CREATED, "{:?}", created.body);
+    let id = created.body["data"]["id"]
+        .as_str()
+        .expect("suite id")
+        .to_string();
+    let detail = send(
+        &gateway,
+        Method::GET,
+        &format!("/api/evals/suites/{id}"),
+        None,
+        &[],
+    )
+    .await;
+    assert_eq!(detail.status, StatusCode::OK, "{:?}", detail.body);
+    let mut whole = detail.body["data"].clone();
+    whole["description"] = json!("edited from the read");
+    let saved = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/evals/suites/{id}"),
+        Some(&whole.to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(
+        saved.body["data"]["description"],
+        json!("edited from the read")
+    );
+    assert_eq!(saved.body["data"]["name"], json!("compat"));
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_webhook_field_is_refused_and_nothing_is_saved() {
+    let gateway = Gateway::new();
+    let refused = post(
+        &gateway,
+        "/api/webhooks",
+        &json!({
+            "url": "https://example.test/hook",
+            "event_types": ["*"],
+            "secret_env": "RROUTER_ADMIN_TOKEN",
+            "enabld": false,
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(
+        refused.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        refused.body
+    );
+    assert_guidance(
+        &refused.message(),
+        &["enabld", "check the spelling", "secret_env"],
+    );
+    assert!(
+        webhook_rows(&gateway).await.is_empty(),
+        "a refused webhook must not be saved"
+    );
+
+    let created = post(
+        &gateway,
+        "/api/webhooks",
+        &json!({
+            "url": "https://example.test/hook",
+            "event_types": ["*"],
+            "secret_env": "RROUTER_ADMIN_TOKEN",
+        })
+        .to_string(),
+    )
+    .await;
+    assert_eq!(created.status, StatusCode::OK, "{:?}", created.body);
+    let id = created.body["webhook"]["id"]
+        .as_str()
+        .expect("webhook id")
+        .to_string();
+    let disabled = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/webhooks/{id}"),
+        Some(&json!({"enabld": false}).to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(
+        disabled.status,
+        StatusCode::BAD_REQUEST,
+        "{:?}",
+        disabled.body
+    );
+    assert_guidance(
+        &disabled.message(),
+        &["enabld", "nothing was changed", "enabled"],
+    );
+    let rows = webhook_rows(&gateway).await;
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0]["enabled"], json!(true), "{rows:?}");
+
+    let mut row = rows[0].clone();
+    row["enabled"] = json!(false);
+    let saved = send(
+        &gateway,
+        Method::PATCH,
+        &format!("/api/webhooks/{id}"),
+        Some(&row.to_string()),
+        &[],
+    )
+    .await;
+    assert_eq!(saved.status, StatusCode::OK, "{:?}", saved.body);
+    assert_eq!(saved.body["webhook"]["enabled"], json!(false));
+    assert_eq!(
+        saved.body["webhook"]["url"],
+        json!("https://example.test/hook")
+    );
+}

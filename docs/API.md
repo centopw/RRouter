@@ -297,8 +297,13 @@ The write endpoints that create or change an object refuse a field they do not r
 write nothing, instead of answering `200` and ignoring it: `POST /api/connections` and
 `PATCH /api/connections/{id}` (including the names inside `credentials`, where the address
 is `base_url_override` and not `base_url`), `POST /api/combos`, `POST|PUT /api/aliases`,
-`POST /api/models/custom` (including the names inside `capabilities`), and
-`POST /api/teams` with `PATCH /api/teams/{id}`. The answer is `400`, names the refused
+`POST /api/models/custom` (including the names inside `capabilities`),
+`POST /api/teams` with `PATCH /api/teams/{id}`, `POST /api/model-presets` with
+`PATCH /api/model-presets/{id}`, `PUT /api/model-presets/{id}/layout`,
+`POST /api/model-presets/{id}/duplicate`, `PUT /api/model-groups/{id}/access`,
+`POST /api/evals/suites` with `PATCH /api/evals/suites/{id}`,
+`POST /api/evals/suites/{id}/cases`, `POST /api/evals/runs`, and `POST /api/webhooks`
+with `PATCH /api/webhooks/{id}`. The answer is `400`, names the refused
 field, says nothing was written, and lists the fields the endpoint really honours:
 
 ```json
@@ -311,7 +316,9 @@ connection is refused with the `credentials.base_url_override` form shown instea
 object still accepts the names `GET` returns for it (`id`, `created_at`, `members`,
 `has_api_key` and the rest) and ignores them, so reading one value, editing it and sending
 the whole object back keeps working for `PATCH /api/connections/{id}`, `PATCH
-/api/teams/{id}` and the `POST /api/combos` upsert.
+/api/teams/{id}`, the `POST /api/combos` upsert, `PATCH /api/model-presets/{id}` (its
+`layout` is one of those read-only names: it changes on `PUT /api/model-presets/{id}/layout`
+alone), `PATCH /api/evals/suites/{id}` and `PATCH /api/webhooks/{id}`.
 
 Provider settings inside a connection go in `credentials.extra` — the form the provider
 errors name — and the flat form is the same object:

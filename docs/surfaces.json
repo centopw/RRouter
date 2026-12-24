@@ -4631,6 +4631,7 @@
         "ui/src/lib/queries.ts": 1
       },
       "docs": [
+        "docs/API.md",
         "docs/MODEL_PRESETS.md",
         "docs/ROUTING.md"
       ],
@@ -8296,6 +8297,7 @@
         "ui/src/lib/queries.ts": 1
       },
       "docs": [
+        "docs/API.md",
         "docs/EVENTS.md",
         "docs/ROADMAP.md"
       ],
@@ -8393,6 +8395,7 @@
         "ui/src/lib/queries.ts"
       ],
       "tests": [
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/webhooks.rs",
         "ui/tests/browser/dashboard.spec.ts",
         "ui/tests/browser/operations.spec.ts",

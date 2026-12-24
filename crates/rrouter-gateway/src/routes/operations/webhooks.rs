@@ -9,10 +9,25 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::events::EventType;
-use crate::routes::{admin_error, body_json, ok_json, str_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields, str_field,
+};
 use crate::state::AppState;
 
 const RECENT_LIMIT: usize = 50;
+
+const WEBHOOK_FIELDS: &[&str] = &["url", "event_types", "secret_env"];
+
+const WEBHOOK_PATCH_FIELDS: &[&str] = &["url", "event_types", "secret_env", "enabled"];
+
+const WEBHOOK_READ_ONLY_FIELDS: &[&str] = &[
+    "id",
+    "has_secret",
+    "secret_configured",
+    "ready",
+    "created_at",
+    "updated_at",
+];
 
 fn project(row: &WebhookEndpoint) -> Value {
     let secret_configured = row
@@ -96,6 +111,9 @@ pub(super) async fn create(State(state): State<Arc<AppState>>, body: Body) -> Re
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_create_fields(&value, &[WEBHOOK_FIELDS], WEBHOOK_FIELDS, "webhook") {
+        return admin_error(&e);
+    }
     let Some(url) = str_field(&value, "url") else {
         return admin_error(&Error::BadRequest("url is required".into()));
     };
@@ -131,6 +149,14 @@ pub(super) async fn update(
         Ok(v) => v,
         Err(resp) => return *resp,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[WEBHOOK_PATCH_FIELDS, WEBHOOK_READ_ONLY_FIELDS],
+        WEBHOOK_PATCH_FIELDS,
+        "webhook",
+    ) {
+        return admin_error(&e);
+    }
     let mut patch = WebhookPatch::default();
     if value.get("url").is_some() {
         match str_field(&value, "url") {

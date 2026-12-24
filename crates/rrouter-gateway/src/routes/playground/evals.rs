@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json};
+use crate::routes::{admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields};
 use crate::state::AppState;
 
 pub(super) const MAX_RUNNING: usize = 2;
@@ -21,6 +21,14 @@ pub(super) const CASE_TIMEOUT: Duration = Duration::from_secs(90);
 const CASE_MAX_TOKENS: u32 = 256;
 const JUDGE_MAX_TOKENS: u32 = 128;
 const JUDGE_SYSTEM_PROMPT: &str = "You are an eval judge. Return only JSON {\"pass\":true|false}";
+
+const SUITE_FIELDS: &[&str] = &["name", "description", "system_prompt"];
+
+const SUITE_READ_ONLY_FIELDS: &[&str] = &["id", "cases", "created_at", "updated_at"];
+
+const CASE_FIELDS: &[&str] = &["name", "input", "expected"];
+
+const RUN_FIELDS: &[&str] = &["suite_id", "model", "judge_model", "api_key"];
 
 static RUNNING_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_RUNNING)));
@@ -148,6 +156,9 @@ pub(super) async fn create_suite(State(state): State<Arc<AppState>>, body: Body)
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_create_fields(&value, &[SUITE_FIELDS], SUITE_FIELDS, "suite") {
+        return admin_error(&e);
+    }
     let Some(name) = value.get("name").and_then(Value::as_str) else {
         return admin_error(&Error::BadRequest("a suite name is required".into()));
     };
@@ -188,6 +199,14 @@ pub(super) async fn update_suite(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[SUITE_FIELDS, SUITE_READ_ONLY_FIELDS],
+        SUITE_FIELDS,
+        "suite",
+    ) {
+        return admin_error(&e);
+    }
     let name = value.get("name").and_then(Value::as_str);
     let description = value.get("description").map(|raw| raw.as_str());
     let system_prompt = match value.get("system_prompt") {
@@ -242,6 +261,9 @@ pub(super) async fn create_case(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_create_fields(&value, &[CASE_FIELDS], CASE_FIELDS, "case") {
+        return admin_error(&e);
+    }
     let Some(input) = value.get("input").and_then(Value::as_str) else {
         return admin_error(&Error::BadRequest("a case input is required".into()));
     };
@@ -291,6 +313,9 @@ pub(super) async fn start_run(State(state): State<Arc<AppState>>, body: Body) ->
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_create_fields(&value, &[RUN_FIELDS], RUN_FIELDS, "run") {
+        return admin_error(&e);
+    }
     let Some(suite) = value.get("suite_id").and_then(Value::as_str) else {
         return admin_error(&Error::BadRequest("suite_id is required".into()));
     };

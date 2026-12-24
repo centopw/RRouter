@@ -10,8 +10,35 @@ use serde_json::{json, Value};
 use uuid::Uuid;
 
 use crate::routes::access::auth::{actor, audit};
-use crate::routes::{admin_error, body_json, ok_json, str_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields, str_field,
+};
 use crate::state::AppState;
+
+const PRESET_FIELDS: &[&str] = &["name", "description", "layout"];
+
+const PRESET_PATCH_FIELDS: &[&str] = &["name", "description"];
+
+const PRESET_READ_ONLY_FIELDS: &[&str] = &[
+    "id",
+    "scope",
+    "owner_user_id",
+    "team_id",
+    "is_default",
+    "revision",
+    "layout",
+    "created_by",
+    "created_at",
+    "updated_at",
+    "legacy_names",
+    "is_live",
+    "entry_count",
+    "visible_count",
+];
+
+const PRESET_LAYOUT_FIELDS: &[&str] = &["revision", "layout"];
+
+const GROUP_ACCESS_FIELDS: &[&str] = &["all", "teams", "keys", "users"];
 
 fn preset_json(preset: &ModelPreset) -> Result<Value, Error> {
     let mut value = serde_json::to_value(preset)?;
@@ -192,6 +219,9 @@ pub(super) async fn create(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_create_fields(&value, &[PRESET_FIELDS], PRESET_FIELDS, "model preset") {
+        return admin_error(&e);
+    }
     let Some(name) = str_field(&value, "name") else {
         return bad_request("name is required");
     };
@@ -240,6 +270,14 @@ pub(super) async fn update(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[PRESET_PATCH_FIELDS, PRESET_READ_ONLY_FIELDS],
+        PRESET_PATCH_FIELDS,
+        "model preset",
+    ) {
+        return admin_error(&e);
+    }
     let name = str_field(&value, "name");
     let description: Option<Option<String>> = match value.get("description") {
         None => None,
@@ -335,6 +373,9 @@ pub(super) async fn duplicate(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_create_fields(&value, &[&["name"]], &["name"], "preset copy") {
+        return admin_error(&e);
+    }
     let Some(name) = str_field(&value, "name") else {
         return bad_request("name is required");
     };
@@ -426,6 +467,14 @@ pub(super) async fn save_layout(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[PRESET_LAYOUT_FIELDS],
+        PRESET_LAYOUT_FIELDS,
+        "model preset layout",
+    ) {
+        return admin_error(&e);
+    }
     let Some(revision) = value.get("revision").and_then(Value::as_i64) else {
         return bad_request("revision is required");
     };
@@ -474,6 +523,14 @@ pub(super) async fn set_group_access(
         Ok(value) => value,
         Err(response) => return *response,
     };
+    if let Err(e) = refuse_patch_fields(
+        &value,
+        &[GROUP_ACCESS_FIELDS],
+        GROUP_ACCESS_FIELDS,
+        "model group access",
+    ) {
+        return admin_error(&e);
+    }
     let access = match group_access_field(&value) {
         Ok(access) => access,
         Err(response) => return *response,
