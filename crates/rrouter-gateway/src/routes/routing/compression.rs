@@ -7,12 +7,14 @@ use rrouter_core::Error;
 use serde_json::json;
 use uuid::Uuid;
 
-use crate::routes::{admin_error, ok_json};
+use crate::routes::usage::number_clamped;
+use crate::routes::{admin_error, ok_json, refuse_unknown_params};
 use crate::state::AppState;
 
 const DEFAULT_HOURS: i64 = 168;
 const MAX_HOURS: i64 = 8_760;
 const BYTES_PER_TOKEN: u64 = 4;
+const FILTERS: &[&str] = &["hours", "team_id"];
 
 fn param<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
     query
@@ -26,14 +28,13 @@ pub(super) async fn stats(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
-    let hours = match param(&query, "hours").filter(|raw| !raw.is_empty()) {
-        None => DEFAULT_HOURS,
-        Some(raw) => match raw.parse::<i64>() {
-            Ok(value) => value.clamp(1, MAX_HOURS),
-            Err(_) => {
-                return admin_error(&Error::BadRequest("hours must be a number".into()));
-            }
-        },
+    if let Err(e) = refuse_unknown_params(&query, FILTERS, "GET /api/compression/stats") {
+        return admin_error(&e);
+    }
+    let hours = match number_clamped(&query, "hours", 1, MAX_HOURS) {
+        Ok(Some(hours)) => hours,
+        Ok(None) => DEFAULT_HOURS,
+        Err(e) => return admin_error(&e),
     };
     let requested = match param(&query, "team_id").filter(|raw| !raw.is_empty()) {
         None => None,

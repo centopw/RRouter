@@ -1,6 +1,8 @@
 mod records;
 mod replay;
 
+pub(crate) use records::{number_clamped, whole_number};
+
 use std::sync::Arc;
 
 use axum::routing::{get, post};

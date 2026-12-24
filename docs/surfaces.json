@@ -3722,6 +3722,7 @@
         "crates/rrouter-gateway/tests/integration/ops/retention.rs",
         "crates/rrouter-gateway/tests/integration/teams/connection_scope.rs",
         "crates/rrouter-gateway/tests/integration/teams/mod.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "crates/rrouter-gateway/tests/proxy.rs",
         "scripts/backup_restore_smoke.py",
         "scripts/rollback_smoke.py",
@@ -8159,7 +8160,9 @@
         "ui/src/lib/use-page-visible.ts": 1,
         "ui/src/pages/system-logs-state.ts": 1
       },
-      "docs": [],
+      "docs": [
+        "docs/API.md"
+      ],
       "endpoints": [
         "/api/system/logs",
         "/api/system/logs/*"
@@ -8230,6 +8233,7 @@
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/ops/capture.rs",
+        "crates/rrouter-gateway/tests/integration/usability/mod.rs",
         "ui/tests/navigation.test.ts",
         "ui/tests/system-logs.test.ts"
       ]

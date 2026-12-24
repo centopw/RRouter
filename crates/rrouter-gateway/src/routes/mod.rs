@@ -55,6 +55,23 @@ pub(crate) fn unknown_field<'a>(value: &'a Value, accepted: &[&[&str]]) -> Optio
         .find(|field| !accepted.iter().any(|names| names.contains(field)))
 }
 
+pub(crate) fn refuse_unknown_params(
+    query: &[(String, String)],
+    accepted: &[&str],
+    route: &str,
+) -> Result<(), Error> {
+    let Some((name, _)) = query
+        .iter()
+        .find(|(name, _)| !accepted.contains(&name.as_str()))
+    else {
+        return Ok(());
+    };
+    Err(Error::BadRequest(format!(
+        "{name} is not a filter of {route}; nothing was returned. Use any of {}",
+        accepted.join(", ")
+    )))
+}
+
 pub(crate) fn refuse_create_fields(
     value: &Value,
     accepted: &[&[&str]],

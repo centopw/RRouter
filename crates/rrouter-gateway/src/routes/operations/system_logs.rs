@@ -5,20 +5,46 @@ use axum::extract::{Query, State};
 use axum::response::{IntoResponse, Response};
 use serde_json::json;
 
-use crate::routes::{admin_error, body_json, ok_json};
+use crate::routes::{admin_error, body_json, ok_json, refuse_unknown_params};
 use crate::state::AppState;
 
+const FILTERS: &[&str] = &["after", "limit"];
+
+fn param<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
+    query
+        .iter()
+        .find(|(k, _)| k == key)
+        .map(|(_, v)| v.as_str())
+        .filter(|v| !v.is_empty())
+}
+
 pub(super) async fn list(Query(query): Query<Vec<(String, String)>>) -> Response {
-    let param = |key: &str| {
-        query
-            .iter()
-            .find(|(k, _)| k == key)
-            .and_then(|(_, v)| v.parse::<u64>().ok())
+    if let Err(e) = refuse_unknown_params(&query, FILTERS, "GET /api/system/logs") {
+        return admin_error(&e);
+    }
+    let after = match param(&query, "after") {
+        None => 0,
+        Some(raw) => match raw.trim().parse::<u64>() {
+            Ok(after) => after,
+            Err(_) => {
+                return admin_error(&rrouter_core::Error::BadRequest(format!(
+                    "after must be a whole number: got {raw:?}"
+                )))
+            }
+        },
     };
-    let after = param("after").unwrap_or(0);
-    let limit = param("limit")
-        .unwrap_or(500)
-        .clamp(1, crate::syslog::CAPACITY as u64) as usize;
+    let limit = match param(&query, "limit") {
+        None => 500,
+        Some(raw) => match raw.trim().parse::<u64>() {
+            Ok(limit) => limit.clamp(1, crate::syslog::CAPACITY as u64) as usize,
+            Err(_) => {
+                return admin_error(&rrouter_core::Error::BadRequest(format!(
+                    "limit must be a whole number from 1 to {}: got {raw:?}",
+                    crate::syslog::CAPACITY
+                )))
+            }
+        },
+    };
     ok_json(json!({
         "enabled": crate::syslog::enabled(),
         "entries": crate::syslog::snapshot(after, limit),

@@ -12,7 +12,10 @@ use serde_json::{json, Value};
 use tokio::sync::Semaphore;
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields};
+use crate::routes::{
+    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields,
+    refuse_unknown_params,
+};
 use crate::state::AppState;
 
 pub(super) const MAX_RUNNING: usize = 2;
@@ -29,6 +32,8 @@ const SUITE_READ_ONLY_FIELDS: &[&str] = &["id", "cases", "created_at", "updated_
 const CASE_FIELDS: &[&str] = &["name", "input", "expected"];
 
 const RUN_FIELDS: &[&str] = &["suite_id", "model", "judge_model", "api_key"];
+
+const RUN_LIST_FILTERS: &[&str] = &["suite_id"];
 
 static RUNNING_SLOTS: LazyLock<Arc<Semaphore>> =
     LazyLock::new(|| Arc::new(Semaphore::new(MAX_RUNNING)));
@@ -363,6 +368,9 @@ pub(super) async fn list_runs(
     State(state): State<Arc<AppState>>,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, RUN_LIST_FILTERS, "GET /api/evals/runs") {
+        return admin_error(&e);
+    }
     let suite = match query
         .iter()
         .find(|(key, _)| key == "suite_id")

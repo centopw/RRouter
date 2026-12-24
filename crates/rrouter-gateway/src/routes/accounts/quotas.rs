@@ -11,8 +11,10 @@ use rrouter_store::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json};
+use crate::routes::{admin_error, body_json, ok_json, refuse_unknown_params};
 use crate::state::AppState;
+
+const HISTORY_FILTERS: &[&str] = &["window"];
 
 struct Row {
     connection: Connection,
@@ -103,6 +105,13 @@ pub(super) async fn usage_history(
     let Ok(id) = Uuid::parse_str(&id) else {
         return admin_error(&rrouter_core::Error::NotFound("connection".into()));
     };
+    if let Err(e) = refuse_unknown_params(
+        &query,
+        HISTORY_FILTERS,
+        "GET /api/accounts/usage/{id}/history",
+    ) {
+        return admin_error(&e);
+    }
     let Some(window_id) = query
         .iter()
         .find(|(key, _)| key == "window")

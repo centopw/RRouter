@@ -20,7 +20,7 @@ use uuid::Uuid;
 use crate::context_analytics;
 use crate::doctor;
 use crate::models_registry;
-use crate::routes::{admin_error, ok_json};
+use crate::routes::{admin_error, ok_json, refuse_unknown_params};
 use crate::state::AppState;
 
 const DEFAULT_LIMIT: usize = 50;
@@ -30,6 +30,47 @@ const CSV_HEADER: &str = "ts,iso_utc,provider,model,request_id,key_id,endpoint,\
 input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,latency_ms,ttft_ms,\
 upstream_ms,status,streamed,cost_micros,cost_usd,requested_model,finish_reason,\
 reasoning_effort,reasoning_tokens,session_id,method,protocol,end_user,tag\n";
+
+const LIST_FILTERS: &[&str] = &[
+    "hours",
+    "limit",
+    "before",
+    "before_id",
+    "provider",
+    "model",
+    "key_id",
+    "team_id",
+    "status",
+    "session_id",
+    "end_user",
+    "tag",
+];
+
+const EXPORT_FILTERS: &[&str] = &[
+    "hours",
+    "provider",
+    "model",
+    "key_id",
+    "team_id",
+    "status",
+    "session_id",
+    "end_user",
+    "tag",
+];
+
+const SERIES_FILTERS: &[&str] = &["hours", "bucket", "by", "team_id", "connection_id"];
+
+const SUMMARY_FILTERS: &[&str] = &[
+    "hours",
+    "limit",
+    "group_by",
+    "team_id",
+    "session_id",
+    "end_user",
+    "tag",
+];
+
+const CONTEXT_FILTERS: &[&str] = &["hours", "team_id", "key_id", "client"];
 
 fn row_json(r: &UsageRecord) -> Value {
     json!({
@@ -131,7 +172,7 @@ fn param<'a>(query: &'a [(String, String)], key: &str) -> Option<&'a str> {
         .map(|(_, v)| v.as_str())
 }
 
-fn whole_number(query: &[(String, String)], key: &str) -> Result<Option<i64>, Error> {
+pub(crate) fn whole_number(query: &[(String, String)], key: &str) -> Result<Option<i64>, Error> {
     let Some(raw) = param(query, key).filter(|v| !v.is_empty()) else {
         return Ok(None);
     };
@@ -153,6 +194,23 @@ fn number_in(
     match raw.trim().parse::<i64>() {
         Ok(value) if (low..=high).contains(&value) => Ok(Some(value)),
         _ => Err(Error::BadRequest(format!(
+            "{key} must be a whole number from {low} to {high}: got {raw:?}"
+        ))),
+    }
+}
+
+pub(crate) fn number_clamped(
+    query: &[(String, String)],
+    key: &str,
+    low: i64,
+    high: i64,
+) -> Result<Option<i64>, Error> {
+    let Some(raw) = param(query, key).filter(|v| !v.is_empty()) else {
+        return Ok(None);
+    };
+    match raw.trim().parse::<i64>() {
+        Ok(value) => Ok(Some(value.clamp(low, high))),
+        Err(_) => Err(Error::BadRequest(format!(
             "{key} must be a whole number from {low} to {high}: got {raw:?}"
         ))),
     }
@@ -214,6 +272,9 @@ pub(super) async fn list(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, LIST_FILTERS, "GET /api/usage") {
+        return admin_error(&e);
+    }
     let limit = match number_in(&query, "limit", 1, MAX_LIMIT as i64) {
         Ok(Some(limit)) => limit as usize,
         Ok(None) => DEFAULT_LIMIT,
@@ -263,6 +324,9 @@ pub(super) async fn export_csv(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, EXPORT_FILTERS, "GET /api/usage/export.csv") {
+        return admin_error(&e);
+    }
     let filters = match parse_filters(&state, &query) {
         Ok(filters) => filters,
         Err(e) => return admin_error(&e),
@@ -567,6 +631,9 @@ pub(super) async fn series(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, SERIES_FILTERS, "GET /api/usage/series") {
+        return admin_error(&e);
+    }
     let param = |key: &str| query.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
     let hours = match number_in(&query, "hours", 1, 24 * 365) {
         Ok(Some(hours)) => hours,
@@ -677,6 +744,9 @@ pub(super) async fn summary(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, SUMMARY_FILTERS, "GET /api/usage/summary") {
+        return admin_error(&e);
+    }
     let since = match number_in(&query, "hours", 1, 24 * 365) {
         Ok(Some(hours)) => Some(crate::now_unix() - hours * 3600),
         Ok(None) => None,
@@ -844,6 +914,9 @@ pub(super) async fn context_waste(
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, CONTEXT_FILTERS, "GET /api/usage/context-waste") {
+        return admin_error(&e);
+    }
     let hours = match number_in(&query, "hours", 1, CONTEXT_MAX_HOURS) {
         Ok(Some(hours)) => hours,
         Ok(None) => CONTEXT_DEFAULT_HOURS,

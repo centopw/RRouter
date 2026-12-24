@@ -11,8 +11,8 @@ use serde_json::{json, Map, Value};
 use uuid::Uuid;
 
 use crate::routes::{
-    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields, str_field,
-    unknown_field,
+    admin_error, body_json, ok_json, refuse_create_fields, refuse_patch_fields,
+    refuse_unknown_params, str_field, unknown_field,
 };
 use crate::state::AppState;
 
@@ -258,11 +258,16 @@ async fn audit_mutation(
     .await;
 }
 
+const LIST_FILTERS: &[&str] = &["provider", "team_id"];
+
 pub(super) async fn list(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, LIST_FILTERS, "GET /api/connections") {
+        return admin_error(&e);
+    }
     let scope = match crate::routes::access::teams::reader_teams(&state, &headers).await {
         Ok(scope) => scope,
         Err(response) => return *response,

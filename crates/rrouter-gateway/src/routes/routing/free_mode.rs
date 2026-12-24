@@ -10,8 +10,10 @@ use serde_json::{json, Value};
 use crate::free_mode::{
     self, PatchModelRequest, PatchSettingsRequest, ProbeRequest, ValidationError,
 };
-use crate::routes::{admin_error, body_json, ok_json};
+use crate::routes::{admin_error, body_json, ok_json, refuse_unknown_params};
 use crate::state::AppState;
+
+const GET_FILTERS: &[&str] = &["refresh"];
 
 pub(super) async fn import(
     State(state): State<Arc<AppState>>,
@@ -71,6 +73,9 @@ pub(super) async fn get(
     State(state): State<Arc<AppState>>,
     Query(query): Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, GET_FILTERS, "GET /api/free-mode") {
+        return admin_error(&e);
+    }
     let refresh = query
         .iter()
         .any(|(key, value)| key == "refresh" && matches!(value.trim(), "true" | "1" | "yes"));

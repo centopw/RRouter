@@ -4,14 +4,14 @@ Spec for implementing the redesigned **Activity** page (`ui/src/pages/activity.t
 Written for engineers and coding agents. Read it top to bottom once, then use the
 checklist at the end.
 
-- Visual reference: [`reference/`](./reference) (Design canvas source, see "Reference files")
+- Visual reference: the design canvas source (not in this repository; see "Reference files")
 - Live mockup: https://claude.ai/artifact/1aKvVZsTfKbdNRv17DvGh4 (private, owner only)
 - Stack: React 19, Tailwind v4 (`@theme` tokens in `ui/src/index.css`), TanStack Query, no chart library
 
-> **Theme update:** the look is now light, not dark. All colour values come from [THEME.md](./THEME.md); the dark hexes named in section 4 are historical. Accounts and sign-in are specified in [AUTH.md](./AUTH.md).
+> **Theme update:** the look is now light, not dark. All colour values come from the theme tokens (THEME.md, not in this repository); the dark hexes named in section 4 are historical. Accounts and sign-in are specified in AUTH.md (not in this repository).
 >
 > **Status:** the Activity page was implemented in commit `5877d33`, and the backend gaps listed in section 6 were closed in that commit
-> (per-model series, 5m buckets, `hours=` scoping, request ids). Treat section 6 as history. First-run setup is specified separately in [ONBOARDING.md](./ONBOARDING.md).
+> (per-model series, 5m buckets, `hours=` scoping, request ids). Treat section 6 as history. First-run setup is specified separately in ONBOARDING.md (not in this repository).
 >
 > **Models/Providers/Routing:** the navigation split, unified Models page and preset lifecycle are specified in [ROUTING.md](../../design/ROUTING.md). The Models/Providers/Keys/Aliases/Combos exclusion in §1 rule 4 and §12 is historical for those surfaces.
 

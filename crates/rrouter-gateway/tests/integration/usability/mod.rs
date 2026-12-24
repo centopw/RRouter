@@ -2005,3 +2005,301 @@ async fn usability_a_misspelled_webhook_field_is_refused_and_nothing_is_saved() 
         json!("https://example.test/hook")
     );
 }
+
+const FILTER_ID: &str = "7d9c9f4e-6a01-4b8e-9f3c-2a1e5b7d8c90";
+
+async fn get(gateway: &Gateway, path: &str) -> Reply {
+    send(gateway, Method::GET, path, None, &[]).await
+}
+
+#[tokio::test]
+async fn usability_a_misspelled_filter_is_refused_by_every_filtered_read() {
+    let gateway = Gateway::new();
+    let cases: &[(&str, &str, &str, &[&str])] = &[
+        (
+            "/api/usage?stauts=zzz",
+            "GET /api/usage",
+            "stauts",
+            &[
+                "hours",
+                "limit",
+                "before",
+                "before_id",
+                "provider",
+                "model",
+                "key_id",
+                "team_id",
+                "status",
+                "session_id",
+                "end_user",
+                "tag",
+            ],
+        ),
+        (
+            "/api/usage/export.csv?stauts=zzz",
+            "GET /api/usage/export.csv",
+            "stauts",
+            &[
+                "hours",
+                "provider",
+                "model",
+                "key_id",
+                "team_id",
+                "status",
+                "session_id",
+                "end_user",
+                "tag",
+            ],
+        ),
+        (
+            "/api/usage/series?buckett=zzz",
+            "GET /api/usage/series",
+            "buckett",
+            &["hours", "bucket", "by", "team_id", "connection_id"],
+        ),
+        (
+            "/api/usage/summary?range=yesterday",
+            "GET /api/usage/summary",
+            "range",
+            &[
+                "hours",
+                "limit",
+                "group_by",
+                "team_id",
+                "session_id",
+                "end_user",
+                "tag",
+            ],
+        ),
+        (
+            "/api/usage/context-waste?modle=zzz",
+            "GET /api/usage/context-waste",
+            "modle",
+            &["hours", "team_id", "key_id", "client"],
+        ),
+        (
+            "/api/audit?acton=zzz",
+            "GET /api/audit",
+            "acton",
+            &["kind", "category", "limit", "before"],
+        ),
+        (
+            "/api/system/logs?lmit=zzz",
+            "GET /api/system/logs",
+            "lmit",
+            &["after", "limit"],
+        ),
+        (
+            "/api/compression/stats?team=zzz",
+            "GET /api/compression/stats",
+            "team",
+            &["hours", "team_id"],
+        ),
+        (
+            "/api/evals/runs?suite=zzz",
+            "GET /api/evals/runs",
+            "suite",
+            &["suite_id"],
+        ),
+        (
+            "/api/connections?team=zzz",
+            "GET /api/connections",
+            "team",
+            &["provider", "team_id"],
+        ),
+        (
+            "/api/accounts/usage/7d9c9f4e-6a01-4b8e-9f3c-2a1e5b7d8c90/history?widnow=zzz",
+            "GET /api/accounts/usage/{id}/history",
+            "widnow",
+            &["window"],
+        ),
+        ("/api/keys?team=zzz", "GET /api/keys", "team", &["team_id"]),
+        (
+            "/api/free-mode?refesh=zzz",
+            "GET /api/free-mode",
+            "refesh",
+            &["refresh"],
+        ),
+    ];
+    for (path, route, name, accepted) in cases {
+        let reply = get(&gateway, path).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {:?}",
+            reply.body
+        );
+        assert_eq!(reply.kind(), "invalid_request_error", "{path}");
+        let message = reply.message();
+        assert!(
+            message.starts_with(&format!(
+                "{name} is not a filter of {route}; nothing was returned. Use any of "
+            )),
+            "{path}: {message}"
+        );
+        for filter in *accepted {
+            assert!(
+                message.contains(*filter),
+                "{path} omits {filter:?}: {message}"
+            );
+        }
+        assert!(!message.contains("zzz"), "{path} echoed a value: {message}");
+    }
+    let usage = get(&gateway, "/api/usage?stauts=500").await;
+    assert_eq!(
+        usage.message(),
+        "stauts is not a filter of GET /api/usage; nothing was returned. Use any of hours, limit, \
+before, before_id, provider, model, key_id, team_id, status, session_id, end_user, tag"
+    );
+}
+
+#[tokio::test]
+async fn usability_every_documented_filter_is_still_accepted() {
+    let gateway = Gateway::new();
+    let cases: &[(&str, &[&str])] = &[
+        (
+            "/api/usage",
+            &[
+                "hours=1",
+                "limit=10",
+                "before=1",
+                "before_id=1",
+                "provider=openai",
+                "model=openai/x",
+                "key_id=ID",
+                "team_id=ID",
+                "status=2xx",
+                "session_id=s",
+                "end_user=e",
+                "tag=t",
+            ],
+        ),
+        (
+            "/api/usage/export.csv",
+            &[
+                "hours=1",
+                "provider=openai",
+                "model=openai/x",
+                "key_id=ID",
+                "team_id=ID",
+                "status=error",
+                "session_id=s",
+                "end_user=e",
+                "tag=t",
+            ],
+        ),
+        (
+            "/api/usage/series",
+            &[
+                "hours=1",
+                "bucket=hour",
+                "by=model",
+                "team_id=ID",
+                "connection_id=ID",
+            ],
+        ),
+        (
+            "/api/usage/summary",
+            &[
+                "hours=1",
+                "limit=10",
+                "group_by=session",
+                "group_by=connection",
+                "team_id=ID",
+                "session_id=s",
+                "end_user=e",
+                "tag=t",
+            ],
+        ),
+        (
+            "/api/usage/context-waste",
+            &["hours=1", "team_id=ID", "key_id=ID", "client=c"],
+        ),
+        (
+            "/api/audit",
+            &[
+                "kind=key_created",
+                "category=keys",
+                "category=all",
+                "limit=10",
+                "before=100",
+            ],
+        ),
+        ("/api/system/logs", &["after=0", "limit=10"]),
+        ("/api/compression/stats", &["hours=1", "team_id=ID"]),
+        ("/api/evals/runs", &["suite_id=ID"]),
+        ("/api/connections", &["provider=openai", "team_id=ID"]),
+        ("/api/accounts/usage/ID/history", &["window=daily"]),
+        ("/api/keys", &["team_id=ID"]),
+        ("/api/free-mode", &["refresh=false"]),
+    ];
+    for (base, queries) in cases {
+        let base = base.replace("ID", FILTER_ID);
+        for query in *queries {
+            let path = format!("{base}?{}", query.replace("ID", FILTER_ID));
+            let reply = get(&gateway, &path).await;
+            assert_ne!(
+                reply.status,
+                StatusCode::BAD_REQUEST,
+                "{path} refused a documented filter: {:?}",
+                reply.body
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn usability_bad_numbers_on_audit_and_logs_name_the_range_as_json() {
+    let gateway = Gateway::new();
+    for (path, needle) in [
+        (
+            "/api/audit?limit=abc",
+            "limit must be a whole number from 1 to 500: got \"abc\"",
+        ),
+        (
+            "/api/audit?before=abc",
+            "before must be a whole number: got \"abc\"",
+        ),
+        (
+            "/api/system/logs?limit=abc",
+            "limit must be a whole number from 1 to 2000: got \"abc\"",
+        ),
+        (
+            "/api/system/logs?after=abc",
+            "after must be a whole number: got \"abc\"",
+        ),
+        (
+            "/api/compression/stats?hours=abc",
+            "hours must be a whole number from 1 to 8760: got \"abc\"",
+        ),
+    ] {
+        let reply = get(&gateway, path).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::BAD_REQUEST,
+            "{path}: {:?}",
+            reply.body
+        );
+        assert_eq!(reply.kind(), "invalid_request_error", "{path}");
+        assert!(
+            reply.message().contains(needle),
+            "{path}: {}",
+            reply.message()
+        );
+    }
+    for path in [
+        "/api/audit?limit=100000",
+        "/api/system/logs?limit=100000",
+        "/api/system/logs?limit=18446744073709551615",
+        "/api/system/logs?after=18446744073709551615",
+        "/api/compression/stats?hours=100000",
+    ] {
+        let reply = get(&gateway, path).await;
+        assert_eq!(
+            reply.status,
+            StatusCode::OK,
+            "{path} must clamp what it clamps today: {:?}",
+            reply.body
+        );
+    }
+}

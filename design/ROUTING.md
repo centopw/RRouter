@@ -3,7 +3,7 @@
 Spec for consolidating the Models page and splitting the `/routing` section. Written for
 engineers and coding agents. Read it once, then use the checklist at the end.
 
-- Visual language: [`THEME.md`](../docs/redesign/THEME.md) and [`DESIGN.md`](../docs/redesign/DESIGN.md). Layout, spacing and
+- Visual language: THEME.md (not in this repository) and [`DESIGN.md`](../docs/redesign/DESIGN.md). Layout, spacing and
   type rules still apply; this file only changes information architecture and page anatomy.
 - Evidence base: v0.15.1, commit `a889014`. Every current-behaviour claim below cites code;
   line numbers refer to that commit, before the UI implementation moved some files.

@@ -274,24 +274,47 @@ has nothing to return for a rejected request.
 
 | Query | Answers |
 | --- | --- |
-| `GET /api/usage?hours=&limit=&session_id=&end_user=&tag=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session, end user and tag; the three attribution parameters filter the log and the CSV export; `limit` is 1–1000 (default 50), `before` and `before_id` page with the `next_before`/`next_before_id` the previous page returned |
-| `GET /api/usage/series?hours=&bucket=5m\|minute\|hour\|day` | per-bucket requests, errors, tokens, cache, latency; `minute` is one row per clock minute, the other widths are five minutes, one hour and one day |
+| `GET /api/usage?hours=&limit=&before=&before_id=&provider=&model=&key_id=&team_id=&status=&session_id=&end_user=&tag=` | request log: id, endpoint, method/protocol, tokens, cache, latency, status, requested model, finish reason, reasoning effort/tokens, client session, end user and tag. `provider`, `model`, `key_id` (uuid), `team_id` (uuid), `status` (`2xx` or `error`), `session_id`, `end_user` and `tag` narrow the rows, and the three attribution parameters also filter the CSV export; `hours` is 1–8760; `limit` is 1–1000 (default 50), `before` and `before_id` page with the `next_before`/`next_before_id` the previous page returned |
+| `GET /api/usage/series?hours=&bucket=5m\|minute\|hour\|day&team_id=` | per-bucket requests, errors, tokens, cache, latency; `minute` is one row per clock minute, the other widths are five minutes, one hour and one day; `team_id` (uuid) scopes the series to one team |
 | `GET /api/usage/series?by=model` | the same buckets split per model; `connection_id=<uuid>` narrows either series to one account |
 | `GET /api/accounts/usage` | each active account's provider-reported subscription windows (`id`, `used_percent`, `window_seconds`, `resets_at`) |
 | `GET /api/accounts/usage/{id}/history?window=<window_id>` | the sampled curve of one window: `{day, used_percent}` per UTC day, the day's peak, oldest first, at most 31 points; `window` is required and an unknown account is `404` |
-| `GET /api/usage/summary?hours=` | per-model totals; omit `hours` for all time. `group_by=connection` splits per account; `group_by=session\|end_user\|tag` returns attribution totals (`value`, `requests`, `errors`, tokens, `cost_micros`, `avg_latency_ms`) and accepts the same `session_id`, `end_user` and `tag` filters plus `limit` (at most 500 groups) |
-| `GET /api/usage/export.csv?…` | the same filters as the log, streamed CSV |
+| `GET /api/usage/summary?hours=&group_by=&team_id=&limit=&session_id=&end_user=&tag=` | per-model totals; omit `hours` for all time. `group_by=connection` splits per account; `group_by=session\|end_user\|tag` returns attribution totals (`value`, `requests`, `errors`, tokens, `cost_micros`, `avg_latency_ms`) and accepts `session_id`, `end_user` and `tag` plus `limit` (at most 500 groups); `team_id` (uuid) scopes the answer to one team |
+| `GET /api/usage/context-waste?hours=&team_id=&key_id=&client=` | wasted context for the window (default 168 hours, `hours` is 1–8760): `team_id` (uuid) scopes like the summary, `key_id` (uuid) and `client` narrow the findings; with context analytics off every count is `0` and every array empty |
+| `GET /api/usage/export.csv?hours=&provider=&model=&key_id=&team_id=&status=&session_id=&end_user=&tag=` | the same filters as the log, streamed CSV; `limit`, `before` and `before_id` do not page the export |
 | `GET /api/usage/{id}` | one request plus its candidate attempts |
 | `DELETE /api/usage/{id}` | delete one request-log row by row id or request id; `204` on success, `404` when absent, audited as `log_deleted`. Its attempts and captured bodies are removed in the same transaction |
 | `GET /api/usage/{id}/capture` | the stored request headers/body and response body for one request, or `captured: false` when capture was off |
 | `POST /api/usage/{id}/replay` | run a captured request again through the gateway against another model: `{"model": "...", "stream": false}`. Answers `200` once the replay has run, with `request_id` of the replay, `replay_of`, `model`, `original_model`, `status` (the gateway's status for the replay), `response` and `original_response`. The replay is an ordinary in-process gateway request, so routing, budgets, captures and usage accounting apply, and its usage row is tagged `replay_of=<id>`. Refuses with `409` and code `capture_missing`, `capture_redacted`, `capture_truncated` or `capture_unreplayable` when the stored body cannot be replayed; `/api/usage/requests/{id}/replay` is an alias |
+| `GET /api/audit?kind=&category=&limit=&before=` | audit trail newest first, at most 500 rows: `limit` is 1–500 (default 100, outside that range it is clamped), `before` is the `id` to page below, `category` is `all`, `auth`, `keys`, `providers` or `routing` and `kind` matches one event kind exactly |
+| `GET /api/system/logs?after=&limit=` | the in-memory system log: the latest `limit` entries newer than `after`, oldest first, `after` being the last `id` already seen (any whole number up to `18446744073709551615`, default 0), and `limit` a whole number from 1 to 2000, default 500, clamped to that range; the answer also carries `capacity` |
+| `GET /api/connections?provider=&team_id=` | connection rows without credentials; `provider` and `team_id` (uuid) narrow the list |
+| `GET /api/keys?team_id=` | api keys with their spend and models; `team_id` (uuid) narrows the list to one team |
+| `GET /api/evals/runs?suite_id=` | recent eval runs newest first with their result counts; `suite_id` (uuid) narrows the list to one suite |
 
-A numeric parameter (`hours`, `limit`, `before`, `before_id`) must be a whole number inside its
-range, and `bucket`, `group_by`, `status`, `key_id` and `team_id` must be one of the values the
-endpoint accepts: anything else answers `400` naming the parameter, the value sent and what is
-accepted, instead of falling back to a default. An empty value counts as absent.
+A numeric parameter that has a range (`hours`, `limit`) must be a whole number inside it, and
+`before` and `before_id` are any whole number; `bucket`, `group_by`, `status`, `key_id` and
+`team_id` must be one of the values the endpoint accepts. Anything else answers `400` naming
+the parameter and the accepted form, instead of falling back to a default: a bad `hours`,
+`limit`, `before` or `before_id` also names the value sent, and so does a bad `bucket` or
+`group_by`, while `status`, `key_id` and `team_id` name only the parameter and the accepted
+form. An empty value counts as absent. `/api/audit` and `/api/system/logs` clamp their `limit`
+to the range their rows give instead, and an unparseable value there is still a `400`.
 
 ### Unknown and misspelled fields
+
+The read endpoints that take filters refuse a query parameter they do not read, and return
+nothing, instead of ignoring it and answering `200` with unfiltered data: `GET /api/usage`,
+`/api/usage/series`, `/api/usage/summary`, `/api/usage/context-waste`,
+`/api/usage/export.csv`, `/api/audit`, `/api/system/logs`, `/api/compression/stats`,
+`/api/evals/runs`, `/api/connections`, `/api/accounts/usage/{id}/history`, `/api/keys` (only
+`team_id`) and `/api/free-mode` (only `refresh`). The answer is `400` that names the refused
+parameter and lists the ones the endpoint really reads, echoing only the name and never its
+value:
+
+```json
+{"error":{"message":"stauts is not a filter of GET /api/usage; nothing was returned. Use any of hours, limit, before, before_id, provider, model, key_id, team_id, status, session_id, end_user, tag","type":"invalid_request_error"}}
+```
 
 The write endpoints that create or change an object refuse a field they do not read, and
 write nothing, instead of answering `200` and ignoring it: `POST /api/connections` and

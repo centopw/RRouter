@@ -12,8 +12,12 @@ use rrouter_store::{
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::routes::{admin_error, body_json, ok_json, str_field, unknown_field};
+use crate::routes::{
+    admin_error, body_json, ok_json, refuse_unknown_params, str_field, unknown_field,
+};
 use crate::state::AppState;
+
+const LIST_FILTERS: &[&str] = &["team_id"];
 
 fn row(
     key: &ApiKey,
@@ -73,6 +77,9 @@ pub(super) async fn list(
     State(state): State<Arc<AppState>>,
     axum::extract::Query(query): axum::extract::Query<Vec<(String, String)>>,
 ) -> Response {
+    if let Err(e) = refuse_unknown_params(&query, LIST_FILTERS, "GET /api/keys") {
+        return admin_error(&e);
+    }
     let team = query
         .iter()
         .find(|(key, _)| key == "team_id")
