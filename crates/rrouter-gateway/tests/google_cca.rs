@@ -708,8 +708,12 @@ async fn a_suspended_account_is_named_in_the_error_and_leaves_rotation() {
         retired.last_error
     );
 
-    let (status, body) = h.post("/v1/chat/completions", request).await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "body: {body}");
+    crate::support::settle(
+        "the router to drop the retired account",
+        || h.post("/v1/chat/completions", request.clone()),
+        |(status, _)| *status == StatusCode::NOT_FOUND,
+    )
+    .await;
     assert_eq!(
         mock.hits(),
         1,
