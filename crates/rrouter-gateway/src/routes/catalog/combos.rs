@@ -5,16 +5,62 @@ use axum::extract::State;
 use axum::response::Response;
 use serde_json::{json, Value};
 
+use std::collections::HashMap;
+
 use crate::combo_meta::{self, ComboMetadata, RegistrySnapshot};
 use crate::routes::{
     admin_error, body_json, ok_json, query_param, refuse_create_fields, str_field,
 };
 use crate::state::AppState;
 
+async fn listing_map(state: &AppState, combo: &rrouter_store::Combo) -> HashMap<String, Value> {
+    let mut out = HashMap::new();
+    let Some(listings) = state
+        .planner
+        .combo_listings(
+            &state.catalog,
+            &state.store,
+            &|segment: &str| state.provider_by_ref(segment),
+            &combo.models,
+        )
+        .await
+    else {
+        return out;
+    };
+    for (member, listing) in combo.models.iter().zip(listings) {
+        out.insert(
+            member.clone(),
+            json!({ "state": listing.state.as_str(), "provider": listing.provider }),
+        );
+    }
+    out
+}
+
+fn members_json(metadata: &ComboMetadata, listings: &HashMap<String, Value>) -> Value {
+    let mut members = metadata.members_json();
+    if let Value::Array(entries) = &mut members {
+        for entry in entries.iter_mut() {
+            let Some(object) = entry.as_object_mut() else {
+                continue;
+            };
+            let Some(reference) = object.get("ref").and_then(Value::as_str) else {
+                continue;
+            };
+            let listing = listings
+                .get(reference)
+                .cloned()
+                .unwrap_or_else(|| json!({ "state": "unknown", "provider": null }));
+            object.insert("listing".to_string(), listing);
+        }
+    }
+    members
+}
+
 fn combo_view(
     c: &rrouter_store::Combo,
     metadata: &ComboMetadata,
     layout: Option<&rrouter_store::LayoutDocument>,
+    listings: &HashMap<String, Value>,
 ) -> serde_json::Value {
     json!({
         "id": c.id.to_string(),
@@ -26,7 +72,7 @@ fn combo_view(
         "tier": c.tier.map(rrouter_store::ComboTier::as_str),
         "cursor": c.cursor,
         "created_at": c.created_at,
-        "members": metadata.members_json(),
+        "members": members_json(metadata, listings),
         "aggregate": metadata.aggregate_json(),
     })
 }
@@ -42,12 +88,17 @@ pub(super) async fn list(State(state): State<Arc<AppState>>) -> Response {
         Err(e) => return admin_error(&e),
     };
     let index = snapshot.index();
-    ok_json(json!({
-        "data": combos
-            .iter()
-            .map(|combo| combo_view(combo, &combo_meta::combo_metadata(&index, combo), snapshot.layout.as_ref()))
-            .collect::<Vec<_>>()
-    }))
+    let mut data = Vec::with_capacity(combos.len());
+    for combo in &combos {
+        let listings = listing_map(&state, combo).await;
+        data.push(combo_view(
+            combo,
+            &combo_meta::combo_metadata(&index, combo),
+            snapshot.layout.as_ref(),
+            &listings,
+        ));
+    }
+    ok_json(json!({ "data": data }))
 }
 
 const COMBO_FIELDS: &[&str] = &["name", "models", "strategy", "router_model", "tier"];
@@ -150,11 +201,15 @@ pub(super) async fn create(State(state): State<Arc<AppState>>, body: Body) -> Re
     {
         Ok(combo) => match apply_tier(&state, &combo, tier).await {
             Ok(combo) => match RegistrySnapshot::load(&state).await {
-                Ok(snapshot) => ok_json(combo_view(
-                    &combo,
-                    &combo_meta::combo_metadata(&snapshot.index(), &combo),
-                    snapshot.layout.as_ref(),
-                )),
+                Ok(snapshot) => {
+                    let listings = listing_map(&state, &combo).await;
+                    ok_json(combo_view(
+                        &combo,
+                        &combo_meta::combo_metadata(&snapshot.index(), &combo),
+                        snapshot.layout.as_ref(),
+                        &listings,
+                    ))
+                }
                 Err(e) => admin_error(&e),
             },
             Err(e) => admin_error(&e),

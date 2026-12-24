@@ -246,6 +246,8 @@ struct ResolutionState {
     top_combo_start: Option<usize>,
     top_combo_assigned: bool,
     visited: Vec<String>,
+    skipped_members: Vec<String>,
+    unresolved_members: usize,
 }
 
 fn is_free_ref(entry: &str) -> bool {
@@ -649,6 +651,8 @@ pub struct ConfigSnapshot {
     providers: RuntimeProviders,
     connections: RwLock<HashMap<Option<Uuid>, Arc<Vec<Connection>>>>,
     combos: RwLock<HashMap<String, Option<Arc<rrouter_store::Combo>>>>,
+    groups: RwLock<Option<Arc<Vec<rrouter_store::LayoutGroup>>>>,
+    active_accounts: RwLock<Option<Arc<HashMap<String, usize>>>>,
     costs: RwLock<Costs>,
     caps: RwLock<Caps>,
     quota_states: Mutex<Option<(Instant, Arc<Vec<AccountQuotaState>>)>>,
@@ -681,6 +685,8 @@ impl ConfigSnapshot {
             providers: RuntimeProviders::from_profiles(profiles),
             connections: RwLock::new(HashMap::new()),
             combos: RwLock::new(HashMap::new()),
+            groups: RwLock::new(None),
+            active_accounts: RwLock::new(None),
             costs: RwLock::new(HashMap::new()),
             caps: RwLock::new(HashMap::new()),
             quota_states: Mutex::new(None),
@@ -765,6 +771,55 @@ impl ConfigSnapshot {
             team,
             Arc::clone(&loaded),
         );
+        Ok(loaded)
+    }
+
+    pub async fn active_accounts(&self, store: &Store) -> Arc<HashMap<String, usize>> {
+        if let Some(counts) = self
+            .active_accounts
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+        {
+            return counts;
+        }
+        let mut counts: HashMap<String, usize> = HashMap::new();
+        for conn in store.list_connections(None).await.unwrap_or_default() {
+            if conn.is_active {
+                *counts.entry(conn.provider).or_insert(0) += 1;
+            }
+        }
+        let loaded = Arc::new(counts);
+        *self
+            .active_accounts
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::clone(&loaded));
+        loaded
+    }
+
+    pub async fn model_groups(
+        &self,
+        store: &Store,
+    ) -> Result<Arc<Vec<rrouter_store::LayoutGroup>>> {
+        if let Some(groups) = self
+            .groups
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clone()
+        {
+            return Ok(groups);
+        }
+        let loaded = Arc::new(
+            store
+                .default_model_preset()
+                .await?
+                .map(|preset| preset.layout.groups)
+                .unwrap_or_default(),
+        );
+        *self
+            .groups
+            .write()
+            .unwrap_or_else(|poison| poison.into_inner()) = Some(Arc::clone(&loaded));
         Ok(loaded)
     }
 
@@ -997,6 +1052,9 @@ fn lease_scope(model: &str, team_id: Option<Uuid>) -> String {
     }
 }
 
+type ProviderListCache =
+    RwLock<HashMap<String, (u64, Option<Arc<rrouter_store::ProviderModelList>>)>>;
+
 pub struct Planner {
     cursor: AtomicU64,
     free: FreeRotation,
@@ -1008,6 +1066,8 @@ pub struct Planner {
     lease_config: AtomicLeaseConfig,
     leases: LeaseTable<(u64, String), Uuid>,
     combo_leases: LeaseTable<(u64, String), usize>,
+    list_generation: AtomicU64,
+    provider_lists: ProviderListCache,
 }
 
 #[derive(Debug, Default)]
@@ -1080,6 +1140,8 @@ impl Planner {
             lease_config: AtomicLeaseConfig::new(LeaseConfig::default()),
             leases: LeaseTable::default(),
             combo_leases: LeaseTable::default(),
+            list_generation: AtomicU64::new(0),
+            provider_lists: RwLock::new(HashMap::new()),
         }
     }
 
@@ -1095,6 +1157,8 @@ impl Planner {
             lease_config: AtomicLeaseConfig::new(LeaseConfig::default()),
             leases: LeaseTable::default(),
             combo_leases: LeaseTable::default(),
+            list_generation: AtomicU64::new(0),
+            provider_lists: RwLock::new(HashMap::new()),
         }
     }
 
@@ -1161,7 +1225,90 @@ impl Planner {
         self.busy.enter(connection)
     }
 
+    async fn provider_list(
+        &self,
+        store: &Store,
+        provider: &str,
+    ) -> Option<Arc<rrouter_store::ProviderModelList>> {
+        let generation = self.list_generation.load(Ordering::Acquire);
+        if let Some((cached, list)) = self
+            .provider_lists
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(provider)
+            .cloned()
+        {
+            if cached == generation {
+                return list;
+            }
+        }
+        let loaded = match store.provider_model_list(provider).await {
+            Ok(list) => list.map(Arc::new),
+            Err(_) => return None,
+        };
+        insert_bounded(
+            &mut self
+                .provider_lists
+                .write()
+                .unwrap_or_else(|poison| poison.into_inner()),
+            provider.to_string(),
+            (generation, loaded.clone()),
+        );
+        loaded
+    }
+
+    async fn member_listings(
+        &self,
+        catalog: &Catalog,
+        store: &Store,
+        config: &ConfigSnapshot,
+        lookup: &(dyn Fn(&str) -> Option<String> + Sync),
+        members: &[String],
+    ) -> Vec<MemberListing> {
+        let groups = config.model_groups(store).await.unwrap_or_default();
+        let accounts = config.active_accounts(store).await;
+        let mut out = Vec::with_capacity(members.len());
+        for member in members {
+            let Some((provider, model)) = member_provider_model(lookup, &groups, member) else {
+                out.push(MemberListing {
+                    provider: None,
+                    model: None,
+                    state: MemberListingState::Unknown,
+                });
+                continue;
+            };
+            let active = accounts.get(&provider).copied().unwrap_or(0);
+            let state = if active == 1 {
+                let list = self.provider_list(store, &provider).await;
+                member_listing_state(list.as_deref(), catalog, &provider, &model)
+            } else {
+                MemberListingState::Unknown
+            };
+            out.push(MemberListing {
+                provider: Some(provider),
+                model: Some(model),
+                state,
+            });
+        }
+        out
+    }
+
+    pub async fn combo_listings(
+        &self,
+        catalog: &Catalog,
+        store: &Store,
+        lookup: &(dyn Fn(&str) -> Option<String> + Sync),
+        members: &[String],
+    ) -> Option<Vec<MemberListing>> {
+        let config = self.config(store).await.ok()?;
+        Some(
+            self.member_listings(catalog, store, &config, lookup, members)
+                .await,
+        )
+    }
+
     pub fn invalidate_models(&self) {
+        self.list_generation.fetch_add(1, Ordering::Release);
         self.windows.generation.fetch_add(1, Ordering::Relaxed);
         let mut cached = self
             .windows
@@ -1291,6 +1438,8 @@ impl Planner {
             top_combo_start: req.combo_start,
             top_combo_assigned: false,
             visited: Vec::new(),
+            skipped_members: Vec::new(),
+            unresolved_members: 0,
         };
         let targets = self
             .resolve_ref(
@@ -1309,6 +1458,31 @@ impl Planner {
         let route = state.route;
         let dispatched = state.dispatched;
         if targets.is_empty() {
+            if !state.skipped_members.is_empty() {
+                let listed: Vec<String> = state
+                    .skipped_members
+                    .iter()
+                    .map(|member| format!("{member} (no longer in the provider's model list)"))
+                    .collect();
+                let unresolved = match state.unresolved_members {
+                    0 => String::new(),
+                    1 => " and one other member could not be resolved; the name is wrong, or no \
+                         connected provider offers it"
+                        .to_string(),
+                    count => format!(
+                        " and {count} other members could not be resolved; those names are wrong, \
+                         or no connected provider offers them"
+                    ),
+                };
+                return Err(Error::NoRoute {
+                    model: model.to_string(),
+                    detail: format!(
+                        "no member of this combo can be used: {}{unresolved}; no request was sent. \
+                         Refresh the provider's models, or edit the combo and choose another model",
+                        listed.join(", ")
+                    ),
+                });
+            }
             let trail = route_summary(&route);
             return Err(Error::NoRoute {
                 model: model.to_string(),
@@ -2217,19 +2391,50 @@ impl Planner {
                     strategy: combo.strategy.as_str(),
                     models: combo.models.clone(),
                 });
+                let listings = self
+                    .member_listings(
+                        catalog,
+                        store,
+                        config,
+                        &|segment: &str| config.providers.id(segment),
+                        &combo.models,
+                    )
+                    .await;
                 let mut models = combo.models.clone();
                 let start = if is_top_combo {
                     state.top_combo_start.take()
                 } else {
                     None
                 };
+                let rotate_by = if models.is_empty() {
+                    0
+                } else {
+                    start.unwrap_or(0) % models.len()
+                };
                 if !models.is_empty() {
-                    let rotate_by = start.unwrap_or(0) % models.len();
                     models.rotate_left(rotate_by);
                 }
                 state.visited.push(combo.name.clone());
                 let mut out = Vec::with_capacity(models.len());
-                for member in &models {
+                for (offset, member) in models.iter().enumerate() {
+                    let index = (offset + rotate_by) % models.len().max(1);
+                    if let Some(listing) = listings.get(index) {
+                        if listing.state == MemberListingState::Missing {
+                            let reference = match (&listing.provider, &listing.model) {
+                                (Some(provider), Some(model)) => format!("{provider}/{model}"),
+                                _ => member.clone(),
+                            };
+                            state.skipped_members.push(reference);
+                            tracing::debug!(
+                                combo = %combo.name,
+                                member = %member,
+                                provider = listing.provider.as_deref().unwrap_or_default(),
+                                "combo member skipped: the provider no longer lists it"
+                            );
+                            continue;
+                        }
+                    }
+                    let skipped_before = state.skipped_members.len();
                     match self
                         .resolve_ref(
                             catalog,
@@ -2245,7 +2450,13 @@ impl Planner {
                         )
                         .await
                     {
-                        Ok(resolved) => out.extend(resolved),
+                        Ok(resolved) => {
+                            if resolved.is_empty() && state.skipped_members.len() == skipped_before
+                            {
+                                state.unresolved_members += 1;
+                            }
+                            out.extend(resolved);
+                        }
                         Err(err) => {
                             state.visited.pop();
                             return Err(err);
@@ -2379,6 +2590,91 @@ impl Planner {
             .map(|provider| (provider.to_string(), entry.to_string(), false))
             .collect()
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MemberListingState {
+    Listed,
+    Missing,
+    CustomOnly,
+    Unknown,
+}
+
+impl MemberListingState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Listed => "listed",
+            Self::Missing => "missing",
+            Self::CustomOnly => "custom_only",
+            Self::Unknown => "unknown",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberListing {
+    pub provider: Option<String>,
+    pub model: Option<String>,
+    pub state: MemberListingState,
+}
+
+pub fn member_provider_model(
+    lookup: &(dyn Fn(&str) -> Option<String> + Sync),
+    groups: &[rrouter_store::LayoutGroup],
+    member: &str,
+) -> Option<(String, String)> {
+    let (head, rest) = member.split_once('/')?;
+    if rest.is_empty() {
+        return None;
+    }
+    if let Some(provider) = lookup(head) {
+        return Some((provider, rest.to_string()));
+    }
+    let (segment, id) = rest.split_once('/')?;
+    if id.is_empty() {
+        return None;
+    }
+    let grouped = groups.iter().any(|group| {
+        group.provider.is_none() && (group.slug.as_deref() == Some(head) || group.name == head)
+    });
+    if !grouped {
+        return None;
+    }
+    lookup(segment).map(|provider| (provider, id.to_string()))
+}
+
+fn same_model(left: &str, right: &str) -> bool {
+    left == right
+        || crate::catalog::core_of(left) == right
+        || crate::catalog::core_of(right) == left
+}
+
+pub fn member_listing_state(
+    list: Option<&rrouter_store::ProviderModelList>,
+    catalog: &Catalog,
+    provider: &str,
+    model: &str,
+) -> MemberListingState {
+    let Some(list) = list else {
+        return MemberListingState::Unknown;
+    };
+    if !list.complete || list.upstream == 0 {
+        return MemberListingState::Unknown;
+    }
+    let upstream_listed = list.models.iter().any(|listed| {
+        !list.custom.iter().any(|custom| custom == listed) && same_model(listed, model)
+    });
+    let shipped = catalog
+        .resolve(model)
+        .iter()
+        .any(|info| info.provider == provider);
+    if upstream_listed || shipped {
+        return MemberListingState::Listed;
+    }
+    if list.custom.iter().any(|custom| same_model(custom, model)) {
+        return MemberListingState::CustomOnly;
+    }
+    MemberListingState::Missing
 }
 
 fn route_summary(route: &[RouteStep]) -> Option<String> {

@@ -56,27 +56,74 @@ pub(super) async fn combo_rotation(
     let Some((name, combo)) = resolve_combo(state, model).await? else {
         return Ok(None);
     };
+    let offered = offered_members(state, &combo).await;
     match combo.strategy {
         rrouter_store::ComboStrategy::Fallback => Ok(None),
         rrouter_store::ComboStrategy::RoundRobin => Ok(match combo.models.len() {
             0 => Some(0),
-            count => Some((affinity % count as u64) as usize),
+            count => Some(rotation_pick(
+                (affinity % count as u64) as usize,
+                offered.as_deref(),
+            )),
         }),
         rrouter_store::ComboStrategy::Smart => {
             if let Some(index) = state.planner.lookup_combo_lease(affinity, &name) {
-                if index < combo.models.len() {
+                if index < combo.models.len() && offered.as_ref().is_none_or(|o| o.contains(&index))
+                {
                     return Ok(Some(index));
                 }
             }
-            let start = smart_start(state, &name, &combo, canonical, key, trace).await?;
+            let start = smart_start(
+                state,
+                &name,
+                &combo,
+                canonical,
+                key,
+                trace,
+                offered.as_deref(),
+            )
+            .await?;
             if let Some(index) = start {
                 state.planner.record_combo_lease(affinity, &name, index);
                 Ok(Some(index))
             } else {
-                Ok(Some(0))
+                Ok(Some(rotation_pick(0, offered.as_deref())))
             }
         }
     }
+}
+
+fn rotation_pick(start: usize, offered: Option<&[usize]>) -> usize {
+    let Some(offered) = offered else {
+        return start;
+    };
+    match offered.iter().copied().find(|index| *index >= start) {
+        Some(index) => index,
+        None => offered.first().copied().unwrap_or(start),
+    }
+}
+
+async fn offered_members(
+    state: &Arc<AppState>,
+    combo: &rrouter_store::Combo,
+) -> Option<Vec<usize>> {
+    let listings = state
+        .planner
+        .combo_listings(
+            &state.catalog,
+            &state.store,
+            &|segment: &str| state.provider_by_ref(segment),
+            &combo.models,
+        )
+        .await?;
+    Some(
+        listings
+            .iter()
+            .enumerate()
+            .filter(|(_, listing)| listing.state != rrouter_router::MemberListingState::Missing)
+            .map(|(index, _)| index)
+            .collect(),
+    )
 }
 
 async fn smart_start(
@@ -86,6 +133,7 @@ async fn smart_start(
     canonical: &ChatRequest,
     key: Option<Uuid>,
     trace: &RequestTrace,
+    offered: Option<&[usize]>,
 ) -> Result<Option<usize>> {
     let Some(router) = combo
         .router_model
@@ -100,7 +148,28 @@ async fn smart_start(
         tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo router_model resolves to a combo; using the first candidate");
         return Ok(None);
     }
-    let prompt = smart_prompt(canonical, &combo.models);
+    let choices: Vec<(usize, String)> = match offered {
+        Some(offered) => offered
+            .iter()
+            .filter_map(|index| {
+                combo
+                    .models
+                    .get(*index)
+                    .map(|model| (*index, model.clone()))
+            })
+            .collect(),
+        None => combo
+            .models
+            .iter()
+            .enumerate()
+            .map(|(index, model)| (index, model.clone()))
+            .collect(),
+    };
+    if choices.is_empty() {
+        return Ok(None);
+    }
+    let names: Vec<String> = choices.iter().map(|(_, name)| name.clone()).collect();
+    let prompt = smart_prompt(canonical, &names);
     let body = serde_json::json!({
         "model": router,
         "messages": [{"role": "user", "content": prompt}],
@@ -111,8 +180,8 @@ async fn smart_start(
     let call = Box::pin(complete_for(state, Dialect::OpenAiChat, &body, key));
     let decision = tokio::time::timeout(SMART_DECISION_TIMEOUT, call).await;
     let start = match decision {
-        Ok(Ok(response)) => match smart_choice(&response, &combo.models) {
-            Some(index) => Some(index),
+        Ok(Ok(response)) => match smart_choice(&response, &names) {
+            Some(index) => Some(choices[index].0),
             None => {
                 tracing::warn!(request_id = %trace.request_id, combo = %name, router = %router, "smart combo returned no listed choice; using the first candidate");
                 None
@@ -764,5 +833,27 @@ mod tests {
             free_fallback_reason(&Error::Unauthorized("nope".into())),
             None
         );
+    }
+}
+
+#[cfg(test)]
+mod attempt_rotation_tests {
+    use super::rotation_pick;
+
+    #[test]
+    fn a_skipped_member_does_not_shift_a_healthy_choice() {
+        let offered = [0_usize, 2];
+        assert_eq!(rotation_pick(0, Some(&offered)), 0);
+        assert_eq!(rotation_pick(2, Some(&offered)), 2);
+        assert_eq!(rotation_pick(1, Some(&offered)), 2);
+        assert_eq!(rotation_pick(1, None), 1);
+    }
+
+    #[test]
+    fn a_start_past_the_last_offered_member_wraps_to_the_first() {
+        let offered = [0_usize, 2];
+        assert_eq!(rotation_pick(2, Some(&offered)), 2);
+        let only_later = [0_usize];
+        assert_eq!(rotation_pick(2, Some(&only_later)), 0);
     }
 }

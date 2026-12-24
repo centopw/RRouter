@@ -25,6 +25,10 @@ pub fn models_url(base: &str) -> String {
 }
 
 pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
+    parse_models_checked(body).0
+}
+
+pub fn parse_models_checked(body: &Value) -> (Vec<FetchedModel>, bool) {
     let entries = match body {
         Value::Array(entries) => entries,
         Value::Object(object) => match ["data", "models"]
@@ -32,10 +36,11 @@ pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
             .find_map(|key| object.get(*key).and_then(Value::as_array))
         {
             Some(entries) => entries,
-            None => return Vec::new(),
+            None => return (Vec::new(), false),
         },
-        _ => return Vec::new(),
+        _ => return (Vec::new(), false),
     };
+    let mut readable = true;
     let mut out: Vec<FetchedModel> = Vec::with_capacity(entries.len());
     for entry in entries {
         let model = match entry {
@@ -52,14 +57,48 @@ pub fn parse_models(body: &Value) -> Vec<FetchedModel> {
                 chat_usable: true,
             },
             Value::Object(object) => fetched_model(object),
-            _ => continue,
+            _ => {
+                readable = false;
+                continue;
+            }
         };
-        if model.id.is_empty() || out.iter().any(|seen| seen.id == model.id) {
+        if model.id.is_empty() {
+            readable = false;
+            continue;
+        }
+        if out.iter().any(|seen| seen.id == model.id) {
             continue;
         }
         out.push(model);
     }
-    out
+    (out, readable)
+}
+
+pub fn has_more_pages(body: &Value) -> bool {
+    let Some(object) = body.as_object() else {
+        return false;
+    };
+    if object.get("has_more").and_then(Value::as_bool) == Some(true) {
+        return true;
+    }
+    if object.get("has_more").and_then(Value::as_bool) == Some(false) {
+        return false;
+    }
+    [
+        "next_page_token",
+        "nextPageToken",
+        "next",
+        "cursor",
+        "next_cursor",
+    ]
+    .iter()
+    .any(|key| {
+        object.get(*key).is_some_and(|value| match value {
+            Value::Null | Value::Bool(false) => false,
+            Value::String(text) => !text.trim().is_empty(),
+            _ => true,
+        })
+    })
 }
 
 fn fetched_model(object: &Map<String, Value>) -> FetchedModel {
@@ -666,6 +705,55 @@ mod tests {
             vec!["x"]
         );
         assert!(parse_models(&json!({"nope": []})).is_empty());
+    }
+
+    #[test]
+    fn parse_models_checked_reports_only_unreadable_entries() {
+        let (parsed, complete) =
+            parse_models_checked(&json!({"data": [{"id": "a"}, {"id": "a"}, "b", "b"]}));
+        assert_eq!(
+            parsed
+                .iter()
+                .map(|model| model.id.as_str())
+                .collect::<Vec<_>>(),
+            vec!["a", "b"],
+            "duplicates still parse"
+        );
+        assert!(complete);
+
+        let (parsed, complete) =
+            parse_models_checked(&json!({"data": [{"id": "a"}, {"id": ""}, {"nope": 1}, 7]}));
+        assert_eq!(parsed.len(), 1);
+        assert!(!complete, "an id-less or non-object entry is unreadable");
+
+        assert!(!parse_models_checked(&json!({"nope": []})).1);
+    }
+
+    #[test]
+    fn has_more_pages_reads_the_common_continuation_keys() {
+        assert!(!has_more_pages(&json!({"data": []})));
+        assert!(!has_more_pages(&json!({"data": [], "has_more": false})));
+        assert!(!has_more_pages(&json!({"data": [], "next": null})));
+        assert!(!has_more_pages(&json!(["a"])));
+        assert!(has_more_pages(&json!({"data": [], "has_more": true})));
+        assert!(has_more_pages(
+            &json!({"data": [], "next_page_token": "p2"})
+        ));
+        assert!(has_more_pages(&json!({"data": [], "next": "p2"})));
+        assert!(has_more_pages(&json!({"data": [], "cursor": 9})));
+        assert!(has_more_pages(&json!({"data": [], "nextPageToken": "p3"})));
+        assert!(has_more_pages(&json!({"data": [], "next_cursor": "c3"})));
+        assert!(
+            !has_more_pages(&json!({"data": [], "next": ""})),
+            "an empty continuation is not a next page"
+        );
+        assert!(!has_more_pages(
+            &json!({"data": [], "next_page_token": false})
+        ));
+        assert!(!has_more_pages(
+            &json!({"data": [], "has_more": false, "next": "p2"})
+        ));
+        assert!(!has_more_pages(&json!({"data": [], "next_cursor": null})));
     }
 
     #[test]

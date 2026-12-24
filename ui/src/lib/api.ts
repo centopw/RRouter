@@ -534,6 +534,14 @@ export type Combo = {
   tier?: ComboTier | null;
 };
 
+export type ComboListingState = "listed" | "missing" | "custom_only" | "unknown";
+
+export type ComboListing = { state: ComboListingState; provider: string | null };
+
+export type ComboMemberEntry = { ref: string; listing?: ComboListing | null };
+
+export type ComboWithMembers = Combo & { members?: ComboMemberEntry[] | null };
+
 export type Template = {
   id: string;
   name: string;

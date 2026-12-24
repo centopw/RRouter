@@ -38,6 +38,7 @@ import { qk, useAliases, useCombos, useFreeMode, useModels } from "../../lib/que
 import { canonicalSlug } from "../../lib/model-name";
 import { ComboName } from "./combo-name";
 import { ChainRow } from "./chain-row";
+import { listingsByRef } from "./listing";
 import {
   NamePreviewHint,
   QUIET_LINK,
@@ -133,6 +134,7 @@ function ComboForm({
 
   const [nameInput, setNameInput] = useState(existing?.name ?? "");
   const [chain, setChain] = useState<string[]>(existing?.models ?? []);
+  const listings = useMemo(() => listingsByRef(existing), [existing]);
   const [strategy, setStrategy] = useState<ComboStrategy>(
     existing ? strategyOf(existing) : "fallback",
   );
@@ -431,6 +433,7 @@ function ComboForm({
                         index={index}
                         total={chain.length}
                         classification={classifyTarget(ref, comboSlugs, aliasSlugs)}
+                        listing={listings.get(ref)}
                         disabled={save.isPending}
                         onMove={(delta) => moveModel(index, delta)}
                         onRemove={() => toggleModel(ref)}
@@ -515,6 +518,7 @@ function ComboForm({
 
           <RoutePreview
             targets={chain}
+            listings={listings}
             emptyMessage="Add targets to see how a request is answered."
             className="min-[1180px]:col-span-8"
           />

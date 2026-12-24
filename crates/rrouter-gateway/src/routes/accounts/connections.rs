@@ -540,6 +540,18 @@ pub(super) async fn remove(
     };
     match state.store.delete_connection(uuid).await {
         Ok(true) => {
+            let remaining = state
+                .store
+                .list_connections(Some(&existing.provider))
+                .await
+                .unwrap_or_default();
+            if remaining.is_empty() {
+                let _ = state
+                    .store
+                    .delete_kv_setting(&rrouter_store::provider_model_list_key(&existing.provider))
+                    .await;
+                state.planner.invalidate_models();
+            }
             crate::routes::catalog::provider_refs::prune_provider_refs(
                 &state,
                 Some(&existing.provider),

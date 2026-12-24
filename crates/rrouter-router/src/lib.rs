@@ -18,8 +18,9 @@ pub use catalog::{Catalog, ModelInfo};
 pub use dispatch::{AttemptOutcome, Dispatcher, DEFAULT_MAX_ATTEMPTS};
 pub use free_mode::FreeRotation;
 pub use planner::{
-    canary_seed, estimate_prompt_tokens, request_models, requested_max_tokens, retain_by_context,
-    validate_route_graph, BusyGuard, CanaryRule, ContextFit, ContextLengthExceeded, LeaseConfig,
+    canary_seed, estimate_prompt_tokens, member_listing_state, member_provider_model,
+    request_models, requested_max_tokens, retain_by_context, validate_route_graph, BusyGuard,
+    CanaryRule, ContextFit, ContextLengthExceeded, LeaseConfig, MemberListing, MemberListingState,
     PlanRequest, Planner, Strategy, CONTEXT_LENGTH_EXCEEDED, DEFAULT_HEADROOM_HYSTERESIS_DELTA,
     DEFAULT_LEASE_MAX_ENTRIES, DEFAULT_LEASE_TTL_SECS, MAX_RESOLUTION_DEPTH,
 };

@@ -3070,6 +3070,7 @@
         "ui/src/lib/provider-labels.ts": 4,
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/combos/combo-name.tsx": 1,
+        "ui/src/pages/combos/listing.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3166,6 +3167,7 @@
         "ui/src/lib/provider-labels.ts",
         "ui/src/lib/queries.ts",
         "ui/src/pages/combos/combo-name.tsx",
+        "ui/src/pages/combos/listing.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -3179,6 +3181,7 @@
         "scripts/rollback_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/combo-listing.test.ts",
         "ui/tests/model-ref.test.ts",
         "ui/tests/navigation.test.ts"
       ]
@@ -3247,6 +3250,7 @@
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/combos/chain-row.tsx": 1,
         "ui/src/pages/combos/combo-name.tsx": 1,
+        "ui/src/pages/combos/listing.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3350,6 +3354,7 @@
         "ui/src/lib/queries.ts",
         "ui/src/pages/combos/chain-row.tsx",
         "ui/src/pages/combos/combo-name.tsx",
+        "ui/src/pages/combos/listing.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -3437,6 +3442,7 @@
         "ui/src/lib/queries.ts": 1,
         "ui/src/pages/combos/chain-row.tsx": 1,
         "ui/src/pages/combos/combo-name.tsx": 1,
+        "ui/src/pages/combos/listing.tsx": 1,
         "ui/src/pages/combos/shared.tsx": 1
       },
       "docs": [
@@ -3540,6 +3546,7 @@
         "ui/src/lib/queries.ts",
         "ui/src/pages/combos/chain-row.tsx",
         "ui/src/pages/combos/combo-name.tsx",
+        "ui/src/pages/combos/listing.tsx",
         "ui/src/pages/combos/shared.tsx"
       ],
       "tests": [
@@ -5615,7 +5622,8 @@
         "ui/src/lib/http.ts": 2,
         "ui/src/lib/model-name.ts": 1,
         "ui/src/lib/provider-labels.ts": 4,
-        "ui/src/lib/queries.ts": 1
+        "ui/src/lib/queries.ts": 1,
+        "ui/src/pages/combos/listing.tsx": 2
       },
       "docs": [
         "docs/API.md",
@@ -5717,7 +5725,8 @@
         "ui/src/lib/http.ts",
         "ui/src/lib/model-name.ts",
         "ui/src/lib/provider-labels.ts",
-        "ui/src/lib/queries.ts"
+        "ui/src/lib/queries.ts",
+        "ui/src/pages/combos/listing.tsx"
       ],
       "tests": [
         "crates/rrouter-gateway/tests/integration/auth/mod.rs",
@@ -9512,6 +9521,7 @@
     "ui/tests/browser/readme-video.spec.ts",
     "ui/tests/browser/recovery.spec.ts",
     "ui/tests/chart-geometry.test.ts",
+    "ui/tests/combo-listing.test.ts",
     "ui/tests/compression.test.ts",
     "ui/tests/context-waste-model.test.ts",
     "ui/tests/csp-inline-script.test.ts",

@@ -291,6 +291,7 @@ has nothing to return for a rejected request.
 | `GET /api/connections?provider=&team_id=` | connection rows without credentials; `provider` and `team_id` (uuid) narrow the list |
 | `GET /api/keys?team_id=` | api keys with their spend and models; `team_id` (uuid) narrows the list to one team |
 | `GET /api/evals/runs?suite_id=` | recent eval runs newest first with their result counts; `suite_id` (uuid) narrows the list to one suite |
+| `GET /api/combos` | combinations with their `members`; each member carries `listing` as `{state, provider}`, where `state` is `listed`, `missing` (the provider's model list no longer has it), `custom_only` (an operator custom row the provider's list lacks) or `unknown`, and `provider` names the provider to show |
 
 A numeric parameter that has a range (`hours`, `limit`) must be a whole number inside it, and
 `before` and `before_id` are any whole number; `bucket`, `group_by`, `status`, `key_id` and

@@ -831,3 +831,35 @@ async fn context_mode_recovery_pages_the_cut_text_and_hides_it_from_other_keys()
 
     h.reset_compression_defaults().await;
 }
+
+#[tokio::test]
+async fn model_list_markers_stay_out_of_the_settings_api() {
+    let _settings = support::lock_settings().await;
+    let h = harness();
+    h.state
+        .store
+        .set_kv_setting("models.list.claude", "{\"complete\":true,\"at\":1}")
+        .await
+        .expect("marker");
+    let (status, body) = h.get("/api/settings").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        !body.to_string().contains("models.list."),
+        "settings must not expose provider list markers: {body}"
+    );
+    let (status, body) = h
+        .put(
+            "/api/settings",
+            json!({"models.list.claude": {"complete": false}}),
+        )
+        .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    let stored = h
+        .state
+        .store
+        .get_kv_setting("models.list.claude")
+        .await
+        .expect("read marker")
+        .expect("marker kept");
+    assert!(stored.contains("\"complete\":true"), "{stored}");
+}

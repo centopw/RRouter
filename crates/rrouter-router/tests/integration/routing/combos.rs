@@ -1,6 +1,8 @@
 use super::conn;
 use rrouter_router::{Catalog, PlanRequest, Planner, RouteStep, Strategy};
-use rrouter_store::{LayoutDocument, LayoutGroup, LayoutItem, Store, LAYOUT_SCHEMA_VERSION};
+use rrouter_store::{
+    BudgetWindow, LayoutDocument, LayoutGroup, LayoutItem, Store, LAYOUT_SCHEMA_VERSION,
+};
 use uuid::Uuid;
 
 #[tokio::test]
@@ -606,4 +608,427 @@ async fn combo_preserves_declared_order() {
         .await
         .unwrap();
     assert_eq!(bare.candidates, plan.candidates);
+}
+
+async fn listed(store: &Store, provider: &str, models: &[&str], complete: bool) {
+    for model in models {
+        store
+            .upsert_model(&rrouter_store::ModelRow {
+                provider: provider.into(),
+                model: (*model).into(),
+                display: None,
+                context: None,
+                max_output: None,
+                caps: serde_json::json!({}),
+                cost: None,
+                source: "upstream".into(),
+                updated_at: 0,
+            })
+            .await
+            .unwrap();
+    }
+    store
+        .set_kv_setting(
+            &format!("models.list.{provider}"),
+            &format!("{{\"complete\":{complete},\"at\":0}}"),
+        )
+        .await
+        .unwrap();
+}
+
+async fn combo(store: &Store, name: &str, members: &[&str]) {
+    store
+        .upsert_combo_with(
+            name,
+            &members
+                .iter()
+                .map(|member| (*member).to_string())
+                .collect::<Vec<_>>(),
+            rrouter_store::ComboStrategy::Fallback,
+            None,
+        )
+        .await
+        .unwrap();
+}
+
+fn request(model: &'static str, stream: bool, combo_start: Option<usize>) -> PlanRequest<'static> {
+    PlanRequest {
+        model,
+        stream,
+        affinity: None,
+        strategy: Strategy::Priority,
+        policy: None,
+        allowed_models: None,
+        team_id: None,
+        canary: None,
+        canary_seed: 0,
+        combo_start,
+        default_group: None,
+    }
+}
+
+#[tokio::test]
+async fn a_combo_member_the_provider_stopped_listing_gets_no_candidate() {
+    let store = Store::open_in_memory().unwrap();
+    let id = conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].connection, id);
+    assert_eq!(plan.candidates[0].model, "primary-x");
+}
+
+#[tokio::test]
+async fn a_missing_member_is_skipped_for_streams_the_same_way() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", true, None))
+        .await
+        .unwrap();
+    assert!(plan.stream);
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].model, "primary-x");
+}
+
+#[tokio::test]
+async fn a_failed_or_missing_sync_keeps_every_member() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["other"], false).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let failed = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(failed.candidates.len(), 2);
+
+    let never = Store::open_in_memory().unwrap();
+    conn(&never, "claude", "primary", 0).await;
+    combo(&never, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let unsynced = Planner::new()
+        .plan(&Catalog::builtin(), &never, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(unsynced.candidates.len(), 2);
+}
+
+#[tokio::test]
+async fn a_relisted_member_is_used_again() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x", "primary-y"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+}
+
+#[tokio::test]
+async fn a_combo_whose_members_are_all_gone_names_them_and_the_next_action() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["other"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let err = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .expect_err("no route");
+    let rrouter_core::Error::NoRoute { detail, .. } = &err else {
+        panic!("wrong error: {err:?}");
+    };
+    assert!(
+        detail.starts_with("no member of this combo can be used: "),
+        "{detail}"
+    );
+    assert!(detail.contains("claude/primary-x"), "{detail}");
+    assert!(detail.contains("claude/primary-y"), "{detail}");
+    assert!(
+        detail.contains("(no longer in the provider's model list)"),
+        "{detail}"
+    );
+    assert!(detail.contains("no request was sent."), "{detail}");
+    assert!(
+        detail
+            .contains("Refresh the provider's models, or edit the combo and choose another model"),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn a_single_gone_member_names_itself_and_the_next_action() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["other"], true).await;
+    combo(&store, "work", &["claude/primary-x"]).await;
+    let err = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .expect_err("no route");
+    let rrouter_core::Error::NoRoute { detail, .. } = &err else {
+        panic!("wrong error: {err:?}");
+    };
+    assert!(
+        detail.starts_with(
+            "no member of this combo can be used: claude/primary-x (no longer in the provider's \
+             model list); no request was sent."
+        ),
+        "{detail}"
+    );
+}
+
+#[tokio::test]
+async fn a_native_list_row_keeps_the_canonical_member() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["claude-sonnet-4-5-20250929"], true).await;
+    combo(&store, "work", &["claude/claude-sonnet-4-5"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 1);
+}
+
+#[tokio::test]
+async fn a_custom_row_counts_as_listed() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    store
+        .upsert_model(&rrouter_store::ModelRow {
+            provider: "claude".into(),
+            model: "primary-y".into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: serde_json::json!({}),
+            cost: None,
+            source: "custom".into(),
+            updated_at: 0,
+        })
+        .await
+        .unwrap();
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 2);
+}
+
+#[tokio::test]
+async fn a_provider_with_two_accounts_keeps_the_member() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    conn(&store, "claude", "secondary", 1).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert!(
+        plan.candidates.iter().any(|c| c.model == "primary-y"),
+        "the member must stay when the provider has two accounts: {:?}",
+        plan.candidates
+    );
+}
+
+#[tokio::test]
+async fn a_nested_combo_skips_a_missing_member_inside_it() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "inner", &["claude/primary-y", "claude/primary-x"]).await;
+    combo(&store, "outer", &["combo:inner"]).await;
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, request("outer", false, None))
+        .await
+        .unwrap();
+    assert_eq!(plan.candidates.len(), 1);
+    assert_eq!(plan.candidates[0].model, "primary-x");
+}
+
+#[tokio::test]
+async fn a_rotation_start_on_a_missing_member_reaches_the_next_listed_one() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    for start in [0, 1] {
+        let plan = Planner::new()
+            .plan(
+                &Catalog::builtin(),
+                &store,
+                request("work", false, Some(start)),
+            )
+            .await
+            .unwrap();
+        assert_eq!(plan.candidates.len(), 1, "start {start}");
+        assert_eq!(plan.candidates[0].model, "primary-x", "start {start}");
+    }
+}
+
+#[tokio::test]
+async fn a_warm_combo_plan_adds_no_store_read() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let planner = Planner::new();
+    let first = planner
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    let warm = store.read_query_count();
+    let second = planner
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(
+        store.read_query_count(),
+        warm,
+        "a warm plan must not query the store again"
+    );
+    assert_eq!(first.candidates, second.candidates);
+}
+
+#[tokio::test]
+async fn a_sync_invalidates_the_cached_provider_list() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-x", "primary-y"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let planner = Planner::new();
+    let before = planner
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(before.candidates.len(), 2);
+    store
+        .set_kv_setting("models.list.claude", "{\"complete\":true,\"at\":1}")
+        .await
+        .unwrap();
+    store
+        .prune_upstream_models("claude", &["primary-x".to_string()])
+        .await
+        .unwrap();
+    planner.invalidate_models();
+    let after = planner
+        .plan(&Catalog::builtin(), &store, request("work", false, None))
+        .await
+        .unwrap();
+    assert_eq!(after.candidates.len(), 1);
+    assert_eq!(after.candidates[0].model, "primary-x");
+}
+
+#[tokio::test]
+async fn accounts_in_two_scopes_do_not_trust_a_single_scope_list() {
+    let store = Store::open_in_memory().unwrap();
+    let team = store
+        .create_team("scope", 0, 0, BudgetWindow::Daily)
+        .await
+        .unwrap()
+        .id;
+    conn(&store, "claude", "primary", 0).await;
+    store
+        .create_connection_owned(
+            "claude",
+            "api_key",
+            Default::default(),
+            Some("team"),
+            Some(team),
+            None,
+        )
+        .await
+        .unwrap();
+    listed(&store, "claude", &["primary-x"], true).await;
+    combo(&store, "work", &["claude/primary-x", "claude/primary-y"]).await;
+    let mut req = request("work", false, None);
+    req.team_id = Some(team);
+    let plan = Planner::new()
+        .plan(&Catalog::builtin(), &store, req)
+        .await
+        .unwrap();
+    assert!(
+        plan.candidates.iter().any(|c| c.model == "primary-y"),
+        "two accounts in different scopes must keep the member: {:?}",
+        plan.candidates
+    );
+}
+
+#[tokio::test]
+async fn renaming_a_group_is_visible_to_the_next_plan() {
+    let store = Store::open_in_memory().unwrap();
+    conn(&store, "claude", "primary", 0).await;
+    listed(&store, "claude", &["primary-y"], true).await;
+    let layout = LayoutDocument {
+        schema_version: LAYOUT_SCHEMA_VERSION,
+        auto_include_new: true,
+        groups: vec![LayoutGroup {
+            id: "grp-one".to_string(),
+            name: "old-name".to_string(),
+            slug: Some("grp-slug".to_string()),
+            provider: None,
+            visible: true,
+            access: Default::default(),
+        }],
+        items: vec![],
+    };
+    let preset = store
+        .create_model_preset("Default", None, &layout, "test")
+        .await
+        .unwrap();
+    store
+        .set_default_model_preset(preset.id, "test")
+        .await
+        .unwrap();
+    let planner = Planner::new();
+    let before = planner
+        .plan(
+            &Catalog::builtin(),
+            &store,
+            request("old-name/claude/primary-y", false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(before.candidates.len(), 1);
+
+    let renamed = LayoutDocument {
+        groups: vec![LayoutGroup {
+            id: "grp-one".to_string(),
+            name: "new-name".to_string(),
+            slug: Some("grp-slug".to_string()),
+            provider: None,
+            visible: true,
+            access: Default::default(),
+        }],
+        ..layout
+    };
+    store
+        .update_model_preset_layout(preset.id, preset.revision, &renamed, "test")
+        .await
+        .unwrap();
+    let after = planner
+        .plan(
+            &Catalog::builtin(),
+            &store,
+            request("new-name/claude/primary-y", false, None),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        after.candidates.len(),
+        1,
+        "the renamed group must resolve after the layout write bumps the config"
+    );
 }

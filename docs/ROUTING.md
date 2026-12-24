@@ -36,7 +36,14 @@ fallback and a per-account breaker.
   `round_robin` and `smart`. Combining providers is a combo, not a model row. One request
   sends at most [`RROUTER_MAX_ATTEMPTS`](CONFIG.md) attempts across the whole combo, retries
   of the same member included, so a combo with more members may end before its last one is
-  tried.
+  tried. A member that names a model its provider's current `/models` list no longer offers
+  is skipped at once, without spending an attempt, and the dashboard marks it `No longer
+  offered by <provider>`; the scheduled background sync then removes it from the stored combo
+  once two complete successful lists in a row lack it, writing an audit event and a log line
+  for each removal. Only lists that were fetched completely decide anything: a truncated,
+  paged or unreadable answer, a failed fetch, a provider that was never synced, a provider
+  with several active accounts, and custom rows the operator added all leave the member
+  exactly as it is. Relisting the model brings it back with no edit.
   `round_robin` starts each conversation on a member chosen from its session affinity: one
   conversation keeps its member while the combo's members and order stay the same, and
   different conversations can start on the same member.

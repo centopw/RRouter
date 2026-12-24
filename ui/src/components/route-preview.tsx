@@ -3,7 +3,13 @@ import { useQueries } from "@tanstack/react-query";
 import { WarningCircleIcon } from "@phosphor-icons/react";
 import { cx } from "../lib/cx";
 import { Select } from "./ui";
-import { explainRoute, type ExplainRouteResponse, type ExplainRouteStep } from "../lib/api";
+import { listingWarning, ListingWarning } from "../pages/combos/listing";
+import {
+  explainRoute,
+  type ComboListing,
+  type ExplainRouteResponse,
+  type ExplainRouteStep,
+} from "../lib/api";
 import { usePresetIndex, usePresetLayout } from "../lib/queries";
 
 export type RouteResult = {
@@ -138,6 +144,7 @@ export type RoutePreviewProps = {
   emptyMessage?: string;
   className?: string;
   flat?: boolean;
+  listings?: ReadonlyMap<string, ComboListing>;
 };
 
 export function RoutePreview({
@@ -145,6 +152,7 @@ export function RoutePreview({
   emptyMessage = "Add a target to see what happens to a request.",
   className,
   flat = false,
+  listings,
 }: RoutePreviewProps) {
   const presetIndex = usePresetIndex(true);
   const activePresetId = presetIndex.data?.active_id ?? presetIndex.data?.default_id ?? null;
@@ -191,7 +199,10 @@ export function RoutePreview({
   const outcome = previewOutcome(summaries);
   const expanded = summaries
     .map((summary, index) => ({ ...summary, position: index + 1 }))
-    .filter((summary) => summary.state !== "self");
+    .filter(
+      (summary) =>
+        summary.state !== "self" || listingWarning(listings?.get(summary.ref) ?? null) !== null,
+    );
   const direct = summaries.length - expanded.length;
 
   return (
@@ -235,7 +246,7 @@ export function RoutePreview({
         <p className="rounded-xl bg-surface-2 px-3 py-6 text-center text-small text-muted">
           {emptyMessage}
         </p>
-      ) : totals.allSelf ? (
+      ) : expanded.length === 0 ? (
         <p className="rounded-xl bg-surface-2 px-3 py-2.5 text-small text-muted">
           {cleanTargets.length === 1
             ? "This target routes straight to its own upstream model — nothing to expand."
@@ -253,6 +264,7 @@ export function RoutePreview({
                   <span className="min-w-0 truncate font-mono text-small text-fg" title={summary.ref}>
                     {summary.ref}
                   </span>
+                  <ListingWarning listing={listings?.get(summary.ref) ?? null} />
                 </span>
                 <span
                   className={cx(

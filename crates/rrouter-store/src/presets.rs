@@ -407,6 +407,7 @@ impl Store {
                 stamp,
             )?;
             tx.commit()?;
+            s.bump_config();
             Ok(preset)
         })
         .await
@@ -470,6 +471,7 @@ impl Store {
                 ],
             )?;
             tx.commit()?;
+            s.bump_config();
             Ok(Some(preset))
         })
         .await
@@ -515,6 +517,7 @@ impl Store {
                 Error::Store(format!("model preset {id} disappeared during update"))
             })?;
             tx.commit()?;
+            s.bump_config();
             Ok(PresetUpdateOutcome::Updated(updated))
         })
         .await
@@ -566,6 +569,7 @@ impl Store {
                 changed.push(preset.id);
             }
             tx.commit()?;
+            s.bump_config();
             Ok(changed)
         })
         .await
@@ -608,6 +612,7 @@ impl Store {
                 db_params![sid.as_str()],
             )?;
             tx.commit()?;
+            s.bump_config();
             Ok(true)
         })
         .await
@@ -670,6 +675,7 @@ impl Store {
             )?;
             insert_version(&mut tx, &copy.id, 1, &layout_json, &actor, stamp)?;
             tx.commit()?;
+            s.bump_config();
             Ok(copy)
         })
         .await
@@ -700,6 +706,7 @@ impl Store {
                 Error::Store(format!("model preset {id} disappeared during update"))
             })?;
             tx.commit()?;
+            s.bump_config();
             Ok(promoted)
         })
         .await

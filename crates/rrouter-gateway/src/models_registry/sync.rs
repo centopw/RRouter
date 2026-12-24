@@ -1,6 +1,6 @@
 use super::catalog::SOURCE_SYNCED;
 use super::models_dev::download_models_dev;
-use super::upstream::refresh_all;
+use super::upstream::refresh_and_sweep;
 use crate::state::AppState;
 use rrouter_core::Result;
 use rrouter_store::{ModelRow, Store};
@@ -139,12 +139,12 @@ pub fn spawn_daily_sync(state: std::sync::Arc<AppState>) -> Option<tokio::task::
                     }
                     Err(error) => tracing::warn!(%error, "models.dev sync failed"),
                 }
-                let summary = refresh_all(&state).await;
+                let summary = refresh_and_sweep(&state).await;
                 tracing::info!(
                     providers = summary.providers_fetched,
                     models = summary.total_models,
                     errors = summary.errors.len(),
-                    "upstream models refreshed"
+                    "upstream models refreshed and combo members swept"
                 );
             }
             tokio::time::sleep(interval).await;

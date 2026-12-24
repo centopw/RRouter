@@ -20,7 +20,7 @@ pub use sync::{
     DEFAULT_SYNC_INTERVAL_SECS, MIN_SYNC_INTERVAL_SECS, SYNC_INTERVAL_ENV,
 };
 pub use upstream::{
-    connection_for_provider, fetch_connection, initial_fetch, refresh_all, spawn_initial_fetch,
-    wait_initial_fetch, wait_initial_fetch_within, FetchAllReport, FetchFailure, FetchReport,
-    FetchedProvider,
+    connection_for_provider, fetch_connection, initial_fetch, refresh_all, refresh_and_sweep,
+    spawn_initial_fetch, wait_initial_fetch, wait_initial_fetch_within, FetchAllReport,
+    FetchFailure, FetchReport, FetchedProvider,
 };

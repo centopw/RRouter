@@ -38,20 +38,21 @@ pub use rrouter_auth::{CredentialStore, Credentials};
 pub use store::credentials::KEY_FILE_NAME;
 pub use store::writer::{AttemptRecord, UsageRecord};
 pub use store::{
-    cache_key, window_reset, window_start, zero_config_routing, AccountQuota, AccountQuotaState,
-    AccountUsage, ApiKey, ApiKeyPatch, BudgetScope, BudgetUtilisation, BudgetWindow, CacheEntry,
-    CaptureRecord, CaptureSweep, Combo, ComboStrategy, ComboTier, CompressionEvent,
-    CompressionSummary, Connection, ConnectionScope, ContextClientSummary, ContextClientUnused,
-    ContextSnapshotRecord, ContextSnapshotRow, ContextSnapshotSummary, ContextToolGroupPricing,
-    ContextToolGroupRecord, ContextToolGroupRow, ContextToolGroupSummary, DoctorDismissal,
-    DoctorFinding, DoctorRun, DoctorStart, ExhaustedAccounts, FreeModeConfig, FreeModel,
-    Guardrails, KeyKind, KeyModel, KeyScope, LegacyCustomEndpoint, ModelAlias, ModelCost, ModelRow,
-    PromptTemplate, PromptTemplateVersion, ProviderProfile, QuotaPing, QuotaPingMode,
-    SemanticCacheCandidate, SemanticCacheEntry, SemanticCacheHit, SemanticCacheScope, StatusFilter,
-    Store, UsageAttributionQuery, UsageAttributionSummary, UsageBucket, UsageDimension,
-    UsageModelBucket, UsageQuery, UsageSummary, UsageSummaryByConnection, API_KEY_PREFIX,
-    MAX_API_KEY_NAME, MAX_ATTRIBUTION_ROWS, MAX_COMBO_ROUTER_MODEL, MAX_CONNECTION_NAME,
-    MAX_QUOTA_PING_MODEL, SEMANTIC_BODY_FORMAT_CANONICAL,
+    cache_key, provider_model_list_key, window_reset, window_start, zero_config_routing,
+    AccountQuota, AccountQuotaState, AccountUsage, ApiKey, ApiKeyPatch, BudgetScope,
+    BudgetUtilisation, BudgetWindow, CacheEntry, CaptureRecord, CaptureSweep, Combo, ComboStrategy,
+    ComboTier, CompressionEvent, CompressionSummary, Connection, ConnectionScope,
+    ContextClientSummary, ContextClientUnused, ContextSnapshotRecord, ContextSnapshotRow,
+    ContextSnapshotSummary, ContextToolGroupPricing, ContextToolGroupRecord, ContextToolGroupRow,
+    ContextToolGroupSummary, DoctorDismissal, DoctorFinding, DoctorRun, DoctorStart,
+    ExhaustedAccounts, FreeModeConfig, FreeModel, Guardrails, KeyKind, KeyModel, KeyScope,
+    LegacyCustomEndpoint, ModelAlias, ModelCost, ModelRow, PromptTemplate, PromptTemplateVersion,
+    ProviderModelList, ProviderProfile, QuotaPing, QuotaPingMode, SemanticCacheCandidate,
+    SemanticCacheEntry, SemanticCacheHit, SemanticCacheScope, StatusFilter, Store,
+    UsageAttributionQuery, UsageAttributionSummary, UsageBucket, UsageDimension, UsageModelBucket,
+    UsageQuery, UsageSummary, UsageSummaryByConnection, API_KEY_PREFIX, MAX_API_KEY_NAME,
+    MAX_ATTRIBUTION_ROWS, MAX_COMBO_ROUTER_MODEL, MAX_CONNECTION_NAME, MAX_QUOTA_PING_MODEL,
+    SEMANTIC_BODY_FORMAT_CANONICAL,
 };
 pub use store::{default_read_pool_size, parse_read_pool_size, read_pool_size_problem};
 pub use teams::{normalize_name, Team, TeamMember, TeamPatch, TeamRole, TeamSpend, MAX_TEAM_NAME};

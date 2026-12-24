@@ -19,12 +19,18 @@ pub fn ollama_root(base: &str) -> String {
 }
 
 pub fn parse_ollama_tags(body: &Value) -> Vec<FetchedModel> {
+    parse_ollama_tags_checked(body).0
+}
+
+pub fn parse_ollama_tags_checked(body: &Value) -> (Vec<FetchedModel>, bool) {
     let Some(entries) = body.get("models").and_then(Value::as_array) else {
-        return Vec::new();
+        return (Vec::new(), false);
     };
     let mut out: Vec<FetchedModel> = Vec::with_capacity(entries.len());
+    let mut readable = true;
     for entry in entries {
         let Some(object) = entry.as_object() else {
+            readable = false;
             continue;
         };
         let text = |key: &str| {
@@ -36,6 +42,7 @@ pub fn parse_ollama_tags(body: &Value) -> Vec<FetchedModel> {
                 .map(str::to_string)
         };
         let Some(id) = text("name").or_else(|| text("model")) else {
+            readable = false;
             continue;
         };
         if out.iter().any(|seen| seen.id == id) {
@@ -72,7 +79,7 @@ pub fn parse_ollama_tags(body: &Value) -> Vec<FetchedModel> {
             chat_usable: true,
         });
     }
-    out
+    (out, readable)
 }
 
 pub fn parse_ollama_show(body: &Value) -> (Option<u32>, Option<u32>) {
@@ -98,7 +105,7 @@ pub fn parse_ollama_show(body: &Value) -> (Option<u32>, Option<u32>) {
     (context, output)
 }
 
-pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<FetchedModel>> {
+pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<(Vec<FetchedModel>, bool)> {
     let root = ollama_root(base);
     let timeout = std::time::Duration::from_secs(15);
     let tags = http
@@ -106,12 +113,12 @@ pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<Fetc
         .timeout(timeout)
         .send()
         .await;
-    let mut models = match tags {
+    let (mut models, mut complete) = match tags {
         Ok(response) if response.status().is_success() => match response.json::<Value>().await {
-            Ok(body) => parse_ollama_tags(&body),
-            Err(_) => Vec::new(),
+            Ok(body) => parse_ollama_tags_checked(&body),
+            Err(_) => (Vec::new(), false),
         },
-        _ => Vec::new(),
+        _ => (Vec::new(), false),
     };
     if models.is_empty() {
         let listed = http
@@ -122,11 +129,14 @@ pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<Fetc
         if let Ok(response) = listed {
             if response.status().is_success() {
                 if let Ok(body) = response.json::<Value>().await {
-                    models = provider_catalog::parse_models(&body);
+                    let (items, readable) = provider_catalog::parse_models_checked(&body);
+                    models = items;
+                    complete = readable && !provider_catalog::has_more_pages(&body);
                 }
             }
         }
     }
+    let truncated = models.len() > provider_catalog::MAX_FETCHED_IDS;
     models.truncate(provider_catalog::MAX_FETCHED_IDS);
     for model in &mut models {
         let probe = http
@@ -165,5 +175,23 @@ pub async fn fetch_ollama(http: &reqwest::Client, base: &str) -> Result<Vec<Fetc
             }
         }
     }
-    Ok(models)
+    Ok((models, complete && !truncated))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_ollama_tags_checked;
+    use serde_json::json;
+
+    #[test]
+    fn an_unreadable_tag_makes_the_list_incomplete_but_a_duplicate_does_not() {
+        let readable = json!({"models": [{"name": "a"}, {"name": "a"}, {"model": "b"}]});
+        let (models, complete) = parse_ollama_tags_checked(&readable);
+        assert!(complete, "duplicates are readable");
+        assert_eq!(models.len(), 2);
+        let broken = json!({"models": [{"name": "a"}, {"size": 1}]});
+        let (models, complete) = parse_ollama_tags_checked(&broken);
+        assert!(!complete, "an entry without a name is unreadable");
+        assert_eq!(models.len(), 1);
+    }
 }

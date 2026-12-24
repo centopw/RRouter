@@ -17,9 +17,10 @@ import {
 } from "../../components/ui";
 import { classifyTarget, type TargetClassification } from "../../components/target-picker";
 import { qk, useAliases, useCombos } from "../../lib/queries";
-import { api, type Combo, type ComboStrategy } from "../../lib/api";
+import { api, type Combo, type ComboListing, type ComboStrategy } from "../../lib/api";
 import { canonicalSlug } from "../../lib/model-name";
 import { ComboName } from "./combo-name";
+import { ListingWarning, listingsByRef } from "./listing";
 import { STRATEGIES, strategyEntry, strategyOf, tierEntry } from "./shared";
 
 const MAX_STEPS = 12;
@@ -53,11 +54,13 @@ function ChainStep({
   step,
   info,
   label,
+  listing = null,
 }: {
   modelRef: string;
   step: number | null;
   info: TargetClassification;
   label?: string;
+  listing?: ComboListing | null;
 }) {
   const Icon = info.kind === "provider" ? null : KIND_ICON[info.kind];
   const word = label ?? KIND_WORD[info.kind];
@@ -84,6 +87,7 @@ function ChainStep({
           {word}
         </span>
       ) : null}
+      <ListingWarning listing={listing} />
     </li>
   );
 }
@@ -250,6 +254,7 @@ export default function Combos() {
                 const tier = tierEntry(combo.tier);
                 const reference = combo.reference ?? combo.name;
                 const editHref = `/combos/edit/${encodeURIComponent(combo.name)}`;
+                const listings = listingsByRef(combo);
                 const shown = combo.models.slice(0, MAX_STEPS);
                 const rest = combo.models.length - shown.length;
                 const facts = [
@@ -318,6 +323,7 @@ export default function Combos() {
                               step={null}
                               info={classifyTarget(combo.router_model, comboSlugs, aliasSlugs)}
                               label="router"
+                              listing={listings.get(combo.router_model)}
                             />
                           ) : null}
                           {shown.map((modelRef, index) => (
@@ -326,6 +332,7 @@ export default function Combos() {
                               modelRef={modelRef}
                               step={index + 1}
                               info={classifyTarget(modelRef, comboSlugs, aliasSlugs)}
+                              listing={listings.get(modelRef)}
                             />
                           ))}
                           {rest > 0 ? (

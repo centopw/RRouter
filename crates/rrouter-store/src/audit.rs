@@ -245,6 +245,7 @@ mod tests {
         "preset_default_set",
         "alias_created",
         "combo_updated",
+        "combo_member_removed",
         "model_disabled",
         "settings_updated",
         "password_reset",

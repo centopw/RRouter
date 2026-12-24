@@ -1,9 +1,23 @@
 use crate::backend::{ConnGuard, DbValue};
 use crate::db_params;
 use crate::store::providers::legacy_named;
-use crate::store::{now, zero_config_routing, Store};
+use crate::store::{ensure_kv_table, now, zero_config_routing, Store};
 use rrouter_core::{Error, Result};
 use uuid::Uuid;
+
+pub const MODEL_LIST_KEY_PREFIX: &str = "models.list.";
+
+pub fn provider_model_list_key(provider: &str) -> String {
+    format!("{MODEL_LIST_KEY_PREFIX}{provider}")
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ProviderModelList {
+    pub complete: bool,
+    pub upstream: usize,
+    pub models: Vec<String>,
+    pub custom: Vec<String>,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ModelRow {
@@ -196,6 +210,56 @@ impl Store {
         .await
     }
 
+    pub async fn provider_model_list(&self, provider: &str) -> Result<Option<ProviderModelList>> {
+        let provider_owned = provider.to_string();
+        self.write(move |s| -> Result<Option<ProviderModelList>> {
+            ensure_kv_table(s)?;
+            let mut conn = s.read_conn()?;
+            let provider = provider_owned.as_str();
+            let key = provider_model_list_key(provider);
+            let raw: Option<String> = conn.query_optional(
+                "SELECT value FROM kv_settings WHERE key = ?1",
+                db_params![key.as_str()],
+                |r| r.get(0),
+            )?;
+            let Some(raw) = raw else {
+                return Ok(None);
+            };
+            let complete = serde_json::from_str::<serde_json::Value>(&raw)
+                .ok()
+                .and_then(|marker| marker.get("complete").and_then(serde_json::Value::as_bool))
+                .unwrap_or(false);
+            let rows: Vec<(String, String)> = conn.query_all(
+                "SELECT model, source FROM models WHERE provider = ?1 \
+                 AND source IN ('upstream', 'custom', 'synced') ORDER BY model ASC",
+                db_params![provider],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )?;
+            let mut models: Vec<String> = Vec::with_capacity(rows.len());
+            let mut custom: Vec<String> = Vec::new();
+            let mut seen = std::collections::HashSet::with_capacity(rows.len());
+            let mut upstream = 0usize;
+            for (model, source) in rows {
+                if source == "upstream" {
+                    upstream += 1;
+                }
+                if source == "custom" {
+                    custom.push(model.clone());
+                }
+                if seen.insert(model.clone()) {
+                    models.push(model);
+                }
+            }
+            Ok(Some(ProviderModelList {
+                complete,
+                upstream,
+                models,
+                custom,
+            }))
+        })
+        .await
+    }
+
     pub async fn prune_upstream_models(&self, provider: &str, keep: &[String]) -> Result<usize> {
         if keep.is_empty() {
             return Ok(0);
@@ -261,7 +325,7 @@ fn parse_caps(raw: String) -> serde_json::Value {
 
 #[cfg(test)]
 mod tests {
-    use crate::store::{ModelRow, Store};
+    use crate::store::{provider_model_list_key, ModelRow, ProviderModelList, Store};
     use std::future::Future;
 
     fn block<F: Future>(f: F) -> F::Output {
@@ -291,6 +355,84 @@ mod tests {
             .into_iter()
             .find(|r| r.model == "gpt-probe")
             .expect("the row")
+    }
+
+    fn seeded(source: &str, model: &str) -> ModelRow {
+        ModelRow {
+            provider: "openai".to_string(),
+            model: model.to_string(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: serde_json::json!({}),
+            cost: None,
+            source: source.to_string(),
+            updated_at: 0,
+        }
+    }
+
+    #[test]
+    fn provider_model_list_is_none_until_a_fetch_writes_the_marker() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.upsert_model(&seeded("upstream", "gpt-5"))).expect("row");
+        assert_eq!(
+            block(store.provider_model_list("openai")).expect("read"),
+            None
+        );
+    }
+
+    #[test]
+    fn provider_model_list_counts_upstream_rows_and_collects_sync_sources() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.set_kv_setting(
+            &provider_model_list_key("openai"),
+            r#"{"complete":true,"at":1700000000}"#,
+        ))
+        .expect("marker");
+        for row in [
+            seeded("upstream", "gpt-5"),
+            seeded("upstream", "gpt-5-mini"),
+            seeded("custom", "pinned"),
+            seeded("synced", "gpt-5-synced"),
+            seeded("probe", "probed"),
+        ] {
+            block(store.upsert_model(&row)).expect("row");
+        }
+        let list = block(store.provider_model_list("openai"))
+            .expect("read")
+            .expect("marker");
+        assert_eq!(
+            list,
+            ProviderModelList {
+                complete: true,
+                upstream: 2,
+                models: vec![
+                    "gpt-5".into(),
+                    "gpt-5-mini".into(),
+                    "gpt-5-synced".into(),
+                    "pinned".into()
+                ],
+                custom: vec!["pinned".into()],
+            }
+        );
+        assert_eq!(
+            block(store.provider_model_list("anthropic")).expect("read"),
+            None
+        );
+    }
+
+    #[test]
+    fn provider_model_list_treats_a_broken_marker_as_incomplete() {
+        let store = Store::open_in_memory().expect("store");
+        block(store.set_kv_setting(&provider_model_list_key("openai"), "not-json"))
+            .expect("marker");
+        block(store.upsert_model(&seeded("upstream", "gpt-5"))).expect("row");
+        let list = block(store.provider_model_list("openai"))
+            .expect("read")
+            .expect("marker");
+        assert!(!list.complete);
+        assert_eq!(list.upstream, 1);
+        assert_eq!(list.models, vec!["gpt-5".to_string()]);
     }
 
     #[test]

@@ -41,7 +41,10 @@ pub use context::{
     ContextToolGroupSummary,
 };
 pub use doctor::{DoctorDismissal, DoctorFinding, DoctorRun, DoctorStart};
-pub use models::{FreeModeConfig, FreeModel, ModelAlias, ModelCost, ModelRow};
+pub use models::{
+    provider_model_list_key, FreeModeConfig, FreeModel, ModelAlias, ModelCost, ModelRow,
+    ProviderModelList,
+};
 pub use providers::{LegacyCustomEndpoint, ProviderProfile};
 pub use templates::{PromptTemplate, PromptTemplateVersion};
 pub use usage::{
@@ -97,6 +100,18 @@ impl std::fmt::Debug for Store {
             .field("backend", &self.backend_kind())
             .finish_non_exhaustive()
     }
+}
+
+pub(crate) fn ensure_kv_table(store: &Store) -> Result<()> {
+    if store.is_postgres() {
+        return Ok(());
+    }
+    let mut conn = store.db_conn()?;
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS kv_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+        db_params![],
+    )?;
+    Ok(())
 }
 
 impl Store {
@@ -372,6 +387,7 @@ impl Store {
     pub async fn get_kv_setting(&self, key: &str) -> Result<Option<String>> {
         let key_owned = key.to_string();
         self.write(move |s| {
+            ensure_kv_table(s)?;
             let mut conn = s.read_conn()?;
             conn.query_optional(
                 "SELECT value FROM kv_settings WHERE key = ?1",
@@ -382,10 +398,25 @@ impl Store {
         .await
     }
 
+    pub async fn delete_kv_setting(&self, key: &str) -> Result<()> {
+        let key_owned = key.to_string();
+        self.write(move |s| {
+            ensure_kv_table(s)?;
+            let mut conn = s.db_conn()?;
+            conn.execute(
+                "DELETE FROM kv_settings WHERE key = ?1",
+                crate::db_params![key_owned],
+            )?;
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn set_kv_setting(&self, key: &str, value: &str) -> Result<()> {
         let key_owned = key.to_string();
         let value_owned = value.to_string();
         self.write(move |s| {
+            ensure_kv_table(s)?;
             let mut conn = s.db_conn()?;
             conn.execute(
                 "INSERT INTO kv_settings (key, value) VALUES (?1, ?2) \

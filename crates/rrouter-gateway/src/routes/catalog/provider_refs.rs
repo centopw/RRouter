@@ -4,31 +4,16 @@ use crate::state::AppState;
 
 const PRUNE_ACTOR: &str = "system:preset-prune";
 
-fn member_pair(
+pub(crate) fn member_pair(
     state: &AppState,
     groups: &[rrouter_store::LayoutGroup],
     member: &str,
 ) -> Option<(String, String)> {
-    let (head, rest) = member.split_once('/')?;
-    if rest.is_empty() {
-        return None;
-    }
-    if let Some(provider) = state.provider_by_ref(head) {
-        return Some((provider, rest.to_string()));
-    }
-    let (segment, id) = rest.split_once('/')?;
-    if id.is_empty() {
-        return None;
-    }
-    let grouped = groups.iter().any(|group| {
-        group.provider.is_none() && (group.slug.as_deref() == Some(head) || group.name == head)
-    });
-    if !grouped {
-        return None;
-    }
-    state
-        .provider_by_ref(segment)
-        .map(|provider| (provider, id.to_string()))
+    rrouter_router::planner::member_provider_model(
+        &|segment: &str| state.provider_by_ref(segment),
+        groups,
+        member,
+    )
 }
 
 fn serves_without_connection(provider: &str) -> bool {

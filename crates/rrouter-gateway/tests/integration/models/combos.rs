@@ -1,6 +1,6 @@
 use axum::http::StatusCode;
-use rrouter_gateway::models_registry::SOURCE_UPSTREAM;
-use rrouter_store::ModelRow;
+use rrouter_gateway::models_registry::{SOURCE_CUSTOM, SOURCE_UPSTREAM};
+use rrouter_store::{provider_model_list_key, ModelRow};
 use serde_json::{json, Value};
 
 use super::harness;
@@ -165,6 +165,89 @@ async fn combo_members_carry_per_target_price_and_capabilities() {
     assert_eq!(pricing["known"], 1);
     assert_eq!(pricing["total"], 1);
     assert_eq!(combo["aggregate"]["availability"], "ok");
+}
+#[tokio::test]
+async fn combo_members_report_whether_their_provider_still_lists_them() {
+    let h = harness();
+    h.connect("openai", "http://127.0.0.1:9").await;
+    h.connect("anthropic", "http://127.0.0.1:9").await;
+    h.state
+        .store
+        .upsert_model(&combo_row("openai", "known", 1_000, 100, None))
+        .await
+        .expect("upstream row");
+    h.state
+        .store
+        .upsert_model(&ModelRow {
+            provider: "openai".into(),
+            model: "pinned".into(),
+            display: None,
+            context: None,
+            max_output: None,
+            caps: json!({}),
+            cost: None,
+            source: SOURCE_CUSTOM.into(),
+            updated_at: 0,
+        })
+        .await
+        .expect("custom row");
+    h.state
+        .store
+        .set_kv_setting(
+            &provider_model_list_key("openai"),
+            &json!({"complete": true, "at": 1_700_000_000}).to_string(),
+        )
+        .await
+        .expect("marker");
+    let members = [
+        "oai/known",
+        "oai/ghost",
+        "oai/pinned",
+        "anthropic/elsewhere",
+        "bare-model",
+    ];
+    h.state
+        .store
+        .upsert_combo(
+            "audit-chain",
+            &members.iter().map(|m| m.to_string()).collect::<Vec<_>>(),
+        )
+        .await
+        .expect("combo");
+
+    let (status, body) = h.get("/api/combos").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let combo = find_combo(&body, "audit-chain");
+    let members = combo["members"].as_array().expect("members");
+    let listing = |index: usize| members[index]["listing"].clone();
+    assert_eq!(
+        listing(0),
+        json!({"state": "listed", "provider": "openai"}),
+        "an upstream row that the complete list carries is listed"
+    );
+    assert_eq!(
+        listing(1),
+        json!({"state": "missing", "provider": "openai"}),
+        "a trustworthy list without the model marks the member missing"
+    );
+    assert_eq!(
+        listing(2),
+        json!({"state": "custom_only", "provider": "openai"}),
+        "only a custom row carries the member"
+    );
+    assert_eq!(
+        listing(3),
+        json!({"state": "unknown", "provider": "anthropic"}),
+        "a provider with no list marker cannot be trusted"
+    );
+    assert_eq!(
+        listing(4),
+        json!({"state": "unknown", "provider": null}),
+        "a bare member names no provider"
+    );
+    assert_eq!(members[0]["ref"], "oai/known");
+    assert_eq!(members[0]["state"], "exact");
+    assert_eq!(combo["models"].as_array().expect("models").len(), 5);
 }
 #[tokio::test]
 async fn unresolved_member_keeps_legacy_fields_omitted_but_lists_the_member() {
