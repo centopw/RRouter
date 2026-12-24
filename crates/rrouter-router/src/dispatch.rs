@@ -14,6 +14,7 @@ pub(crate) const MAX_SKIP_WAIT: Duration = Duration::from_secs(2);
 const MAX_PROBE_WAIT: Duration = Duration::from_secs(10);
 const MAX_FAILOVER_WAIT: Duration = Duration::from_secs(5);
 pub const DEFAULT_MAX_ATTEMPTS: usize = 4;
+pub const MAX_CONFIGURABLE_ATTEMPTS: usize = 8;
 pub const DEFAULT_RETRY_ATTEMPTS: usize = 1;
 pub const MAX_RETRY_ATTEMPTS: usize = 5;
 pub const DEFAULT_RETRY_BASE: Duration = Duration::from_millis(200);
@@ -89,6 +90,7 @@ pub struct Dispatcher {
     retry: std::sync::RwLock<RetryPolicy>,
     failure: FailurePolicy,
     hedge: Option<Duration>,
+    attempt_notice: bool,
 }
 
 impl Dispatcher {
@@ -99,6 +101,7 @@ impl Dispatcher {
             retry: std::sync::RwLock::new(RetryPolicy::default()),
             failure: FailurePolicy::default(),
             hedge: None,
+            attempt_notice: true,
         }
     }
 
@@ -109,6 +112,7 @@ impl Dispatcher {
             retry: std::sync::RwLock::new(RetryPolicy::default()),
             failure: FailurePolicy::default(),
             hedge: None,
+            attempt_notice: true,
         }
     }
 
@@ -118,6 +122,15 @@ impl Dispatcher {
 
     pub fn with_max_attempts(mut self, max_attempts: usize) -> Self {
         self.max_attempts = max_attempts.max(1);
+        self
+    }
+
+    pub(crate) fn attempt_notice(&self) -> bool {
+        self.attempt_notice
+    }
+
+    pub fn without_attempt_notice(mut self) -> Self {
+        self.attempt_notice = false;
         self
     }
 
@@ -308,6 +321,13 @@ impl Dispatcher {
             }
         }
 
+        warn_truncated_plan(
+            plan,
+            self.attempt_notice,
+            sends,
+            self.max_attempts,
+            order.len(),
+        );
         Err(last.unwrap_or_else(|| no_route(plan, "no attempt could be sent")))
     }
 
@@ -722,6 +742,66 @@ pub(crate) fn blocked_plan(plan: &Plan, blocked: Option<Blocked>) -> Error {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct TruncatedPlan {
+    pub attempts: usize,
+    pub limit: usize,
+    pub untried: usize,
+}
+
+impl TruncatedPlan {
+    pub(crate) fn detect(sends: usize, limit: usize, remaining: usize) -> Option<Self> {
+        (sends >= limit && remaining > 0).then_some(Self {
+            attempts: sends,
+            limit,
+            untried: remaining,
+        })
+    }
+
+    pub(crate) fn advice(&self, combo: bool) -> &'static str {
+        let below_ceiling = self.limit < MAX_CONFIGURABLE_ATTEMPTS;
+        match (combo, below_ceiling) {
+            (true, true) => "raise RROUTER_MAX_ATTEMPTS (at most 8) and restart, put the working member earlier in the combo, or lower RROUTER_RETRY_ATTEMPTS",
+            (true, false) => {
+                "put the working member earlier in the combo, or lower RROUTER_RETRY_ATTEMPTS"
+            }
+            (false, true) => {
+                "raise RROUTER_MAX_ATTEMPTS (at most 8) and restart, or lower RROUTER_RETRY_ATTEMPTS"
+            }
+            (false, false) => "lower RROUTER_RETRY_ATTEMPTS",
+        }
+    }
+}
+
+pub(crate) fn warn_truncated_plan(
+    plan: &Plan,
+    notice: bool,
+    sends: usize,
+    limit: usize,
+    remaining: usize,
+) {
+    if !notice {
+        return;
+    }
+    let Some(truncated) = TruncatedPlan::detect(sends, limit, remaining) else {
+        return;
+    };
+    let combo = plan
+        .route
+        .iter()
+        .any(|step| matches!(step, crate::candidate::RouteStep::Combo { .. }));
+    tracing::warn!(
+        attempts = truncated.attempts,
+        limit = truncated.limit,
+        untried = truncated.untried,
+        "attempt limit reached after {} sends (limit {}): {} untried candidate(s) were never sent, each one a provider/account/model; {}",
+        truncated.attempts,
+        truncated.limit,
+        truncated.untried,
+        truncated.advice(combo)
+    );
+}
+
 pub(crate) fn expired(deadline: Option<Instant>) -> bool {
     deadline.is_some_and(|at| tokio::time::Instant::now().into_std() >= at)
 }
@@ -757,6 +837,30 @@ fn within_budget(deadline: Option<Instant>, wait: Duration) -> bool {
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    #[test]
+    fn a_plan_cut_by_the_attempt_limit_reports_the_untried_candidates() {
+        let truncated = TruncatedPlan::detect(4, 4, 3).expect("a cut plan must warn");
+        assert_eq!(truncated.attempts, 4);
+        assert_eq!(truncated.limit, 4);
+        assert_eq!(truncated.untried, 3);
+        assert!(truncated
+            .advice(true)
+            .contains("raise RROUTER_MAX_ATTEMPTS"));
+        let at_ceiling = TruncatedPlan::detect(8, 8, 2).expect("a cut plan must warn");
+        assert!(!at_ceiling.advice(true).contains("raise"));
+        assert!(!at_ceiling.advice(false).contains("combo"));
+        assert_eq!(
+            TruncatedPlan::detect(4, 4, 0),
+            None,
+            "all candidates were tried"
+        );
+        assert_eq!(
+            TruncatedPlan::detect(2, 4, 2),
+            None,
+            "stopped before the limit"
+        );
+    }
 
     #[tokio::test(start_paused = true)]
     async fn closed_breaker_claim_arms_no_release() {

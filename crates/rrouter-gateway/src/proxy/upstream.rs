@@ -319,6 +319,7 @@ async fn embed_text(
     let dispatcher =
         rrouter_router::Dispatcher::with_shared_breaker(state.dispatcher.breaker_arc())
             .with_max_attempts(1)
+            .without_attempt_notice()
             .with_hedge(None)
             .with_retry_policy(rrouter_router::dispatch::RetryPolicy {
                 attempts: 0,

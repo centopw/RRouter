@@ -53,7 +53,7 @@ Every key is optional and matches the environment variable in lowercase:
 | `allow_remote_admin` | `RROUTER_ALLOW_REMOTE_ADMIN` | permits a non-loopback bind; refused at startup without `admin_token` |
 | `admin_token` | `RROUTER_ADMIN_TOKEN` | **reference only** |
 | `max_concurrency` | `RROUTER_MAX_CONCURRENCY` | |
-| `max_attempts` | `RROUTER_MAX_ATTEMPTS` | clamped to 1–8 |
+| `max_attempts` | `RROUTER_MAX_ATTEMPTS` | default 4, clamped to 1–8, counts every send including retries of the same model, so a combo with more members may end before its last one is tried |
 | `retry_attempts` | `RROUTER_RETRY_ATTEMPTS` | clamped to 0–5 |
 | `retry_base_ms` | `RROUTER_RETRY_BASE_MS` | clamped to 0–5000 |
 | `retry_max_ms` | `RROUTER_RETRY_MAX_MS` | clamped to 0–60000 |

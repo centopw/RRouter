@@ -145,6 +145,13 @@ impl Dispatcher {
                 }
             }
         }
+        crate::dispatch::warn_truncated_plan(
+            plan,
+            self.attempt_notice(),
+            sends,
+            self.max_attempts(),
+            order.len(),
+        );
         Err(last.unwrap_or_else(|| no_route(plan, "attempt cap reached")))
     }
 }
@@ -349,4 +356,94 @@ pub async fn collect_stream(mut stream: ByteStream) -> Result<Vec<u8>> {
         out.extend_from_slice(&chunk?);
     }
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    use rrouter_core::{Dialect, Error};
+
+    use crate::breaker::Breaker;
+    use crate::candidate::{Candidate, Plan};
+    use crate::dispatch::RetryPolicy;
+    use crate::Dispatcher;
+
+    fn plan_of(providers: &[&str]) -> Plan {
+        Plan {
+            model: "m".into(),
+            candidates: providers
+                .iter()
+                .enumerate()
+                .map(|(index, provider)| Candidate {
+                    provider: (*provider).to_string(),
+                    model: "m".into(),
+                    connection: uuid::Uuid::new_v4(),
+                    priority: i32::try_from(index).unwrap_or(i32::MAX),
+                    dialect: Dialect::OpenAiChat,
+                })
+                .collect(),
+            stream: true,
+            route: Vec::new(),
+        }
+    }
+
+    fn upstream() -> Error {
+        Error::Upstream {
+            provider: "p".into(),
+            status: 500,
+            body: String::new(),
+            payload: None,
+        }
+    }
+
+    fn dispatcher(max_attempts: usize) -> Dispatcher {
+        Dispatcher::new(Breaker::new())
+            .with_max_attempts(max_attempts)
+            .with_hedge(None)
+            .with_retry_policy(RetryPolicy {
+                attempts: 0,
+                ..RetryPolicy::default()
+            })
+    }
+
+    #[tokio::test]
+    async fn a_stream_plan_stops_at_the_attempt_limit_with_candidates_left() {
+        let plan = plan_of(&["a", "b", "c"]);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let result = dispatcher(2)
+            .run_streaming(&plan, |_| {
+                let opened = Arc::clone(&opened);
+                async move {
+                    opened.fetch_add(1, Ordering::SeqCst);
+                    Err::<_, Error>(upstream())
+                }
+            })
+            .await;
+        assert!(result.is_err(), "a cut stream plan fails");
+        assert_eq!(
+            opened.load(Ordering::SeqCst),
+            2,
+            "the limit sends two of the three candidates"
+        );
+        assert!(plan.candidates.len() > 2, "a candidate is left untried");
+    }
+
+    #[tokio::test]
+    async fn a_stream_plan_with_room_tries_every_candidate() {
+        let plan = plan_of(&["a", "b", "c"]);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let result = dispatcher(3)
+            .run_streaming(&plan, |_| {
+                let opened = Arc::clone(&opened);
+                async move {
+                    opened.fetch_add(1, Ordering::SeqCst);
+                    Err::<_, Error>(upstream())
+                }
+            })
+            .await;
+        assert!(result.is_err(), "a failing stream plan fails");
+        assert_eq!(opened.load(Ordering::SeqCst), 3, "every candidate is tried");
+    }
 }

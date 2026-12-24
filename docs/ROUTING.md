@@ -33,7 +33,10 @@ fallback and a per-account breaker.
   - the group's access grants (`GroupAccess`) are enforced at admission.
 - **Aliases** — a stable name (`prod-default`) mapped to one target.
 - **Combos** — `combo:<name>` or a bare combo name; strategies are `fallback`,
-  `round_robin` and `smart`. Combining providers is a combo, not a model row.
+  `round_robin` and `smart`. Combining providers is a combo, not a model row. One request
+  sends at most [`RROUTER_MAX_ATTEMPTS`](CONFIG.md) attempts across the whole combo, retries
+  of the same member included, so a combo with more members may end before its last one is
+  tried.
   `round_robin` starts each conversation on a member chosen from its session affinity: one
   conversation keeps its member while the combo's members and order stay the same, and
   different conversations can start on the same member.
