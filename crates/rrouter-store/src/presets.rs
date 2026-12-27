@@ -162,6 +162,18 @@ fn encode_layout(layout: &LayoutDocument) -> Result<String> {
         .map_err(|e| Error::Store(format!("serialize model preset layout: {e}")))
 }
 
+fn next_revision(tx: &mut DbTx<'_>, preset: &ModelPreset) -> Result<i64> {
+    let newest = tx
+        .query_optional(
+            "SELECT MAX(revision) FROM model_preset_versions WHERE preset_id = ?1",
+            db_params![preset.id.to_string()],
+            |r| r.get::<Option<i64>>(0),
+        )?
+        .flatten()
+        .unwrap_or(0);
+    Ok(preset.revision.max(newest) + 1)
+}
+
 fn prune_versions(tx: &mut DbTx<'_>, preset_id: &Uuid, revision: i64) -> Result<()> {
     tx.execute(
         "DELETE FROM model_preset_versions WHERE preset_id = ?1 AND revision <= ?2",
@@ -505,7 +517,7 @@ impl Store {
             let mut layout = layout.clone();
             normalize_group_slugs(&mut layout, Some(&current.layout))?;
             let layout_json = encode_layout(&layout)?;
-            let revision = current.revision + 1;
+            let revision = next_revision(&mut tx, &current)?;
             tx.execute(
                 "UPDATE model_presets SET layout_json = ?2, revision = ?3, updated_at = ?4 \
                  WHERE id = ?1",
@@ -558,7 +570,7 @@ impl Store {
                     continue;
                 }
                 let layout_json = encode_layout(&preset.layout)?;
-                let revision = preset.revision + 1;
+                let revision = next_revision(&mut tx, &preset)?;
                 tx.execute(
                     "UPDATE model_presets SET layout_json = ?2, revision = ?3, updated_at = ?4 \
                      WHERE id = ?1",
@@ -922,6 +934,37 @@ mod tests {
             untouched.revision, 1,
             "an untouched preset keeps its revision"
         );
+    }
+
+    #[test]
+    fn a_layout_write_steps_past_history_newer_than_the_preset() {
+        let store = Store::open_in_memory().expect("store");
+        let layout = document(Vec::new(), vec![item("acme", "a1", None)]);
+        let preset =
+            block(store.create_model_preset("board", None, &layout, "test")).expect("create");
+        let ahead = |revision: i64| {
+            let mut conn = store.db_conn().expect("conn");
+            let mut tx = conn.transaction().expect("tx");
+            let json = encode_layout(&layout).expect("encode");
+            insert_version(&mut tx, &preset.id, revision, &json, "test", now()).expect("history");
+            tx.commit().expect("commit");
+        };
+
+        ahead(5);
+        let saved =
+            block(store.update_model_preset_layout(preset.id, 1, &layout, "test")).expect("save");
+        let PresetUpdateOutcome::Updated(saved) = saved else {
+            panic!("the save must be accepted: {saved:?}");
+        };
+        assert_eq!(saved.revision, 6);
+
+        ahead(9);
+        let entries = HashSet::from([("acme".to_string(), "a1".to_string())]);
+        block(store.prune_preset_entries(&entries, &HashSet::new(), "system")).expect("prune");
+        let pruned = block(store.get_model_preset(preset.id))
+            .expect("read")
+            .expect("exists");
+        assert_eq!(pruned.revision, 10);
     }
 
     #[test]

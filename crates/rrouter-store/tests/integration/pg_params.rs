@@ -638,6 +638,74 @@ fn captures_survive_the_sqlite_to_postgres_export() {
 }
 
 #[test]
+fn the_move_to_postgres_keeps_the_default_preset_layout() {
+    let Some(db) = pg_test() else {
+        return;
+    };
+    let rt = tokio::runtime::Runtime::new().expect("runtime");
+    let dir = std::env::temp_dir().join(format!("rrouter-preset-move-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    let sqlite_path = dir.join("rrouter.db");
+    let source = {
+        let sqlite =
+            Store::open(&sqlite_path, Some(TEST_MASTER_KEY.to_string())).expect("sqlite open");
+        rt.block_on(async {
+            let preset = sqlite
+                .default_model_preset()
+                .await
+                .expect("read")
+                .expect("default");
+            let layout = serde_json::from_value(serde_json::json!({
+                "schema_version": 1,
+                "auto_include_new": false,
+                "items": [{ "provider": "openai", "id": "gpt-5", "position": 0 }],
+            }))
+            .expect("layout");
+            for revision in 1..=2 {
+                sqlite
+                    .update_model_preset_layout(preset.id, revision, &layout, "editor")
+                    .await
+                    .expect("save");
+            }
+            sqlite
+                .get_model_preset(preset.id)
+                .await
+                .expect("read")
+                .expect("exists")
+        })
+    };
+    assert_eq!(source.revision, 3);
+
+    let move_over = || {
+        rrouter_store::migrate_sqlite_to_postgres(&sqlite_path, &db.url, Some(TEST_MASTER_KEY))
+            .expect("move to postgres")
+    };
+    move_over();
+    let pg = Store::open_postgres(&db.url, Some(TEST_MASTER_KEY.to_string()), 4).expect("pg open");
+    let read = || {
+        rt.block_on(pg.get_model_preset(source.id))
+            .expect("read")
+            .expect("exists")
+    };
+    let moved = read();
+    assert_eq!(moved.revision, source.revision);
+    assert_eq!(moved.layout, source.layout);
+
+    rt.block_on(pg.update_model_preset_layout(source.id, 3, &source.layout, "editor"))
+        .expect("save on postgres");
+    move_over();
+    assert_eq!(
+        read().revision,
+        4,
+        "a repeated move keeps edits made on Postgres"
+    );
+
+    drop(pg);
+    std::fs::remove_dir_all(&dir).ok();
+    db.drop_database();
+}
+
+#[test]
 fn a_wrong_master_key_is_refused_before_postgres_is_touched() {
     let Some(db) = pg_test() else {
         return;

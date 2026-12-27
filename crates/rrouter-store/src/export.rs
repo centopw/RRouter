@@ -992,6 +992,15 @@ fn migrate_sqlite_to_postgres_inner(
     report
 }
 
+const DROP_UNTOUCHED_STARTER_PRESET: &str = "
+DELETE FROM model_preset_versions WHERE preset_id IN (
+  SELECT id FROM model_presets
+  WHERE id = '00000000-0000-0000-0000-000000000001' AND revision = 1 AND updated_at = created_at
+);
+DELETE FROM model_presets
+WHERE id = '00000000-0000-0000-0000-000000000001' AND revision = 1 AND updated_at = created_at;
+";
+
 fn copy_into_postgres(
     sqlite_path: &Path,
     snapshot: &rusqlite::Transaction<'_>,
@@ -1041,6 +1050,10 @@ fn copy_into_postgres(
             .map_err(|e| read_failure(sqlite_path, table, e))?;
 
         let mut tx = pg.transaction().map_err(|e| write_failure(table, e))?;
+        if table == "model_presets" {
+            tx.batch_execute(DROP_UNTOUCHED_STARTER_PRESET)
+                .map_err(|e| write_failure(table, e))?;
+        }
         let mut inserted = 0usize;
         while let Some(row) = rows
             .next()
