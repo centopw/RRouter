@@ -163,3 +163,27 @@ test("admin gate shows a rejection notice, clears the stale token, and links bac
   await expect(page).toHaveURL(/\/app\/sign-in(\?next=%2Fproviders)?$/);
   await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 });
+
+test("a rejected automatic layout save stops with its error on screen", async ({ operator }) => {
+  const alias = await operator.request.post("/api/aliases", {
+    data: { alias: "layout-loop", target: "openai/gpt-5" }, headers: { "x-rrouter-csrf": "1" },
+  });
+  expect(alias.ok()).toBe(true);
+  let saves = 0;
+  await operator.route("**/api/model-presets/*/layout", (route) => {
+    saves += 1;
+    return route.fulfill({ status: 400, json: { error: { message: "Storage refused the layout" } } });
+  });
+  await operator.clock.install();
+  await operator.goto("/app/models");
+  const alert = operator.getByRole("alert").filter({ hasText: "Could not save this layout" });
+  await expect.poll(async () => {
+    await operator.clock.runFor(300);
+    return saves;
+  }).toBeGreaterThan(0);
+  await expect(alert).toContainText("Storage refused the layout");
+  const settled = saves;
+  for (let step = 0; step < 5; step += 1) await operator.clock.runFor(300);
+  await expect(alert).toContainText("Storage refused the layout");
+  expect(saves).toBe(settled);
+});

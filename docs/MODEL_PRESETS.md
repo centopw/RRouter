@@ -24,7 +24,7 @@ and `scripts/model_presets_smoke.py` is the API half of acceptance.
 | **active** | per account | The preset a signed-in person is looking at; `active_id` in the list is resolved for the caller |
 | **default** | one row, `is_default: true` | What a caller with no preference resolves to (admin token, gateway key, loopback). Exactly one; cannot be deleted |
 | **auto_include_new** | layout document | Registry models the document does not name are merged in rather than left unlisted |
-| **revision** | preset | Bumped only by a layout write; every save must send the revision it read |
+| **revision** | preset | Bumped only by a layout write, always past the newest stored snapshot; every save must send the revision it read |
 
 A preset item whose `provider`/`id` is no longer in the registry stays in the document so a
 reconnect restores it, but it is omitted from the visible board and counts while unavailable.
@@ -186,6 +186,8 @@ Details that matter:
    (drop the draft) or *Save as copy…* (create a preset from the draft).
 6. **Failure** — any other error rolls the draft back to the last accepted layout and says so
    inline; the table never keeps an order the gateway rejected.
+   Models are not added automatically while that error is on screen, so a rejected save is not
+   retried in a loop.
 7. **Lifecycle** — create, rename, duplicate, make default, activate, delete from *Manage
    presets*. Delete is disabled for the default preset.
 

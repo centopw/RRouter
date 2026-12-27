@@ -497,11 +497,18 @@ export default function Models() {
     [allRows, entryByRef],
   );
   useEffect(() => {
-    if (!draftReady || !isAdmin || !hasPreset || !layoutDraft.autoInclude || newRefKey === "") {
+    if (
+      !draftReady ||
+      !isAdmin ||
+      !hasPreset ||
+      !layoutDraft.autoInclude ||
+      layoutDraft.error !== null ||
+      newRefKey === ""
+    ) {
       return;
     }
     draftRef.current.adopt(newRefKey.split("|"));
-  }, [draftReady, isAdmin, hasPreset, layoutDraft.autoInclude, newRefKey]);
+  }, [draftReady, isAdmin, hasPreset, layoutDraft.autoInclude, layoutDraft.error, newRefKey]);
 
   useEffect(() => {
     if (!undo) return;

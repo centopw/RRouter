@@ -3181,6 +3181,7 @@
         "scripts/rollback_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/combo-listing.test.ts",
         "ui/tests/model-ref.test.ts",
         "ui/tests/navigation.test.ts"
@@ -3374,6 +3375,7 @@
         "scripts/model_presets_smoke.py",
         "scripts/rollback_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts"
       ]
@@ -3566,6 +3568,7 @@
         "scripts/model_presets_smoke.py",
         "scripts/rollback_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/http.test.ts"
       ]
@@ -4338,6 +4341,7 @@
         "ui/tests/browser/operations.spec.ts",
         "ui/tests/browser/readme-shots.spec.ts",
         "ui/tests/browser/readme-video.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/doctor-model.test.ts",
         "ui/tests/free-mode-document.test.ts",
         "ui/tests/global-search.test.ts",
@@ -5746,6 +5750,7 @@
         "scripts/rollback_smoke.py",
         "ui/src/pages/models/models.test.ts",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts"
       ]
@@ -6138,6 +6143,7 @@
         "scripts/e2e_smoke.py",
         "scripts/model_presets_smoke.py",
         "ui/tests/browser/dashboard.spec.ts",
+        "ui/tests/browser/recovery.spec.ts",
         "ui/tests/http.test.ts",
         "ui/tests/navigation.test.ts",
         "ui/tests/provider-currency.test.ts"
