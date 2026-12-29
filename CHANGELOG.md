@@ -2,6 +2,18 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.56.0 — 2026-12-29
+
+No backup is needed for this upgrade: the database version is unchanged.
+
+### Features
+
+- feat(ui): shorten page banners and give phone controls full-size tap areas ([`1aedbe7`](https://github.com/centopw/RRouter/commit/1aedbe7de7d0040ce4c7c5f4edaf994bf66aa9a2))
+  - Page banners are about a third shorter on desktop, so the content of every page starts higher. Phones no longer show the banner picture.
+  - Buttons, inputs, switches and tabs are at least 44px tall on phones.
+  - The limit bars on Usage draw at most 4 providers and the 12 lowest accounts of each, and say when some are left out.
+  - Some notes and buttons moved: for example, Clear on System logs and Save on Search are now in the top corner of their tile.
+
 ## 0.55.2 — 2026-12-29
 
 No backup is needed for this upgrade: the database version is unchanged.
