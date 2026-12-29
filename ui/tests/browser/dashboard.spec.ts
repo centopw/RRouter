@@ -506,3 +506,56 @@ test("the request inspector keeps the phone header visible", async ({ operator }
     await done();
   }
 });
+
+for (const [layout, size] of [
+  ["sidebar", { width: 1440, height: 900 }],
+  ["phone tabs", { width: 390, height: 844 }],
+] as const) {
+  test(`the ${layout} label stays readable while the highlight glides to it`, async ({ operator }) => {
+    await operator.setViewportSize(size);
+    await operator.goto("/app/models");
+    const nav = operator.getByRole("navigation", { name: "Dashboard" }).filter({ visible: true });
+    const target = nav.getByRole("link", { name: "Providers" });
+    await expect(target).toBeVisible();
+    await operator.emulateMedia({ reducedMotion: "no-preference" });
+    const box = (await target.boundingBox())!;
+
+    await operator.evaluate(() => {
+      const begin = document.startViewTransition.bind(document);
+      document.startViewTransition = ((update: () => void) => {
+        const transition = begin(update);
+        void transition.ready.then(() => {
+          for (const animation of document.getAnimations()) {
+            const effect = animation.effect as KeyframeEffect | null;
+            if (!effect?.pseudoElement?.startsWith("::view-transition")) continue;
+            animation.pause();
+            animation.currentTime = Number(effect.getComputedTiming().endTime) - 1;
+          }
+          document.documentElement.dataset.glide = "held";
+        });
+        void transition.finished.then(() => { delete document.documentElement.dataset.glide; });
+        return transition;
+      }) as typeof document.startViewTransition;
+    });
+    await target.click();
+    await expect(operator.locator("html")).toHaveAttribute("data-glide", "held");
+
+    const painted = async () => operator.evaluate(async (bytes) => {
+      const image = await createImageBitmap(new Blob([new Uint8Array(bytes)], { type: "image/png" }));
+      const context = new OffscreenCanvas(image.width, image.height).getContext("2d")!;
+      context.drawImage(image, 0, 0);
+      const { data } = context.getImageData(0, 0, image.width, image.height);
+      let cyan = 0;
+      let ink = 0;
+      for (let at = 0; at < data.length; at += 4) {
+        const [r, g, b] = [data[at]!, data[at + 1]!, data[at + 2]!];
+        if (Math.abs(r - 111) < 12 && Math.abs(g - 198) < 12 && Math.abs(b - 217) < 12) cyan += 1;
+        if (r < 70 && g < 80 && b < 80) ink += 1;
+      }
+      return { cyan, ink };
+    }, [...await operator.screenshot({ clip: box })]);
+    expect((await painted()).cyan).toBeGreaterThan(1000);
+    await expect.poll(async () => (await painted()).ink).toBeGreaterThan(50);
+    await expect(operator.locator("html")).toHaveAttribute("data-glide", "held");
+  });
+}

@@ -948,7 +948,9 @@
   display: none;
 }
 
-/* The current page: a cyan block that glides to the next one through a view transition. */
+/* The current page: a cyan block that glides to the next one through a view transition.
+   The whole row is named, not just the block: a named layer is painted above the rest of
+   the page, so a block on its own would cover its label until the glide ends. */
 .nav-active::before {
   content: "";
   position: absolute;
@@ -957,14 +959,23 @@
   background: var(--tile-cyan);
 }
 
-.sidebar .nav-active::before,
-.mobile-tabs .nav-active::before {
+.sidebar .nav-active,
+.mobile-tabs .nav-active {
   view-transition-name: nav-active;
 }
 
 ::view-transition-group(nav-active) {
   animation-duration: 420ms;
   animation-timing-function: var(--ease-glide);
+}
+
+/* Only the new label rides on the block; a cross-fade would print both names at once. */
+::view-transition-old(nav-active) {
+  display: none;
+}
+
+::view-transition-new(nav-active) {
+  animation: none;
 }
 
 .main-scroll {
