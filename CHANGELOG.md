@@ -2,6 +2,15 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.55.2 — 2026-12-29
+
+No backup is needed for this upgrade: the database version is unchanged.
+
+### Bug Fixes
+
+- fix(ui): keep the menu label visible while the highlight moves ([`4959b28`](https://github.com/centopw/RRouter/commit/4959b2836dee445eb5757160092914c4ef8a5129))
+  - Clicking an item in the sidebar or the phone tab bar no longer hides its icon and name while the highlight moves to it.
+
 ## 0.55.1 — 2026-12-29
 
 No backup is needed for this upgrade: the database version is unchanged.

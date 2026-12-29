@@ -68,11 +68,11 @@ curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh | s
 Pin a release or choose a directory:
 
 ```sh
-RROUTER_VERSION=v0.55.1 RROUTER_INSTALL_DIR="$HOME/bin" \
+RROUTER_VERSION=v0.55.2 RROUTER_INSTALL_DIR="$HOME/bin" \
   sh -c "$(curl -fsSL https://raw.githubusercontent.com/centopw/RRouter/main/install.sh)"
 ```
 
-`v0.55.1` is the newest published release.
+`v0.55.2` is the newest published release.
 
 The Linux builds need glibc; on Alpine (musl), take Docker or build from source.
 
