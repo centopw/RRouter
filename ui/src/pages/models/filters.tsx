@@ -24,7 +24,7 @@ export const KIND_LABELS: Record<KindKey, string> = {
 };
 
 const PILL_TRIGGER_BASE =
-  "inline-flex h-9 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-small transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  "inline-flex h-9 max-sm:h-11 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-xl px-3.5 text-small transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 const PILL_TRIGGER_REST =
   "bg-surface-2 text-muted hover:text-fg";
@@ -384,7 +384,7 @@ function PillMenu({
                   setOpen(false);
                 }}
                 className={cx(
-                  "flex h-8 w-full shrink-0 items-center justify-between gap-2 rounded-[var(--radius-input)] px-2.5 text-left text-small transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]",
+                  "flex h-8 max-sm:h-11 w-full shrink-0 items-center justify-between gap-2 rounded-[var(--radius-input)] px-2.5 text-left text-small transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]",
                   selected ? "bg-[var(--color-selected)] font-medium text-fg" : "text-fg",
                 )}
               >

@@ -146,24 +146,24 @@ export default function GeneralSettings() {
           title={previewName}
           detail="Your name, logo and colour, as people see them in the dashboard."
           art={
-            <div className="flex h-full justify-end pr-5 pt-5">
-              <div className="h-60 w-[270px] rounded-t-2xl bg-surface p-3 text-fg">
-                <div className="flex h-9 items-center gap-2 px-2">
+            <div className="flex h-full items-center justify-end pl-4 pr-4">
+              <div className="w-full max-w-[240px] rounded-2xl bg-surface p-1 text-fg">
+                <div className="flex h-6 items-center gap-2 px-3">
                   {previewLogo ? (
-                    <img src={previewLogo} alt="" className="h-6 max-w-[110px] object-contain" />
+                    <img src={previewLogo} alt="" className="h-4 max-w-[110px] object-contain" />
                   ) : (
-                    <BrandMark decorative className="h-6 w-6 shrink-0" />
+                    <BrandMark decorative className="size-4 shrink-0" />
                   )}
-                  <span className="min-w-0 truncate text-body font-semibold">{previewName}</span>
+                  <span className="min-w-0 truncate text-small font-semibold">{previewName}</span>
                 </div>
                 <span
-                  className="mt-2 flex h-10 items-center rounded-xl px-3 text-body font-semibold"
+                  className="mt-1 flex h-7 items-center rounded-xl px-3 text-small font-semibold"
                   style={parsedRgb ? { backgroundColor: pickerHex, color: previewInkHex } : { backgroundColor: "var(--color-accent)", color: "var(--color-accent-ink)" }}
                 >
                   Add provider
                 </span>
-                <span className="mt-2 flex h-9 items-center rounded-xl bg-surface-2 px-3 text-small text-muted">Models</span>
-                <p className="mt-3 truncate px-3 text-small text-muted">{previewFooter || "No footer note"}</p>
+                <span className="mt-1 flex h-6 items-center rounded-xl bg-surface-2 px-3 text-caption text-muted max-[1180px]:hidden">Models</span>
+                <p className="mt-1 truncate px-3 text-caption leading-snug text-muted max-[1180px]:hidden">{previewFooter || "No footer note"}</p>
               </div>
             </div>
           }

@@ -102,7 +102,7 @@ export function KeyCell({
           type="button"
           title={rowSummary(row, team)}
           aria-label={`Open settings for ${label}`}
-          className="min-w-0 truncate rounded-sm text-left text-body font-semibold text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          className="min-w-0 truncate rounded-sm text-left text-body font-semibold text-fg max-sm:py-[11px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
         >
           {row.name ?? "Unnamed"}
         </button>

@@ -42,7 +42,7 @@ function StatusLine({ row, rowError }: { row: FreeModel; rowError: string | null
       </p>
       {detail ? <p className="mt-0.5 line-clamp-2 text-muted [overflow-wrap:anywhere]" title={detail}>{detail}</p> : null}
       {status.showAddKeyLink ? (
-        <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} className="font-semibold text-accent-text">
+        <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} className="inline-flex max-sm:min-h-11 items-center font-semibold text-accent-text">
           Add a key for {row.provider_display}
         </Link>
       ) : null}
@@ -174,7 +174,7 @@ export function ModelsSection({
                     <CopyIconButton value={row.ref} label={`Copy ${row.ref}`} className="shrink-0" />
                   </p>
                   <p className="truncate text-small text-muted">
-                    <Link to={providerTarget(row)} className="hover:underline">{row.provider_display}</Link>, {authModeLabel(row)}
+                    <Link to={providerTarget(row)} className="inline-flex max-sm:-my-2 max-sm:min-h-11 items-center hover:underline">{row.provider_display}</Link>, {authModeLabel(row)}
                   </p>
                 </div>
                 <div className="min-w-0 flex-1 md:w-[38%] md:flex-none">
@@ -205,7 +205,7 @@ export function ModelsSection({
 
       {buckets.unusable.length > 0 ? (
         <details className="group mt-5">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-2 rounded-md text-small font-medium text-muted hover:text-fg">
+          <summary className="flex w-fit max-sm:min-h-11 cursor-pointer list-none items-center gap-2 rounded-md text-small font-medium text-muted hover:text-fg">
             <CaretDown size={14} aria-hidden className="transition-transform group-open:rotate-180" />
             {buckets.unusable.length === 1 ? "1 model does not work here" : `${buckets.unusable.length} models do not work here`}
           </summary>

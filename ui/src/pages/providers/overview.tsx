@@ -22,20 +22,20 @@ function ProviderFan({ entries }: { entries: ProviderEntry[] }) {
       {spots.map(({ entry, x, y, solid }) => (
         <path
           key={entry.key}
-          d={`M385,118C470,118 470,${y} ${x - 16},${y}`}
+          d={`M385,118C470,118 470,${y} ${x - 19},${y}`}
           fill="none"
           className="stroke-tile-ink"
-          strokeWidth={Math.max(1.6, Math.min(9, Math.sqrt(entry.requests) / 13))}
+          strokeWidth={Math.max(2.2, Math.min(12, Math.sqrt(entry.requests) / 10))}
           strokeDasharray={solid ? undefined : "2 7"}
           strokeLinecap="round"
           opacity={entry.state === "off" ? 0.45 : 0.85}
         />
       ))}
       {spots.map(({ entry, x, y, solid }) => (
-        <foreignObject key={entry.key} x={x - 15} y={y - 15} width={30} height={30} data-tip={`${entry.label}\n${entry.requests.toLocaleString()} requests in 7 days`}>
+        <foreignObject key={entry.key} x={x - 18} y={y - 18} width={36} height={36} data-tip={`${entry.label}\n${entry.requests.toLocaleString()} requests in 7 days`}>
           <span
             className={cx(
-              "grid size-[30px] place-items-center rounded-lg",
+              "grid size-9 place-items-center rounded-lg",
               !solid
                 ? "border-2 border-tile-ink bg-tile-plate text-tile-ink"
                 : PROVIDER_BRANDS[entry.provider]
@@ -43,12 +43,12 @@ function ProviderFan({ entries }: { entries: ProviderEntry[] }) {
                   : "bg-tile-plate text-tile-ink",
             )}
           >
-            <ProviderIcon provider={entry.group.legacyCustom ? "" : entry.provider} size={16} mono />
+            <ProviderIcon provider={entry.group.legacyCustom ? "" : entry.provider} size={20} mono />
           </span>
         </foreignObject>
       ))}
-      <circle cx={385} cy={118} r={33} className="fill-tile-ink" />
-      <svg x={367} y={100} width={36} height={36} className="text-white">
+      <circle cx={385} cy={118} r={40} className="fill-tile-ink" />
+      <svg x={363} y={96} width={44} height={44} className="text-white">
         <BrandMark decorative />
       </svg>
     </svg>

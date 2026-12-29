@@ -380,7 +380,7 @@ export function OAuthDialog({
                         <CaretDownIcon
                           size={13}
                           aria-hidden
-                          className="shrink-0 text-bgw-muted transition-transform duration-150 group-open:rotate-180"
+                          className="shrink-0 text-bgw-muted transition-transform duration-[var(--duration-caret)] group-open:rotate-180"
                         />
                       </summary>
                       <div className="flex flex-col gap-2.5 border-t border-bgw-border px-3 py-3">
@@ -491,7 +491,7 @@ export function OAuthDialog({
                       <CaretDownIcon
                         size={13}
                         aria-hidden
-                        className="shrink-0 text-bgw-muted transition-transform duration-150 group-open:rotate-180"
+                        className="shrink-0 text-bgw-muted transition-transform duration-[var(--duration-caret)] group-open:rotate-180"
                       />
                     </summary>
                     <div className="flex flex-col gap-2.5 border-t border-bgw-border px-3 py-3">

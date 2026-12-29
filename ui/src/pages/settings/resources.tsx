@@ -141,7 +141,7 @@ export default function ResourcesSettings() {
       ) : null}
 
       {resources.status === "pending" ? (
-        <p role="status" className="px-1 py-6 text-small text-muted">
+        <p role="status" className="px-2 py-6 text-small text-muted">
           Loading what this gateway uses…
         </p>
       ) : null}
@@ -261,7 +261,7 @@ export default function ResourcesSettings() {
         </TileGrid>
       ) : null}
 
-      {notes.length > 0 ? <p className="px-1 text-small text-muted">{notes.join(" ")}</p> : null}
+      {notes.length > 0 ? <p className="px-2 text-small text-muted">{notes.join(" ")}</p> : null}
     </div>
   );
 }

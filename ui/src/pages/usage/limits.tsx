@@ -149,7 +149,7 @@ export function AccountForecastPanel({
                 aria-pressed={active}
                 onClick={() => setSelectedId(risk.window.id)}
                 className={cx(
-                  "inline-flex min-h-[28px] items-center gap-1 rounded-full border px-2.5 py-0.5 text-caption transition-colors",
+                  "inline-flex min-h-[28px] max-sm:min-h-11 items-center gap-1 rounded-full border px-2.5 py-0.5 text-caption transition-colors",
                   "focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
                   active
                     ? "border-accent bg-accent font-medium text-[var(--color-accent-ink)]"

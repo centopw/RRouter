@@ -179,7 +179,7 @@ export default function SecuritySettings() {
               ) : (
                 <Link
                   to="/sign-in/token"
-                  className="mt-auto inline-flex h-10 items-center self-start rounded-xl bg-surface-2 px-4 text-body font-medium text-fg transition-colors hover:bg-surface-3"
+                  className="mt-auto inline-flex h-10 max-sm:h-11 items-center self-start rounded-xl bg-surface-2 px-4 text-body font-medium text-fg transition-colors hover:bg-surface-3"
                 >
                   Use an admin token
                 </Link>

@@ -166,7 +166,7 @@ export function DragHandle({
       {...drag.attributes}
       {...drag.listeners}
       disabled={disabled}
-      className="flex h-8 w-7 cursor-grab items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40"
+      className="flex h-8 w-7 cursor-grab items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text active:cursor-grabbing disabled:cursor-not-allowed disabled:opacity-40 max-sm:-mx-2 max-sm:-my-1.5 max-sm:h-11 max-sm:w-11"
     >
       <DotsSixVertical size={16} aria-hidden />
     </button>

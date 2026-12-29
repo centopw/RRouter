@@ -199,7 +199,7 @@ export function TrackedProvidersTable({
                               aria-label={`Forecast chart for ${titleText} ${item.accountName}`}
                               onClick={() => onToggleChart(item.key)}
                               className={cx(
-                                "inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-control)] transition-colors",
+                                "inline-flex h-7 w-7 max-sm:size-11 items-center justify-center rounded-[var(--radius-control)] transition-colors",
                                 "hover:bg-surface-2 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
                                 chartOpen ? "bg-surface-2 text-fg" : "text-faint",
                               )}
@@ -233,7 +233,7 @@ export function TrackedProvidersTable({
       {quotaError ? (
         <div className="border-t border-line px-4 py-2 text-caption text-[var(--color-warn)]">
           Could not load all provider quotas.{" "}
-          <button type="button" className="underline" onClick={retryQuotas}>Retry</button>
+          <button type="button" className="inline-flex max-sm:min-h-11 items-center underline" onClick={retryQuotas}>Retry</button>
         </div>
       ) : null}
     </Card>

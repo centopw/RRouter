@@ -318,7 +318,7 @@ function SortableChainRow({
       }}
       data-dragging={isDragging || undefined}
       className={cx(
-        "flex items-center gap-1.5 rounded-[var(--radius-input)]",
+        "flex items-center gap-1.5 rounded-[var(--radius-input)] max-sm:gap-0",
         isDragging && "relative z-10 opacity-60",
       )}
     >
@@ -328,7 +328,7 @@ function SortableChainRow({
         aria-label={`Drag to reorder model ${index + 1}`}
         {...attributes}
         {...listeners}
-        className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:bg-surface-3 hover:text-fg active:cursor-grabbing"
+        className="flex h-8 w-6 shrink-0 cursor-grab items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:bg-surface-3 hover:text-fg active:cursor-grabbing max-sm:-my-1.5 max-sm:h-11 max-sm:w-11"
       >
         <DotsSixVertical size={15} aria-hidden />
       </button>
@@ -346,7 +346,7 @@ function SortableChainRow({
         aria-label={`move model ${index + 1} up`}
         disabled={index === 0}
         onClick={() => onMove(-1)}
-        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted"
+        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted max-sm:-my-1.5 max-sm:h-11 max-sm:w-11"
       >
         ↑
       </button>
@@ -355,7 +355,7 @@ function SortableChainRow({
         aria-label={`move model ${index + 1} down`}
         disabled={index === total - 1}
         onClick={() => onMove(1)}
-        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted"
+        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-surface-2 hover:text-fg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-muted max-sm:-my-1.5 max-sm:h-11 max-sm:w-11"
       >
         ↓
       </button>
@@ -363,7 +363,7 @@ function SortableChainRow({
         type="button"
         aria-label={`remove model ${index + 1}`}
         onClick={onRemove}
-        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-[var(--color-neg-tint)] hover:text-neg"
+        className="h-8 w-7 shrink-0 rounded-[var(--radius-input)] text-muted transition-colors hover:bg-[var(--color-neg-tint)] hover:text-neg max-sm:-my-1.5 max-sm:h-11 max-sm:w-11"
       >
         ×
       </button>

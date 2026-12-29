@@ -137,7 +137,7 @@ export function RowPreview({
               setOpen(false);
             }
           }}
-          className="inline-flex min-w-0 max-w-full items-center rounded-[4px] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+          className="inline-flex min-w-0 max-w-full items-center rounded-[var(--radius-control)] max-sm:min-h-11 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           {trigger}
         </span>
@@ -247,7 +247,7 @@ export function ModelPreviewBody({
 }
 
 const ACTION_ICON_CLASS =
-  "flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text disabled:opacity-70";
+  "flex h-7 w-7 max-sm:size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text disabled:opacity-70";
 
 export function TestButton({
   model,
@@ -337,7 +337,7 @@ export type PhoneMoveControls = {
 };
 
 const MENU_ITEM =
-  "flex h-8 w-full items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
+  "flex h-8 max-sm:h-11 w-full items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
 
 function ActionMenuShell({
   subject,
@@ -874,7 +874,7 @@ export function ModelCardBody({
   return (
     <div className={cx("flex min-w-0 flex-col gap-1", !m.enabled && "opacity-60")}>
       <div className="flex items-start justify-between gap-2">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5 pt-0.5">
+        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-x-1.5 gap-y-0.5">
           {showProvider ? (
             <Link
               to="/providers"
@@ -1013,13 +1013,13 @@ export function EmptyRegistry({
         <div className="mt-5 flex flex-wrap justify-center gap-2">
           <Link
             to="/providers"
-            className="inline-flex h-8 items-center rounded-full bg-accent px-3.5 text-body font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg"
+            className="inline-flex h-8 max-sm:h-11 items-center rounded-full bg-accent px-3.5 text-body font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg"
           >
             Add a provider
           </Link>
           <Link
             to="/free-mode"
-            className="inline-flex h-8 items-center rounded-full border border-line-strong bg-surface px-3.5 text-body text-fg transition-colors hover:bg-surface-3"
+            className="inline-flex h-8 max-sm:h-11 items-center rounded-full border border-line-strong bg-surface px-3.5 text-body text-fg transition-colors hover:bg-surface-3"
           >
             Set up Free mode
           </Link>

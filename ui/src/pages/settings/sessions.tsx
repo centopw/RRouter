@@ -91,12 +91,15 @@ export default function SessionsSettings() {
             ) : null}
           </HeroTile>
 
-          <Tile title="This device" span="col-span-12 min-[1180px]:col-span-4">
+          <Tile
+            title="This device"
+            span="col-span-12 min-[1180px]:col-span-4"
+            aside={currentSession ? <CopyChip value={currentSession.id} label="session reference" /> : undefined}
+          >
             {currentSession ? (
               <>
                 <SessionIdentity session={currentSession} />
-                <SessionFacts session={currentSession} />
-                <CopyChip value={currentSession.id} label="session reference" className="mt-auto w-full" />
+                <SessionFacts session={currentSession} inline />
               </>
             ) : (
               <p className="text-body text-muted">This browser is not using a session, for example because it signed in with an admin token.</p>
@@ -150,7 +153,23 @@ function SessionIdentity({ session }: { session: SessionRow }) {
   );
 }
 
-function SessionFacts({ session }: { session: SessionRow }) {
+function SessionFacts({ session, inline = false }: { session: SessionRow; inline?: boolean }) {
+  if (inline) {
+    return (
+      <dl className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-small">
+        <div className="flex min-w-0 items-center gap-1.5">
+          <dt className="shrink-0 text-muted">Address</dt>
+          <dd className="min-w-0 truncate font-mono tnum">{session.ip ?? "Not recorded"}</dd>
+        </div>
+        <div className="flex min-w-0 items-center gap-1.5">
+          <dt className="shrink-0 text-muted">
+            <span aria-hidden className="text-faint">· </span>Expires
+          </dt>
+          <dd className="min-w-0 truncate tnum">{when(session.expires_at)}</dd>
+        </div>
+      </dl>
+    );
+  }
   return (
     <dl className="my-4 grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 text-small">
       <dt className="text-muted">Address</dt>

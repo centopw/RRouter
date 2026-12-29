@@ -85,7 +85,7 @@ export function AlertBanner({
             aria-label="Dismiss alert"
             title="Dismiss"
             className={cx(
-              "-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-lead leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]",
+              "-mr-1 -mt-1 inline-flex h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-full text-lead leading-none transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] max-sm:-m-2.5 max-sm:h-11 max-sm:w-11",
               styles.dismiss,
             )}
           >

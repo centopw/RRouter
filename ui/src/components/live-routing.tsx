@@ -214,7 +214,7 @@ function LiveRoutingStandalone({ standalone }: { standalone: boolean }) {
           isAdmin ? (
             <Link
               to="/providers"
-              className="inline-flex h-8 shrink-0 items-center justify-center rounded-xl bg-surface px-3.5 text-body text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+              className="inline-flex h-8 shrink-0 items-center justify-center rounded-xl bg-surface px-3.5 text-body text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-sm:h-11"
             >
               Manage providers →
             </Link>
@@ -725,7 +725,7 @@ function LiveRoutingCanvas({
                         transition:
                           isDragging || reduceMotion
                             ? "none"
-                            : "transform 180ms cubic-bezier(0.16, 1, 0.3, 1), box-shadow 120ms ease",
+                            : "transform var(--duration-enter) cubic-bezier(0.16, 1, 0.3, 1), box-shadow var(--duration-exit) ease",
                       }
                     : {
                         left: `${point.x}%`,

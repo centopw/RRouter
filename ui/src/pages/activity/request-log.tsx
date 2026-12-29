@@ -214,7 +214,7 @@ export function RequestLog({
             onClick={() => askDelete(row)}
             aria-label={`Delete request ${shortRequest(row)}`}
             title={`Delete request ${shortRequest(row)}`}
-            className="inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="inline-flex h-7 w-7 max-sm:size-11 items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             <Trash size={15} aria-hidden />
           </button>
@@ -304,7 +304,7 @@ export function RequestLog({
                         onClick={() => askDelete(row)}
                         aria-label={`Delete request ${shortRequest(row)}`}
                         title={`Delete request ${shortRequest(row)}`}
-                        className="mt-0.5 inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                        className="inline-flex h-7 w-7 max-sm:size-11 shrink-0 items-center justify-center rounded-[var(--radius-input)] text-faint transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                       >
                         <Trash size={15} aria-hidden />
                       </button>

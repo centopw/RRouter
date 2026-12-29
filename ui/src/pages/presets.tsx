@@ -19,10 +19,10 @@ import {
 } from "./models/preset-header";
 
 const quietLink =
-  "inline-flex h-9 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-surface-2 px-3.5 text-small font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-9 max-sm:h-11 shrink-0 items-center justify-center gap-1 whitespace-nowrap rounded-xl bg-surface-2 px-3.5 text-small font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 const primaryLink =
-  "inline-flex h-8 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-accent px-3.5 text-caption font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-8 max-sm:h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-transparent bg-accent px-3.5 text-caption font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 type GroupRow = {
   id: string;
@@ -189,7 +189,7 @@ export default function Presets() {
                             type="button"
                             onClick={() => setSelectedId(preset.id)}
                             title="Show this preset's read-only layout"
-                            className="max-w-full truncate text-left hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+                            className="max-w-full max-sm:min-h-11 truncate text-left hover:underline focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
                           >
                             {preset.name}
                           </button>

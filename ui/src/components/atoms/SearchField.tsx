@@ -28,7 +28,7 @@ export function SearchField({ value, onChange, label, placeholder, className }: 
         }}
         aria-label={label}
         placeholder={placeholder}
-        className="w-full min-w-0 bg-transparent text-body text-fg placeholder:text-muted focus:outline-none"
+        className="w-full min-w-0 bg-transparent text-body text-fg placeholder:text-muted focus:outline-none max-sm:h-11"
       />
     </label>
   );

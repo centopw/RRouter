@@ -336,29 +336,31 @@ export default function RuntimeSettings() {
       ) : null}
 
       {tab === "system" ? (
-        <TileGrid>
-          <HeroTile
-            tone="blue"
-            title={system.data ? `Up ${uptime(system.data.uptime_secs)}` : "Gateway process"}
-            detail={`RRouter ${version}, with ${system.data?.static_assets ? "the dashboard served from disk" : "the dashboard built in"}.`}
-            art={<PulseArt />}
-          />
-          <Tile title="Startup settings" span="col-span-12 min-[1180px]:col-span-4">
-            <dl className="grid gap-2.5 text-body">
-              <Fact label="API keys" value={system.data ? (system.data.require_api_key ? "Required" : "Not required") : "—"} />
-              <Fact label="Remote admin" value={system.data ? (system.data.allow_remote_admin ? "Allowed" : "This machine only") : "—"} />
-              <Fact label="Master key" value={system.data?.master_key_source ?? "—"} />
-            </dl>
-            <p className="mt-auto pt-4 text-small text-muted text-pretty">
-              Set by environment variables when RRouter starts. See docs/CONFIG.md.
-            </p>
-          </Tile>
-          <KpiTile className="col-span-6 md:col-span-3" value={counts?.active_connections ?? "—"} suffix={counts ? `of ${counts.connections}` : undefined} label="Accounts on" />
-          <KpiTile className="col-span-6 md:col-span-3" value={counts?.api_keys ?? "—"} label="API keys" />
-          <KpiTile className="col-span-6 md:col-span-3" value={counts ? counts.aliases + counts.combos : "—"} label="Aliases and combos" />
-          <KpiTile className="col-span-6 md:col-span-3" value={counts?.disabled_models ?? "—"} label="Models turned off" />
-          <UpdateCard />
-        </TileGrid>
+        <>
+          <TileGrid>
+            <HeroTile
+              tone="blue"
+              title={system.data ? `Up ${uptime(system.data.uptime_secs)}` : "Gateway process"}
+              detail={`RRouter ${version}, with ${system.data?.static_assets ? "the dashboard served from disk" : "the dashboard built in"}.`}
+              art={<PulseArt />}
+            />
+            <Tile title="Startup settings" span="col-span-12 min-[1180px]:col-span-4">
+              <dl className="grid gap-2.5 text-body">
+                <Fact label="API keys" value={system.data ? (system.data.require_api_key ? "Required" : "Not required") : "—"} />
+                <Fact label="Remote admin" value={system.data ? (system.data.allow_remote_admin ? "Allowed" : "This machine only") : "—"} />
+                <Fact label="Master key" value={system.data?.master_key_source ?? "—"} />
+              </dl>
+            </Tile>
+            <KpiTile className="col-span-6 md:col-span-3" value={counts?.active_connections ?? "—"} suffix={counts ? `of ${counts.connections}` : undefined} label="Accounts on" />
+            <KpiTile className="col-span-6 md:col-span-3" value={counts?.api_keys ?? "—"} label="API keys" />
+            <KpiTile className="col-span-6 md:col-span-3" value={counts ? counts.aliases + counts.combos : "—"} label="Aliases and combos" />
+            <KpiTile className="col-span-6 md:col-span-3" value={counts?.disabled_models ?? "—"} label="Models turned off" />
+            <UpdateCard />
+          </TileGrid>
+          <p className="mt-2.5 px-2 text-small text-muted text-pretty">
+            Startup settings are set by environment variables when RRouter starts. See docs/CONFIG.md.
+          </p>
+        </>
       ) : null}
 
       {tab === "capture" ? (

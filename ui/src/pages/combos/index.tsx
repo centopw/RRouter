@@ -166,7 +166,7 @@ export default function Combos() {
         title="Combos"
         subtitle="One name your clients call: several models, tried in an order you set."
         actions={
-          <Link to="/combos/new" className={ACTION_PRIMARY}>
+          <Link to="/combos/new" className={comboList.length === 0 ? ACTION_QUIET : ACTION_PRIMARY}>
             <Plus size={15} aria-hidden />
             New combo
           </Link>

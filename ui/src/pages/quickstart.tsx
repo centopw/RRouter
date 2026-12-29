@@ -39,13 +39,13 @@ const BRANDS: Record<Recipe["id"], { color: string; path?: string; letter?: stri
   opencode: { color: "#1D1B18", letter: "oc" },
   antigravity: { color: "#4285F4", path: siGoogle.path },
   "gemini-cli": { color: "#4285F4", path: siGooglegemini.path },
-  "qwen-code": { color: "#FF6A00", path: siAlibabacloud.path },
+  "qwen-code": { color: "#B23C0C", path: siAlibabacloud.path },
   cursor: { color: "#0F0F0F", path: siCursor.path },
   windsurf: { color: "#09B6A2", path: siWindsurf.path },
   cline: { color: "#4F46E5", letter: "C" },
-  "roo-code": { color: "#D9480F", letter: "R" },
-  "kilo-code": { color: "#6366F1", letter: "K" },
-  aider: { color: "#16A34A", letter: "a" },
+  "roo-code": { color: "#A63A0B", letter: "R" },
+  "kilo-code": { color: "#4F46E5", letter: "K" },
+  aider: { color: "#166534", letter: "a" },
   continue: { color: "#7C3AED", letter: "C" },
   zed: { color: "#084CCF", path: siZedindustries.path },
   "openai-sdk": { color: "#0A6E54", path: siOpenai.path },
@@ -121,7 +121,7 @@ function CategoryPill({
       aria-pressed={on}
       onClick={onClick}
       className={cx(
-        "inline-flex h-9 items-center rounded-xl px-3.5 text-small font-medium transition-colors",
+        "inline-flex h-9 max-sm:h-11 max-sm:min-w-11 items-center rounded-xl px-3.5 text-small font-medium transition-colors",
         on
           ? "bg-surface-3 text-fg"
           : "text-muted hover:text-fg",
@@ -355,7 +355,7 @@ export default function QuickStart() {
                 <span className="min-w-0 truncate font-mono text-small text-fg" title={baseUrl}>
                   {baseUrl}
                 </span>
-                <CopyButton value={baseUrl} label="Copy" className="h-8 shrink-0 px-3" />
+                <CopyButton value={baseUrl} label="Copy" className="h-8 max-sm:h-11 shrink-0 px-3" />
               </div>
             </div>
 
@@ -369,7 +369,7 @@ export default function QuickStart() {
                   <Button
                     variant="quiet"
                     onClick={() => void models.refetch()}
-                    className="h-8 shrink-0 px-3"
+                    className="h-8 max-sm:h-11 shrink-0 px-3"
                   >
                     Retry
                   </Button>
@@ -399,7 +399,10 @@ export default function QuickStart() {
                 <div className="flex h-11 min-w-0 items-center justify-between gap-2 rounded-xl bg-surface-2 px-3">
                   <span className="truncate text-small text-muted">No enabled model</span>
                   {isAdmin ? (
-                    <Link to="/models" className="shrink-0 text-small font-semibold text-accent-text">
+                    <Link
+                      to="/models"
+                      className="inline-flex shrink-0 max-sm:min-h-11 items-center text-small font-semibold text-accent-text"
+                    >
                       Enable one
                     </Link>
                   ) : (
@@ -434,13 +437,13 @@ export default function QuickStart() {
                   <span className="shrink-0 text-small font-medium text-warn-ink">Shown once</span>
                 ) : null}
                 {apiKey.trim() ? (
-                  <CopyButton value={apiKey.trim()} label="Copy key" className="h-8 shrink-0 px-3" />
+                  <CopyButton value={apiKey.trim()} label="Copy key" className="h-8 max-sm:h-11 shrink-0 px-3" />
                 ) : null}
                 {isAdmin ? (
                   <Button
                     variant="secondary"
                     onClick={() => setCreatingKey(true)}
-                    className="h-8 shrink-0 px-3"
+                    className="h-8 max-sm:h-11 shrink-0 px-3"
                   >
                     Create key
                   </Button>
@@ -468,7 +471,7 @@ export default function QuickStart() {
                     </span>
                   )}
                 </div>
-                <CopyButton value={code} label="Copy" className="h-8 shrink-0 px-3" />
+                <CopyButton value={code} label="Copy" className="h-8 max-sm:h-11 shrink-0 px-3" />
               </div>
               <pre className="overflow-x-auto px-4 pb-4 pt-2 font-mono text-small leading-relaxed text-fg">
                 <code>{preview.code[protocol] ?? ""}</code>
@@ -489,7 +492,7 @@ export default function QuickStart() {
                 <code className="min-w-0 flex-1 truncate font-mono text-small text-fg" title={env}>
                   {preview.env?.[os] ?? ""}
                 </code>
-                <CopyButton value={env} label="Copy" className="h-8 shrink-0 px-3" />
+                <CopyButton value={env} label="Copy" className="h-8 max-sm:h-11 shrink-0 px-3" />
               </div>
             ) : null}
 

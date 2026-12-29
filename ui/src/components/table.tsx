@@ -270,7 +270,7 @@ export function DataTable<T>({
                 <tr key={rowIdx} aria-hidden="true" className={ROW_HEIGHT}>
                   {selectable ? (
                     <td className={cx("w-10 border-b border-[var(--color-rule)] align-middle", BODY_CELL_PAD)}>
-                      <div className="h-4 w-4 animate-pulse rounded-[3px] bg-surface-3" />
+                      <div className="h-4 w-4 animate-pulse rounded-md bg-surface-3" />
                     </td>
                   ) : null}
                   {columns.map((column, colIdx) => {
@@ -621,7 +621,7 @@ export function PaginationBar({ pagination }: { pagination: Pagination }) {
             value={size}
             onChange={(event) => onSize(Number(event.target.value))}
             aria-label={`${noun} per page`}
-            className="h-7 rounded-[var(--radius-control)] border border-line bg-surface px-1.5 text-caption text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="h-7 rounded-[var(--radius-control)] border border-line bg-surface px-1.5 text-caption text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-sm:h-11"
           >
             {sizes.map((option) => (
               <option key={option} value={option}>
@@ -631,7 +631,7 @@ export function PaginationBar({ pagination }: { pagination: Pagination }) {
           </select>
         </label>
         {last > 1 ? (
-          <nav className="flex items-center gap-0.5" aria-label={`${noun} pages`}>
+          <nav className="flex flex-wrap items-center gap-0.5" aria-label={`${noun} pages`}>
             <PageButton
               label="Previous page"
               disabled={page <= 1}
@@ -690,7 +690,7 @@ function PageButton({
       aria-label={label}
       aria-current={current ? "page" : undefined}
       className={cx(
-        "flex h-7 min-w-7 items-center justify-center rounded-[var(--radius-control)] px-1.5 text-caption tnum transition-colors",
+        "flex h-7 min-w-7 items-center justify-center rounded-[var(--radius-control)] px-1.5 text-caption tnum transition-colors max-sm:h-11 max-sm:min-w-11",
         current
           ? "bg-accent font-semibold text-[var(--color-accent-ink)]"
           : "text-muted hover:bg-surface-3 hover:text-fg disabled:text-faint",

@@ -201,7 +201,7 @@ export function GroupManager({
             key={group.id}
             className="flex flex-wrap items-center gap-2 rounded-[var(--radius-card)] border border-line bg-surface-2 p-2"
           >
-            <span className="min-w-0 flex-1">
+            <span className="min-w-40 flex-1">
               <GroupNameField name={displayName} onCommit={(next) => onRename(group.id, next)} />
             </span>
             <Badge tone={group.provider ? "neutral" : "accent"}>
@@ -334,7 +334,7 @@ export function GroupManager({
                       <button
                         type="button"
                         onClick={() => setShowAllCandidates(true)}
-                        className="text-caption text-accent-text underline underline-offset-2"
+                        className="inline-flex max-sm:min-h-11 items-center text-caption text-accent-text underline underline-offset-2"
                       >
                         Show all {restCount.toLocaleString()} more entries
                       </button>

@@ -21,7 +21,9 @@ export function ErrorNote({
         className,
       )}
     >
-      <WarningCircle size={16} aria-hidden className="mt-0.5 shrink-0 text-[var(--color-neg)]" />
+      <span className="flex h-[22px] shrink-0 items-center">
+        <WarningCircle size={16} aria-hidden className="text-[var(--color-neg)]" />
+      </span>
       <div className="min-w-0">
         <p className="font-semibold">{title}</p>
         <p className="mt-0.5 text-small [overflow-wrap:anywhere]">{message}</p>

@@ -82,6 +82,9 @@ export function CapabilityPage({ capability, title, endpoint, summary, tone, art
             <Tile><p className="text-body text-muted">No provider in this gateway supports {title.toLowerCase()}.</p></Tile>
           ) : null}
         </TileGrid>
+        <p className="mt-2.5 px-2 text-small text-muted text-pretty">
+          The default is used when a request names no model. Leave it empty to require one.
+        </p>
       </QueryContent>
       {selected && (
         <Modal key={selected.provider} open width="lg" title={selected.display} description={endpoint} onClose={() => inspect()}>
@@ -89,7 +92,7 @@ export function CapabilityPage({ capability, title, endpoint, summary, tone, art
             <section>
               <div className="mb-2 flex items-center justify-between">
                 <h2 className="text-body font-semibold">Accounts</h2>
-                <Link className="text-small text-accent-text hover:underline" to={`/providers?add=${encodeURIComponent(selected.provider)}`}>Add account</Link>
+                <Link className="inline-flex max-sm:min-h-11 items-center text-small text-accent-text hover:underline" to={`/providers?add=${encodeURIComponent(selected.provider)}`}>Add account</Link>
               </div>
               <QueryContent query={connections} label="provider accounts">
                 {accounts?.length ? <ul className="rounded-xl bg-surface-2 p-1">
@@ -133,7 +136,7 @@ function ProviderTile({ title, note, rows, onOpen }: {
             {row.connected ? (
               <Button variant="secondary" ariaLabel={`Test ${row.display}`} onClick={() => onOpen(row.provider)}>Test</Button>
             ) : (
-              <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} aria-label={`Connect ${row.display}`} className="px-2 py-2 text-small font-semibold text-accent-text">
+              <Link to={`/providers?add=${encodeURIComponent(row.provider)}`} aria-label={`Connect ${row.display}`} className="inline-flex max-sm:min-h-11 items-center px-2 py-2 text-small font-semibold text-accent-text">
                 Connect
               </Link>
             )}

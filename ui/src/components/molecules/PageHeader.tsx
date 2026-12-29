@@ -44,7 +44,7 @@ export function PageHeader({
         <div className="flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1">
           <Heading level={1} variant="title" tabIndex={-1}>{title}</Heading>
           {section && section.tabs.length > 1 ? (
-            <nav aria-label={section.label} className="tab-strip -mx-1 flex max-w-full gap-0.5 overflow-x-auto">
+            <nav aria-label={section.label} className="tab-strip -mx-1 flex max-w-full gap-0.5 overflow-x-auto px-1 py-1">
               {section.tabs.map((tab) => (
                 <NavLink
                   key={tab.to}

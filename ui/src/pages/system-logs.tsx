@@ -70,7 +70,7 @@ const LEVEL_TONE: Record<string, string> = {
 };
 
 const ROW_ACTION =
-  "inline-flex size-8 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
+  "inline-flex size-8 max-sm:size-11 items-center justify-center rounded-lg text-faint transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 export function SystemLogs() {
   const [enabled, setEnabled] = useState<boolean | null>(null);
@@ -471,22 +471,30 @@ export function SystemLogs() {
             {busy ? "Saving…" : enabled ? "Turn off" : "Turn on"}
           </button>
         </HeroTile>
-        <Tile title="In memory" span="col-span-12 min-[1180px]:col-span-4">
+        <Tile
+          title="In memory"
+          span="col-span-12 min-[1180px]:col-span-4"
+          aside={
+            <Button
+              size="sm"
+              variant="quiet"
+              onClick={() => {
+                setClearError(null);
+                setPendingClear(true);
+              }}
+              disabled={!enabled || entries.length === 0 || clearing}
+            >
+              Clear
+            </Button>
+          }
+        >
           <p className="text-kpi font-bold tnum">{entries.length.toLocaleString()}</p>
-          <p className="mb-4 text-small text-muted">of {capacity.toLocaleString()} events. The oldest are dropped first, and nothing is written to disk.</p>
-          <Button
-            variant="secondary"
-            className="mt-auto self-start"
-            onClick={() => {
-              setClearError(null);
-              setPendingClear(true);
-            }}
-            disabled={!enabled || entries.length === 0 || clearing}
-          >
-            Clear
-          </Button>
+          <p className="text-small text-muted">of {capacity.toLocaleString()} events</p>
         </Tile>
       </TileGrid>
+      <p className="mt-2.5 mb-2.5 px-2 text-small text-muted text-pretty">
+        The oldest are dropped first, and nothing is written to disk.
+      </p>
 
       <Tile
         title="Events"
@@ -518,7 +526,7 @@ export function SystemLogs() {
               <button
                 type="button"
                 onClick={retry}
-                className="rounded-sm font-medium underline underline-offset-2 hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                className="inline-flex max-sm:min-h-11 items-center rounded-sm font-medium underline underline-offset-2 hover:opacity-80 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
               >
                 Retry now
               </button>

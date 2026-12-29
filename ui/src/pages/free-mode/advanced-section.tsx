@@ -456,7 +456,7 @@ export function AdvancedSection({
                   <button
                     type="button"
                     onClick={() => setPicked([])}
-                    className="text-caption text-muted underline underline-offset-2 hover:text-fg"
+                    className="inline-flex max-sm:min-h-11 items-center text-caption text-muted underline underline-offset-2 hover:text-fg"
                   >
                     every provider
                   </button>

@@ -6,37 +6,40 @@ import {
   capacityHeadline, limitLeft, timeSpan, type CapacityKnowledge, type ProviderCapacity,
 } from "./capacity";
 
-const MAX_BARS = 46;
-
-function fitting(providers: ProviderCapacity[]): ProviderCapacity[] {
-  let bars = 0;
-  return providers.filter((provider, index) => {
-    bars += Math.max(3, provider.limited.length);
-    return index === 0 || bars <= MAX_BARS;
-  });
-}
-
+const MAX_PROVIDERS = 4;
+const MAX_ACCOUNT_BARS = 12;
 function LimitBars({ providers, now }: { providers: ProviderCapacity[]; now: number }) {
   const limited = providers.filter((provider) => provider.limited.length > 0);
-  const shown = fitting(limited);
+  const shown = limited.slice(0, MAX_PROVIDERS);
   const total = shown.reduce((sum, provider) => sum + provider.limited.length, 0);
-  const gap = total > 24 ? 2 : total > 12 ? 3 : 6;
+  const gap = total > 12 ? 1 : total > 8 ? 2 : total > 4 ? 3 : 5;
   if (limited.length === 0) return <GatewayLines />;
+  const clipped = shown.filter((provider) => provider.limited.length > MAX_ACCOUNT_BARS);
+  const aria = [
+    "Limit left on each account, grouped by provider",
+    shown.length < limited.length
+      ? `the ${shown.length} most urgent of ${limited.length} providers are drawn`
+      : null,
+    ...clipped.map(
+      (provider) =>
+        `${provider.label}: only the ${MAX_ACCOUNT_BARS} accounts with the least limit left of ${provider.limited.length} are drawn`,
+    ),
+  ].filter(Boolean);
   return (
     <div
       role="img"
-      aria-label="Limit left on each account, grouped by provider"
-      className="flex h-full justify-end gap-5 px-[22px] pt-[22px]"
+      aria-label={`${aria.join("; ")}.`}
+      className="flex h-full min-w-0 justify-end gap-3 px-[22px] pb-3.5 pt-4"
     >
       {shown.map(({ provider, label, limited: accounts }) => (
-        <div key={provider} className="flex min-w-7 flex-col" style={{ flex: `0 1 ${accounts.length * 58}px` }}>
-          <div className="flex h-[104px] sm:h-[146px]" style={{ gap }}>
-            {[...accounts].sort((a, b) => limitLeft(b) - limitLeft(a)).map((account, index) => {
+        <div key={provider} className="flex h-full min-w-[18px] flex-col" style={{ flex: `0 1 ${accounts.length * 58}px` }}>
+          <div className="flex min-h-0 flex-1" style={{ gap }}>
+            {[...accounts].sort((a, b) => limitLeft(b) - limitLeft(a)).slice(-MAX_ACCOUNT_BARS).map((account, index) => {
               const left = limitLeft(account);
               return (
                 <span
                   key={account.key}
-                  className="relative min-w-[3px] flex-1 overflow-hidden rounded-xl bg-tile-ink/13"
+                  className="relative min-w-[2px] flex-1 overflow-hidden rounded-xl bg-tile-ink/13"
                   data-tip={`${account.accountName}\n${left}% of the limit left${account.earliestHitAt === null ? "" : `\nRuns out in ${timeSpan(account.earliestHitAt - now)}`}`}
                 >
                   <span
@@ -47,14 +50,19 @@ function LimitBars({ providers, now }: { providers: ProviderCapacity[]; now: num
               );
             })}
           </div>
-          <span className="mt-3 flex min-w-0 items-center gap-2 text-small font-semibold">
-            <ProviderIcon provider={provider} size={18} mono />
+          <span className="mt-2 flex min-w-0 items-center gap-2 overflow-hidden text-caption font-semibold">
+            <ProviderIcon provider={provider} size={18} mono className="shrink-0" />
             {accounts.length > 1 ? <span className="truncate">{label}</span> : null}
+            {accounts.length > MAX_ACCOUNT_BARS ? (
+              <span className="shrink-0 whitespace-nowrap">
+                lowest {MAX_ACCOUNT_BARS} of {accounts.length}
+              </span>
+            ) : null}
           </span>
         </div>
       ))}
       {shown.length < limited.length ? (
-        <span className="self-center whitespace-nowrap text-small font-semibold">+{limited.length - shown.length} more</span>
+        <span className="shrink-0 self-center whitespace-nowrap text-caption font-semibold">+{limited.length - shown.length} more</span>
       ) : null}
     </div>
   );

@@ -54,7 +54,7 @@ export function CapabilityChips({
               type="button"
               aria-label={`Show ${rest.length} more ${rest.length === 1 ? "capability" : "capabilities"}${who}`}
               aria-haspopup="dialog"
-              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+              className="inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-lg bg-surface-2 px-1.5 text-caption text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text max-sm:-m-2.5 max-sm:h-11 max-sm:min-w-11"
             >
               +{rest.length}
             </button>

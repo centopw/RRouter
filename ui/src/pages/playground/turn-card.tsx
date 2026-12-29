@@ -282,7 +282,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             aria-expanded={waterfallOpen}
             title="Toggle attempt waterfall"
             className={cx(
-              "inline-flex items-center gap-1 rounded-lg px-2 py-1 text-small tnum transition-colors",
+              "inline-flex items-center gap-1 rounded-lg px-2 py-1 max-sm:min-h-11 text-small tnum transition-colors",
               failedTurn
                 ? "bg-[var(--color-neg-tint)] text-[var(--color-neg-ink)]"
                 : "bg-[var(--color-pos-tint)] text-[var(--color-pos-ink)]",
@@ -371,7 +371,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
             type="button"
             onClick={() => setReasoningToggled(!reasoningOpen)}
             aria-expanded={reasoningOpen}
-            className="flex w-full items-center gap-2 px-3 py-2 text-left text-caption font-medium text-bgw-muted hover:text-bgw-ink"
+            className="flex w-full items-center gap-2 px-3 py-2 max-sm:min-h-11 text-left text-caption font-medium text-bgw-muted hover:text-bgw-ink"
           >
             {reasoningOpen ? <CaretDown size={12} aria-hidden /> : <CaretRight size={12} aria-hidden />}
             <span>Reasoning</span>
@@ -451,7 +451,7 @@ export function TurnCard({ turn }: { turn: Turn }) {
           <button
             type="button"
             onClick={() => setRawOpen((open) => !open)}
-            className="text-caption text-faint underline-offset-2 hover:text-fg hover:underline"
+            className="inline-flex max-sm:min-h-11 items-center text-caption text-faint underline-offset-2 hover:text-fg hover:underline"
           >
             {rawOpen ? "Hide raw response" : "Raw response"}
           </button>

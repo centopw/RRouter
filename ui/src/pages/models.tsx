@@ -884,7 +884,7 @@ export default function Models() {
               {isAdmin ? (
                 <Link
                   to="/free-mode"
-                  className="inline-flex h-8 items-center rounded-full bg-accent px-3.5 text-small font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg"
+                  className="inline-flex h-8 max-sm:h-11 items-center rounded-full bg-accent px-3.5 text-small font-semibold text-[var(--color-accent-ink)] transition-colors hover:bg-fg"
                 >
                   Set up Free mode →
                 </Link>

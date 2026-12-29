@@ -342,7 +342,7 @@ function TeamDetail({
 
   return (
     <section aria-label={team.name}>
-      <div className="mb-3 mt-7 flex flex-wrap items-center justify-between gap-3 px-1">
+      <div className="mb-3 mt-7 flex flex-wrap items-center justify-between gap-3">
         <h2 className="text-title font-bold">{team.name}</h2>
         {isAdmin ? (
           <div className="flex gap-2">
@@ -442,7 +442,7 @@ function TeamDetail({
         title="Provider accounts"
         aside={
           isAdmin ? (
-            <Link to={`/providers?team=${encodeURIComponent(team.id)}`} className="font-semibold text-accent-text">
+            <Link to={`/providers?team=${encodeURIComponent(team.id)}`} className="inline-flex max-sm:min-h-11 items-center font-semibold text-accent-text">
               Manage
             </Link>
           ) : undefined
@@ -476,7 +476,7 @@ function TeamDetail({
                     </p>
                   </div>
                   {isAdmin ? (
-                    <Link to={`/providers?inspect=${encodeURIComponent(c.id)}`} className="text-small font-semibold text-accent-text">
+                    <Link to={`/providers?inspect=${encodeURIComponent(c.id)}`} className="inline-flex max-sm:-my-2 max-sm:min-h-11 items-center text-small font-semibold text-accent-text">
                       Open
                     </Link>
                   ) : null}
@@ -535,32 +535,29 @@ function TeamDetail({
           </div>
         ) : null}
         {canManageMembers ? (
-          <div className="mt-auto flex flex-wrap items-start gap-3 pt-5">
-            <div className="min-w-[220px] flex-1">
-              <Field label="Email" hint="They need a dashboard account first">
-                <Input
-              size="lg"
-                  value={email}
-                  onChange={setEmail}
-                  placeholder="teammate@example.com"
-                  ariaLabel="member email"
-                />
-              </Field>
-            </div>
-            <div className="w-[148px]">
-              <Field label="Role">
-                <Select className="h-11" value={role} onChange={setRole} ariaLabel="member role">
-                  {ROLES.map((option) => (
-                    <option key={option.id} value={option.id}>
-                      {option.label}
-                    </option>
-                  ))}
-                </Select>
-              </Field>
-            </div>
+          <div className="mt-auto grid gap-3 pt-5 sm:grid-cols-[minmax(0,1fr)_148px_auto] sm:items-start">
+            <Field label="Email" hint="They need a dashboard account first">
+              <Input
+                size="lg"
+                value={email}
+                onChange={setEmail}
+                placeholder="teammate@example.com"
+                ariaLabel="member email"
+              />
+            </Field>
+            <Field label="Role">
+              <Select className="h-11 w-full" value={role} onChange={setRole} ariaLabel="member role">
+                {ROLES.map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
             <Button
               variant="secondary"
-              className="mt-6"
+              size="lg"
+              className="sm:mt-6"
               onClick={addMember}
               disabled={add.isPending || email.trim() === ""}
             >

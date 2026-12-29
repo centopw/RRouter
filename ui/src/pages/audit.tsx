@@ -261,7 +261,7 @@ export default function Audit() {
         }
       />
 
-      <div className="mb-2.5 flex flex-wrap items-center gap-2.5">
+      <div className="mb-2.5 flex flex-wrap items-center gap-2.5 px-2">
         <Segmented options={CATEGORIES} value={category} onChange={onCategoryChange} ariaLabel="event category" />
         <div className="w-[220px]">
           <Select value={kind} onChange={setKind} ariaLabel="event kind">

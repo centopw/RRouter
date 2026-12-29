@@ -73,7 +73,7 @@ export function BleedArea({ points, color, label }: { points: ReadonlyArray<Poin
   const max = Math.max(1, ...points.map((point) => point.value));
   if (points.length < 2) return null;
   return (
-    <Plot label={label} height={height} className="absolute inset-x-0 bottom-0">
+    <Plot label={label} height={height} className="chart-bleed absolute inset-x-0 bottom-0">
       {(width) => {
         const line = smooth(
           points.map(({ value }, index) => [(index * width) / (points.length - 1), height - 10 - (value / max) * (height - 24)]),
@@ -220,7 +220,7 @@ export function SplitBar({ parts, className }: { parts: ReadonlyArray<SplitPart>
       <dl className="mt-1">
         {shown.map((part) => (
           <div key={part.label} className="mt-1 flex items-center gap-2 text-small">
-            <span aria-hidden className="size-2 shrink-0 rounded-[3px]" style={{ backgroundColor: part.color }} />
+            <span aria-hidden className="size-2 shrink-0 rounded-full" style={{ backgroundColor: part.color }} />
             <dt className="truncate text-muted">{part.label}</dt>
             <dd className="num ml-auto font-semibold">{part.value.toLocaleString()}</dd>
           </div>

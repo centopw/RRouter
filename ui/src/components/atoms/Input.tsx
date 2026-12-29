@@ -10,8 +10,8 @@ export const controlInvalid =
   "border-[var(--color-neg)] focus:border-[var(--color-neg)] focus-visible:ring-[var(--color-neg)]/25";
 
 export const INPUT_SIZES: Record<ControlSize, string> = {
-  sm: "h-7 px-2 text-label-md",
-  md: "h-8 px-2.5 text-label-lg",
+  sm: "h-7 px-2 text-label-md max-sm:h-11",
+  md: "h-8 px-2.5 text-label-lg max-sm:h-11",
   lg: "h-11 px-3.5 text-label-lg",
 };
 

@@ -13,6 +13,7 @@ export function DefaultEditor({ capability, stored, suggestions }: {
   suggestions: string[];
 }) {
   const listId = useId();
+  const formId = useId();
   const client = useQueryClient();
   const toast = useToast();
   const [draft, setDraft] = useState<string | null>(null);
@@ -42,21 +43,24 @@ export function DefaultEditor({ capability, stored, suggestions }: {
   }
 
   return (
-    <Tile title="Default" span="col-span-12 min-[1180px]:col-span-4">
-      <form className="flex flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); void save(); }}>
-        <Field label={capability === "search" ? "Provider or model" : "Model"} hint="Used when a request names no model. Leave empty to require one.">
+    <Tile
+      title="Default"
+      span="col-span-12 min-[1180px]:col-span-4"
+      aside={
+        <Button form={formId} type="submit" size="sm" variant="secondary" loading={saving} disabled={next === stored}>
+          {next || !stored ? "Save default" : "Clear default"}
+        </Button>
+      }
+    >
+      <form id={formId} className="flex flex-1 flex-col gap-3" onSubmit={(event) => { event.preventDefault(); void save(); }}>
+        <Field label={capability === "search" ? "Provider or model" : "Model"}>
           <Input size="lg" mono list={listId} value={value} disabled={saving}
             onChange={(next) => { setDraft(next.slice(0, 200)); setError(null); }}
             placeholder={capability === "search" ? "provider or provider/model" : "provider/model"}
             autoComplete="off" />
         </Field>
         <datalist id={listId}>{suggestions.map((ref) => <option key={ref} value={ref} />)}</datalist>
-        {error ? <ErrorNote className="mt-3" title="Could not save the default" error={error} /> : null}
-        <div className="mt-auto pt-4">
-        <Button type="submit" variant="secondary" loading={saving} disabled={next === stored}>
-          {next || !stored ? "Save default" : "Clear default"}
-        </Button>
-        </div>
+        {error ? <ErrorNote title="Could not save the default" error={error} /> : null}
       </form>
     </Tile>
   );

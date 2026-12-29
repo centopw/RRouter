@@ -49,7 +49,8 @@ export function Checkbox({
       disabled={disabled}
       aria-label={ariaLabel ?? label}
       className={cx(
-        "flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border bg-[var(--color-surface)] text-[var(--color-accent-ink)] transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)]",
+        "relative flex h-4 w-4 shrink-0 items-center justify-center rounded-[4px] border bg-[var(--color-surface)] text-[var(--color-accent-ink)] transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)]",
+        "max-sm:before:absolute max-sm:before:-inset-[15px] max-sm:before:content-['']",
         "data-[state=checked]:border-accent data-[state=checked]:bg-accent",
         "data-[state=indeterminate]:border-accent data-[state=indeterminate]:bg-accent",
         "data-[state=unchecked]:border-[var(--color-line-strong)] data-[state=unchecked]:hover:border-fg",

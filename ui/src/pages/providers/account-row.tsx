@@ -104,7 +104,7 @@ function ConnectionMenu({
     }
   };
   const row =
-    "flex h-8 items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]";
+    "flex h-8 max-sm:h-11 items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]";
   const label = connectionLabel(connection, display);
   const entry = (text: string, onClick: () => void, danger = false, disabled = false) => (
     <Popover.Close asChild>
@@ -131,7 +131,7 @@ function ConnectionMenu({
           type="button"
           aria-label={`Actions for ${label}`}
           aria-haspopup="menu"
-          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          className="flex h-8 w-8 max-sm:size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
         >
           <DotsThree size={18} weight="bold" aria-hidden />
         </button>

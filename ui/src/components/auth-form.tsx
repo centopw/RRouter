@@ -179,7 +179,7 @@ export function AuthInput({
       aria-invalid={isInvalid || undefined}
       aria-describedby={describedBy}
       className={cx(
-        "h-11 w-full rounded-[4px] border bg-surface px-3 text-lead text-fg",
+        "h-11 w-full rounded-xl border bg-surface px-3 text-lead text-fg",
         isInvalid
           ? "border-[var(--color-neg)] focus:border-[var(--color-neg)]"
           : "border-line-strong hover:border-fg/40 focus:border-accent-text",
@@ -243,7 +243,7 @@ export function PasswordField({
           aria-invalid={hasProblem || undefined}
           aria-describedby={describedBy}
           className={cx(
-            "h-11 w-full rounded-[4px] border bg-surface pl-3 pr-16 text-lead text-fg",
+            "h-11 w-full rounded-xl border bg-surface pl-3 pr-16 text-lead text-fg",
             hasProblem
               ? "border-[var(--color-neg)] focus:border-[var(--color-neg)]"
               : "border-line-strong hover:border-fg/40 focus:border-accent-text",
@@ -324,7 +324,7 @@ export function RecoveryCodes({ codes }: { codes: string[] }) {
         {codes.map((code) => (
           <code
             key={code}
-            className="rounded-[4px] border border-line bg-surface-2 px-2 py-1.5 text-center font-mono text-body tracking-wide tnum"
+            className="rounded-lg border border-line bg-surface-2 px-2 py-1.5 text-center font-mono text-body tracking-wide tnum"
           >
             {code}
           </code>

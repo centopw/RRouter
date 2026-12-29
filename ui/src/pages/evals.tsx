@@ -222,7 +222,7 @@ export default function Evals() {
             type="button"
             onClick={() => setSelected(suite.id)}
             className={cx(
-              "min-w-0 truncate text-left font-medium hover:underline",
+              "min-w-0 max-sm:min-h-11 truncate text-left font-medium hover:underline",
               current?.id === suite.id ? "text-accent-text" : "text-fg",
             )}
           >
@@ -803,18 +803,19 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
             {!detail.isError || detail.data ? (
               <>
                 {detail.isSuccess && cases.length === 0 ? (
-                  <p className="px-5 pb-5 text-small text-muted">
+                  <p className="px-5 py-5 text-small text-muted">
                     This suite has no cases yet. Add the prompts a good answer should handle.
                   </p>
-                ) : null}
-                <DataTable
-                  columns={caseColumns}
-                  rows={cases}
-                  rowKey={(row) => row.id}
-                  loading={detail.isLoading}
-                  scrollLabel={`Cases in ${suite.name}`}
-                  empty={detail.isSuccess ? "No cases yet." : "Cases could not be loaded."}
-                />
+                ) : (
+                  <DataTable
+                    columns={caseColumns}
+                    rows={cases}
+                    rowKey={(row) => row.id}
+                    loading={detail.isLoading}
+                    scrollLabel={`Cases in ${suite.name}`}
+                    empty="Cases could not be loaded."
+                  />
+                )}
               </>
             ) : null}
             {isAdmin ? (
@@ -881,7 +882,7 @@ function SuiteWorkspace({ suite, isAdmin }: { suite: EvalSuite; isAdmin: boolean
                   <div className="px-5 pb-4">
                     <div className="h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                       <div
-                        className="h-full rounded-full bg-accent transition-[width] duration-300"
+                        className="h-full rounded-full bg-accent transition-[width] duration-[var(--duration-state)]"
                         style={{
                           width: `${
                             activeRun.progress.total === 0

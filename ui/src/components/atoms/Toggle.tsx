@@ -37,7 +37,7 @@ export function Toggle({
         "group relative shrink-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-50",
         small ? "h-4 w-7" : "h-6 w-11",
         "max-sm:-my-2.5 max-sm:h-11",
-        "before:absolute before:-inset-x-[10px] before:-inset-y-[15px] before:content-[''] max-sm:before:hidden",
+        "before:absolute before:-inset-x-2 before:-inset-y-[15px] before:content-[''] max-sm:before:inset-y-0",
         "focus-visible:outline-none",
       )}
     >

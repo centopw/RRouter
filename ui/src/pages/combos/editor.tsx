@@ -50,7 +50,7 @@ import {
 } from "./shared";
 
 const BACK_LINK =
-  "mb-3 inline-flex items-center gap-1 rounded-lg px-1 text-small font-medium text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] max-sm:min-h-11";
+  "mb-3 inline-flex max-sm:min-h-11 items-center gap-1 rounded-lg px-1 text-small font-medium text-muted transition-colors hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]";
 
 const ORDER_NOTE: Record<ComboStrategy, string> = {
   fallback: "The first target is tried first. Drag a row, or use the arrows, to change the order.",
@@ -475,7 +475,7 @@ function ComboForm({
                       disabled={save.isPending}
                       className={cx(STRATEGY_CHOICE, active && "bg-surface-3")}
                     >
-                      <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded-full bg-surface">
+                      <span className="grid size-5 shrink-0 place-items-center rounded-full bg-surface">
                         {active ? <CheckIcon size={12} weight="bold" aria-hidden /> : null}
                       </span>
                       <span className="min-w-0">

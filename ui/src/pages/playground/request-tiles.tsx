@@ -141,7 +141,7 @@ function Slider({ label, onChange, ...range }: {
       type="range"
       aria-label={label}
       onChange={(event) => onChange(event.target.value)}
-      className="mt-1 w-full accent-[var(--color-accent)]"
+      className="mt-1 w-full accent-[var(--color-accent)] max-sm:h-11"
     />
   );
 }

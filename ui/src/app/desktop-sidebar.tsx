@@ -265,7 +265,7 @@ function NavGroup({ group, collapsed, containsActive, onExpand, children }: {
         <Icon size={18} aria-hidden className="relative shrink-0" />
         <span className={collapsed ? "sr-only" : "truncate"}>{group.label}</span>
         {collapsed ? null : (
-          <CaretDownIcon size={14} aria-hidden className={cx("ml-auto shrink-0 transition-transform duration-300", open && "rotate-180")} />
+          <CaretDownIcon size={14} aria-hidden className={cx("ml-auto shrink-0 transition-transform duration-[var(--duration-caret)]", open && "rotate-180")} />
         )}
       </button>
       {open && !collapsed ? <ul aria-label={group.label} className="flex flex-col gap-0.5">{children}</ul> : null}

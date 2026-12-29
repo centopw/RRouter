@@ -20,7 +20,7 @@ function ReasonRow({ reason }: { reason: UnroutedReasonView }) {
           {reason.info.fix ? (
             <Link
               to={reason.info.fix.href}
-              className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+              className="inline-flex max-sm:min-h-11 items-center text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
             >
               {reason.info.fix.label}
             </Link>
@@ -98,7 +98,7 @@ export function UnroutedSection({
           </p>
           <Link
             to="/activity"
-            className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+            className="inline-flex max-sm:min-h-11 items-center text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
           >
             Open Activity
           </Link>
@@ -195,7 +195,7 @@ export function UnroutedDisclosure({
             </p>
             <Link
               to="/activity"
-              className="text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
+              className="inline-flex max-sm:min-h-11 items-center text-caption text-accent-text underline-offset-2 hover:underline focus-visible:underline"
             >
               Open Activity
             </Link>

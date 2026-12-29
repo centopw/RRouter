@@ -613,7 +613,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                     setRotateError(null);
                     setRotateConfirm(true);
                   }}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:opacity-60"
+                  className="inline-flex max-sm:h-11 items-center gap-1.5 rounded-lg bg-bgw-primary px-3 py-1.5 text-caption font-semibold text-bgw-on-primary transition-colors hover:bg-bgw-primary-hover disabled:opacity-60"
                 >
                   <ArrowsClockwiseIcon size={14} aria-hidden />
                   Rotate key
@@ -623,7 +623,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                   onClick={() =>
                     limitsRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })
                   }
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
+                  className="inline-flex max-sm:h-11 items-center gap-1.5 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-1.5 text-caption font-medium text-bgw-ink transition-colors hover:bg-bgw-subtle"
                 >
                   <PencilSimpleIcon size={14} aria-hidden />
                   Edit limits
@@ -908,7 +908,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                               disabled={busy}
                               aria-label={`remove mapping ${index + 1}`}
                               onClick={() => setPairs(pairs.filter((_, i) => i !== index))}
-                              className="h-8 w-7 rounded-md text-muted hover:bg-[var(--color-neg-tint)] hover:text-neg"
+                              className="h-8 w-7 max-sm:h-11 max-sm:w-11 rounded-md text-muted hover:bg-[var(--color-neg-tint)] hover:text-neg"
                             >
                               ×
                             </button>
@@ -926,7 +926,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                             type="button"
                             disabled={busy}
                             onClick={() => setPairs([...pairs, { from: "", to: "" }])}
-                            className="text-small text-muted underline underline-offset-2 hover:text-fg"
+                            className="inline-flex max-sm:min-h-11 items-center text-small text-muted underline underline-offset-2 hover:text-fg"
                           >
                             Add mapping
                           </button>
@@ -1107,7 +1107,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                           disabled={busy}
                           aria-label={`remove blocked phrase ${phrase}`}
                           onClick={() => setBlocked(blocked.filter((p) => p !== phrase))}
-                          className="text-faint hover:text-neg"
+                          className="max-sm:-m-2.5 max-sm:inline-flex max-sm:size-11 max-sm:items-center max-sm:justify-center text-faint hover:text-neg"
                         >
                           ×
                         </button>
@@ -1172,7 +1172,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 type="button"
                 disabled={patchKey.isPending || busy}
                 onClick={toggleActive}
-                className="w-full rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:opacity-60"
+                className="w-full max-sm:h-11 rounded-lg border border-bgw-border bg-bgw-elevated px-3 py-2 text-caption font-semibold text-bgw-ink transition-colors hover:bg-bgw-subtle disabled:opacity-60"
               >
                 {patchKey.isPending ? "Working…" : active ? "Disable key" : "Enable key"}
               </button>
@@ -1180,7 +1180,7 @@ export function KeySettingsDrawer({ row, onClose }: { row: KeyResult; onClose: (
                 type="button"
                 disabled={busy}
                 onClick={() => setRevoking(true)}
-                className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border border-[var(--color-neg-line)] bg-bgw-primary-soft px-3 py-2 text-caption font-semibold text-bgw-primary transition-colors hover:bg-bgw-primary hover:text-bgw-on-primary disabled:opacity-60"
+                className="inline-flex w-full max-sm:h-11 items-center justify-center gap-1.5 rounded-lg border border-[var(--color-neg-line)] bg-bgw-primary-soft px-3 py-2 text-caption font-semibold text-bgw-primary transition-colors hover:bg-bgw-primary hover:text-bgw-on-primary disabled:opacity-60"
               >
                 <TrashIcon size={14} aria-hidden />
                 Revoke key permanently

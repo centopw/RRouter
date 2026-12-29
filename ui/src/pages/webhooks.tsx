@@ -128,6 +128,7 @@ export default function Webhooks() {
       key: "enabled",
       title: "Enabled",
       width: "6rem",
+      wrap: true,
       render: (row) => (
         <div className="flex flex-col gap-0.5">
           <Toggle
@@ -239,11 +240,16 @@ export default function Webhooks() {
             Add endpoint
           </button>
         </HeroTile>
-        <Tile title="Deliveries" span="col-span-12 min-[1180px]:col-span-4">
-          <QueueSummary status={status.data} error={status.isError} />
-          <Button variant="secondary" className="mt-auto self-start" onClick={() => void status.refetch()} disabled={status.isFetching}>
-            {status.isFetching ? "Refreshing…" : "Refresh"}
-          </Button>
+        <Tile
+          title="Deliveries"
+          span="col-span-12 min-[1180px]:col-span-4"
+          aside={
+            <Button size="sm" variant="quiet" onClick={() => void status.refetch()} disabled={status.isFetching}>
+              {status.isFetching ? "Refreshing…" : "Refresh"}
+            </Button>
+          }
+        >
+          <QueueHeadline status={status.data} error={status.isError} />
         </Tile>
         {list.isError ? (
           <div className="col-span-12">
@@ -266,6 +272,7 @@ export default function Webhooks() {
           </div>
         ) : (
           <Tile title="Recent deliveries" flush>
+            <QueueBreakdown status={status.data} />
             <DataTable
               columns={attemptColumns}
               rows={status.data?.recent}
@@ -359,27 +366,33 @@ const STATUS: Record<string, { label: string; tone: "pos" | "warn" | "neg" | "ac
   unmatched: { label: "No endpoint", tone: "neutral" },
 };
 
-function QueueSummary({ status, error }: { status?: WebhookStatus; error: boolean }) {
+function QueueHeadline({ status, error }: { status?: WebhookStatus; error: boolean }) {
   if (error || !status) return <p className="text-body text-muted">{error ? "Not available right now." : "Reading deliveries…"}</p>;
-  const { pending, delivering, delivered, unmatched, dead } = status.outbox;
+  return (
+    <>
+      <p className="text-kpi font-bold tnum">{status.outbox.delivered.toLocaleString()}</p>
+      <p className="text-small text-muted">Delivered</p>
+    </>
+  );
+}
+
+function QueueBreakdown({ status }: { status?: WebhookStatus }) {
+  if (!status) return null;
+  const { pending, delivering, dead, unmatched } = status.outbox;
   const rest: Array<[string, number]> = [
     ["Waiting or sending", pending + delivering],
     ["Gave up", dead],
     ["No endpoint for the event", unmatched],
   ];
   return (
-    <>
-      <p className="text-kpi font-bold tnum">{delivered.toLocaleString()}</p>
-      <p className="text-small text-muted">Delivered</p>
-      <dl className="my-3 grid gap-1 text-small">
-        {rest.map(([label, value]) => (
-          <div key={label} className="flex justify-between gap-3">
-            <dt className="text-muted">{label}</dt>
-            <dd className={cx("font-medium tnum", label === "Gave up" && value > 0 && "text-neg-ink")}>{value.toLocaleString()}</dd>
-          </div>
-        ))}
-      </dl>
-    </>
+    <dl className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-2 text-small">
+      {rest.map(([label, value]) => (
+        <div key={label} className="flex items-center gap-1.5">
+          <dt className="text-muted">{label}</dt>
+          <dd className={cx("font-medium tnum", label === "Gave up" && value > 0 && "text-neg-ink")}>{value.toLocaleString()}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

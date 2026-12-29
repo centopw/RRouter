@@ -268,7 +268,7 @@ export default function Keys() {
                 <summary className="flex min-h-11 cursor-pointer list-none items-center gap-3 text-body font-semibold [&::-webkit-details-marker]:hidden">
                   {quiet.length} quiet key{quiet.length === 1 ? "" : "s"}
                   <span className="text-small font-normal text-muted">not used in 7 days</span>
-                  <CaretDownIcon size={14} aria-hidden className="text-muted transition-transform duration-300 group-open:rotate-180" />
+                  <CaretDownIcon size={14} aria-hidden className="text-muted transition-transform duration-[var(--duration-exit)] group-open:rotate-180" />
                 </summary>
                 <ul>{quiet.map(renderRow)}</ul>
               </details>
@@ -280,10 +280,10 @@ export default function Keys() {
               ) : system.isError ? (
                 <>
                   Could not check whether clients must present a key.{" "}
-                  <button type="button" onClick={() => void system.refetch()} className="text-accent-text">Try again</button>
+                  <button type="button" onClick={() => void system.refetch()} className="inline-flex max-sm:min-h-11 items-center text-accent-text">Try again</button>
                 </>
               ) : system.data?.require_api_key ? (
-                <>Clients must present a key. The full key is shown once, when you create it. <Link to="/quickstart" viewTransition className="text-accent-text">Quick start</Link></>
+                <>Clients must present a key. The full key is shown once, when you create it. <Link to="/quickstart" viewTransition className="inline-flex max-sm:min-h-11 items-center text-accent-text">Quick start</Link></>
               ) : (
                 <span className="text-warn">
                   Clients can connect without a key. Set <code className="font-mono">RROUTER_REQUIRE_API_KEY=true</code> to require one.

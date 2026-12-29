@@ -21,7 +21,7 @@ export function FilterChip({
       onPressedChange={onClick}
       aria-label={ariaLabel}
       className={cx(
-        "inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-small transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] max-[820px]:h-10",
+        "inline-flex h-9 items-center gap-1.5 rounded-xl px-3.5 text-small transition-colors duration-[var(--duration-state)] ease-[var(--ease-state)] sm:max-[820px]:h-10 max-sm:h-11 max-sm:min-w-11",
         "data-[state=off]:bg-bgw-elevated data-[state=off]:text-bgw-muted",
         "data-[state=off]:hover:bg-bgw-subtle data-[state=off]:hover:text-bgw-ink",
         bad && "data-[state=off]:bg-[var(--color-neg-tint)] data-[state=off]:text-[var(--color-neg-ink)]",

@@ -120,6 +120,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
 
       <Button
         variant="secondary"
+        className="max-sm:px-3"
         loading={sync.isPending}
         pendingLabel="Syncing…"
         onClick={() => sync.mutate()}
@@ -136,7 +137,7 @@ export function ModelSyncActions({ providers }: { providers: ModelProvider[] }) 
           aria-haspopup="menu"
           aria-expanded={open}
           onClick={() => setOpen((current) => !current)}
-          className="inline-flex h-10 items-center gap-2 rounded-xl bg-surface-2 px-4 text-body font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+          className="inline-flex h-10 max-sm:h-11 items-center gap-2 rounded-xl bg-surface-2 px-4 max-sm:px-3 text-body font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
         >
           <CloudArrowDown size={14} aria-hidden />
           Fetch models

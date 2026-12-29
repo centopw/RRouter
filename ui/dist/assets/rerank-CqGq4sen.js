@@ -1,0 +1,1 @@
+import{f as e}from"./hero-art-DUT4iGfZ.js";import{t}from"./shared-nXIw-lcP.js";import{Mt as n}from"./ui-nFx5dGJ6.js";var r=n();function i(){return(0,r.jsx)(t,{capability:`rerank`,title:`Rerank`,endpoint:`POST /v1/rerank`,summary:`Sort documents by how well they answer a question.`,tone:`amber`,art:(0,r.jsx)(e,{})})}export{i as default};

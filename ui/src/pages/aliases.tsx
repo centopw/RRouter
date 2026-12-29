@@ -151,7 +151,7 @@ export default function Aliases() {
         <span className="flex items-center justify-end gap-1">
           <Link
             to={`/playground/chat?model=${encodeURIComponent(r.alias)}`}
-            className="inline-flex h-8 shrink-0 items-center whitespace-nowrap rounded-xl bg-surface-2 px-3 text-small font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="inline-flex h-8 max-sm:h-11 shrink-0 items-center whitespace-nowrap rounded-xl bg-surface-2 px-3 text-small font-medium text-fg transition-colors hover:border-line-strong hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             Test
           </Link>

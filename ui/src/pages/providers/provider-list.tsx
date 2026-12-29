@@ -124,10 +124,10 @@ function ProviderRow({ entry, open, onToggle, context, provider, oauth, onAdd }:
           {compact(entry.requests)} <span className="text-small text-muted">requests, 7 days</span>
         </span>
         <span className="flex items-center gap-2 text-small text-muted md:justify-end">
-          <span aria-hidden className={cx("size-2 rounded-[3px]", state.dot)} />
+          <span aria-hidden className={cx("size-2 rounded-full", state.dot)} />
           {state.label}
         </span>
-        <CaretDownIcon size={14} aria-hidden className={cx("text-muted transition-transform duration-300", open && "rotate-180")} />
+        <CaretDownIcon size={14} aria-hidden className={cx("text-muted transition-transform duration-[var(--duration-exit)]", open && "rotate-180")} />
       </button>
       {open ? (
         <div id={`accounts-${entry.key}`} className="flex flex-col gap-2 pb-4 pt-1.5 md:pl-[50px]">

@@ -729,7 +729,7 @@ const UnifiedCard = memo(function UnifiedCard({
   return (
     <div className="flex min-w-0 flex-col gap-1">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0 flex-1 pt-0.5">
+        <div className="min-w-0 flex-1">
           {row.kind === "model" ? (
             <StaleIdentity row={row} customGroupLabel={customGroupLabel} />
           ) : (
@@ -969,7 +969,7 @@ export function NameIdentity({
             aria-controls={open ? membersId(row.ref) : undefined}
             aria-label={`${open ? "Hide" : "Show"} ${members} members for ${row.name}`}
             onClick={() => toggle(row.ref)}
-            className="inline-flex items-center gap-1 rounded-lg px-1 text-small text-accent-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+            className="inline-flex max-sm:min-h-11 items-center gap-1 rounded-lg px-1 text-small text-accent-text focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
           >
             {open ? <CaretUp size={11} aria-hidden /> : <CaretDown size={11} aria-hidden />}
             {open ? "Hide members" : `Show ${members} member${members === 1 ? "" : "s"}`}

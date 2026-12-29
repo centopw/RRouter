@@ -133,7 +133,7 @@ export function TokenHistoryTile() {
 function Key({ className, children }: { className: string; children: string }) {
   return (
     <span className="inline-flex items-center gap-1.5">
-      <span aria-hidden className={cx("size-2 rounded-[3px]", className)} />
+      <span aria-hidden className={cx("size-2 rounded-full", className)} />
       {children}
     </span>
   );
@@ -168,7 +168,7 @@ export function SavedTokensTile({ hours, rangeLabel }: { hours: number; rangeLab
   const stats = useCompressionStats(hours);
   const saved = (stats.data?.rtk_saved_tokens_estimate ?? 0) + (stats.data?.context_saved_tokens_estimate ?? 0);
   return (
-    <Tile className="min-h-[190px] min-[760px]:col-span-5 min-[1180px]:col-span-3">
+    <Tile className="min-[760px]:col-span-5 min-[1180px]:col-span-3">
       <svg aria-hidden viewBox="0 0 300 120" preserveAspectRatio="none" className="pointer-events-none absolute inset-x-0 bottom-[60px] h-[64px] w-full">
         {Array.from({ length: 9 }, (_, index) => (
           <path

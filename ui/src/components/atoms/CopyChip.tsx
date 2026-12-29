@@ -29,7 +29,7 @@ export function CopyChip({
         title={value}
         spellCheck={false}
         onFocus={select}
-        className="w-[11rem] min-w-0 flex-1 bg-transparent font-mono text-mono-sm num text-muted focus:outline-none"
+        className="w-[11rem] min-w-0 flex-1 bg-transparent font-mono text-mono-sm num text-muted focus:outline-none max-sm:h-11"
       />
       <CopyIconButton value={value} label={label ? `Copy ${label}` : `Copy ${value}`} />
     </div>

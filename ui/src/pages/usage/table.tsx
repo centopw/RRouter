@@ -164,7 +164,7 @@ export const UsageTable = memo(function UsageTable({
                     type="button"
                     aria-expanded={providerOpen}
                     onClick={() => onToggleProvider(node.provider)}
-                    className="flex w-full min-w-0 items-center gap-2 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                    className="flex w-full min-w-0 items-center gap-2 max-sm:min-h-11 rounded text-left focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                   >
                     <CaretRight
                       size={11}
@@ -299,7 +299,7 @@ function AccountRow({
               aria-expanded={open}
               aria-label={`Models for ${name}`}
               onClick={onToggle}
-              className="mt-[5px] flex shrink-0 items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+              className="mt-[5px] flex shrink-0 max-sm:-my-2 max-sm:min-h-11 items-center rounded focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
             >
               <CaretRight
                 size={10}

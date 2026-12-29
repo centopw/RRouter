@@ -28,13 +28,13 @@ export function RouteError() {
             clearChunkReload();
             window.location.reload();
           }}
-          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-body font-semibold text-[var(--color-accent-ink)] hover:brightness-110"
+          className="inline-flex h-8 items-center gap-1.5 rounded-lg bg-accent px-3 text-body font-semibold text-[var(--color-accent-ink)] hover:brightness-110 max-sm:h-11"
         >
           reload
         </button>
         <a
           href={`${import.meta.env.BASE_URL}activity`}
-          className="inline-flex h-8 items-center rounded-lg border border-line bg-surface-2 px-3 text-body text-fg hover:border-line-strong"
+          className="inline-flex h-8 items-center rounded-lg border border-line bg-surface-2 px-3 text-body text-fg hover:border-line-strong max-sm:h-11"
         >
           go to activity
         </a>
@@ -71,7 +71,7 @@ export class FatalBoundary extends Component<{ children: ReactNode }, { error: E
           <p className="mt-2 text-body text-muted">{this.state.error.message}</p>
           <button
             onClick={() => window.location.reload()}
-            className="mt-5 inline-flex h-8 items-center rounded-lg bg-accent px-3 text-body font-semibold text-[var(--color-accent-ink)]"
+            className="mt-5 inline-flex h-8 items-center rounded-lg bg-accent px-3 text-body font-semibold text-[var(--color-accent-ink)] max-sm:h-11"
           >
             reload
           </button>

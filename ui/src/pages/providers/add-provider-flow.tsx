@@ -1512,7 +1512,7 @@ export function ProviderCodesCard({
                       />
                       <button
                         type="button"
-                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                        className="inline-flex h-6 max-sm:h-11 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         disabled={save.isPending || draft.trim() === ""}
                         onClick={() => save.mutate({ id: provider.id, code: draft.trim() })}
                       >
@@ -1520,7 +1520,7 @@ export function ProviderCodesCard({
                       </button>
                       <button
                         type="button"
-                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-muted underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                        className="inline-flex h-6 max-sm:h-11 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-muted underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         onClick={() => setEditing(null)}
                       >
                         cancel
@@ -1533,7 +1533,7 @@ export function ProviderCodesCard({
                       </code>
                       <button
                         type="button"
-                        className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                        className="inline-flex h-6 max-sm:h-11 items-center rounded-[var(--radius-input)] px-1.5 text-caption underline underline-offset-2 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                         onClick={() => {
                           setEditing(provider.id);
                           setDraft(provider.code);
@@ -1545,7 +1545,7 @@ export function ProviderCodesCard({
                       {provider.custom ? (
                         <button
                           type="button"
-                          className="inline-flex h-6 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-neg underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+                          className="inline-flex h-6 max-sm:h-11 items-center rounded-[var(--radius-input)] px-1.5 text-caption text-neg underline underline-offset-2 disabled:opacity-50 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
                           disabled={remove.isPending}
                           onClick={() => {
                             if (confirming === provider.id) {

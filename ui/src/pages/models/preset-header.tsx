@@ -40,7 +40,7 @@ const STATE_TEXT: Record<DraftState, string> = {
 };
 
 const quietLink =
-  "inline-flex h-8 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
+  "inline-flex h-8 max-sm:h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full border border-line bg-surface px-3.5 text-body text-muted transition-colors hover:border-line-strong hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text";
 
 export type PresetFormState =
   | { kind: "create" }
@@ -554,7 +554,7 @@ export function PresetControls({
               aria-label="Preset being edited"
               aria-haspopup="dialog"
               aria-expanded={pickerOpen}
-              className="inline-flex h-9 max-w-[220px] items-center gap-1.5 rounded-xl bg-surface-2 px-3.5 text-small font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
+              className="inline-flex h-9 max-sm:h-11 max-w-[220px] items-center gap-1.5 rounded-xl bg-surface-2 px-3.5 text-small font-medium text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)] disabled:cursor-not-allowed disabled:opacity-60"
             >
               <span className="truncate">{currentLabel}</span>
               <CaretDown size={11} className="shrink-0 text-muted" aria-hidden />
@@ -579,7 +579,7 @@ export function PresetControls({
                     aria-pressed={selected}
                     onClick={() => pick(preset.id)}
                     className={cx(
-                      "flex h-8 w-full items-center justify-between gap-2 rounded-[var(--radius-input)] px-2.5 text-left text-small transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]",
+                      "flex h-8 max-sm:h-11 w-full items-center justify-between gap-2 rounded-[var(--radius-input)] px-2.5 text-left text-small transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[var(--color-focus-ring)]",
                       selected ? "bg-[var(--color-selected)] font-medium text-fg" : "text-fg",
                     )}
                   >
@@ -632,7 +632,7 @@ export function PresetControls({
         ) : (
           <Link
             to="/routing/presets"
-            className="inline-flex h-7 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-small text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+            className="inline-flex h-7 max-sm:h-11 shrink-0 items-center justify-center whitespace-nowrap rounded-full px-2.5 text-small text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
           >
             Manage presets
           </Link>
@@ -644,7 +644,7 @@ export function PresetControls({
               type="button"
               aria-label="Preset actions"
               aria-haspopup="menu"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
+              className="flex h-7 w-7 max-sm:size-11 shrink-0 items-center justify-center rounded-full text-muted transition-colors hover:bg-surface-3 hover:text-fg focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-focus-ring)]"
             >
               <DotsThree size={18} weight="bold" aria-hidden />
             </button>
@@ -1003,7 +1003,7 @@ export function AddMenu({
           type="button"
           aria-label="Add a model, alias or combo"
           aria-haspopup="menu"
-          className="inline-flex h-10 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-surface-2 px-4 text-body font-semibold text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
+          className="inline-flex h-10 max-sm:h-11 shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl bg-surface-2 px-4 max-sm:px-3 text-body font-semibold text-fg transition-colors hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
         >
           <Plus size={14} weight="bold" aria-hidden />
           Add
@@ -1144,7 +1144,7 @@ export function AliasCreateDialog({
 }
 
 const menuItem =
-  "flex h-8 items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
+  "flex h-8 max-sm:h-11 items-center rounded-[var(--radius-input)] px-2 text-left text-small text-fg hover:bg-surface-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-accent-text disabled:cursor-not-allowed disabled:text-faint";
 
 export type ComboCreatePayload = {
   name: string;

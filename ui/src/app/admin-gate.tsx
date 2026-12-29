@@ -82,18 +82,18 @@ export function AdminGate({
                 setAdminToken(null);
                 onSignIn?.();
               }}
-              className="text-small font-medium text-accent-text underline underline-offset-4 hover:text-fg"
+              className="text-small font-medium text-accent-text underline underline-offset-4 hover:text-fg max-sm:inline-flex max-sm:min-h-11 max-sm:items-center"
             >
               Sign in
             </Link>
-            <a href="/health" className="text-small text-faint underline underline-offset-4 hover:text-fg">
+            <a href="/health" className="text-small text-faint underline underline-offset-4 hover:text-fg max-sm:inline-flex max-sm:min-h-11 max-sm:items-center">
               gateway health
             </a>
           </div>
           <button
             type="submit"
             disabled={busy || token.trim().length === 0}
-            className="inline-flex h-9 items-center rounded-lg bg-accent px-4 text-body font-semibold text-[var(--color-accent-ink)] disabled:opacity-40"
+            className="inline-flex h-9 items-center rounded-lg bg-accent px-4 text-body font-semibold text-[var(--color-accent-ink)] disabled:opacity-40 max-sm:h-11"
           >
             {busy ? "Checking…" : "Unlock"}
           </button>

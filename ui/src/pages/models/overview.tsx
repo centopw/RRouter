@@ -7,7 +7,7 @@ import type { ModelKpiSummary } from "./params";
 import { isFree } from "../../lib/price";
 
 const COLUMNS = 9;
-const DOT_ROWS = 14;
+const DOT_ROWS = 12;
 const DOTS_PER_ROW = 2;
 
 type ProviderCount = { provider: string; label: string; models: number };
@@ -42,13 +42,13 @@ function ProviderDots({ providers }: { providers: ProviderCount[] }) {
               <circle
                 key={dot}
                 cx={x + (dot % DOTS_PER_ROW ? 6 : -6)}
-                cy={182 - Math.floor(dot / DOTS_PER_ROW) * 12}
-                r={4.6}
+                cy={180 - Math.floor(dot / DOTS_PER_ROW) * 14}
+                r={5.6}
                 className="fill-tile-ink"
               />
             ))}
-            <foreignObject x={x - 14} y={196} width={28} height={28}>
-              <span className="grid size-7 place-items-center rounded-lg bg-tile-plate text-tile-ink">
+            <foreignObject x={x - 17} y={190} width={34} height={34}>
+              <span className="grid size-[34px] place-items-center rounded-lg bg-tile-plate text-tile-ink">
                 <ProviderIcon provider={row.provider} size={16} mono />
               </span>
             </foreignObject>
