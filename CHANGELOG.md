@@ -2,6 +2,18 @@
 
 All notable changes. Dates are local; versions follow semver once tagged.
 
+## 0.55.1 — 2026-12-29
+
+No backup is needed for this upgrade: the database version is unchanged.
+
+### Bug Fixes
+
+- fix(ui): stop retrying a rejected layout save in a loop ([`19c24a5`](https://github.com/centopw/RRouter/commit/19c24a5ea60feb898b768d00085d7cce9d26551a))
+  - The Models page no longer adds new models while a save error is showing. Before, a failed save repeated without end and its error disappeared at once.
+- fix(store): keep preset revisions ahead of their stored history ([`41da4d1`](https://github.com/centopw/RRouter/commit/41da4d1adcaeffb8c20e69e805f1c08a441436aa))
+  - A move from SQLite to Postgres keeps the layout of the default preset. Before, the empty starter preset of the new database stayed in its place.
+  - On a database that already made that move, layout saves could start to fail with `conflicting record`. The next save now repairs it, with nothing to run by hand.
+
 ## 0.55.0 — 2026-12-24
 
 No backup is needed for this upgrade: the database version is unchanged.
