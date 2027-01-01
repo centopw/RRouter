@@ -236,7 +236,7 @@ jobs:
               chmod 0755 /src/bin/rrouter
             '
 
-      - uses: dtolnay/rust-toolchain@1.100.1
+      - uses: dtolnay/rust-toolchain@1.120.0
         if: matrix.os == 'darwin'
         with:
           targets: ${{ matrix.target }}
