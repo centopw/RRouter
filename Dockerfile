@@ -16,7 +16,7 @@ RUN npm run build
 # Dependency compilation is its own layer (cargo-chef). A layer is exported by Buildx's
 # registry cache backend, so a change to application code or a workspace version bump only
 # recompiles the workspace crates while external dependencies in `Cargo.lock` are unchanged.
-FROM lukemathwalker/cargo-chef:0.1.78-rust-1.100.1-slim-bookworm AS chef
+FROM lukemathwalker/cargo-chef:0.1.79-rust-1.100.1-slim-bookworm AS chef
 WORKDIR /src
 # cmake + make are for aws-lc-sys, the native backend behind `jsonwebtoken`'s
 # `aws_lc_rs` feature (HS256 session tokens); the image's gcc does the C compile.
